@@ -1,6 +1,7 @@
 import { put, del } from "@vercel/blob";
 import {
   DeleteObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -10,6 +11,24 @@ import path from "node:path";
 import crypto from "node:crypto";
 
 const LOCAL_UPLOAD_DIR = path.join(process.cwd(), "public", "uploads");
+
+// Hard safety guard for Cloudflare R2 10GB/month Free Tier:
+// - Warn at 8.0 GB (80% of 10GB)
+// - Hard block all new uploads at 9.0 GB (90% of 10GB) so user is NEVER charged!
+export const R2_FREE_LIMIT_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB
+export const R2_WARN_THRESHOLD_BYTES = 8 * 1024 * 1024 * 1024; // 8 GB
+export const R2_HARD_BLOCK_BYTES = 9 * 1024 * 1024 * 1024; // 9 GB
+
+export interface StorageUsageReport {
+  provider: "r2" | "vercel_blob" | "local";
+  usedBytes: number;
+  objectCount: number;
+  freeLimitBytes: number;
+  warnThresholdBytes: number;
+  hardBlockBytes: number;
+  percentOfFreeLimit: number;
+  status: "ok" | "warning" | "blocked";
+}
 
 export type MediaFolder =
   | "koc"
@@ -67,6 +86,79 @@ function getR2Client(cfg: R2Config): S3Client {
   return cachedR2Client;
 }
 
+/**
+ * Calculates live bucket usage on Cloudflare R2 so we can warn at 8GB
+ * and strictly block uploads at 9GB (staying safely under 10GB Free Tier).
+ */
+export async function getStorageUsage(): Promise<StorageUsageReport> {
+  const cfg = getR2Config();
+  if (!cfg) {
+    return {
+      provider: process.env.BLOB_READ_WRITE_TOKEN ? "vercel_blob" : "local",
+      usedBytes: 0,
+      objectCount: 0,
+      freeLimitBytes: R2_FREE_LIMIT_BYTES,
+      warnThresholdBytes: R2_WARN_THRESHOLD_BYTES,
+      hardBlockBytes: R2_HARD_BLOCK_BYTES,
+      percentOfFreeLimit: 0,
+      status: "ok",
+    };
+  }
+
+  const client = getR2Client(cfg);
+  let usedBytes = 0;
+  let objectCount = 0;
+  let continuationToken: string | undefined;
+
+  do {
+    const res = await client.send(
+      new ListObjectsV2Command({
+        Bucket: cfg.bucketName,
+        ContinuationToken: continuationToken,
+      })
+    );
+    for (const obj of res.Contents ?? []) {
+      usedBytes += obj.Size ?? 0;
+      objectCount += 1;
+    }
+    continuationToken = res.IsTruncated ? res.NextContinuationToken : undefined;
+  } while (continuationToken);
+
+  const percentOfFreeLimit = Math.min(
+    100,
+    Math.round((usedBytes / R2_FREE_LIMIT_BYTES) * 1000) / 10
+  );
+  const status: StorageUsageReport["status"] =
+    usedBytes >= R2_HARD_BLOCK_BYTES
+      ? "blocked"
+      : usedBytes >= R2_WARN_THRESHOLD_BYTES
+        ? "warning"
+        : "ok";
+
+  return {
+    provider: "r2",
+    usedBytes,
+    objectCount,
+    freeLimitBytes: R2_FREE_LIMIT_BYTES,
+    warnThresholdBytes: R2_WARN_THRESHOLD_BYTES,
+    hardBlockBytes: R2_HARD_BLOCK_BYTES,
+    percentOfFreeLimit,
+    status,
+  };
+}
+
+export async function assertR2WithinFreeQuota(incomingBytes = 0): Promise<void> {
+  if (!isR2Configured()) return;
+  const usage = await getStorageUsage();
+  const projected = usage.usedBytes + Math.max(0, incomingBytes);
+  if (projected >= R2_HARD_BLOCK_BYTES) {
+    const usedGb = (usage.usedBytes / (1024 * 1024 * 1024)).toFixed(2);
+    throw new Error(
+      `ĐÃ CHẶN UPLOAD ĐỂ BẢO VỆ GÓI FREE 10GB: Dung lượng Cloudflare R2 hiện tại là ${usedGb} GB / 9.00 GB trần an toàn (giới hạn free 10 GB). Hãy xóa bớt video/sản phẩm cũ trước khi upload hoặc tạo thêm media mới!`
+    );
+  }
+}
+
 function sanitizeExt(filename: string, contentType?: string): string {
   const extFromName = path.extname(filename).toLowerCase();
   if (extFromName && extFromName.length <= 6) return extFromName;
@@ -89,14 +181,18 @@ function buildObjectKey(
 /**
  * Generates a Cloudflare R2 Presigned PUT URL so the browser can upload
  * large videos/images directly to R2 without hitting Vercel's 4.5MB limit.
+ * Strictly enforces the 9.0 GB hard cap before signing!
  */
 export async function createR2PresignedUpload(params: {
   filename: string;
   folder: MediaFolder;
   contentType: string;
+  fileSize?: number;
 }): Promise<{ uploadUrl: string; publicUrl: string; key: string } | null> {
   const cfg = getR2Config();
   if (!cfg) return null;
+
+  await assertR2WithinFreeQuota(params.fileSize ?? 0);
 
   const client = getR2Client(cfg);
   const key = buildObjectKey(params.folder, params.filename, params.contentType);
@@ -114,7 +210,7 @@ export async function createR2PresignedUpload(params: {
 }
 
 /**
- * Priority: 1. Cloudflare R2 -> 2. Vercel Blob -> 3. Local /public/uploads
+ * Priority: 1. Cloudflare R2 (with 9GB Hard Cap) -> 2. Vercel Blob -> 3. Local /public/uploads
  */
 export async function uploadMediaBuffer(params: {
   buffer: Buffer;
@@ -124,9 +220,10 @@ export async function uploadMediaBuffer(params: {
 }): Promise<string> {
   const key = buildObjectKey(params.folder, params.filename, params.contentType);
 
-  // 1. Cloudflare R2 (Preferred: 10GB free, 0 egress, zero impact on Vercel account)
+  // 1. Cloudflare R2 (Preferred: 10GB free, 0 egress, strictly capped at 9GB)
   const r2Cfg = getR2Config();
   if (r2Cfg) {
+    await assertR2WithinFreeQuota(params.buffer.byteLength);
     const client = getR2Client(r2Cfg);
     await client.send(
       new PutObjectCommand({

@@ -15,10 +15,20 @@ import {
   Film,
   CheckCircle2,
   X,
+  HardDrive,
+  ShieldAlert,
 } from "lucide-react";
-import { uploadFileToServer } from "@/lib/utils";
+import { cn, uploadFileToServer } from "@/lib/utils";
 import type { KocProfile, Product } from "@/db/schema";
 import type { ProductCategory } from "@/types/agent";
+import type { StorageUsageReport } from "@/lib/storage";
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024)
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
 
 interface DashboardProduct extends Product {
   briefCount: number;
@@ -32,6 +42,9 @@ export function DashboardClient() {
   const [loading, setLoading] = useState(true);
   const [products, setProducts] = useState<DashboardProduct[]>([]);
   const [koc, setKoc] = useState<KocProfile | null>(null);
+  const [storageUsage, setStorageUsage] = useState<StorageUsageReport | null>(
+    null
+  );
   const [error, setError] = useState<string | null>(null);
 
   // Create form state
@@ -50,9 +63,10 @@ export function DashboardClient() {
     setLoading(true);
     setError(null);
     try {
-      const [pRes, kRes] = await Promise.all([
+      const [pRes, kRes, uRes] = await Promise.all([
         fetch("/api/products"),
         fetch("/api/koc"),
+        fetch("/api/storage/usage"),
       ]);
       const pData = (await pRes.json()) as {
         products?: DashboardProduct[];
@@ -62,9 +76,13 @@ export function DashboardClient() {
         koc?: KocProfile | null;
         error?: string;
       };
+      const uData = (await uRes.json()) as {
+        usage?: StorageUsageReport | null;
+      };
       if (pData.error) throw new Error(pData.error);
       setProducts(pData.products ?? []);
       setKoc(kData.koc ?? null);
+      setStorageUsage(uData.usage ?? null);
     } catch (e) {
       setError(
         e instanceof Error
@@ -143,6 +161,12 @@ export function DashboardClient() {
       const res = await fetch(`/api/products/${id}`, { method: "DELETE" });
       if (!res.ok) throw new Error("Xóa sản phẩm thất bại.");
       setProducts((prev) => prev.filter((p) => p.id !== id));
+      fetch("/api/storage/usage")
+        .then((r) => r.json())
+        .then((u: { usage?: StorageUsageReport | null }) =>
+          setStorageUsage(u.usage ?? null)
+        )
+        .catch(() => {});
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi xóa sản phẩm.");
     } finally {
@@ -152,6 +176,76 @@ export function DashboardClient() {
 
   return (
     <div className="space-y-6">
+      {/* Cloudflare R2 10GB Free-Tier Quota Guard Banner */}
+      {!loading && storageUsage?.provider === "r2" && (
+        <div
+          className={cn(
+            "rounded-2xl border px-5 py-3.5",
+            storageUsage.status === "blocked"
+              ? "border-red-300 bg-red-50"
+              : storageUsage.status === "warning"
+                ? "border-amber-300 bg-amber-50"
+                : "border-zinc-200 bg-white"
+          )}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 font-semibold text-zinc-900">
+              {storageUsage.status === "blocked" ? (
+                <ShieldAlert className="h-4 w-4 text-red-600" />
+              ) : (
+                <HardDrive className="h-4 w-4 text-zinc-600" />
+              )}
+              <span>
+                Cloudflare R2 Free Guard:{" "}
+                <strong>{formatBytes(storageUsage.usedBytes)}</strong> / 9.00 GB
+                trần khóa (Free 10 GB · {storageUsage.objectCount} file)
+              </span>
+            </div>
+            <span
+              className={cn(
+                "rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
+                storageUsage.status === "blocked"
+                  ? "bg-red-600 text-white"
+                  : storageUsage.status === "warning"
+                    ? "bg-amber-600 text-white"
+                    : "bg-emerald-100 text-emerald-800"
+              )}
+            >
+              {storageUsage.status === "blocked"
+                ? "ĐÃ CHẶN UPLOAD (>= 9GB)"
+                : storageUsage.status === "warning"
+                  ? "GẦN ĐẦY (>= 8GB)"
+                  : `${storageUsage.percentOfFreeLimit}% / 10 GB Free`}
+            </span>
+          </div>
+          <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-zinc-100">
+            <div
+              className={cn(
+                "h-full rounded-full transition-all",
+                storageUsage.status === "blocked"
+                  ? "bg-red-600"
+                  : storageUsage.status === "warning"
+                    ? "bg-amber-500"
+                    : "bg-emerald-500"
+              )}
+              style={{
+                width: `${Math.min(100, Math.max(1, storageUsage.percentOfFreeLimit))}%`,
+              }}
+            />
+          </div>
+          {storageUsage.status === "blocked" && (
+            <p className="mt-2 text-xs font-medium text-red-700">
+              Hệ thống đã tự động khóa upload/tạo media mới để đảm bảo không bao giờ vượt 10 GB Free và không phát sinh phí. Hãy xóa bớt sản phẩm/video cũ bên dưới để tiếp tục!
+            </p>
+          )}
+          {storageUsage.status === "warning" && (
+            <p className="mt-2 text-xs text-amber-800">
+              Cảnh báo: Bạn đã dùng trên 8 GB / 10 GB miễn phí. Nên xóa bớt clip cũ không dùng nữa (hệ thống sẽ tự động chặn cứng ở mốc 9.0 GB).
+            </p>
+          )}
+        </div>
+      )}
+
       {/* KOC Status Banner */}
       {!loading &&
         (koc ? (

@@ -16,6 +16,7 @@ export async function POST(request: Request) {
       filename?: string;
       folder?: string;
       contentType?: string;
+      fileSize?: number;
     };
 
     const folder: MediaFolder = ALLOWED_FOLDERS.has(body.folder as MediaFolder)
@@ -26,6 +27,7 @@ export async function POST(request: Request) {
       filename: body.filename || "upload.bin",
       folder,
       contentType: body.contentType || "application/octet-stream",
+      fileSize: typeof body.fileSize === "number" ? body.fileSize : 0,
     });
 
     if (!presigned) {
@@ -39,8 +41,13 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     const message =
-      error instanceof Error ? error.message : "Không thể tạo Presigned URL cho R2.";
-    return NextResponse.json({ error: message }, { status: 500 });
+      error instanceof Error
+        ? error.message
+        : "Không thể tạo Presigned URL cho R2.";
+    const isQuotaBlocked = message.includes("ĐÃ CHẶN UPLOAD");
+    return NextResponse.json(
+      { error: message, quotaBlocked: isQuotaBlocked },
+      { status: isQuotaBlocked ? 403 : 500 }
+    );
   }
 }
-

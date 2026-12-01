@@ -11,7 +11,7 @@ export async function uploadFileToServer(
 ): Promise<string> {
   const contentType = file.type || "application/octet-stream";
 
-  // 1. Try Cloudflare R2 Presigned Direct Upload first (bypasses Vercel 4.5MB limit!)
+  // 1. Try Cloudflare R2 Presigned Direct Upload first (bypasses Vercel 4.5MB limit & enforces 9GB hard cap!)
   const presignRes = await fetch("/api/upload/presign", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -19,8 +19,17 @@ export async function uploadFileToServer(
       filename: file.name || "upload.bin",
       folder,
       contentType,
+      fileSize: file.size,
     }),
   });
+
+  if (presignRes.status === 403) {
+    const errData = (await presignRes.json()) as { error?: string };
+    throw new Error(
+      errData.error ||
+        "Đã đạt ngưỡng trần an toàn 9GB/10GB Free trên Cloudflare R2. Hãy xóa bớt file cũ."
+    );
+  }
 
   if (presignRes.ok) {
     const presignData = (await presignRes.json()) as {
