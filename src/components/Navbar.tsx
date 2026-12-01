@@ -2,11 +2,17 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Sparkles, UserCheck, LayoutGrid } from "lucide-react";
+import { Sparkles, UserCheck, LayoutGrid, FolderCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export function Navbar() {
   const pathname = usePathname();
+
+  const navItems = [
+    { href: "/", label: "Sản phẩm & Dashboard", icon: LayoutGrid },
+    { href: "/koc", label: "KOC Cố định", icon: UserCheck },
+    { href: "/library", label: "Thư viện xuất bản", icon: FolderCheck },
+  ];
 
   return (
     <header className="sticky top-0 z-40 border-b border-zinc-200/80 bg-white/90 backdrop-blur">
@@ -20,39 +26,36 @@ export function Navbar() {
               Fashion AI Studio
             </div>
             <div className="text-[11px] text-zinc-500">
-              Phase 1 · KOC Lock & Veo 3 Pipeline
+              KOC Lock · Veo 3 · Voiceover &amp; R2 Guard
             </div>
           </div>
         </Link>
 
-        <nav className="flex items-center gap-1.5">
-          <Link
-            href="/"
-            className={cn(
-              "flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-              pathname === "/"
-                ? "bg-zinc-900 text-white"
-                : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
-            )}
-          >
-            <LayoutGrid className="h-4 w-4" />
-            <span>Sản phẩm & Studio</span>
-          </Link>
-          <Link
-            href="/koc"
-            className={cn(
-              "flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-              pathname === "/koc"
-                ? "bg-zinc-900 text-white"
-                : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
-            )}
-          >
-            <UserCheck className="h-4 w-4" />
-            <span>KOC Cố định</span>
-          </Link>
+        <nav className="flex items-center gap-1">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active =
+              item.href === "/"
+                ? pathname === "/" || pathname.startsWith("/studio")
+                : pathname.startsWith(item.href);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={cn(
+                  "flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs sm:text-sm font-medium transition-colors",
+                  active
+                    ? "bg-zinc-900 text-white"
+                    : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
+                )}
+              >
+                <Icon className="h-4 w-4" />
+                <span className="hidden sm:inline">{item.label}</span>
+              </Link>
+            );
+          })}
         </nav>
       </div>
     </header>
   );
 }
-

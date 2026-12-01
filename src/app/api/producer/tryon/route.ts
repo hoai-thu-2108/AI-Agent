@@ -1,7 +1,13 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { kocProfiles, products, videoAssets, videoBriefs } from "@/db/schema";
+import {
+  kocProfiles,
+  products,
+  videoAssets,
+  videoBriefs,
+  type TryOnHistoryItem,
+} from "@/db/schema";
 import {
   evaluateTryOnFidelity,
   generateMasterTryOnImage,
@@ -13,7 +19,7 @@ export async function POST(request: Request) {
   try {
     const body = (await request.json()) as {
       briefId?: number;
-      action?: "generate" | "manual" | "qa";
+      action?: "generate" | "manual" | "qa" | "select_history";
       imageUrl?: string;
     };
 
@@ -53,6 +59,24 @@ export async function POST(request: Request) {
       .where(eq(videoAssets.briefId, brief.id))
       .limit(1);
 
+    if (body.action === "select_history") {
+      if (!existingAsset || !body.imageUrl) {
+        return NextResponse.json(
+          { error: "Không tìm thấy ảnh lịch sử để khôi phục." },
+          { status: 400 }
+        );
+      }
+      const [updated] = await db
+        .update(videoAssets)
+        .set({
+          masterTryOnImageUrl: body.imageUrl,
+          updatedAt: new Date(),
+        })
+        .where(eq(videoAssets.id, existingAsset.id))
+        .returning();
+      return NextResponse.json({ videoAsset: updated });
+    }
+
     let masterTryOnUrl = existingAsset?.masterTryOnImageUrl ?? null;
 
     if (body.action === "manual") {
@@ -89,11 +113,22 @@ export async function POST(request: Request) {
       productAnalysis: product.analysis,
     });
 
+    const prevHistory: TryOnHistoryItem[] = existingAsset?.tryOnHistory ?? [];
+    const nextHistory: TryOnHistoryItem[] = [
+      {
+        imageUrl: masterTryOnUrl,
+        qaScore: qaReport.overallScore,
+        createdAt: new Date().toISOString(),
+      },
+      ...prevHistory.filter((h) => h.imageUrl !== masterTryOnUrl),
+    ].slice(0, 5);
+
     if (existingAsset) {
       const [updated] = await db
         .update(videoAssets)
         .set({
           masterTryOnImageUrl: masterTryOnUrl,
+          tryOnHistory: nextHistory,
           qaReport,
           updatedAt: new Date(),
         })
@@ -107,6 +142,7 @@ export async function POST(request: Request) {
       .values({
         briefId: brief.id,
         masterTryOnImageUrl: masterTryOnUrl,
+        tryOnHistory: nextHistory,
         qaReport,
         sceneAssets: brief.scenes.map((s) => ({
           sceneNumber: s.sceneNumber,
@@ -122,4 +158,3 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
-

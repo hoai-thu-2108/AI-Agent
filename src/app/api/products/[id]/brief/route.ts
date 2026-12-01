@@ -62,6 +62,7 @@ export async function POST(
       analysis: product.analysis,
       kocName: koc.name,
       characterDna: koc.characterDna,
+      voiceStyle: koc.voiceStyle,
       format,
       preferredAesthetic: body.preferredAesthetic,
       customNotes: body.customNotes,
@@ -77,6 +78,7 @@ export async function POST(
         conceptSummary: generated.conceptSummary,
         hook3s: generated.hook3s,
         cta: generated.cta,
+        voiceoverScript: generated.voiceoverScript,
         totalDurationSec: generated.totalDurationSec,
         scenes: generated.scenes,
       })
@@ -117,6 +119,7 @@ export async function PATCH(request: Request) {
       conceptSummary?: string;
       hook3s?: string;
       cta?: string;
+      voiceoverScript?: string;
       scenes?: VideoBriefScene[];
     };
 
@@ -139,6 +142,9 @@ export async function PATCH(request: Request) {
           : {}),
         ...(body.hook3s !== undefined ? { hook3s: body.hook3s } : {}),
         ...(body.cta !== undefined ? { cta: body.cta } : {}),
+        ...(body.voiceoverScript !== undefined
+          ? { voiceoverScript: body.voiceoverScript }
+          : {}),
         ...(body.scenes !== undefined ? { scenes: body.scenes } : {}),
       })
       .where(eq(videoBriefs.id, body.briefId))

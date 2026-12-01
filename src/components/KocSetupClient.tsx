@@ -17,15 +17,19 @@ export function KocSetupClient() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [extracting, setExtracting] = useState(false);
-  const [uploadingField, setUploadingField] = useState<"body" | "face" | null>(
-    null
-  );
+  const [uploadingField, setUploadingField] = useState<
+    "body" | "face" | "extra" | null
+  >(null);
 
   const [name, setName] = useState("KOC Chính");
   const [fullBodyImageUrl, setFullBodyImageUrl] = useState("");
   const [faceImageUrl, setFaceImageUrl] = useState("");
+  const [extraImageUrls, setExtraImageUrls] = useState<string[]>([]);
   const [characterDna, setCharacterDna] = useState("");
   const [styleNotes, setStyleNotes] = useState("");
+  const [voiceStyle, setVoiceStyle] = useState(
+    "Nữ Việt Nam giọng Hà Nội nhẹ nhàng, tự nhiên, gần gũi kiểu review thật"
+  );
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,22 +45,28 @@ export function KocSetupClient() {
           setName(data.koc.name);
           setFullBodyImageUrl(data.koc.fullBodyImageUrl);
           setFaceImageUrl(data.koc.faceImageUrl);
+          setExtraImageUrls(data.koc.extraImageUrls ?? []);
           setCharacterDna(data.koc.characterDna);
           setStyleNotes(data.koc.styleNotes || "");
+          setVoiceStyle(
+            data.koc.voiceStyle ||
+              "Nữ Việt Nam giọng Hà Nội nhẹ nhàng, tự nhiên, gần gũi kiểu review thật"
+          );
         }
       })
       .catch((e) => setError(e instanceof Error ? e.message : "Lỗi tải dữ liệu KOC"))
       .finally(() => setLoading(false));
   }, []);
 
-  async function handleFileUpload(file: File, field: "body" | "face") {
+  async function handleFileUpload(file: File, field: "body" | "face" | "extra") {
     setError(null);
     setSavedNotice(null);
     setUploadingField(field);
     try {
       const url = await uploadFileToServer(file, "koc");
       if (field === "body") setFullBodyImageUrl(url);
-      else setFaceImageUrl(url);
+      else if (field === "face") setFaceImageUrl(url);
+      else setExtraImageUrls((prev) => [...prev, url].slice(0, 2));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Upload ảnh thất bại.");
     } finally {
@@ -107,8 +117,10 @@ export function KocSetupClient() {
           name,
           fullBodyImageUrl,
           faceImageUrl,
+          extraImageUrls,
           characterDna,
           styleNotes,
+          voiceStyle,
         }),
       });
       const data = (await res.json()) as { koc?: KocProfile; error?: string };
@@ -250,6 +262,57 @@ export function KocSetupClient() {
               </label>
             </div>
           </div>
+
+          {/* Optional extra side-angle photos */}
+          <div className="mt-5 border-t border-zinc-100 pt-4">
+            <div className="text-xs font-medium text-zinc-700">
+              Ảnh góc nghiêng / nửa người bổ sung (tùy chọn, tối đa 2 ảnh — giúp giữ nhất quán khuôn mặt ở các góc 3/4)
+            </div>
+            <div className="mt-2.5 flex flex-wrap items-center gap-3">
+              {extraImageUrls.map((url, idx) => (
+                <div
+                  key={url}
+                  className="relative h-24 w-20 overflow-hidden rounded-xl border border-zinc-200"
+                >
+                  <img
+                    src={url}
+                    alt={`Extra KOC ${idx + 1}`}
+                    className="h-full w-full object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExtraImageUrls((prev) => prev.filter((_, i) => i !== idx))
+                    }
+                    className="absolute top-1 right-1 rounded-full bg-zinc-900/75 px-1.5 text-[10px] text-white hover:bg-red-600"
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+              {extraImageUrls.length < 2 && (
+                <label className="flex h-24 w-28 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-zinc-200 bg-zinc-50 text-[11px] text-zinc-600 hover:bg-zinc-100">
+                  {uploadingField === "extra" ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <>
+                      <Upload className="mb-1 h-4 w-4 text-zinc-400" />
+                      <span>Thêm góc nghiêng</span>
+                    </>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleFileUpload(f, "extra");
+                    }}
+                  />
+                </label>
+              )}
+            </div>
+          </div>
         </div>
 
         <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs space-y-4">
@@ -302,6 +365,19 @@ export function KocSetupClient() {
                 className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-zinc-700">
+              Phong cách giọng nói &amp; văn phong KOC (dùng cho Voiceover &amp; Content)
+            </label>
+            <input
+              type="text"
+              value={voiceStyle}
+              onChange={(e) => setVoiceStyle(e.target.value)}
+              placeholder="VD: Nữ 26 tuổi, giọng Hà Nội nhẹ nhàng, review chân thật, gần gũi..."
+              className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+            />
           </div>
 
           <div>

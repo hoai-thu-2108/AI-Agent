@@ -296,6 +296,44 @@ export function DashboardClient() {
           </div>
         ))}
 
+      {/* 4 Compact Dashboard KPI Cards */}
+      {!loading && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs">
+            <div className="text-[11px] font-medium text-zinc-500">
+              Tổng sản phẩm
+            </div>
+            <div className="mt-1 text-2xl font-bold text-zinc-900">
+              {products.length}
+            </div>
+          </div>
+          <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs">
+            <div className="text-[11px] font-medium text-zinc-500">
+              Đã có Master Try-on
+            </div>
+            <div className="mt-1 text-2xl font-bold text-blue-700">
+              {products.filter((p) => p.hasMasterTryOn).length}
+            </div>
+          </div>
+          <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs">
+            <div className="text-[11px] font-medium text-zinc-500">
+              Clip scene hoàn tất
+            </div>
+            <div className="mt-1 text-2xl font-bold text-violet-700">
+              {products.reduce((acc, p) => acc + p.doneSceneVideos, 0)}
+            </div>
+          </div>
+          <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs">
+            <div className="text-[11px] font-medium text-zinc-500">
+              Video MP4 9:16 xong
+            </div>
+            <div className="mt-1 text-2xl font-bold text-emerald-700">
+              {products.filter((p) => p.hasFinalMp4).length}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>

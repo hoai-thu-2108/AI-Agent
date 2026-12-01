@@ -73,6 +73,9 @@ export function StudioClient({ productId }: { productId: number }) {
 
   // Agent 02 state
   const [analyzing, setAnalyzing] = useState(false);
+  const [savingSpec, setSavingSpec] = useState(false);
+  const [editPatternLock, setEditPatternLock] = useState("");
+  const [editEnglishLock, setEditEnglishLock] = useState("");
 
   // Agent 03 state
   const [format, setFormat] = useState<VideoFormat>("fashion_try_on");
@@ -88,6 +91,7 @@ export function StudioClient({ productId }: { productId: number }) {
     conceptSummary: string;
     hook3s: string;
     cta: string;
+    voiceoverScript: string;
     scenes: VideoBriefScene[];
   } | null>(null);
 
@@ -134,6 +138,15 @@ export function StudioClient({ productId }: { productId: number }) {
     data?.videoAssets.find((a) => a.briefId === activeBrief?.id) ?? null;
 
   useEffect(() => {
+    if (data?.product.analysis) {
+      setEditPatternLock(
+        data.product.analysis.patternAndDesignLock.join("\n")
+      );
+      setEditEnglishLock(data.product.analysis.englishProductLockPrompt);
+    }
+  }, [data?.product.analysis]);
+
+  useEffect(() => {
     if (activeBrief) {
       setEditBrief({
         aestheticStyle: activeBrief.aestheticStyle,
@@ -141,6 +154,7 @@ export function StudioClient({ productId }: { productId: number }) {
         conceptSummary: activeBrief.conceptSummary,
         hook3s: activeBrief.hook3s,
         cta: activeBrief.cta,
+        voiceoverScript: activeBrief.voiceoverScript || "",
         scenes: activeBrief.scenes,
       });
     } else {
@@ -204,6 +218,35 @@ export function StudioClient({ productId }: { productId: number }) {
       setError(e instanceof Error ? e.message : "Lỗi Agent 02.");
     } finally {
       setAnalyzing(false);
+    }
+  }
+
+  async function handleSaveProductSpec() {
+    setError(null);
+    setSavingSpec(true);
+    try {
+      const patternAndDesignLock = editPatternLock
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await fetch(`/api/products/${productId}/analyze`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          patternAndDesignLock,
+          englishProductLockPrompt: editEnglishLock,
+        }),
+      });
+      const json = (await res.json()) as { product?: Product; error?: string };
+      if (!res.ok || !json.product) {
+        throw new Error(json.error || "Lưu Product Spec thất bại.");
+      }
+      setData((prev) => (prev ? { ...prev, product: json.product! } : prev));
+      showToast("Đã lưu xác nhận thuộc tính bảo toàn sản phẩm!");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Lỗi lưu Product Spec.");
+    } finally {
+      setSavingSpec(false);
     }
   }
 
@@ -294,14 +337,22 @@ export function StudioClient({ productId }: { productId: number }) {
     });
   }
 
-  async function handleMasterTryOn(action: "generate" | "manual" | "qa", manualFile?: File) {
+  async function handleMasterTryOn(
+    action: "generate" | "manual" | "qa" | "select_history",
+    manualFileOrUrl?: File | string
+  ) {
     if (!activeBrief) return;
     setError(null);
     setTryOnLoading(true);
     try {
       let imageUrl: string | undefined;
-      if (action === "manual" && manualFile) {
-        imageUrl = await uploadFileToServer(manualFile, "tryon");
+      if (action === "manual" && manualFileOrUrl instanceof File) {
+        imageUrl = await uploadFileToServer(manualFileOrUrl, "tryon");
+      } else if (
+        action === "select_history" &&
+        typeof manualFileOrUrl === "string"
+      ) {
+        imageUrl = manualFileOrUrl;
       }
       const res = await fetch("/api/producer/tryon", {
         method: "POST",
@@ -314,7 +365,9 @@ export function StudioClient({ productId }: { productId: number }) {
       showToast(
         action === "qa"
           ? "Đã chấm điểm QA độ khớp sản phẩm!"
-          : "Đã tạo Master Try-on & chạy AI QA!"
+          : action === "select_history"
+            ? "Đã khôi phục phiên bản ảnh Try-on trước đó!"
+            : "Đã tạo Master Try-on & chạy AI QA!"
       );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi bước Master Try-on.");
@@ -657,17 +710,33 @@ export function StudioClient({ productId }: { productId: number }) {
                     </div>
                   </div>
 
-                  {/* Strict Pattern & Design Lock */}
-                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4">
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-amber-950">
-                      <ShieldCheck className="h-4 w-4 text-amber-600" />
-                      Chi tiết BẮT BUỘC GIỮ NGUYÊN 100% (Pattern &amp; Design Lock)
+                  {/* Strict Pattern & Design Lock (Editable!) */}
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-amber-950">
+                        <ShieldCheck className="h-4 w-4 text-amber-600" />
+                        Chi tiết BẮT BUỘC GIỮ NGUYÊN 100% (mỗi dòng 1 chi tiết — sửa trực tiếp nếu AI thiếu)
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingSpec}
+                        onClick={handleSaveProductSpec}
+                        className="inline-flex items-center gap-1 rounded-lg bg-amber-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
+                      >
+                        {savingSpec ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Save className="h-3 w-3" />
+                        )}
+                        <span>Lưu xác nhận Spec</span>
+                      </button>
                     </div>
-                    <ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-amber-950">
-                      {product.analysis.patternAndDesignLock.map((item, i) => (
-                        <li key={i}>{item}</li>
-                      ))}
-                    </ul>
+                    <textarea
+                      rows={4}
+                      value={editPatternLock}
+                      onChange={(e) => setEditPatternLock(e.target.value)}
+                      className="w-full rounded-lg border border-amber-200 bg-white p-2.5 text-xs leading-relaxed text-zinc-800 focus:border-amber-500 focus:outline-none"
+                    />
                   </div>
 
                   <div className="grid gap-4 sm:grid-cols-2">
@@ -698,13 +767,16 @@ export function StudioClient({ productId }: { productId: number }) {
                     </div>
                   </div>
 
-                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5">
+                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 space-y-1.5">
                     <div className="text-[11px] font-semibold uppercase text-zinc-500">
-                      English Product Lock Prompt (Khóa cho Try-on &amp; Veo 3)
+                      English Product Lock Prompt (Khóa cho Try-on &amp; Veo 3 — có thể chỉnh sửa)
                     </div>
-                    <p className="mt-1 font-mono text-xs leading-relaxed text-zinc-700">
-                      {product.analysis.englishProductLockPrompt}
-                    </p>
+                    <textarea
+                      rows={3}
+                      value={editEnglishLock}
+                      onChange={(e) => setEditEnglishLock(e.target.value)}
+                      className="w-full rounded-lg border border-zinc-200 bg-white p-2 font-mono text-xs leading-relaxed text-zinc-700"
+                    />
                   </div>
                 </div>
 
@@ -965,6 +1037,24 @@ export function StudioClient({ productId }: { productId: number }) {
                     className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-violet-700">
+                  Lời thoại Voiceover tiếng Việt (dùng để tạo giọng đọc KOC bằng Edge TTS ở Bước 5)
+                </label>
+                <textarea
+                  rows={3}
+                  value={editBrief.voiceoverScript}
+                  onChange={(e) =>
+                    setEditBrief({
+                      ...editBrief,
+                      voiceoverScript: e.target.value,
+                    })
+                  }
+                  placeholder="Lời thoại review tự nhiên ~45–75 chữ khớp 15–25 giây video..."
+                  className="w-full rounded-lg border border-violet-200 bg-violet-50/30 px-3 py-2 text-sm leading-relaxed"
+                />
               </div>
 
               {/* Scenes (5, 6, 7) */}
@@ -1231,6 +1321,48 @@ export function StudioClient({ productId }: { productId: number }) {
                     )}
                   </div>
                 </div>
+
+                {/* Master Try-on Version History */}
+                {activeAsset && (activeAsset.tryOnHistory?.length ?? 0) > 1 && (
+                  <div className="border-t border-zinc-100 pt-4">
+                    <div className="mb-2 text-xs font-semibold text-zinc-600">
+                      Lịch sử các bản Master Try-on (bấm để chọn lại bản đẹp nhất)
+                    </div>
+                    <div className="flex flex-wrap gap-2.5">
+                      {activeAsset.tryOnHistory.map((h, i) => {
+                        const selected =
+                          h.imageUrl === activeAsset.masterTryOnImageUrl;
+                        return (
+                          <button
+                            key={h.imageUrl}
+                            type="button"
+                            disabled={tryOnLoading || selected}
+                            onClick={() =>
+                              handleMasterTryOn("select_history", h.imageUrl)
+                            }
+                            className={cn(
+                              "relative h-24 w-18 overflow-hidden rounded-xl border-2 transition-all",
+                              selected
+                                ? "border-violet-600 ring-2 ring-violet-200"
+                                : "border-zinc-200 opacity-75 hover:opacity-100"
+                            )}
+                          >
+                            <img
+                              src={h.imageUrl}
+                              alt={`Version ${i + 1}`}
+                              className="h-full w-full object-cover"
+                            />
+                            {typeof h.qaScore === "number" && (
+                              <span className="absolute bottom-1 left-1 rounded bg-zinc-900/80 px-1 py-0.5 text-[10px] font-bold text-white">
+                                {h.qaScore}đ
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Step 3-4: Multi-Angle & Veo 3 Per Scene */}
@@ -1434,12 +1566,15 @@ export function StudioClient({ productId }: { productId: number }) {
                 </div>
               </div>
 
-              {/* Step 5-6: Client-side FFmpeg.wasm Video Stitcher */}
+              {/* Step 5-6: KOC Voiceover + Client-side FFmpeg.wasm Video Stitcher */}
               <VideoStitcher
                 briefId={activeBrief.id}
                 productName={product.name}
+                initialVoiceoverScript={activeBrief.voiceoverScript}
+                savedVoiceoverAudioUrl={activeAsset?.voiceoverAudioUrl}
                 scenes={readyStitchScenes}
                 savedFinalMp4Url={activeAsset?.finalMp4Url}
+                onAssetUpdated={upsertAssetInState}
                 onFinalSaved={(url) => {
                   if (activeAsset) {
                     upsertAssetInState({ ...activeAsset, finalMp4Url: url });

@@ -45,6 +45,11 @@ const VideoBriefSchema = z.object({
   conceptSummary: z.string().describe("Ý tưởng & concept video tổng thể (tiếng Việt, 2-4 câu)"),
   hook3s: z.string().describe("Hook 3 giây đầu giữ chân người xem trên TikTok/Reels (tiếng Việt)"),
   cta: z.string().describe("Lời kêu gọi hành động (CTA) dẫn người xem đến sản phẩm (tiếng Việt)"),
+  voiceoverScript: z
+    .string()
+    .describe(
+      "Lời thoại đọc voiceover tiếng Việt tự nhiên kiểu KOC review (khoảng 45-75 chữ, đọc trôi chảy trong 15-25 giây, bắt đầu bằng hook và kết bằng CTA, không ghi chú ngoặc vuông hay emoji)."
+    ),
   totalDurationSec: z.number().int().min(10).max(40),
   scenes: z.array(SceneSchema).min(2).max(4),
 });
@@ -55,6 +60,7 @@ export interface GeneratedVideoBrief {
   conceptSummary: string;
   hook3s: string;
   cta: string;
+  voiceoverScript: string;
   totalDurationSec: number;
   scenes: VideoBriefScene[];
 }
@@ -66,6 +72,7 @@ export async function generateStructuredVideoBrief(params: {
   analysis: ProductAnalysis;
   kocName: string;
   characterDna: string;
+  voiceStyle?: string | null;
   format: VideoFormat;
   preferredAesthetic?: string;
   customNotes?: string;
@@ -88,6 +95,7 @@ Nhiệm vụ của bạn là lập một **Video Brief có cấu trúc đầy đ
 
 === 2. NHÂN VẬT KOC CỐ ĐỊNH (BẮT BUỘC KHÓA CỨNG) ===
 - Tên KOC: ${params.kocName}
+- Phong cách giọng nói / văn phong KOC: ${params.voiceStyle || "Nữ Việt Nam tự nhiên, gần gũi, chân thật kiểu review thời trang"}
 - Character DNA (PHẢI giữ nguyên 100% trong mọi imagePrompt và veoVideoPrompt):
 ${params.characterDna}
 

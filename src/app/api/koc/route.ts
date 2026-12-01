@@ -21,8 +21,10 @@ export async function POST(request: Request) {
       name?: string;
       fullBodyImageUrl?: string;
       faceImageUrl?: string;
+      extraImageUrls?: string[];
       characterDna?: string;
       styleNotes?: string;
+      voiceStyle?: string;
     };
 
     if (!body.fullBodyImageUrl || !body.faceImageUrl || !body.characterDna) {
@@ -45,8 +47,12 @@ export async function POST(request: Request) {
           name: body.name?.trim() || "KOC Chính",
           fullBodyImageUrl: body.fullBodyImageUrl,
           faceImageUrl: body.faceImageUrl,
+          extraImageUrls: Array.isArray(body.extraImageUrls)
+            ? body.extraImageUrls.slice(0, 2)
+            : existing[0].extraImageUrls,
           characterDna: body.characterDna.trim(),
           styleNotes: body.styleNotes?.trim() || null,
+          voiceStyle: body.voiceStyle?.trim() || null,
           updatedAt: new Date(),
         })
         .where(eq(kocProfiles.id, existing[0].id))
@@ -61,8 +67,12 @@ export async function POST(request: Request) {
         name: body.name?.trim() || "KOC Chính",
         fullBodyImageUrl: body.fullBodyImageUrl,
         faceImageUrl: body.faceImageUrl,
+        extraImageUrls: Array.isArray(body.extraImageUrls)
+          ? body.extraImageUrls.slice(0, 2)
+          : [],
         characterDna: body.characterDna.trim(),
         styleNotes: body.styleNotes?.trim() || null,
+        voiceStyle: body.voiceStyle?.trim() || null,
       })
       .returning();
 

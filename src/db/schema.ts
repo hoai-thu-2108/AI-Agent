@@ -15,13 +15,21 @@ import type {
   VideoFormat,
 } from "@/types/agent";
 
+export interface TryOnHistoryItem {
+  imageUrl: string;
+  qaScore?: number | null;
+  createdAt: string;
+}
+
 export const kocProfiles = pgTable("koc_profiles", {
   id: serial("id").primaryKey(),
   name: text("name").notNull().default("KOC Chính"),
   fullBodyImageUrl: text("full_body_image_url").notNull(),
   faceImageUrl: text("face_image_url").notNull(),
+  extraImageUrls: jsonb("extra_image_urls").$type<string[]>().notNull().default([]),
   characterDna: text("character_dna").notNull(),
   styleNotes: text("style_notes"),
+  voiceStyle: text("voice_style"),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
@@ -48,6 +56,7 @@ export const videoBriefs = pgTable("video_briefs", {
   conceptSummary: text("concept_summary").notNull(),
   hook3s: text("hook_3s").notNull(),
   cta: text("cta").notNull(),
+  voiceoverScript: text("voiceover_script"),
   totalDurationSec: integer("total_duration_sec").notNull().default(20),
   scenes: jsonb("scenes").$type<VideoBriefScene[]>().notNull().default([]),
   createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -60,8 +69,13 @@ export const videoAssets = pgTable("video_assets", {
     .unique()
     .references(() => videoBriefs.id, { onDelete: "cascade" }),
   masterTryOnImageUrl: text("master_try_on_image_url"),
+  tryOnHistory: jsonb("try_on_history")
+    .$type<TryOnHistoryItem[]>()
+    .notNull()
+    .default([]),
   qaReport: jsonb("qa_report").$type<TryOnQaReport | null>(),
   sceneAssets: jsonb("scene_assets").$type<SceneAsset[]>().notNull().default([]),
+  voiceoverAudioUrl: text("voiceover_audio_url"),
   finalMp4Url: text("final_mp4_url"),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
@@ -88,4 +102,3 @@ export type Product = typeof products.$inferSelect;
 export type VideoBrief = typeof videoBriefs.$inferSelect;
 export type VideoAsset = typeof videoAssets.$inferSelect;
 export type SocialPost = typeof socialPosts.$inferSelect;
-

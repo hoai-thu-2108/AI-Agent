@@ -47,3 +47,57 @@ export async function POST(
   }
 }
 
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await context.params;
+    const productId = Number(id);
+    const body = (await request.json()) as {
+      patternAndDesignLock?: string[];
+      englishProductLockPrompt?: string;
+    };
+
+    const db = getDb();
+    const [product] = await db
+      .select()
+      .from(products)
+      .where(eq(products.id, productId))
+      .limit(1);
+
+    if (!product || !product.analysis) {
+      return NextResponse.json(
+        { error: "Không tìm thấy sản phẩm hoặc dữ liệu phân tích." },
+        { status: 404 }
+      );
+    }
+
+    const updatedAnalysis = {
+      ...product.analysis,
+      ...(Array.isArray(body.patternAndDesignLock)
+        ? {
+            patternAndDesignLock: body.patternAndDesignLock
+              .map((s) => s.trim())
+              .filter(Boolean),
+          }
+        : {}),
+      ...(typeof body.englishProductLockPrompt === "string"
+        ? { englishProductLockPrompt: body.englishProductLockPrompt.trim() }
+        : {}),
+    };
+
+    const [updated] = await db
+      .update(products)
+      .set({ analysis: updatedAnalysis })
+      .where(eq(products.id, productId))
+      .returning();
+
+    return NextResponse.json({ product: updated });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Cập nhật Product Spec thất bại.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
