@@ -1,0 +1,91 @@
+import {
+  pgTable,
+  serial,
+  text,
+  integer,
+  timestamp,
+  jsonb,
+} from "drizzle-orm/pg-core";
+import type {
+  ProductAnalysis,
+  ProductCategory,
+  SceneAsset,
+  TryOnQaReport,
+  VideoBriefScene,
+  VideoFormat,
+} from "@/types/agent";
+
+export const kocProfiles = pgTable("koc_profiles", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull().default("KOC Chính"),
+  fullBodyImageUrl: text("full_body_image_url").notNull(),
+  faceImageUrl: text("face_image_url").notNull(),
+  characterDna: text("character_dna").notNull(),
+  styleNotes: text("style_notes"),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const products = pgTable("products", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  category: text("category").$type<ProductCategory>().notNull().default("clothing"),
+  price: text("price"),
+  sourceUrl: text("source_url"),
+  notes: text("notes"),
+  imageUrls: jsonb("image_urls").$type<string[]>().notNull().default([]),
+  analysis: jsonb("analysis").$type<ProductAnalysis | null>(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const videoBriefs = pgTable("video_briefs", {
+  id: serial("id").primaryKey(),
+  productId: integer("product_id")
+    .notNull()
+    .references(() => products.id, { onDelete: "cascade" }),
+  format: text("format").$type<VideoFormat>().notNull().default("fashion_try_on"),
+  aestheticStyle: text("aesthetic_style").notNull(),
+  targetAudience: text("target_audience").notNull(),
+  conceptSummary: text("concept_summary").notNull(),
+  hook3s: text("hook_3s").notNull(),
+  cta: text("cta").notNull(),
+  totalDurationSec: integer("total_duration_sec").notNull().default(20),
+  scenes: jsonb("scenes").$type<VideoBriefScene[]>().notNull().default([]),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const videoAssets = pgTable("video_assets", {
+  id: serial("id").primaryKey(),
+  briefId: integer("brief_id")
+    .notNull()
+    .unique()
+    .references(() => videoBriefs.id, { onDelete: "cascade" }),
+  masterTryOnImageUrl: text("master_try_on_image_url"),
+  qaReport: jsonb("qa_report").$type<TryOnQaReport | null>(),
+  sceneAssets: jsonb("scene_assets").$type<SceneAsset[]>().notNull().default([]),
+  finalMp4Url: text("final_mp4_url"),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const socialPosts = pgTable("social_posts", {
+  id: serial("id").primaryKey(),
+  productId: integer("product_id")
+    .notNull()
+    .references(() => products.id, { onDelete: "cascade" }),
+  briefId: integer("brief_id").references(() => videoBriefs.id, {
+    onDelete: "set null",
+  }),
+  tiktokHook: text("tiktok_hook").notNull(),
+  tiktokCaption: text("tiktok_caption").notNull(),
+  tiktokHashtags: jsonb("tiktok_hashtags").$type<string[]>().notNull().default([]),
+  tiktokCta: text("tiktok_cta").notNull(),
+  facebookPost: text("facebook_post").notNull(),
+  facebookFirstComment: text("facebook_first_comment").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export type KocProfile = typeof kocProfiles.$inferSelect;
+export type Product = typeof products.$inferSelect;
+export type VideoBrief = typeof videoBriefs.$inferSelect;
+export type VideoAsset = typeof videoAssets.$inferSelect;
+export type SocialPost = typeof socialPosts.$inferSelect;
+

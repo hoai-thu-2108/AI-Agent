@@ -1,0 +1,1585 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  ClipboardCopy,
+  Download,
+  Film,
+  Image as ImageIcon,
+  Loader2,
+  Megaphone,
+  Play,
+  RefreshCw,
+  Save,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Upload,
+  AlertTriangle,
+  Wand2,
+} from "lucide-react";
+import {
+  cn,
+  copyToClipboard,
+  triggerDownload,
+  uploadFileToServer,
+} from "@/lib/utils";
+import {
+  VIDEO_FORMATS,
+  type SceneAsset,
+  type VideoBriefScene,
+  type VideoFormat,
+} from "@/types/agent";
+import type {
+  KocProfile,
+  Product,
+  SocialPost,
+  VideoAsset,
+  VideoBrief,
+} from "@/db/schema";
+import { VideoStitcher } from "./VideoStitcher";
+
+interface StudioPayload {
+  product: Product;
+  koc: KocProfile | null;
+  briefs: VideoBrief[];
+  videoAssets: VideoAsset[];
+  socialPosts: SocialPost[];
+}
+
+type StudioTab = "analyst" | "director" | "producer" | "social";
+
+const AESTHETIC_PRESETS = [
+  "Korean",
+  "Minimalist",
+  "Vintage",
+  "Y2K",
+  "Streetwear",
+  "Old Money",
+  "Casual Chic",
+];
+
+export function StudioClient({ productId }: { productId: number }) {
+  const [data, setData] = useState<StudioPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<StudioTab>("analyst");
+  const [selectedBriefId, setSelectedBriefId] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Agent 02 state
+  const [analyzing, setAnalyzing] = useState(false);
+
+  // Agent 03 state
+  const [format, setFormat] = useState<VideoFormat>("fashion_try_on");
+  const [preferredAesthetic, setPreferredAesthetic] = useState("");
+  const [customNotes, setCustomNotes] = useState("");
+  const [generatingBrief, setGeneratingBrief] = useState(false);
+  const [savingBrief, setSavingBrief] = useState(false);
+
+  // Editable brief state
+  const [editBrief, setEditBrief] = useState<{
+    aestheticStyle: string;
+    targetAudience: string;
+    conceptSummary: string;
+    hook3s: string;
+    cta: string;
+    scenes: VideoBriefScene[];
+  } | null>(null);
+
+  // Agent 04 state
+  const [tryOnLoading, setTryOnLoading] = useState(false);
+  const [angleLoadingScene, setAngleLoadingScene] = useState<number | null>(null);
+  const [veoStartingScene, setVeoStartingScene] = useState<number | null>(null);
+  const [uploadingScene, setUploadingScene] = useState<number | null>(null);
+
+  // Agent 05 state
+  const [generatingSocial, setGeneratingSocial] = useState(false);
+
+  function showToast(msg: string) {
+    setToast(msg);
+    setTimeout(() => setToast(null), 2600);
+  }
+
+  const fetchWorkspace = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/products/${productId}`);
+      const payload = (await res.json()) as StudioPayload & { error?: string };
+      if (!res.ok || payload.error) {
+        throw new Error(payload.error || "Không tải được Studio.");
+      }
+      setData(payload);
+      if (payload.briefs.length > 0) {
+        setSelectedBriefId((prev) => prev ?? payload.briefs[0].id);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Lỗi tải Studio.");
+    } finally {
+      setLoading(false);
+    }
+  }, [productId]);
+
+  useEffect(() => {
+    fetchWorkspace();
+  }, [fetchWorkspace]);
+
+  const activeBrief =
+    data?.briefs.find((b) => b.id === selectedBriefId) ?? data?.briefs[0] ?? null;
+
+  const activeAsset =
+    data?.videoAssets.find((a) => a.briefId === activeBrief?.id) ?? null;
+
+  useEffect(() => {
+    if (activeBrief) {
+      setEditBrief({
+        aestheticStyle: activeBrief.aestheticStyle,
+        targetAudience: activeBrief.targetAudience,
+        conceptSummary: activeBrief.conceptSummary,
+        hook3s: activeBrief.hook3s,
+        cta: activeBrief.cta,
+        scenes: activeBrief.scenes,
+      });
+    } else {
+      setEditBrief(null);
+    }
+  }, [activeBrief]);
+
+  // Poll any scene currently rendering with Veo 3 API
+  useEffect(() => {
+    if (!activeBrief || !activeAsset) return;
+    const renderingScenes = activeAsset.sceneAssets.filter(
+      (s) => s.status === "rendering_video" && s.veoOperationName
+    );
+    if (renderingScenes.length === 0) return;
+
+    const timer = setInterval(async () => {
+      for (const s of renderingScenes) {
+        try {
+          const res = await fetch(
+            `/api/producer/veo?briefId=${activeBrief.id}&sceneNumber=${s.sceneNumber}`
+          );
+          const result = (await res.json()) as {
+            done?: boolean;
+            videoAsset?: VideoAsset;
+          };
+          if (result.done && result.videoAsset) {
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    videoAssets: prev.videoAssets.map((a) =>
+                      a.id === result.videoAsset!.id ? result.videoAsset! : a
+                    ),
+                  }
+                : prev
+            );
+            showToast(`Cảnh ${s.sceneNumber} đã render Veo 3 xong!`);
+          }
+        } catch {
+          // Keep polling on transient errors
+        }
+      }
+    }, 5000);
+
+    return () => clearInterval(timer);
+  }, [activeBrief, activeAsset]);
+
+  // --- Agent 02 ---
+  async function handleReanalyze() {
+    setError(null);
+    setAnalyzing(true);
+    try {
+      const res = await fetch(`/api/products/${productId}/analyze`, {
+        method: "POST",
+      });
+      const json = (await res.json()) as { product?: Product; error?: string };
+      if (!res.ok || !json.product) throw new Error(json.error || "Phân tích thất bại.");
+      setData((prev) => (prev ? { ...prev, product: json.product! } : prev));
+      showToast("Agent 02 đã cập nhật phân tích sản phẩm!");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Lỗi Agent 02.");
+    } finally {
+      setAnalyzing(false);
+    }
+  }
+
+  // --- Agent 03 ---
+  async function handleGenerateBrief() {
+    setError(null);
+    setGeneratingBrief(true);
+    try {
+      const res = await fetch(`/api/products/${productId}/brief`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          format,
+          preferredAesthetic,
+          customNotes,
+        }),
+      });
+      const json = (await res.json()) as {
+        brief?: VideoBrief;
+        videoAsset?: VideoAsset;
+        error?: string;
+      };
+      if (!res.ok || !json.brief) throw new Error(json.error || "Tạo Video Brief thất bại.");
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              briefs: [json.brief!, ...prev.briefs],
+              videoAssets: json.videoAsset
+                ? [json.videoAsset, ...prev.videoAssets]
+                : prev.videoAssets,
+            }
+          : prev
+      );
+      setSelectedBriefId(json.brief.id);
+      showToast("Agent 03 đã tạo Video Brief 8 mục!");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Lỗi Agent 03.");
+    } finally {
+      setGeneratingBrief(false);
+    }
+  }
+
+  async function handleSaveBriefEdits() {
+    if (!activeBrief || !editBrief) return;
+    setSavingBrief(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/products/${productId}/brief`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          briefId: activeBrief.id,
+          ...editBrief,
+        }),
+      });
+      const json = (await res.json()) as { brief?: VideoBrief; error?: string };
+      if (!res.ok || !json.brief) throw new Error(json.error || "Lưu Brief thất bại.");
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              briefs: prev.briefs.map((b) =>
+                b.id === json.brief!.id ? json.brief! : b
+              ),
+            }
+          : prev
+      );
+      showToast("Đã lưu chỉnh sửa Video Brief!");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Lỗi lưu Brief.");
+    } finally {
+      setSavingBrief(false);
+    }
+  }
+
+  // --- Agent 04 ---
+  function upsertAssetInState(updated: VideoAsset) {
+    setData((prev) => {
+      if (!prev) return prev;
+      const exists = prev.videoAssets.some((a) => a.id === updated.id);
+      return {
+        ...prev,
+        videoAssets: exists
+          ? prev.videoAssets.map((a) => (a.id === updated.id ? updated : a))
+          : [updated, ...prev.videoAssets],
+      };
+    });
+  }
+
+  async function handleMasterTryOn(action: "generate" | "manual" | "qa", manualFile?: File) {
+    if (!activeBrief) return;
+    setError(null);
+    setTryOnLoading(true);
+    try {
+      let imageUrl: string | undefined;
+      if (action === "manual" && manualFile) {
+        imageUrl = await uploadFileToServer(manualFile, "tryon");
+      }
+      const res = await fetch("/api/producer/tryon", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ briefId: activeBrief.id, action, imageUrl }),
+      });
+      const json = (await res.json()) as { videoAsset?: VideoAsset; error?: string };
+      if (!res.ok || !json.videoAsset) throw new Error(json.error || "Try-on thất bại.");
+      upsertAssetInState(json.videoAsset);
+      showToast(
+        action === "qa"
+          ? "Đã chấm điểm QA độ khớp sản phẩm!"
+          : "Đã tạo Master Try-on & chạy AI QA!"
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Lỗi bước Master Try-on.");
+    } finally {
+      setTryOnLoading(false);
+    }
+  }
+
+  async function handleGenerateAngle(sceneNumber: number, manualFile?: File) {
+    if (!activeBrief) return;
+    setError(null);
+    setAngleLoadingScene(sceneNumber);
+    try {
+      let manualImageUrl: string | undefined;
+      if (manualFile) {
+        manualImageUrl = await uploadFileToServer(manualFile, "angles");
+      }
+      const res = await fetch("/api/producer/angle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          briefId: activeBrief.id,
+          sceneNumber,
+          manualImageUrl,
+        }),
+      });
+      const json = (await res.json()) as { videoAsset?: VideoAsset; error?: string };
+      if (!res.ok || !json.videoAsset) throw new Error(json.error || "Tạo góc quay thất bại.");
+      upsertAssetInState(json.videoAsset);
+      showToast(`Đã có ảnh góc quay cho Cảnh ${sceneNumber}!`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Lỗi tạo ảnh góc quay.");
+    } finally {
+      setAngleLoadingScene(null);
+    }
+  }
+
+  async function handleStartVeo(sceneNumber: number) {
+    if (!activeBrief) return;
+    setError(null);
+    setVeoStartingScene(sceneNumber);
+    try {
+      const res = await fetch("/api/producer/veo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          briefId: activeBrief.id,
+          sceneNumber,
+          action: "start",
+        }),
+      });
+      const json = (await res.json()) as { videoAsset?: VideoAsset; error?: string };
+      if (!res.ok || !json.videoAsset) throw new Error(json.error || "Gọi Veo 3 API thất bại.");
+      upsertAssetInState(json.videoAsset);
+      showToast(`Đã gửi Cảnh ${sceneNumber} lên Veo 3! Hệ thống đang tự theo dõi...`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Lỗi gọi Veo 3 API.");
+    } finally {
+      setVeoStartingScene(null);
+    }
+  }
+
+  async function handleUploadProVideo(sceneNumber: number, file: File) {
+    if (!activeBrief) return;
+    setError(null);
+    setUploadingScene(sceneNumber);
+    try {
+      const videoUrl = await uploadFileToServer(file, "videos");
+      const res = await fetch("/api/producer/veo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          briefId: activeBrief.id,
+          sceneNumber,
+          action: "upload_pro",
+          videoUrl,
+        }),
+      });
+      const json = (await res.json()) as { videoAsset?: VideoAsset; error?: string };
+      if (!res.ok || !json.videoAsset) throw new Error(json.error || "Lưu video thất bại.");
+      upsertAssetInState(json.videoAsset);
+      showToast(`Đã lưu clip Google Pro cho Cảnh ${sceneNumber}!`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Lỗi upload video Pro.");
+    } finally {
+      setUploadingScene(null);
+    }
+  }
+
+  async function handleDeleteSceneVideo(sceneNumber: number) {
+    if (!activeBrief) return;
+    setError(null);
+    try {
+      const res = await fetch("/api/producer/veo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          briefId: activeBrief.id,
+          sceneNumber,
+          action: "delete_video",
+        }),
+      });
+      const json = (await res.json()) as { videoAsset?: VideoAsset; error?: string };
+      if (!res.ok || !json.videoAsset) throw new Error(json.error || "Xóa clip thất bại.");
+      upsertAssetInState(json.videoAsset);
+      showToast(`Đã xóa video Cảnh ${sceneNumber} khỏi lưu trữ.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Lỗi xóa video.");
+    }
+  }
+
+  // --- Agent 05 ---
+  async function handleGenerateSocial() {
+    setError(null);
+    setGeneratingSocial(true);
+    try {
+      const res = await fetch(`/api/products/${productId}/social`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ briefId: activeBrief?.id }),
+      });
+      const json = (await res.json()) as { socialPost?: SocialPost; error?: string };
+      if (!res.ok || !json.socialPost) throw new Error(json.error || "Tạo content thất bại.");
+      setData((prev) =>
+        prev ? { ...prev, socialPosts: [json.socialPost!, ...prev.socialPosts] } : prev
+      );
+      showToast("Agent 05 đã viết xong content TikTok & Facebook!");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Lỗi Agent 05.");
+    } finally {
+      setGeneratingSocial(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-24 text-sm text-zinc-500">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+        Đang mở Studio sản phẩm...
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">
+        {error || "Không tìm thấy sản phẩm."}
+      </div>
+    );
+  }
+
+  const { product, koc, briefs, socialPosts } = data;
+  const readyStitchScenes =
+    activeBrief && activeAsset
+      ? activeBrief.scenes
+          .map((scene) => {
+            const sa = activeAsset.sceneAssets.find(
+              (a) => a.sceneNumber === scene.sceneNumber
+            );
+            if (!sa?.videoUrl) return null;
+            return {
+              sceneNumber: scene.sceneNumber,
+              title: scene.title,
+              videoUrl: sa.videoUrl,
+            };
+          })
+          .filter((x): x is { sceneNumber: number; title: string; videoUrl: string } =>
+            Boolean(x)
+          )
+      : [];
+
+  return (
+    <div className="space-y-6">
+      {/* Toast */}
+      {toast && (
+        <div className="fixed right-5 bottom-5 z-50 flex items-center gap-2 rounded-xl bg-zinc-900 px-4 py-3 text-xs font-medium text-white shadow-lg">
+          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+          <span>{toast}</span>
+        </div>
+      )}
+
+      {/* Top Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <Link
+            href="/"
+            className="rounded-xl border border-zinc-200 bg-white p-2 text-zinc-600 hover:bg-zinc-100"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </Link>
+          <div>
+            <h1 className="text-xl font-bold tracking-tight text-zinc-900">
+              {product.name}
+            </h1>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+              <span>
+                {product.category === "dress"
+                  ? "Váy / Đầm"
+                  : product.category === "footwear"
+                    ? "Giày dép"
+                    : "Quần áo"}
+              </span>
+              {product.price && (
+                <>
+                  <span>·</span>
+                  <span className="font-semibold text-zinc-800">{product.price}</span>
+                </>
+              )}
+              {koc ? (
+                <>
+                  <span>·</span>
+                  <span className="text-emerald-700 font-medium">
+                    KOC khóa: {koc.name}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span>·</span>
+                  <Link href="/koc" className="text-amber-600 underline">
+                    Chưa khóa KOC cố định
+                  </Link>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {error && (
+        <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* 4-Agent Tabs */}
+      <div className="flex flex-wrap gap-2 border-b border-zinc-200 pb-3">
+        {[
+          { id: "analyst" as const, label: "1. Agent 02 · Phân tích", icon: ShieldCheck },
+          { id: "director" as const, label: "2. Agent 03 · Video Brief", icon: Sparkles },
+          { id: "producer" as const, label: "3. Agent 04 · Try-on & Veo 3", icon: Film },
+          { id: "social" as const, label: "4. Agent 05 · Content MXH", icon: Megaphone },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={cn(
+                "inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors",
+                active
+                  ? "bg-zinc-900 text-white shadow-xs"
+                  : "bg-white text-zinc-600 border border-zinc-200 hover:bg-zinc-100"
+              )}
+            >
+              <Icon className="h-4 w-4" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* ================= TAB 1: AGENT 02 PRODUCT ANALYST ================= */}
+      {activeTab === "analyst" && (
+        <div className="grid gap-6 lg:grid-cols-3">
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs">
+              <div className="mb-3 text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                Ảnh sản phẩm gốc ({product.imageUrls.length})
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {product.imageUrls.map((url, idx) => (
+                  <img
+                    key={url}
+                    src={url}
+                    alt={`Original ${idx + 1}`}
+                    className={cn(
+                      "w-full rounded-xl border border-zinc-100 object-cover",
+                      idx === 0 ? "col-span-2 aspect-[4/5]" : "aspect-square"
+                    )}
+                  />
+                ))}
+              </div>
+              <button
+                type="button"
+                disabled={analyzing}
+                onClick={handleReanalyze}
+                className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
+              >
+                {analyzing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
+                <span>Chạy lại Agent 02 (Phân tích Vision)</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="lg:col-span-2 space-y-5">
+            {product.analysis ? (
+              <>
+                <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-base font-bold text-zinc-900">
+                      Hồ sơ Phân tích Sản phẩm
+                    </h2>
+                    <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+                      {product.analysis.garmentType}
+                    </span>
+                  </div>
+                  <p className="text-sm leading-relaxed text-zinc-700">
+                    {product.analysis.summary}
+                  </p>
+
+                  <div className="grid gap-4 sm:grid-cols-2 pt-2">
+                    <div className="rounded-xl bg-zinc-50 p-3.5">
+                      <div className="text-[11px] font-semibold uppercase text-zinc-500">
+                        Chất liệu &amp; Phom dáng
+                      </div>
+                      <p className="mt-1 text-xs text-zinc-800">
+                        <strong>Chất liệu:</strong> {product.analysis.materialEstimate}
+                      </p>
+                      <p className="mt-1 text-xs text-zinc-800">
+                        <strong>Phom dáng:</strong> {product.analysis.silhouetteAndFit}
+                      </p>
+                    </div>
+                    <div className="rounded-xl bg-zinc-50 p-3.5">
+                      <div className="text-[11px] font-semibold uppercase text-zinc-500">
+                        Phân khúc giá &amp; Khách hàng
+                      </div>
+                      <p className="mt-1 text-xs text-zinc-800">
+                        <strong>Giá:</strong> {product.analysis.priceSegment}
+                      </p>
+                      <p className="mt-1 text-xs text-zinc-800">
+                        <strong>Tệp khách:</strong> {product.analysis.targetAudience}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Strict Pattern & Design Lock */}
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-amber-950">
+                      <ShieldCheck className="h-4 w-4 text-amber-600" />
+                      Chi tiết BẮT BUỘC GIỮ NGUYÊN 100% (Pattern &amp; Design Lock)
+                    </div>
+                    <ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-amber-950">
+                      {product.analysis.patternAndDesignLock.map((item, i) => (
+                        <li key={i}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <div className="text-xs font-semibold text-zinc-900">
+                        USP nổi bật
+                      </div>
+                      <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-zinc-700">
+                        {product.analysis.usp.map((u, i) => (
+                          <li key={i}>{u}</li>
+                        ))}
+                      </ul>
+                    </div>
+                    <div>
+                      <div className="text-xs font-semibold text-zinc-900">
+                        Phong cách đề xuất
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {product.analysis.recommendedAesthetics.map((a) => (
+                          <span
+                            key={a}
+                            className="rounded-lg bg-violet-50 px-2.5 py-1 text-xs font-medium text-violet-700"
+                          >
+                            {a}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5">
+                    <div className="text-[11px] font-semibold uppercase text-zinc-500">
+                      English Product Lock Prompt (Khóa cho Try-on &amp; Veo 3)
+                    </div>
+                    <p className="mt-1 font-mono text-xs leading-relaxed text-zinc-700">
+                      {product.analysis.englishProductLockPrompt}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("director")}
+                    className="inline-flex items-center gap-2 rounded-xl bg-zinc-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-zinc-800"
+                  >
+                    <span>Tiếp tục sang Agent 03 (Lên Video Brief)</span>
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="rounded-2xl border border-dashed border-zinc-300 bg-white p-12 text-center text-sm text-zinc-500">
+                Sản phẩm chưa được phân tích. Hãy bấm nút &ldquo;Chạy lại Agent 02&rdquo;.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ================= TAB 2: AGENT 03 CREATIVE DIRECTOR ================= */}
+      {activeTab === "director" && (
+        <div className="space-y-6">
+          {/* Format & Style Selector */}
+          <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs space-y-5">
+            <div>
+              <h2 className="text-base font-bold text-zinc-900">
+                Agent 03 — Creative Director (Tạo Video Brief có cấu trúc 8 mục)
+              </h2>
+              <p className="mt-0.5 text-xs text-zinc-500">
+                Chọn 1 trong 4 format chuẩn dưới đây. Brief tạo ra sẽ chuyển thẳng cho Agent 04 thực thi (đã khóa KOC cố định &amp; chi tiết sản phẩm).
+              </p>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {VIDEO_FORMATS.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setFormat(f.id)}
+                  className={cn(
+                    "flex flex-col rounded-xl border p-3.5 text-left transition-all",
+                    format === f.id
+                      ? "border-zinc-900 bg-zinc-900 text-white shadow-xs"
+                      : "border-zinc-200 bg-zinc-50/70 text-zinc-800 hover:border-zinc-400"
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold">{f.label}</span>
+                    <span
+                      className={cn(
+                        "rounded-md px-1.5 py-0.5 text-[10px] font-medium",
+                        format === f.id
+                          ? "bg-white/20 text-white"
+                          : "bg-zinc-200 text-zinc-700"
+                      )}
+                    >
+                      {f.durationRange}
+                    </span>
+                  </div>
+                  <p
+                    className={cn(
+                      "mt-2 text-xs leading-relaxed",
+                      format === f.id ? "text-zinc-200" : "text-zinc-500"
+                    )}
+                  >
+                    {f.description}
+                  </p>
+                </button>
+              ))}
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-zinc-700">
+                  Phong cách video ưu tiên (tùy chọn — bỏ trống để AI tự đề xuất)
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {AESTHETIC_PRESETS.map((a) => (
+                    <button
+                      key={a}
+                      type="button"
+                      onClick={() =>
+                        setPreferredAesthetic((prev) => (prev === a ? "" : a))
+                      }
+                      className={cn(
+                        "rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
+                        preferredAesthetic === a
+                          ? "border-violet-600 bg-violet-600 text-white"
+                          : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100"
+                      )}
+                    >
+                      {a}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-zinc-700">
+                  Ghi chú thêm cho đạo diễn (tùy chọn)
+                </label>
+                <input
+                  type="text"
+                  value={customNotes}
+                  onChange={(e) => setCustomNotes(e.target.value)}
+                  placeholder="VD: Bối cảnh quán cafe Hàn Quốc nắng nhẹ, nhấn mạnh độ rủ của váy..."
+                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-xs focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {briefs.length > 0 && (
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="text-zinc-500">Brief đã tạo:</span>
+                  <select
+                    value={activeBrief?.id ?? ""}
+                    onChange={(e) => setSelectedBriefId(Number(e.target.value))}
+                    className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-medium"
+                  >
+                    {briefs.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        #{b.id} · {b.format} · {b.aestheticStyle}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={generatingBrief || !koc}
+                onClick={handleGenerateBrief}
+                className="ml-auto inline-flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
+              >
+                {generatingBrief ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Agent 03 đang viết Video Brief 8 mục...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-4 w-4" />
+                    <span>Tạo Video Brief 8 mục</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Structured 8-part Editable Video Brief */}
+          {activeBrief && editBrief && (
+            <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 pb-4">
+                <div>
+                  <h3 className="text-base font-bold text-zinc-900">
+                    Video Brief #{activeBrief.id} ·{" "}
+                    {VIDEO_FORMATS.find((f) => f.id === activeBrief.format)?.label}
+                  </h3>
+                  <p className="text-xs text-zinc-500">
+                    Bạn có thể chỉnh sửa trực tiếp kịch bản &amp; prompt trước khi giao cho Agent 04.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={savingBrief}
+                    onClick={handleSaveBriefEdits}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-xs font-semibold text-zinc-800 hover:bg-zinc-50"
+                  >
+                    {savingBrief ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Save className="h-3.5 w-3.5" />
+                    )}
+                    <span>Lưu chỉnh sửa</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("producer")}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
+                  >
+                    <span>Chuyển sang Agent 04 sản xuất</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-zinc-600">
+                    1. Phong cách video (Aesthetic)
+                  </label>
+                  <input
+                    type="text"
+                    value={editBrief.aestheticStyle}
+                    onChange={(e) =>
+                      setEditBrief({ ...editBrief, aestheticStyle: e.target.value })
+                    }
+                    className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-zinc-600">
+                    2. Đối tượng khách hàng mục tiêu
+                  </label>
+                  <input
+                    type="text"
+                    value={editBrief.targetAudience}
+                    onChange={(e) =>
+                      setEditBrief({ ...editBrief, targetAudience: e.target.value })
+                    }
+                    className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-zinc-600">
+                  3. Concept video tổng thể
+                </label>
+                <textarea
+                  rows={2}
+                  value={editBrief.conceptSummary}
+                  onChange={(e) =>
+                    setEditBrief({ ...editBrief, conceptSummary: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-zinc-600">
+                    4. Hook 3 giây đầu
+                  </label>
+                  <input
+                    type="text"
+                    value={editBrief.hook3s}
+                    onChange={(e) =>
+                      setEditBrief({ ...editBrief, hook3s: e.target.value })
+                    }
+                    className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-zinc-600">
+                    8. CTA dẫn về sản phẩm
+                  </label>
+                  <input
+                    type="text"
+                    value={editBrief.cta}
+                    onChange={(e) =>
+                      setEditBrief({ ...editBrief, cta: e.target.value })
+                    }
+                    className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              {/* Scenes (5, 6, 7) */}
+              <div className="space-y-4 pt-2">
+                <div className="text-xs font-bold uppercase tracking-wide text-zinc-500">
+                  5–6–7. Kịch bản từng cảnh, Góc quay &amp; Prompt Ảnh / Veo 3 ({editBrief.scenes.length} cảnh)
+                </div>
+
+                {editBrief.scenes.map((scene, idx) => (
+                  <div
+                    key={scene.sceneNumber}
+                    className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-sm font-bold text-zinc-900">
+                        Cảnh {scene.sceneNumber}: {scene.title} ({scene.durationSec}s)
+                      </div>
+                      <div className="flex gap-2 text-[11px]">
+                        <span className="rounded-md bg-white px-2 py-0.5 border border-zinc-200 text-zinc-700">
+                          Góc: {scene.shotType}
+                        </span>
+                        <span className="rounded-md bg-white px-2 py-0.5 border border-zinc-200 text-zinc-700">
+                          Camera: {scene.cameraMovement}
+                        </span>
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-zinc-700">
+                      <strong>Kịch bản:</strong> {scene.actionDescription}{" "}
+                      {scene.onScreenText && (
+                        <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-900">
+                          Text: &ldquo;{scene.onScreenText}&rdquo;
+                        </span>
+                      )}
+                    </p>
+
+                    <div className="grid gap-3 lg:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-zinc-600">
+                          Prompt Ảnh góc quay (Image Prompt)
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={scene.imagePrompt}
+                          onChange={(e) => {
+                            const next = [...editBrief.scenes];
+                            next[idx] = { ...scene, imagePrompt: e.target.value };
+                            setEditBrief({ ...editBrief, scenes: next });
+                          }}
+                          className="w-full rounded-lg border border-zinc-200 bg-white p-2 font-mono text-[11px] leading-relaxed"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-zinc-600">
+                          Prompt Video Veo 3 (Image-to-Video 9:16)
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={scene.veoVideoPrompt}
+                          onChange={(e) => {
+                            const next = [...editBrief.scenes];
+                            next[idx] = { ...scene, veoVideoPrompt: e.target.value };
+                            setEditBrief({ ...editBrief, scenes: next });
+                          }}
+                          className="w-full rounded-lg border border-zinc-200 bg-white p-2 font-mono text-[11px] leading-relaxed"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ================= TAB 3: AGENT 04 VIDEO PRODUCER ================= */}
+      {activeTab === "producer" && (
+        <div className="space-y-6">
+          {!activeBrief ? (
+            <div className="rounded-2xl border border-dashed border-zinc-300 bg-white p-12 text-center text-sm text-zinc-500">
+              Hãy tạo Video Brief ở <strong>Agent 03</strong> trước để Agent 04 nhận Brief và sản xuất video.
+            </div>
+          ) : (
+            <>
+              {/* Step 1-2: Master Try-on + Side-by-Side QA */}
+              <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-bold text-zinc-900">
+                      Bước 1–2: Tạo Ảnh KOC Mặc Thử (Master Try-on) &amp; Kiểm định QA
+                    </h2>
+                    <p className="text-xs text-zinc-500">
+                      Soi thật kỹ họa tiết, đường nét sản phẩm và khuôn mặt KOC trước khi sang bước tạo góc quay &amp; Veo 3.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={tryOnLoading}
+                      onClick={() => handleMasterTryOn("generate")}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
+                    >
+                      {tryOnLoading ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Wand2 className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {activeAsset?.masterTryOnImageUrl
+                          ? "Tạo lại Master Try-on"
+                          : "Tạo Master Try-on (Gemini)"}
+                      </span>
+                    </button>
+
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50">
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>Upload ảnh Try-on ngoài</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) handleMasterTryOn("manual", f);
+                        }}
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                {/* Side-by-Side Comparison */}
+                <div className="grid gap-5 md:grid-cols-3">
+                  <div className="space-y-2">
+                    <div className="text-xs font-semibold text-zinc-500">
+                      Sản phẩm gốc (Chuẩn họa tiết)
+                    </div>
+                    <img
+                      src={product.imageUrls[0]}
+                      alt="Original Product"
+                      className="aspect-[3/4] w-full rounded-xl border border-zinc-200 object-cover"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="text-xs font-semibold text-zinc-500">
+                      Ảnh KOC Master Try-on
+                    </div>
+                    {activeAsset?.masterTryOnImageUrl ? (
+                      <div className="relative">
+                        <img
+                          src={activeAsset.masterTryOnImageUrl}
+                          alt="Master Try-on"
+                          className="aspect-[3/4] w-full rounded-xl border border-zinc-200 object-cover"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            triggerDownload(
+                              activeAsset.masterTryOnImageUrl!,
+                              `master-tryon-${product.id}.png`
+                            )
+                          }
+                          className="absolute right-2 bottom-2 rounded-lg bg-zinc-900/80 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-zinc-900"
+                        >
+                          <Download className="inline mr-1 h-3 w-3" />
+                          Tải ảnh
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex aspect-[3/4] items-center justify-center rounded-xl border-2 border-dashed border-zinc-200 bg-zinc-50 p-4 text-center text-xs text-zinc-500">
+                        Bấm &ldquo;Tạo Master Try-on&rdquo; hoặc upload ảnh Try-on bên trên.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* AI Vision QA Report */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-zinc-500">
+                        AI Vision QA (Chấm điểm độ khớp)
+                      </span>
+                      {activeAsset?.masterTryOnImageUrl && (
+                        <button
+                          type="button"
+                          disabled={tryOnLoading}
+                          onClick={() => handleMasterTryOn("qa")}
+                          className="text-[11px] font-medium text-violet-600 hover:underline"
+                        >
+                          Chấm lại
+                        </button>
+                      )}
+                    </div>
+                    {activeAsset?.qaReport ? (
+                      <div
+                        className={cn(
+                          "rounded-xl border p-4 space-y-3",
+                          activeAsset.qaReport.passed
+                            ? "border-emerald-200 bg-emerald-50/70"
+                            : "border-amber-200 bg-amber-50/70"
+                        )}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-zinc-900">
+                            Tổng điểm độ khớp
+                          </span>
+                          <span
+                            className={cn(
+                              "rounded-full px-2.5 py-0.5 text-sm font-bold",
+                              activeAsset.qaReport.passed
+                                ? "bg-emerald-600 text-white"
+                                : "bg-amber-600 text-white"
+                            )}
+                          >
+                            {activeAsset.qaReport.overallScore}/100
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 text-xs">
+                          <div className="rounded-lg bg-white/80 p-2">
+                            <div className="text-[10px] text-zinc-500">Giống KOC</div>
+                            <div className="font-bold">
+                              {activeAsset.qaReport.kocIdentityMatch}%
+                            </div>
+                          </div>
+                          <div className="rounded-lg bg-white/80 p-2">
+                            <div className="text-[10px] text-zinc-500">
+                              Họa tiết / Đường nét
+                            </div>
+                            <div className="font-bold">
+                              {activeAsset.qaReport.patternAndPrintMatch}%
+                            </div>
+                          </div>
+                          <div className="rounded-lg bg-white/80 p-2">
+                            <div className="text-[10px] text-zinc-500">Phom dáng</div>
+                            <div className="font-bold">
+                              {activeAsset.qaReport.silhouetteAndCutMatch}%
+                            </div>
+                          </div>
+                          <div className="rounded-lg bg-white/80 p-2">
+                            <div className="text-[10px] text-zinc-500">Màu sắc</div>
+                            <div className="font-bold">
+                              {activeAsset.qaReport.colorAccuracy}%
+                            </div>
+                          </div>
+                        </div>
+
+                        <p className="text-xs font-medium text-zinc-800">
+                          {activeAsset.qaReport.verdict}
+                        </p>
+
+                        {activeAsset.qaReport.issues.length > 0 && (
+                          <ul className="list-disc space-y-1 pl-4 text-[11px] text-amber-900">
+                            {activeAsset.qaReport.issues.map((iss, i) => (
+                              <li key={i}>{iss}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="flex aspect-[3/4] items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-center text-xs text-zinc-500">
+                        Báo cáo QA sẽ tự động chạy ngay khi có ảnh Master Try-on.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Step 3-4: Multi-Angle & Veo 3 Per Scene */}
+              <div className="space-y-4">
+                <div>
+                  <h2 className="text-base font-bold text-zinc-900">
+                    Bước 3–4: Tạo các Góc hình &amp; Render Video Chuyển động (Veo 3 API / Google Pro)
+                  </h2>
+                  <p className="text-xs text-zinc-500">
+                    Mỗi cảnh lấy trực tiếp Prompt từ Video Brief. Bạn có thể bấm <strong>Render Veo 3 API</strong> hoặc <strong>Copy Prompt chạy trên Google Pro</strong> rồi upload clip MP4 vào.
+                  </p>
+                </div>
+
+                <div className="grid gap-5 lg:grid-cols-3">
+                  {activeBrief.scenes.map((scene) => {
+                    const sa: SceneAsset = activeAsset?.sceneAssets.find(
+                      (x) => x.sceneNumber === scene.sceneNumber
+                    ) ?? { sceneNumber: scene.sceneNumber, status: "idle" };
+
+                    const effectiveImage =
+                      sa.angleImageUrl || activeAsset?.masterTryOnImageUrl || null;
+
+                    return (
+                      <div
+                        key={scene.sceneNumber}
+                        className="flex flex-col rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs space-y-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="text-sm font-bold text-zinc-900">
+                              Cảnh {scene.sceneNumber}: {scene.title}
+                            </div>
+                            <div className="text-[11px] text-zinc-500">
+                              {scene.shotType} · {scene.durationSec}s
+                            </div>
+                          </div>
+                          <span
+                            className={cn(
+                              "rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                              sa.status === "done"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : sa.status === "rendering_video"
+                                  ? "bg-violet-100 text-violet-800"
+                                  : sa.status === "failed"
+                                    ? "bg-red-100 text-red-700"
+                                    : "bg-zinc-100 text-zinc-600"
+                            )}
+                          >
+                            {sa.status === "done"
+                              ? "Đã có video"
+                              : sa.status === "rendering_video"
+                                ? "Veo 3 đang render..."
+                                : sa.status === "failed"
+                                  ? "Lỗi"
+                                  : sa.angleImageUrl
+                                    ? "Đã có ảnh góc"
+                                    : "Chờ ảnh"}
+                          </span>
+                        </div>
+
+                        {/* Visual preview: Video if done, else Angle Image */}
+                        <div className="relative aspect-[9/16] overflow-hidden rounded-xl border border-zinc-200 bg-zinc-100">
+                          {sa.videoUrl ? (
+                            <video
+                              src={sa.videoUrl}
+                              controls
+                              playsInline
+                              className="h-full w-full object-cover"
+                            />
+                          ) : effectiveImage ? (
+                            <img
+                              src={effectiveImage}
+                              alt={`Scene ${scene.sceneNumber}`}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-full items-center justify-center p-4 text-center text-xs text-zinc-400">
+                              Chưa có ảnh Master Try-on / ảnh góc quay
+                            </div>
+                          )}
+                        </div>
+
+                        {sa.errorMessage && (
+                          <div className="rounded-lg bg-red-50 p-2 text-[11px] text-red-700">
+                            {sa.errorMessage}
+                          </div>
+                        )}
+
+                        {/* Step 3 Controls: Angle image */}
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            disabled={
+                              angleLoadingScene === scene.sceneNumber ||
+                              !activeAsset?.masterTryOnImageUrl
+                            }
+                            onClick={() => handleGenerateAngle(scene.sceneNumber)}
+                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-50 disabled:opacity-40"
+                          >
+                            {angleLoadingScene === scene.sceneNumber ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <ImageIcon className="h-3.5 w-3.5" />
+                            )}
+                            <span>
+                              {sa.angleImageUrl ? "Tạo lại góc" : "Tạo ảnh góc"}
+                            </span>
+                          </button>
+
+                          {effectiveImage && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                triggerDownload(
+                                  effectiveImage,
+                                  `scene-${scene.sceneNumber}-frame.png`
+                                )
+                              }
+                              title="Tải ảnh khung hình đầu để đưa vào Google Pro/Flow"
+                              className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-700 hover:bg-zinc-50"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Step 4 Controls: Dual Mode Veo 3 API + Google Pro */}
+                        <div className="space-y-2 border-t border-zinc-100 pt-2.5">
+                          <button
+                            type="button"
+                            disabled={
+                              veoStartingScene === scene.sceneNumber ||
+                              sa.status === "rendering_video" ||
+                              !effectiveImage
+                            }
+                            onClick={() => handleStartVeo(scene.sceneNumber)}
+                            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-2 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-40"
+                          >
+                            {veoStartingScene === scene.sceneNumber ||
+                            sa.status === "rendering_video" ? (
+                              <>
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                <span>Đang render Veo 3 API...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Play className="h-3.5 w-3.5" />
+                                <span>Render Veo 3 (Auto API)</span>
+                              </>
+                            )}
+                          </button>
+
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await copyToClipboard(scene.veoVideoPrompt);
+                                showToast(
+                                  `Đã copy Prompt Veo 3 Cảnh ${scene.sceneNumber} cho Google Pro!`
+                                );
+                              }}
+                              className="inline-flex items-center justify-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-2 py-1.5 text-[11px] font-semibold text-violet-700 hover:bg-violet-100"
+                            >
+                              <ClipboardCopy className="h-3 w-3" />
+                              <span>Copy Prompt Pro</span>
+                            </button>
+
+                            <label className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50">
+                              {uploadingScene === scene.sceneNumber ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Upload className="h-3 w-3" />
+                              )}
+                              <span>Upload MP4 Pro</span>
+                              <input
+                                type="file"
+                                accept="video/mp4,video/*"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (f) handleUploadProVideo(scene.sceneNumber, f);
+                                }}
+                              />
+                            </label>
+                          </div>
+
+                          {sa.videoUrl && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSceneVideo(scene.sceneNumber)}
+                              className="inline-flex w-full items-center justify-center gap-1 rounded-lg text-[11px] font-medium text-red-600 hover:bg-red-50 py-1"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span>Xóa clip cảnh này (tiết kiệm Blob)</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Step 5-6: Client-side FFmpeg.wasm Video Stitcher */}
+              <VideoStitcher
+                briefId={activeBrief.id}
+                productName={product.name}
+                scenes={readyStitchScenes}
+                savedFinalMp4Url={activeAsset?.finalMp4Url}
+                onFinalSaved={(url) => {
+                  if (activeAsset) {
+                    upsertAssetInState({ ...activeAsset, finalMp4Url: url });
+                  }
+                }}
+              />
+            </>
+          )}
+        </div>
+      )}
+
+      {/* ================= TAB 4: AGENT 05 SOCIAL WRITER ================= */}
+      {activeTab === "social" && (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs">
+            <div>
+              <h2 className="text-base font-bold text-zinc-900">
+                Agent 05 — Viết Content Đăng TikTok &amp; Facebook
+              </h2>
+              <p className="text-xs text-zinc-500">
+                Tự động lấy phân tích từ Agent 02 và kịch bản từ Agent 03 để viết caption tự nhiên, hashtag ngách và mẫu comment gắn link.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={generatingSocial}
+              onClick={handleGenerateSocial}
+              className="inline-flex items-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-zinc-800 disabled:opacity-50"
+            >
+              {generatingSocial ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Sparkles className="h-4 w-4" />
+              )}
+              <span>
+                {socialPosts.length > 0 ? "Tạo thêm phương án mới" : "Tạo Content MXH"}
+              </span>
+            </button>
+          </div>
+
+          {socialPosts.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-zinc-300 bg-white p-12 text-center text-sm text-zinc-500">
+              Chưa có bài đăng nào. Bấm &ldquo;Tạo Content MXH&rdquo; để Agent 05 viết ngay.
+            </div>
+          ) : (
+            socialPosts.map((post) => {
+              const fullTiktok = `${post.tiktokHook}\n\n${post.tiktokCaption}\n\n${post.tiktokCta}\n\n${post.tiktokHashtags.join(" ")}`;
+              return (
+                <div
+                  key={post.id}
+                  className="grid gap-5 lg:grid-cols-2"
+                >
+                  {/* TikTok Card */}
+                  <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="rounded-lg bg-zinc-900 px-2.5 py-1 text-xs font-bold text-white">
+                        TikTok
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await copyToClipboard(fullTiktok);
+                          showToast("Đã copy trọn bộ caption TikTok!");
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        <span>Copy tất cả</span>
+                      </button>
+                    </div>
+                    <div className="text-sm font-bold text-zinc-900">
+                      {post.tiktokHook}
+                    </div>
+                    <p className="whitespace-pre-line text-sm text-zinc-700">
+                      {post.tiktokCaption}
+                    </p>
+                    <p className="text-xs font-semibold text-violet-700">
+                      {post.tiktokCta}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {post.tiktokHashtags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded-md bg-zinc-100 px-2 py-0.5 text-xs text-zinc-700"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Facebook Card */}
+                  <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="rounded-lg bg-blue-600 px-2.5 py-1 text-xs font-bold text-white">
+                        Facebook Reels / Post
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await copyToClipboard(post.facebookPost);
+                          showToast("Đã copy bài đăng Facebook!");
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+                      >
+                        <ClipboardCopy className="h-3.5 w-3.5" />
+                        <span>Copy bài viết</span>
+                      </button>
+                    </div>
+                    <p className="whitespace-pre-line text-sm text-zinc-700">
+                      {post.facebookPost}
+                    </p>
+                    <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-3 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-blue-900">
+                          Mẫu Comment đầu gắn link
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await copyToClipboard(post.facebookFirstComment);
+                            showToast("Đã copy comment gắn link!");
+                          }}
+                          className="text-[11px] font-semibold text-blue-700 hover:underline"
+                        >
+                          Copy comment
+                        </button>
+                      </div>
+                      <p className="text-xs text-blue-950">
+                        {post.facebookFirstComment}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+

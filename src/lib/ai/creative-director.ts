@@ -1,0 +1,114 @@
+import { generateObject } from "ai";
+import { z } from "zod";
+import { AI_MODELS, getGoogleProvider } from "./clients";
+import {
+  VIDEO_FORMATS,
+  type ProductAnalysis,
+  type ProductCategory,
+  type VideoBriefScene,
+  type VideoFormat,
+} from "@/types/agent";
+
+const SceneSchema = z.object({
+  sceneNumber: z.number().int().min(1),
+  title: z.string().describe("Tên ngắn của cảnh bằng tiếng Việt (VD: Toàn thân khoe form dáng)"),
+  durationSec: z.number().int().min(4).max(10),
+  shotType: z
+    .string()
+    .describe("Loại khung hình (VD: Toàn thân 9:16, Cận cảnh họa tiết/chất vải, Góc nghiêng 3/4)"),
+  cameraMovement: z
+    .string()
+    .describe("Chuyển động camera mượt và an toàn (VD: Slow push-in, Gentle pan dọc thân váy, Static locked)"),
+  actionDescription: z
+    .string()
+    .describe("Kịch bản hành động chi tiết của KOC trong cảnh bằng tiếng Việt"),
+  onScreenText: z
+    .string()
+    .describe("Gợi ý chữ chèn ngắn trên màn hình TikTok/Reels (tiếng Việt, dưới 10 từ)"),
+  imagePrompt: z
+    .string()
+    .describe(
+      "English prompt for generating this scene's 9:16 keyframe image from the Master Try-on image, strictly preserving the KOC's exact face/body and 100% of the product's pattern, seams, colors, and silhouette."
+    ),
+  veoVideoPrompt: z
+    .string()
+    .describe(
+      "English Image-to-Video prompt for Veo 3 (vertical 9:16). Describe ONLY smooth, natural, slow-to-medium movement, lighting, and camera motion. Include ambient/silent audio instruction (no spoken dialogue). Explicitly command Veo 3 to preserve 100% of the garment pattern, stitching, design details, and KOC identity from the first frame."
+    ),
+});
+
+const VideoBriefSchema = z.object({
+  aestheticStyle: z
+    .string()
+    .describe("Phong cách video chủ đạo (VD: Korean, Minimalist, Vintage, Y2K, Streetwear...)"),
+  targetAudience: z.string().describe("Đối tượng khách hàng mục tiêu cụ thể"),
+  conceptSummary: z.string().describe("Ý tưởng & concept video tổng thể (tiếng Việt, 2-4 câu)"),
+  hook3s: z.string().describe("Hook 3 giây đầu giữ chân người xem trên TikTok/Reels (tiếng Việt)"),
+  cta: z.string().describe("Lời kêu gọi hành động (CTA) dẫn người xem đến sản phẩm (tiếng Việt)"),
+  totalDurationSec: z.number().int().min(10).max(40),
+  scenes: z.array(SceneSchema).min(2).max(4),
+});
+
+export interface GeneratedVideoBrief {
+  aestheticStyle: string;
+  targetAudience: string;
+  conceptSummary: string;
+  hook3s: string;
+  cta: string;
+  totalDurationSec: number;
+  scenes: VideoBriefScene[];
+}
+
+export async function generateStructuredVideoBrief(params: {
+  productName: string;
+  category: ProductCategory;
+  price?: string | null;
+  analysis: ProductAnalysis;
+  kocName: string;
+  characterDna: string;
+  format: VideoFormat;
+  preferredAesthetic?: string;
+  customNotes?: string;
+}): Promise<GeneratedVideoBrief> {
+  const google = getGoogleProvider();
+  const formatMeta =
+    VIDEO_FORMATS.find((f) => f.id === params.format) || VIDEO_FORMATS[0];
+
+  const { object } = await generateObject({
+    model: google(AI_MODELS.creative),
+    schema: VideoBriefSchema,
+    prompt: `Bạn là Agent 03 — Creative Director (Giám đốc Sáng tạo Video Thời trang TikTok/Reels).
+Nhiệm vụ của bạn là lập một **Video Brief có cấu trúc đầy đủ 8 mục** để chuyển thẳng cho Agent 04 (Video Producer) thực thi mà không cần suy nghĩ lại prompt.
+
+=== 1. THÔNG TIN SẢN PHẨM ===
+- Tên: ${params.productName}
+- Nhóm hàng: ${params.category}
+- Giá: ${params.price || "Chưa nêu"}
+- Phân tích sản phẩm: ${JSON.stringify(params.analysis, null, 2)}
+
+=== 2. NHÂN VẬT KOC CỐ ĐỊNH (BẮT BUỘC KHÓA CỨNG) ===
+- Tên KOC: ${params.kocName}
+- Character DNA (PHẢI giữ nguyên 100% trong mọi imagePrompt và veoVideoPrompt):
+${params.characterDna}
+
+=== 3. FORMAT VIDEO ĐƯỢC CHỌN ===
+- Format: ${formatMeta.label} (${formatMeta.durationRange})
+- Mô tả format: ${formatMeta.description}
+- Số cảnh đề xuất: ${formatMeta.defaultSceneCount} cảnh dọc 9:16 (mỗi cảnh 5-8 giây)
+${params.preferredAesthetic ? `- Phong cách ưu tiên từ người dùng: ${params.preferredAesthetic}` : ""}
+${params.customNotes ? `- Yêu cầu thêm từ người dùng: ${params.customNotes}` : ""}
+
+=== 4. QUY TẮC BẮT BUỘC CHO PROMPT HÌNH ẢNH & VEO 3 ===
+1. BẢO TOÀN SẢN PHẨM 100%: Mọi imagePrompt và veoVideoPrompt PHẢI khóa chặt chi tiết từ "englishProductLockPrompt":
+   "${params.analysis.englishProductLockPrompt}"
+   Không được thay đổi họa tiết, đường may, màu sắc, cổ áo, nút/khóa hay kiểu dáng giày.
+2. KHÓA KOC CỐ ĐỊNH: Luôn giữ nguyên khuôn mặt, mái tóc và vóc dáng theo Character DNA ở trên.
+3. CHUYỂN ĐỘNG AN TOÀN CHO VEO 3: Video là Image-to-Video (9:16 vertical). Chỉ dùng chuyển động tự nhiên, mượt, tốc độ chậm-vừa (VD: nhẹ nhàng xoay góc 30-45 độ, bước chậm tự nhiên, tay vuốt nhẹ chất vải, gió nhẹ làm bay tà váy, camera push-in mượt). TRÁNH xoay 360 độ quá nhanh hoặc cắt cảnh đột ngột vì dễ làm méo họa tiết.
+4. ÂM THANH: Ghi rõ trong veoVideoPrompt là "natural subtle ambient room/street sound only, no spoken dialogue, no background music" để người dùng tự ghép nhạc trend & voiceover tiếng Việt sau.
+5. Nếu nhóm hàng là "footwear" (giày dép), đảm bảo có ít nhất 1 cảnh cận dáng giày bước đi/góc thấp (low-angle shot) và 1 cảnh toàn thân phối đồ.
+6. Nếu format là "outfit_transformation", Cảnh 1 là trạng thái trước/cơ bản hoặc khoảnh khắc chuyển tiếp, Cảnh 2 là KOC diện trọn bộ sản phẩm thật cuốn hút.`,
+  });
+
+  return object;
+}
+

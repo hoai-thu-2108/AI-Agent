@@ -1,0 +1,216 @@
+import { NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
+import { getDb } from "@/db";
+import { videoAssets, videoBriefs } from "@/db/schema";
+import {
+  pollVeo3Operation,
+  startVeo3SceneRender,
+} from "@/lib/ai/video-producer";
+import { deleteMediaUrl } from "@/lib/storage";
+import type { SceneAsset } from "@/types/agent";
+
+export const maxDuration = 60;
+
+export async function POST(request: Request) {
+  try {
+    const body = (await request.json()) as {
+      briefId?: number;
+      sceneNumber?: number;
+      action?: "start" | "upload_pro" | "delete_video";
+      videoUrl?: string;
+    };
+
+    if (!body.briefId || !body.sceneNumber) {
+      return NextResponse.json(
+        { error: "Thiếu briefId hoặc sceneNumber." },
+        { status: 400 }
+      );
+    }
+
+    const db = getDb();
+    const [brief] = await db
+      .select()
+      .from(videoBriefs)
+      .where(eq(videoBriefs.id, body.briefId))
+      .limit(1);
+    const [asset] = await db
+      .select()
+      .from(videoAssets)
+      .where(eq(videoAssets.briefId, body.briefId))
+      .limit(1);
+
+    if (!brief || !asset) {
+      return NextResponse.json(
+        { error: "Không tìm thấy Video Brief hoặc Asset." },
+        { status: 404 }
+      );
+    }
+
+    const scene = brief.scenes.find((s) => s.sceneNumber === body.sceneNumber);
+    if (!scene) {
+      return NextResponse.json({ error: "Không tìm thấy cảnh." }, { status: 404 });
+    }
+
+    const currentSceneAsset = asset.sceneAssets.find(
+      (sa) => sa.sceneNumber === body.sceneNumber
+    );
+
+    const updateScene = async (patch: Partial<SceneAsset>) => {
+      const nextScenes: SceneAsset[] = brief.scenes.map((s) => {
+        const existing = asset.sceneAssets.find(
+          (sa) => sa.sceneNumber === s.sceneNumber
+        );
+        if (s.sceneNumber !== body.sceneNumber) {
+          return existing ?? { sceneNumber: s.sceneNumber, status: "idle" };
+        }
+        return {
+          ...(existing ?? { sceneNumber: s.sceneNumber, status: "idle" }),
+          ...patch,
+        };
+      });
+
+      const [updated] = await db
+        .update(videoAssets)
+        .set({ sceneAssets: nextScenes, updatedAt: new Date() })
+        .where(eq(videoAssets.id, asset.id))
+        .returning();
+
+      return updated;
+    };
+
+    if (body.action === "delete_video") {
+      if (currentSceneAsset?.videoUrl) {
+        await deleteMediaUrl(currentSceneAsset.videoUrl);
+      }
+      const updated = await updateScene({
+        videoUrl: null,
+        veoOperationName: null,
+        mode: null,
+        status: currentSceneAsset?.angleImageUrl ? "image_ready" : "idle",
+        errorMessage: null,
+      });
+      return NextResponse.json({ videoAsset: updated });
+    }
+
+    if (body.action === "upload_pro") {
+      if (!body.videoUrl) {
+        return NextResponse.json(
+          { error: "Thiếu đường dẫn video upload từ Google Pro." },
+          { status: 400 }
+        );
+      }
+      const updated = await updateScene({
+        videoUrl: body.videoUrl,
+        mode: "manual_pro",
+        status: "done",
+        errorMessage: null,
+      });
+      return NextResponse.json({ videoAsset: updated });
+    }
+
+    // Default: action === "start" (Auto Veo 3 API)
+    const sourceImageUrl =
+      currentSceneAsset?.angleImageUrl || asset.masterTryOnImageUrl;
+
+    if (!sourceImageUrl) {
+      return NextResponse.json(
+        {
+          error:
+            "Cần có ảnh góc quay (hoặc ảnh Master Try-on) trước khi render video Veo 3.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const { operationName } = await startVeo3SceneRender({
+      sourceImageUrl,
+      veoVideoPrompt: scene.veoVideoPrompt,
+    });
+
+    const updated = await updateScene({
+      veoOperationName: operationName,
+      mode: "api",
+      status: "rendering_video",
+      errorMessage: null,
+    });
+
+    return NextResponse.json({ videoAsset: updated, operationName });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Khởi chạy Veo 3 thất bại.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function GET(request: Request) {
+  try {
+    const { searchParams } = new URL(request.url);
+    const briefId = Number(searchParams.get("briefId"));
+    const sceneNumber = Number(searchParams.get("sceneNumber"));
+
+    if (!Number.isInteger(briefId) || !Number.isInteger(sceneNumber)) {
+      return NextResponse.json(
+        { error: "Thiếu briefId hoặc sceneNumber." },
+        { status: 400 }
+      );
+    }
+
+    const db = getDb();
+    const [asset] = await db
+      .select()
+      .from(videoAssets)
+      .where(eq(videoAssets.briefId, briefId))
+      .limit(1);
+
+    if (!asset) {
+      return NextResponse.json({ error: "Không tìm thấy video asset." }, { status: 404 });
+    }
+
+    const sceneAsset = asset.sceneAssets.find(
+      (s) => s.sceneNumber === sceneNumber
+    );
+    if (!sceneAsset?.veoOperationName) {
+      return NextResponse.json({ done: false, videoAsset: asset });
+    }
+
+    const poll = await pollVeo3Operation(sceneAsset.veoOperationName);
+    if (!poll.done) {
+      return NextResponse.json({ done: false, videoAsset: asset });
+    }
+
+    const nextScenes: SceneAsset[] = asset.sceneAssets.map((s) => {
+      if (s.sceneNumber !== sceneNumber) return s;
+      if (poll.error) {
+        return {
+          ...s,
+          status: "failed",
+          errorMessage: poll.error,
+        };
+      }
+      return {
+        ...s,
+        status: "done",
+        videoUrl: poll.videoUrl ?? null,
+        errorMessage: null,
+      };
+    });
+
+    const [updated] = await db
+      .update(videoAssets)
+      .set({ sceneAssets: nextScenes, updatedAt: new Date() })
+      .where(eq(videoAssets.id, asset.id))
+      .returning();
+
+    return NextResponse.json({
+      done: true,
+      videoUrl: poll.videoUrl,
+      error: poll.error,
+      videoAsset: updated,
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Kiểm tra tiến độ Veo 3 thất bại.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+

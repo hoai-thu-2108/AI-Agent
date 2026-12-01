@@ -1,0 +1,339 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  Sparkles,
+  Upload,
+  Lock,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  UserCheck,
+} from "lucide-react";
+import { uploadFileToServer } from "@/lib/utils";
+import type { KocProfile } from "@/db/schema";
+
+export function KocSetupClient() {
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [extracting, setExtracting] = useState(false);
+  const [uploadingField, setUploadingField] = useState<"body" | "face" | null>(
+    null
+  );
+
+  const [name, setName] = useState("KOC Chính");
+  const [fullBodyImageUrl, setFullBodyImageUrl] = useState("");
+  const [faceImageUrl, setFaceImageUrl] = useState("");
+  const [characterDna, setCharacterDna] = useState("");
+  const [styleNotes, setStyleNotes] = useState("");
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch("/api/koc")
+      .then((r) => r.json())
+      .then((data: { koc?: KocProfile | null; error?: string }) => {
+        if (data.error) {
+          setError(data.error);
+          return;
+        }
+        if (data.koc) {
+          setName(data.koc.name);
+          setFullBodyImageUrl(data.koc.fullBodyImageUrl);
+          setFaceImageUrl(data.koc.faceImageUrl);
+          setCharacterDna(data.koc.characterDna);
+          setStyleNotes(data.koc.styleNotes || "");
+        }
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : "Lỗi tải dữ liệu KOC"))
+      .finally(() => setLoading(false));
+  }, []);
+
+  async function handleFileUpload(file: File, field: "body" | "face") {
+    setError(null);
+    setSavedNotice(null);
+    setUploadingField(field);
+    try {
+      const url = await uploadFileToServer(file, "koc");
+      if (field === "body") setFullBodyImageUrl(url);
+      else setFaceImageUrl(url);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Upload ảnh thất bại.");
+    } finally {
+      setUploadingField(null);
+    }
+  }
+
+  async function handleExtractDna() {
+    if (!fullBodyImageUrl || !faceImageUrl) {
+      setError("Hãy upload đủ cả ảnh toàn thân và ảnh chân dung trước khi trích xuất DNA.");
+      return;
+    }
+    setError(null);
+    setExtracting(true);
+    try {
+      const res = await fetch("/api/koc/extract-dna", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          fullBodyImageUrl,
+          faceImageUrl,
+          styleNotes,
+        }),
+      });
+      const data = (await res.json()) as { characterDna?: string; error?: string };
+      if (!res.ok || !data.characterDna) {
+        throw new Error(data.error || "Không trích xuất được Character DNA.");
+      }
+      setCharacterDna(data.characterDna);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Lỗi trích xuất DNA.");
+    } finally {
+      setExtracting(false);
+    }
+  }
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setSavedNotice(null);
+    setSaving(true);
+    try {
+      const res = await fetch("/api/koc", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          fullBodyImageUrl,
+          faceImageUrl,
+          characterDna,
+          styleNotes,
+        }),
+      });
+      const data = (await res.json()) as { koc?: KocProfile; error?: string };
+      if (!res.ok || !data.koc) {
+        throw new Error(data.error || "Lưu hồ sơ KOC thất bại.");
+      }
+      setSavedNotice("Đã khóa hồ sơ KOC cố định thành công! Toàn bộ Agent sẽ dùng nhân vật này.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Lỗi lưu KOC.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-20 text-sm text-zinc-500">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+        Đang tải hồ sơ KOC cố định...
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-6">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-zinc-900">
+            <UserCheck className="h-6 w-6 text-zinc-900" />
+            Thiết lập KOC Cố định (Khóa xuyên suốt dự án)
+          </h1>
+          <p className="mt-1 text-sm text-zinc-500">
+            Upload bộ ảnh chuẩn của nhân vật KOC duy nhất. Hệ thống sẽ khóa cứng khuôn mặt, vóc dáng và Character DNA trong mọi bước Try-on &amp; Veo 3.
+          </p>
+        </div>
+      </div>
+
+      {error && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {savedNotice && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{savedNotice}</span>
+        </div>
+      )}
+
+      <form onSubmit={handleSave} className="space-y-6">
+        <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs">
+          <h2 className="text-base font-semibold text-zinc-900">
+            1. Ảnh tham chiếu chuẩn của KOC
+          </h2>
+          <p className="mt-1 text-xs text-zinc-500">
+            Mẹo: Ảnh toàn thân nên đứng thẳng tự nhiên, ánh sáng đều, mặc đồ basic gọn gàng để AI ghép quần áo/váy/giày chuẩn form nhất.
+          </p>
+
+          <div className="mt-5 grid gap-6 sm:grid-cols-2">
+            {/* Full body */}
+            <div className="space-y-3">
+              <label className="block text-sm font-medium text-zinc-800">
+                Ảnh toàn thân (Full-body đứng thẳng) *
+              </label>
+              <div className="relative flex aspect-[3/4] flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-dashed border-zinc-200 bg-zinc-50">
+                {fullBodyImageUrl ? (
+                  <img
+                    src={fullBodyImageUrl}
+                    alt="KOC Full Body"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="p-4 text-center text-xs text-zinc-500">
+                    <Upload className="mx-auto mb-2 h-6 w-6 text-zinc-400" />
+                    Chưa có ảnh toàn thân
+                  </div>
+                )}
+              </div>
+              <label className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50">
+                {uploadingField === "body" ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Upload className="h-4 w-4" />
+                )}
+                <span>
+                  {fullBodyImageUrl ? "Đổi ảnh toàn thân" : "Upload ảnh toàn thân"}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleFileUpload(f, "body");
+                  }}
+                />
+              </label>
+            </div>
+
+            {/* Face closeup */}
+            <div className="space-y-3">
+              <label className="block text-sm font-medium text-zinc-800">
+                Ảnh chân dung rõ mặt (Face Lock) *
+              </label>
+              <div className="relative flex aspect-[3/4] flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-dashed border-zinc-200 bg-zinc-50">
+                {faceImageUrl ? (
+                  <img
+                    src={faceImageUrl}
+                    alt="KOC Face"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="p-4 text-center text-xs text-zinc-500">
+                    <Upload className="mx-auto mb-2 h-6 w-6 text-zinc-400" />
+                    Chưa có ảnh chân dung rõ mặt
+                  </div>
+                )}
+              </div>
+              <label className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50">
+                {uploadingField === "face" ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Upload className="h-4 w-4" />
+                )}
+                <span>
+                  {faceImageUrl ? "Đổi ảnh chân dung" : "Upload ảnh chân dung"}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleFileUpload(f, "face");
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs space-y-4">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-base font-semibold text-zinc-900">
+                2. Thông tin &amp; Character DNA (Khóa Prompt)
+              </h2>
+              <p className="text-xs text-zinc-500">
+                Đoạn Character DNA bằng tiếng Anh sẽ được tự động chèn cứng vào mọi prompt ảnh &amp; Veo 3.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={extracting || !fullBodyImageUrl || !faceImageUrl}
+              onClick={handleExtractDna}
+              className="inline-flex items-center gap-2 rounded-lg bg-violet-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {extracting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              <span>Trích xuất Character DNA tự động</span>
+            </button>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-zinc-700">
+                Tên KOC
+              </label>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="VD: Linh Đan KOC"
+                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-zinc-700">
+                Ghi chú phong cách riêng (tùy chọn)
+              </label>
+              <input
+                type="text"
+                value={styleNotes}
+                onChange={(e) => setStyleNotes(e.target.value)}
+                placeholder="VD: Nữ 1m62, vibe nhẹ nhàng Hàn Quốc, makeup trong trẻo"
+                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-zinc-700">
+              Character DNA (Tiếng Anh — Khóa cố định khuôn mặt, tóc, vóc dáng) *
+            </label>
+            <textarea
+              rows={5}
+              value={characterDna}
+              onChange={(e) => setCharacterDna(e.target.value)}
+              placeholder="Bấm 'Trích xuất Character DNA tự động' phía trên sau khi upload 2 ảnh, hoặc tự nhập mô tả tiếng Anh..."
+              className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm leading-relaxed focus:border-zinc-900 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end pt-2">
+            <button
+              type="submit"
+              disabled={saving || !fullBodyImageUrl || !faceImageUrl || !characterDna.trim()}
+              className="inline-flex items-center gap-2 rounded-xl bg-zinc-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {saving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Lock className="h-4 w-4" />
+              )}
+              <span>Lưu &amp; Khóa KOC Cố định</span>
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  );
+}
+

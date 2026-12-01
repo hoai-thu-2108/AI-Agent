@@ -1,0 +1,374 @@
+import { generateObject } from "ai";
+import { z } from "zod";
+import {
+  AI_MODELS,
+  getGenAiClient,
+  getGeminiApiKey,
+  getGoogleProvider,
+} from "./clients";
+import { fetchMediaAsBase64, uploadMediaBuffer } from "@/lib/storage";
+import type {
+  ProductAnalysis,
+  TryOnQaReport,
+  VideoBriefScene,
+} from "@/types/agent";
+
+const TryOnQaSchema = z.object({
+  overallScore: z.number().int().min(0).max(100),
+  passed: z
+    .boolean()
+    .describe("true nếu overallScore >= 80 và họa tiết/thiết kế khớp chuẩn"),
+  kocIdentityMatch: z
+    .number()
+    .int()
+    .min(0)
+    .max(100)
+    .describe("Độ giống khuôn mặt, tóc và dáng của KOC cố định"),
+  patternAndPrintMatch: z
+    .number()
+    .int()
+    .min(0)
+    .max(100)
+    .describe("Độ chính xác của họa tiết, hoa văn, logo, đường may so với sản phẩm gốc"),
+  silhouetteAndCutMatch: z
+    .number()
+    .int()
+    .min(0)
+    .max(100)
+    .describe("Độ chuẩn của phom dáng, cổ áo, tay áo, chiều dài hoặc dáng giày"),
+  colorAccuracy: z.number().int().min(0).max(100),
+  issues: z
+    .array(z.string())
+    .describe("Các lỗi sai lệch cụ thể bằng tiếng Việt (nếu có, để trống nếu chuẩn)"),
+  verdict: z
+    .string()
+    .describe("Kết luận ngắn gọn bằng tiếng Việt: nên duyệt hay tạo lại"),
+});
+
+function extractInlineImageFromGenAiResponse(response: unknown): {
+  buffer: Buffer;
+  mimeType: string;
+} {
+  const res = response as {
+    candidates?: Array<{
+      content?: {
+        parts?: Array<{
+          inlineData?: { data?: string; mimeType?: string };
+        }>;
+      };
+    }>;
+  };
+
+  for (const candidate of res.candidates ?? []) {
+    for (const part of candidate.content?.parts ?? []) {
+      if (part.inlineData?.data) {
+        return {
+          buffer: Buffer.from(part.inlineData.data, "base64"),
+          mimeType: part.inlineData.mimeType || "image/png",
+        };
+      }
+    }
+  }
+
+  throw new Error(
+    "Gemini Image model không trả về dữ liệu hình ảnh. Hãy thử tạo lại hoặc kiểm tra model GEMINI_IMAGE_MODEL."
+  );
+}
+
+/**
+ * Agent 04 — Step 2: Generate Master Try-on Image (Fixed KOC wearing exact product)
+ */
+export async function generateMasterTryOnImage(params: {
+  kocFullBodyUrl: string;
+  kocFaceUrl: string;
+  characterDna: string;
+  productImageUrls: string[];
+  productAnalysis: ProductAnalysis;
+  aestheticStyle: string;
+}): Promise<string> {
+  const ai = getGenAiClient();
+
+  const [kocBody, kocFace, ...productImages] = await Promise.all([
+    fetchMediaAsBase64(params.kocFullBodyUrl),
+    fetchMediaAsBase64(params.kocFaceUrl),
+    ...params.productImageUrls.slice(0, 2).map((u) => fetchMediaAsBase64(u)),
+  ]);
+
+  const lockList = params.productAnalysis.patternAndDesignLock.join("; ");
+
+  const prompt = `STRICT FASHION VIRTUAL TRY-ON TASK (9:16 vertical portrait, photorealistic editorial photography).
+
+INPUT IMAGES:
+- Image 1: Fixed KOC full-body reference (KEEP exact person, body proportions, pose naturalness).
+- Image 2: Fixed KOC face reference (KEEP exact facial features, eyes, nose, lips, skin tone, hair).
+- Remaining image(s): The REAL fashion product to dress the KOC in.
+
+NON-NEGOTIABLE RULES:
+1. LOCK KOC IDENTITY 100%: The person in the output MUST be the exact same KOC from Image 1 & 2. Character DNA: ${params.characterDna}. Do NOT alter her/his face, ethnicity, hairstyle, or body proportions.
+2. LOCK PRODUCT DESIGN 100%: Dress the KOC in the EXACT product shown in the product reference image(s): ${params.productAnalysis.englishProductLockPrompt}.
+   MUST preserve verbatim: ${lockList}.
+   ZERO hallucination, ZERO simplified prints, ZERO changed patterns, ZERO altered seams, buttons, neckline, sleeve length, or footwear shape.
+3. SETTING & LIGHTING: Clean, flattering ${params.aestheticStyle} aesthetic background with soft natural studio/daylight lighting, sharp focus on garment texture and patterns, vertical 9:16 framing, full-body shot from head to toe.`;
+
+  const response = await ai.models.generateContent({
+    model: AI_MODELS.image,
+    contents: [
+      {
+        role: "user",
+        parts: [
+          { text: prompt },
+          { inlineData: { data: kocBody.data, mimeType: kocBody.mimeType } },
+          { inlineData: { data: kocFace.data, mimeType: kocFace.mimeType } },
+          ...productImages.map((img) => ({
+            inlineData: { data: img.data, mimeType: img.mimeType },
+          })),
+        ],
+      },
+    ],
+    config: {
+      responseModalities: ["TEXT", "IMAGE"],
+    },
+  });
+
+  const { buffer, mimeType } = extractInlineImageFromGenAiResponse(response);
+  return uploadMediaBuffer({
+    buffer,
+    filename: "master-tryon.png",
+    folder: "tryon",
+    contentType: mimeType,
+  });
+}
+
+/**
+ * Agent 04 — Step 2b: AI Vision QA Check comparing Master Try-on against Original Product & KOC
+ */
+export async function evaluateTryOnFidelity(params: {
+  tryOnImageUrl: string;
+  kocFaceUrl: string;
+  productImageUrls: string[];
+  productAnalysis: ProductAnalysis;
+}): Promise<TryOnQaReport> {
+  const google = getGoogleProvider();
+  const [tryOnImg, kocFace, productImg] = await Promise.all([
+    fetchMediaAsBase64(params.tryOnImageUrl),
+    fetchMediaAsBase64(params.kocFaceUrl),
+    fetchMediaAsBase64(params.productImageUrls[0]),
+  ]);
+
+  const { object } = await generateObject({
+    model: google(AI_MODELS.text),
+    schema: TryOnQaSchema,
+    messages: [
+      {
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: `Bạn là hệ thống QA kiểm định chất lượng ảnh Try-on thời trang.
+Hãy đối chiếu thật khắt khe 3 ảnh sau:
+- Ảnh 1: Ảnh KOC mặc thử (Try-on output)
+- Ảnh 2: Ảnh chân dung KOC gốc
+- Ảnh 3: Ảnh sản phẩm gốc
+
+Danh sách chi tiết sản phẩm BẮT BUỘC PHẢI KHỚP:
+${params.productAnalysis.patternAndDesignLock.map((i) => `- ${i}`).join("\n")}
+
+Hãy chấm điểm trung thực (0-100) cho độ giống KOC, độ khớp họa tiết/đường may, phom dáng, màu sắc và chỉ rõ các sai lệch (nếu có) bằng tiếng Việt.`,
+          },
+          {
+            type: "image",
+            image: `data:${tryOnImg.mimeType};base64,${tryOnImg.data}`,
+          },
+          {
+            type: "image",
+            image: `data:${kocFace.mimeType};base64,${kocFace.data}`,
+          },
+          {
+            type: "image",
+            image: `data:${productImg.mimeType};base64,${productImg.data}`,
+          },
+        ],
+      },
+    ],
+  });
+
+  return object;
+}
+
+/**
+ * Agent 04 — Step 3: Generate Scene-Specific Camera Angle Image from Master Try-on
+ */
+export async function generateSceneAngleImage(params: {
+  masterTryOnUrl: string;
+  kocFaceUrl: string;
+  productImageUrl: string;
+  characterDna: string;
+  productAnalysis: ProductAnalysis;
+  scene: VideoBriefScene;
+}): Promise<string> {
+  const ai = getGenAiClient();
+
+  const [masterTryOn, kocFace, productImg] = await Promise.all([
+    fetchMediaAsBase64(params.masterTryOnUrl),
+    fetchMediaAsBase64(params.kocFaceUrl),
+    fetchMediaAsBase64(params.productImageUrl),
+  ]);
+
+  const prompt = `MULTI-ANGLE FASHION CONSISTENCY PHOTOGRAPHY (9:16 vertical frame).
+
+INPUT IMAGES:
+- Image 1: Master Try-on photo (our KOC already wearing the exact product — keep the SAME person, SAME outfit, SAME lighting/environment continuity).
+- Image 2: KOC Face Reference (keep exact facial identity).
+- Image 3: Original Product Reference (keep 100% exact garment pattern, stitching, buttons, cut, and color).
+
+SCENE DIRECTION (Scene ${params.scene.sceneNumber} — ${params.scene.shotType}):
+${params.scene.imagePrompt}
+
+STRICT LOCKS:
+- KOC Identity: ${params.characterDna}
+- Product Lock: ${params.productAnalysis.englishProductLockPrompt}
+- Never simplify, blur, or hallucinate any pattern or seam. Photorealistic 9:16 vertical shot.`;
+
+  const response = await ai.models.generateContent({
+    model: AI_MODELS.image,
+    contents: [
+      {
+        role: "user",
+        parts: [
+          { text: prompt },
+          {
+            inlineData: {
+              data: masterTryOn.data,
+              mimeType: masterTryOn.mimeType,
+            },
+          },
+          { inlineData: { data: kocFace.data, mimeType: kocFace.mimeType } },
+          {
+            inlineData: {
+              data: productImg.data,
+              mimeType: productImg.mimeType,
+            },
+          },
+        ],
+      },
+    ],
+    config: {
+      responseModalities: ["TEXT", "IMAGE"],
+    },
+  });
+
+  const { buffer, mimeType } = extractInlineImageFromGenAiResponse(response);
+  return uploadMediaBuffer({
+    buffer,
+    filename: `scene-${params.scene.sceneNumber}.png`,
+    folder: "angles",
+    contentType: mimeType,
+  });
+}
+
+/**
+ * Agent 04 — Step 4a: Start Veo 3 Image-to-Video Async Operation (Never times out on Vercel)
+ */
+export async function startVeo3SceneRender(params: {
+  sourceImageUrl: string;
+  veoVideoPrompt: string;
+}): Promise<{ operationName: string }> {
+  const ai = getGenAiClient();
+  const sourceImage = await fetchMediaAsBase64(params.sourceImageUrl);
+
+  const operation = await ai.models.generateVideos({
+    model: AI_MODELS.veo,
+    prompt: params.veoVideoPrompt,
+    image: {
+      imageBytes: sourceImage.data,
+      mimeType: sourceImage.mimeType,
+    },
+    config: {
+      aspectRatio: "9:16",
+      personGeneration: "allow_adult",
+    },
+  });
+
+  if (!operation.name) {
+    throw new Error("Veo 3 API không trả về operation name.");
+  }
+
+  return { operationName: operation.name };
+}
+
+/**
+ * Agent 04 — Step 4b: Poll Veo 3 Async Operation & Upload Finished MP4 to Vercel Blob
+ */
+export async function pollVeo3Operation(operationName: string): Promise<{
+  done: boolean;
+  videoUrl?: string;
+  error?: string;
+}> {
+  const apiKey = getGeminiApiKey();
+  const pollUrl = `https://generativelanguage.googleapis.com/v1beta/${operationName}?key=${encodeURIComponent(apiKey)}`;
+
+  const res = await fetch(pollUrl, { cache: "no-store" });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Lỗi kiểm tra tiến độ Veo 3 (HTTP ${res.status}): ${errText}`);
+  }
+
+  const data = (await res.json()) as {
+    done?: boolean;
+    error?: { message?: string };
+    response?: {
+      generateVideoResponse?: {
+        generatedSamples?: Array<{ video?: { uri?: string } }>;
+      };
+      generatedVideos?: Array<{ video?: { uri?: string } }>;
+    };
+  };
+
+  if (!data.done) {
+    return { done: false };
+  }
+
+  if (data.error) {
+    return {
+      done: true,
+      error: data.error.message || "Veo 3 render thất bại.",
+    };
+  }
+
+  const videoUri =
+    data.response?.generateVideoResponse?.generatedSamples?.[0]?.video?.uri ||
+    data.response?.generatedVideos?.[0]?.video?.uri;
+
+  if (!videoUri) {
+    return {
+      done: true,
+      error: "Veo 3 hoàn tất nhưng không tìm thấy đường dẫn video trả về.",
+    };
+  }
+
+  // Download generated MP4 bytes using Gemini API key
+  const downloadRes = await fetch(videoUri, {
+    headers: { "x-goog-api-key": apiKey },
+  });
+
+  if (!downloadRes.ok) {
+    return {
+      done: true,
+      error: `Không tải được file MP4 từ Veo 3 (HTTP ${downloadRes.status}).`,
+    };
+  }
+
+  const videoBuffer = Buffer.from(await downloadRes.arrayBuffer());
+  const storedUrl = await uploadMediaBuffer({
+    buffer: videoBuffer,
+    filename: `veo-scene-${Date.now()}.mp4`,
+    folder: "videos",
+    contentType: "video/mp4",
+  });
+
+  return {
+    done: true,
+    videoUrl: storedUrl,
+  };
+}
+

@@ -1,0 +1,125 @@
+import { NextResponse } from "next/server";
+import { desc, eq, inArray } from "drizzle-orm";
+import { getDb } from "@/db";
+import {
+  kocProfiles,
+  products,
+  socialPosts,
+  videoAssets,
+  videoBriefs,
+} from "@/db/schema";
+import { deleteMediaUrl } from "@/lib/storage";
+
+export async function GET(
+  _request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await context.params;
+    const productId = Number(id);
+    if (!Number.isInteger(productId)) {
+      return NextResponse.json({ error: "ID sản phẩm không hợp lệ." }, { status: 400 });
+    }
+
+    const db = getDb();
+    const [product] = await db
+      .select()
+      .from(products)
+      .where(eq(products.id, productId))
+      .limit(1);
+
+    if (!product) {
+      return NextResponse.json({ error: "Không tìm thấy sản phẩm." }, { status: 404 });
+    }
+
+    const [koc] = await db.select().from(kocProfiles).limit(1);
+    const briefs = await db
+      .select()
+      .from(videoBriefs)
+      .where(eq(videoBriefs.productId, productId))
+      .orderBy(desc(videoBriefs.createdAt));
+
+    const briefIds = briefs.map((b) => b.id);
+    const assets = briefIds.length
+      ? await db
+          .select()
+          .from(videoAssets)
+          .where(inArray(videoAssets.briefId, briefIds))
+      : [];
+
+    const posts = await db
+      .select()
+      .from(socialPosts)
+      .where(eq(socialPosts.productId, productId))
+      .orderBy(desc(socialPosts.createdAt));
+
+    return NextResponse.json({
+      product,
+      koc: koc ?? null,
+      briefs,
+      videoAssets: assets,
+      socialPosts: posts,
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Không thể tải dữ liệu sản phẩm.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await context.params;
+    const productId = Number(id);
+    if (!Number.isInteger(productId)) {
+      return NextResponse.json({ error: "ID sản phẩm không hợp lệ." }, { status: 400 });
+    }
+
+    const db = getDb();
+    const [product] = await db
+      .select()
+      .from(products)
+      .where(eq(products.id, productId))
+      .limit(1);
+
+    if (!product) {
+      return NextResponse.json({ error: "Không tìm thấy sản phẩm." }, { status: 404 });
+    }
+
+    // Collect associated media URLs to free Vercel Blob space
+    const briefs = await db
+      .select()
+      .from(videoBriefs)
+      .where(eq(videoBriefs.productId, productId));
+    const briefIds = briefs.map((b) => b.id);
+    const assets = briefIds.length
+      ? await db
+          .select()
+          .from(videoAssets)
+          .where(inArray(videoAssets.briefId, briefIds))
+      : [];
+
+    const urlsToDelete: string[] = [...product.imageUrls];
+    for (const asset of assets) {
+      if (asset.masterTryOnImageUrl) urlsToDelete.push(asset.masterTryOnImageUrl);
+      if (asset.finalMp4Url) urlsToDelete.push(asset.finalMp4Url);
+      for (const s of asset.sceneAssets ?? []) {
+        if (s.angleImageUrl) urlsToDelete.push(s.angleImageUrl);
+        if (s.videoUrl) urlsToDelete.push(s.videoUrl);
+      }
+    }
+
+    await db.delete(products).where(eq(products.id, productId));
+    await Promise.allSettled(urlsToDelete.map((u) => deleteMediaUrl(u)));
+
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Không thể xóa sản phẩm.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+

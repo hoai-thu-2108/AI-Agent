@@ -1,0 +1,110 @@
+import { NextResponse } from "next/server";
+import { desc } from "drizzle-orm";
+import { getDb } from "@/db";
+import { products, videoBriefs, videoAssets } from "@/db/schema";
+import { analyzeProductWithVision } from "@/lib/ai/product-analyst";
+import type { ProductCategory } from "@/types/agent";
+
+export const maxDuration = 60;
+
+export async function GET() {
+  try {
+    const db = getDb();
+    const allProducts = await db
+      .select()
+      .from(products)
+      .orderBy(desc(products.createdAt));
+
+    const allBriefs = await db
+      .select()
+      .from(videoBriefs)
+      .orderBy(desc(videoBriefs.createdAt));
+
+    const allAssets = await db.select().from(videoAssets);
+
+    const assetsByBriefId = new Map(allAssets.map((a) => [a.briefId, a]));
+
+    const items = allProducts.map((p) => {
+      const productBriefs = allBriefs.filter((b) => b.productId === p.id);
+      const latestBrief = productBriefs[0] ?? null;
+      const latestAsset = latestBrief
+        ? assetsByBriefId.get(latestBrief.id) ?? null
+        : null;
+      const doneSceneVideos = (latestAsset?.sceneAssets ?? []).filter(
+        (s) => s.status === "done" && s.videoUrl
+      ).length;
+
+      return {
+        ...p,
+        briefCount: productBriefs.length,
+        hasMasterTryOn: Boolean(latestAsset?.masterTryOnImageUrl),
+        doneSceneVideos,
+        hasFinalMp4: Boolean(latestAsset?.finalMp4Url),
+      };
+    });
+
+    return NextResponse.json({ products: items });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Không thể tải danh sách sản phẩm.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const body = (await request.json()) as {
+      name?: string;
+      category?: ProductCategory;
+      price?: string;
+      sourceUrl?: string;
+      notes?: string;
+      imageUrls?: string[];
+      autoAnalyze?: boolean;
+    };
+
+    if (!body.name?.trim() || !body.imageUrls?.length) {
+      return NextResponse.json(
+        { error: "Vui lòng nhập tên sản phẩm và upload ít nhất 1 ảnh sản phẩm." },
+        { status: 400 }
+      );
+    }
+
+    const category: ProductCategory =
+      body.category === "dress" || body.category === "footwear"
+        ? body.category
+        : "clothing";
+
+    let analysis = null;
+    if (body.autoAnalyze !== false) {
+      analysis = await analyzeProductWithVision({
+        name: body.name.trim(),
+        category,
+        price: body.price?.trim() || null,
+        notes: body.notes?.trim() || null,
+        imageUrls: body.imageUrls,
+      });
+    }
+
+    const db = getDb();
+    const [created] = await db
+      .insert(products)
+      .values({
+        name: body.name.trim(),
+        category,
+        price: body.price?.trim() || null,
+        sourceUrl: body.sourceUrl?.trim() || null,
+        notes: body.notes?.trim() || null,
+        imageUrls: body.imageUrls,
+        analysis,
+      })
+      .returning();
+
+    return NextResponse.json({ product: created }, { status: 201 });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Không thể tạo sản phẩm mới.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
