@@ -9,6 +9,49 @@ export async function uploadFileToServer(
   file: File,
   folder: "koc" | "products" | "tryon" | "angles" | "videos" | "final"
 ): Promise<string> {
+  const contentType = file.type || "application/octet-stream";
+
+  // 1. Try Cloudflare R2 Presigned Direct Upload first (bypasses Vercel 4.5MB limit!)
+  const presignRes = await fetch("/api/upload/presign", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      filename: file.name || "upload.bin",
+      folder,
+      contentType,
+    }),
+  });
+
+  if (presignRes.ok) {
+    const presignData = (await presignRes.json()) as {
+      mode?: "r2_direct" | "server_fallback";
+      uploadUrl?: string;
+      publicUrl?: string;
+    };
+
+    if (
+      presignData.mode === "r2_direct" &&
+      presignData.uploadUrl &&
+      presignData.publicUrl
+    ) {
+      const putRes = await fetch(presignData.uploadUrl, {
+        method: "PUT",
+        headers: {
+          "Content-Type": contentType,
+        },
+        body: file,
+      });
+
+      if (!putRes.ok) {
+        throw new Error(
+          `Upload trực tiếp lên Cloudflare R2 thất bại (HTTP ${putRes.status}). Hãy kiểm tra cấu hình CORS của R2 bucket.`
+        );
+      }
+      return presignData.publicUrl;
+    }
+  }
+
+  // 2. Fallback to server upload (Vercel Blob or Local /public/uploads)
   const formData = new FormData();
   formData.append("file", file);
   formData.append("folder", folder);
@@ -38,4 +81,3 @@ export function triggerDownload(url: string, filename: string) {
   a.click();
   document.body.removeChild(a);
 }
-
