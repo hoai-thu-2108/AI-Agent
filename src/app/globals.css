@@ -1,10 +1,54 @@
 @import "tailwindcss";
 
 @layer base {
+  :root {
+    --studio-bg: #f8f7f4;
+    --studio-surface: #ffffff;
+    --studio-sidebar: #111114;
+    --studio-ink: #141418;
+    --studio-muted: #6b6874;
+    --studio-border: #e7e5e0;
+  }
+
   body {
-    background-color: #fafafa;
-    color: #18181b;
+    background-color: var(--studio-bg);
+    color: var(--studio-ink);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  /* Refined scrollbars */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(120, 113, 108, 0.28);
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(120, 113, 108, 0.48);
   }
 }
 
+.btn-ai-magic {
+  background-image: linear-gradient(135deg, #e11d48 0%, #9333ea 55%, #4f46e5 100%);
+  color: #ffffff;
+  box-shadow: 0 4px 14px -3px rgba(147, 51, 234, 0.35);
+  transition: all 0.18s ease;
+}
+
+.btn-ai-magic:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-0.5px);
+  box-shadow: 0 6px 18px -3px rgba(225, 29, 72, 0.38);
+}
+
+.studio-card {
+  background-color: #ffffff;
+  border: 1px solid #e7e5e0;
+  border-radius: 1rem;
+  box-shadow: 0 1px 3px rgba(20, 20, 24, 0.04);
+}

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Be_Vietnam_Pro } from "next/font/google";
 import "./globals.css";
-import { Navbar } from "@/components/Navbar";
+import { AppShell } from "@/components/AppShell";
 
 const beVietnamPro = Be_Vietnam_Pro({
   subsets: ["latin", "vietnamese"],
@@ -10,9 +10,9 @@ const beVietnamPro = Be_Vietnam_Pro({
 });
 
 export const metadata: Metadata = {
-  title: "Fashion AI Studio — Hệ thống Agent Thời trang & Veo 3",
+  title: "AI Fashion Creative Studio — Hệ thống Agent Thời trang & Veo 3",
   description:
-    "Phân tích sản phẩm, lên Video Brief 8 mục, Try-on khóa KOC cố định & họa tiết chuẩn, sản xuất video Veo 3 và viết content TikTok/Facebook.",
+    "Phân tích sản phẩm, lên Video Brief 8 mục, Try-on khóa KOC cố định & họa tiết chuẩn, sản xuất video Veo 3, Voiceover KOC và viết content TikTok/Facebook.",
 };
 
 export default function RootLayout({
@@ -22,13 +22,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="vi" className={beVietnamPro.variable}>
-      <body className="min-h-screen bg-zinc-50 font-sans text-zinc-900 antialiased">
-        <Navbar />
-        <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
-          {children}
-        </main>
+      <body className="min-h-screen font-sans antialiased">
+        <AppShell>{children}</AppShell>
       </body>
     </html>
   );
 }
-

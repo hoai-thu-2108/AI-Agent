@@ -603,13 +603,41 @@ export function StudioClient({ productId }: { productId: number }) {
         </div>
       )}
 
-      {/* 4-Agent Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-zinc-200 pb-3">
+      {/* 4-Stage Visual Production Pipeline Stepper */}
+      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
         {[
-          { id: "analyst" as const, label: "1. Agent 02 · Phân tích", icon: ShieldCheck },
-          { id: "director" as const, label: "2. Agent 03 · Video Brief", icon: Sparkles },
-          { id: "producer" as const, label: "3. Agent 04 · Try-on & Veo 3", icon: Film },
-          { id: "social" as const, label: "4. Agent 05 · Content MXH", icon: Megaphone },
+          {
+            id: "analyst" as const,
+            step: "01",
+            label: "Product Fidelity",
+            sub: "Agent 02 · Khóa thuộc tính",
+            done: Boolean(product.analysis),
+            icon: ShieldCheck,
+          },
+          {
+            id: "director" as const,
+            step: "02",
+            label: "Creative Studio",
+            sub: "Agent 03 · Video Brief 8 mục",
+            done: briefs.length > 0,
+            icon: Sparkles,
+          },
+          {
+            id: "producer" as const,
+            step: "03",
+            label: "Image & Video Studio",
+            sub: "Agent 04 · Try-on, Veo 3, Voice",
+            done: Boolean(activeAsset?.finalMp4Url || readyStitchScenes.length > 0),
+            icon: Film,
+          },
+          {
+            id: "social" as const,
+            step: "04",
+            label: "Social & Export",
+            sub: "Agent 05 · TikTok & Facebook",
+            done: socialPosts.length > 0,
+            icon: Megaphone,
+          },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -619,14 +647,44 @@ export function StudioClient({ productId }: { productId: number }) {
               type="button"
               onClick={() => setActiveTab(tab.id)}
               className={cn(
-                "inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors",
+                "flex items-center gap-3 rounded-2xl border px-3.5 py-3 text-left transition-all",
                 active
-                  ? "bg-zinc-900 text-white shadow-xs"
-                  : "bg-white text-zinc-600 border border-zinc-200 hover:bg-zinc-100"
+                  ? "border-zinc-900 bg-[#141418] text-white shadow-md shadow-zinc-900/10"
+                  : "border-stone-200/90 bg-white text-zinc-700 hover:border-stone-300 hover:bg-stone-50"
               )}
             >
-              <Icon className="h-4 w-4" />
-              <span>{tab.label}</span>
+              <div
+                className={cn(
+                  "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-bold",
+                  active
+                    ? "bg-gradient-to-br from-rose-500 to-violet-600 text-white"
+                    : tab.done
+                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                      : "bg-stone-100 text-stone-500"
+                )}
+              >
+                {tab.done && !active ? (
+                  <Check className="h-4 w-4" />
+                ) : (
+                  <Icon className="h-4 w-4" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-bold truncate">
+                  <span className={active ? "text-rose-300" : "text-stone-400"}>
+                    {tab.step}
+                  </span>
+                  <span className="truncate">{tab.label}</span>
+                </div>
+                <div
+                  className={cn(
+                    "truncate text-[11px]",
+                    active ? "text-zinc-400" : "text-stone-500"
+                  )}
+                >
+                  {tab.sub}
+                </div>
+              </div>
             </button>
           );
         })}
@@ -913,7 +971,7 @@ export function StudioClient({ productId }: { productId: number }) {
                 type="button"
                 disabled={generatingBrief || !koc}
                 onClick={handleGenerateBrief}
-                className="ml-auto inline-flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
+                className="btn-ai-magic ml-auto inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold disabled:opacity-50"
               >
                 {generatingBrief ? (
                   <>
@@ -1156,7 +1214,7 @@ export function StudioClient({ productId }: { productId: number }) {
                       type="button"
                       disabled={tryOnLoading}
                       onClick={() => handleMasterTryOn("generate")}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
+                      className="btn-ai-magic inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
                     >
                       {tryOnLoading ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />

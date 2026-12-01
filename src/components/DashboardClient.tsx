@@ -176,24 +176,24 @@ export function DashboardClient() {
 
   return (
     <div className="space-y-6">
-      {/* Cloudflare R2 10GB Free-Tier Quota Guard Banner */}
-      {!loading && storageUsage?.provider === "r2" && (
+      {/* Cloudflare R2 10GB Free-Tier Quota Alert (Sidebar always shows live meter; main banner expands on warning/block) */}
+      {!loading &&
+        storageUsage?.provider === "r2" &&
+        storageUsage.status !== "ok" && (
         <div
           className={cn(
             "rounded-2xl border px-5 py-3.5",
             storageUsage.status === "blocked"
-              ? "border-red-300 bg-red-50"
-              : storageUsage.status === "warning"
-                ? "border-amber-300 bg-amber-50"
-                : "border-zinc-200 bg-white"
+              ? "border-rose-300 bg-rose-50"
+              : "border-amber-300 bg-amber-50"
           )}
         >
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 font-semibold text-zinc-900">
               {storageUsage.status === "blocked" ? (
-                <ShieldAlert className="h-4 w-4 text-red-600" />
+                <ShieldAlert className="h-4 w-4 text-rose-600" />
               ) : (
-                <HardDrive className="h-4 w-4 text-zinc-600" />
+                <HardDrive className="h-4 w-4 text-amber-600" />
               )}
               <span>
                 Cloudflare R2 Free Guard:{" "}
@@ -205,40 +205,20 @@ export function DashboardClient() {
               className={cn(
                 "rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
                 storageUsage.status === "blocked"
-                  ? "bg-red-600 text-white"
-                  : storageUsage.status === "warning"
-                    ? "bg-amber-600 text-white"
-                    : "bg-emerald-100 text-emerald-800"
+                  ? "bg-rose-600 text-white"
+                  : "bg-amber-600 text-white"
               )}
             >
               {storageUsage.status === "blocked"
                 ? "ĐÃ CHẶN UPLOAD (>= 9GB)"
-                : storageUsage.status === "warning"
-                  ? "GẦN ĐẦY (>= 8GB)"
-                  : `${storageUsage.percentOfFreeLimit}% / 10 GB Free`}
+                : "GẦN ĐẦY (>= 8GB)"}
             </span>
           </div>
-          <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-zinc-100">
-            <div
-              className={cn(
-                "h-full rounded-full transition-all",
-                storageUsage.status === "blocked"
-                  ? "bg-red-600"
-                  : storageUsage.status === "warning"
-                    ? "bg-amber-500"
-                    : "bg-emerald-500"
-              )}
-              style={{
-                width: `${Math.min(100, Math.max(1, storageUsage.percentOfFreeLimit))}%`,
-              }}
-            />
-          </div>
-          {storageUsage.status === "blocked" && (
-            <p className="mt-2 text-xs font-medium text-red-700">
+          {storageUsage.status === "blocked" ? (
+            <p className="mt-2 text-xs font-medium text-rose-700">
               Hệ thống đã tự động khóa upload/tạo media mới để đảm bảo không bao giờ vượt 10 GB Free và không phát sinh phí. Hãy xóa bớt sản phẩm/video cũ bên dưới để tiếp tục!
             </p>
-          )}
-          {storageUsage.status === "warning" && (
+          ) : (
             <p className="mt-2 text-xs text-amber-800">
               Cảnh báo: Bạn đã dùng trên 8 GB / 10 GB miễn phí. Nên xóa bớt clip cũ không dùng nữa (hệ thống sẽ tự động chặn cứng ở mốc 9.0 GB).
             </p>
@@ -298,36 +278,48 @@ export function DashboardClient() {
 
       {/* 4 Compact Dashboard KPI Cards */}
       {!loading && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs">
-            <div className="text-[11px] font-medium text-zinc-500">
-              Tổng sản phẩm
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <div className="studio-card p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                Tổng chiến dịch
+              </span>
+              <span className="h-2 w-2 rounded-full bg-zinc-900" />
             </div>
-            <div className="mt-1 text-2xl font-bold text-zinc-900">
+            <div className="mt-2 text-2xl font-bold tabular-nums text-zinc-900">
               {products.length}
             </div>
           </div>
-          <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs">
-            <div className="text-[11px] font-medium text-zinc-500">
-              Đã có Master Try-on
+          <div className="studio-card p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                Đã có Try-on
+              </span>
+              <span className="h-2 w-2 rounded-full bg-rose-500" />
             </div>
-            <div className="mt-1 text-2xl font-bold text-blue-700">
+            <div className="mt-2 text-2xl font-bold tabular-nums text-rose-600">
               {products.filter((p) => p.hasMasterTryOn).length}
             </div>
           </div>
-          <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs">
-            <div className="text-[11px] font-medium text-zinc-500">
-              Clip scene hoàn tất
+          <div className="studio-card p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                Clip scene xong
+              </span>
+              <span className="h-2 w-2 rounded-full bg-violet-500" />
             </div>
-            <div className="mt-1 text-2xl font-bold text-violet-700">
+            <div className="mt-2 text-2xl font-bold tabular-nums text-violet-600">
               {products.reduce((acc, p) => acc + p.doneSceneVideos, 0)}
             </div>
           </div>
-          <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs">
-            <div className="text-[11px] font-medium text-zinc-500">
-              Video MP4 9:16 xong
+          <div className="studio-card p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                MP4 9:16 hoàn tất
+              </span>
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
             </div>
-            <div className="mt-1 text-2xl font-bold text-emerald-700">
+            <div className="mt-2 text-2xl font-bold tabular-nums text-emerald-600">
               {products.filter((p) => p.hasFinalMp4).length}
             </div>
           </div>
@@ -505,7 +497,7 @@ export function DashboardClient() {
             <button
               type="submit"
               disabled={submitting || uploading || imageUrls.length === 0}
-              className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50"
+              className="btn-ai-magic inline-flex items-center gap-2 rounded-xl px-5 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
             >
               {submitting ? (
                 <>
