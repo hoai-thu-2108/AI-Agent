@@ -177,7 +177,7 @@ export function KocSetupClient() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="mx-auto max-w-5xl space-y-6">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-zinc-900">
@@ -213,10 +213,10 @@ export function KocSetupClient() {
             Mẹo: Ảnh toàn thân nên đứng thẳng tự nhiên, ánh sáng đều, mặc đồ basic gọn gàng để AI ghép quần áo/váy/giày chuẩn form nhất.
           </p>
 
-          <div className="mt-5 grid gap-6 sm:grid-cols-2">
-            {/* Full body */}
-            <div className="space-y-3">
-              <label className="block text-sm font-medium text-zinc-800">
+          <div className="mt-5 grid gap-5 sm:grid-cols-3">
+            {/* 1. Full body */}
+            <div className="space-y-2.5">
+              <label className="block text-xs font-semibold text-zinc-800">
                 Ảnh toàn thân (Full-body đứng thẳng) *
               </label>
               <div className="relative flex aspect-[3/4] flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-dashed border-zinc-200 bg-zinc-50">
@@ -233,11 +233,11 @@ export function KocSetupClient() {
                   </div>
                 )}
               </div>
-              <label className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50">
+              <label className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50">
                 {uploadingField === "body" ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  <Upload className="h-4 w-4" />
+                  <Upload className="h-3.5 w-3.5" />
                 )}
                 <span>
                   {fullBodyImageUrl ? "Đổi ảnh toàn thân" : "Upload ảnh toàn thân"}
@@ -254,9 +254,9 @@ export function KocSetupClient() {
               </label>
             </div>
 
-            {/* Face closeup */}
-            <div className="space-y-3">
-              <label className="block text-sm font-medium text-zinc-800">
+            {/* 2. Face closeup */}
+            <div className="space-y-2.5">
+              <label className="block text-xs font-semibold text-zinc-800">
                 Ảnh chân dung rõ mặt (Face Lock) *
               </label>
               <div className="relative flex aspect-[3/4] flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-dashed border-zinc-200 bg-zinc-50">
@@ -273,11 +273,11 @@ export function KocSetupClient() {
                   </div>
                 )}
               </div>
-              <label className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50">
+              <label className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50">
                 {uploadingField === "face" ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  <Upload className="h-4 w-4" />
+                  <Upload className="h-3.5 w-3.5" />
                 )}
                 <span>
                   {faceImageUrl ? "Đổi ảnh chân dung" : "Upload ảnh chân dung"}
@@ -293,56 +293,94 @@ export function KocSetupClient() {
                 />
               </label>
             </div>
-          </div>
 
-          {/* Optional extra side-angle photos */}
-          <div className="mt-5 border-t border-zinc-100 pt-4">
-            <div className="text-xs font-medium text-zinc-700">
-              Ảnh góc nghiêng / nửa người bổ sung (tùy chọn, tối đa 2 ảnh — giúp giữ nhất quán khuôn mặt ở các góc 3/4)
-            </div>
-            <div className="mt-2.5 flex flex-wrap items-center gap-3">
-              {extraImageUrls.map((url, idx) => (
-                <div
-                  key={url}
-                  className="relative h-24 w-20 overflow-hidden rounded-xl border border-zinc-200"
-                >
-                  <img
-                    src={url}
-                    alt={`Extra KOC ${idx + 1}`}
-                    className="h-full w-full object-cover"
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setExtraImageUrls((prev) => prev.filter((_, i) => i !== idx))
-                    }
-                    className="absolute top-1 right-1 rounded-full bg-zinc-900/75 px-1.5 text-[10px] text-white hover:bg-red-600"
-                  >
-                    ×
-                  </button>
-                </div>
-              ))}
-              {extraImageUrls.length < 2 && (
-                <label className="flex h-24 w-28 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-zinc-200 bg-zinc-50 text-[11px] text-zinc-600 hover:bg-zinc-100">
-                  {uploadingField === "extra" ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <>
-                      <Upload className="mb-1 h-4 w-4 text-zinc-400" />
-                      <span>Thêm góc nghiêng</span>
-                    </>
-                  )}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) handleFileUpload(f, "extra");
-                    }}
-                  />
-                </label>
-              )}
+            {/* 3. Side-angle / 3/4 reference (up to 2 photos) */}
+            <div className="space-y-2.5">
+              <label className="block text-xs font-semibold text-zinc-800">
+                Ảnh góc nghiêng / 3/4 (Tùy chọn · {extraImageUrls.length}/2)
+              </label>
+              <div className="relative flex aspect-[3/4] flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-dashed border-zinc-200 bg-zinc-50">
+                {extraImageUrls.length === 0 ? (
+                  <div className="p-4 text-center text-xs text-zinc-500">
+                    <Upload className="mx-auto mb-2 h-6 w-6 text-zinc-400" />
+                    <div>Chưa có ảnh góc nghiêng</div>
+                    <div className="mt-1 text-[10px] text-zinc-400">
+                      Giúp giữ chuẩn mặt ở góc 3/4
+                    </div>
+                  </div>
+                ) : extraImageUrls.length === 1 ? (
+                  <div className="relative h-full w-full">
+                    <img
+                      src={extraImageUrls[0]}
+                      alt="KOC Side Angle 1"
+                      className="h-full w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setExtraImageUrls([])}
+                      className="absolute top-2 right-2 rounded-full bg-zinc-900/80 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-red-600"
+                    >
+                      Xóa
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid h-full w-full grid-rows-2 gap-1 bg-white p-1">
+                    {extraImageUrls.map((url, idx) => (
+                      <div
+                        key={url}
+                        className="relative h-full w-full overflow-hidden rounded-lg"
+                      >
+                        <img
+                          src={url}
+                          alt={`KOC Side Angle ${idx + 1}`}
+                          className="h-full w-full object-cover"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExtraImageUrls((prev) =>
+                              prev.filter((_, i) => i !== idx)
+                            )
+                          }
+                          className="absolute top-1.5 right-1.5 rounded-full bg-zinc-900/80 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-red-600"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <label
+                className={`inline-flex w-full items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium ${
+                  extraImageUrls.length >= 2
+                    ? "cursor-not-allowed border-zinc-200 bg-zinc-100 text-zinc-400"
+                    : "cursor-pointer border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50"
+                }`}
+              >
+                {uploadingField === "extra" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Upload className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {extraImageUrls.length === 0
+                    ? "Upload ảnh góc nghiêng"
+                    : extraImageUrls.length === 1
+                      ? "Thêm ảnh góc nghiêng (1/2)"
+                      : "Đã đủ 2/2 ảnh góc nghiêng"}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={extraImageUrls.length >= 2}
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleFileUpload(f, "extra");
+                  }}
+                />
+              </label>
             </div>
           </div>
         </div>
