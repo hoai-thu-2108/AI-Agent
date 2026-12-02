@@ -71,6 +71,12 @@ export function isR2Configured(): boolean {
 }
 
 let cachedR2Client: S3Client | null = null;
+let cachedUsageReport: { report: StorageUsageReport; expiresAt: number } | null = null;
+const USAGE_CACHE_TTL_MS = 60_000; // 60 seconds
+
+function invalidateUsageCache() {
+  cachedUsageReport = null;
+}
 
 function getR2Client(cfg: R2Config): S3Client {
   if (!cachedR2Client) {
@@ -87,10 +93,12 @@ function getR2Client(cfg: R2Config): S3Client {
 }
 
 /**
- * Calculates live bucket usage on Cloudflare R2 so we can warn at 8GB
- * and strictly block uploads at 9GB (staying safely under 10GB Free Tier).
+ * Calculates live bucket usage on Cloudflare R2 (cached 60s to minimize Class A
+ * ListObjectsV2 calls) so we can warn at 8GB and strictly block uploads at 9GB.
  */
-export async function getStorageUsage(): Promise<StorageUsageReport> {
+export async function getStorageUsage(
+  options?: { forceRefresh?: boolean }
+): Promise<StorageUsageReport> {
   const cfg = getR2Config();
   if (!cfg) {
     return {
@@ -103,6 +111,14 @@ export async function getStorageUsage(): Promise<StorageUsageReport> {
       percentOfFreeLimit: 0,
       status: "ok",
     };
+  }
+
+  if (
+    !options?.forceRefresh &&
+    cachedUsageReport &&
+    Date.now() < cachedUsageReport.expiresAt
+  ) {
+    return cachedUsageReport.report;
   }
 
   const client = getR2Client(cfg);
@@ -135,7 +151,7 @@ export async function getStorageUsage(): Promise<StorageUsageReport> {
         ? "warning"
         : "ok";
 
-  return {
+  const report: StorageUsageReport = {
     provider: "r2",
     usedBytes,
     objectCount,
@@ -145,6 +161,13 @@ export async function getStorageUsage(): Promise<StorageUsageReport> {
     percentOfFreeLimit,
     status,
   };
+
+  cachedUsageReport = {
+    report,
+    expiresAt: Date.now() + USAGE_CACHE_TTL_MS,
+  };
+
+  return report;
 }
 
 export async function assertR2WithinFreeQuota(incomingBytes = 0): Promise<void> {
@@ -205,6 +228,7 @@ export async function createR2PresignedUpload(params: {
 
   const uploadUrl = await getSignedUrl(client, command, { expiresIn: 900 });
   const publicUrl = `${cfg.publicUrl}/${key}`;
+  invalidateUsageCache();
 
   return { uploadUrl, publicUrl, key };
 }
@@ -233,6 +257,7 @@ export async function uploadMediaBuffer(params: {
         ContentType: params.contentType || "application/octet-stream",
       })
     );
+    invalidateUsageCache();
     return `${r2Cfg.publicUrl}/${key}`;
   }
 
@@ -268,6 +293,7 @@ export async function deleteMediaUrl(url: string): Promise<void> {
           Key: key,
         })
       );
+      invalidateUsageCache();
     }
     return;
   }

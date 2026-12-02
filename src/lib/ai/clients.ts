@@ -25,9 +25,9 @@ export function getGenAiClient() {
 }
 
 export const AI_MODELS = {
-  text: process.env.GEMINI_TEXT_MODEL || "gemini-2.5-flash",
-  creative: process.env.GEMINI_CREATIVE_MODEL || "gemini-2.5-flash",
-  image: process.env.GEMINI_IMAGE_MODEL || "gemini-2.5-flash-image-preview",
-  veo: process.env.VEO_MODEL || "veo-3.0-generate-preview",
+  text: process.env.GEMINI_TEXT_MODEL || "gemini-3.5-flash",
+  creative: process.env.GEMINI_CREATIVE_MODEL || "gemini-3.5-flash",
+  image: process.env.GEMINI_IMAGE_MODEL || "gemini-3.1-flash-image",
+  veo: process.env.VEO_MODEL || "veo-3.0-generate-001",
 };
 

@@ -191,6 +191,7 @@ export function VideoStitcher({
   const [uploadingVoice, setUploadingVoice] = useState(false);
 
   const [musicFile, setMusicFile] = useState<File | null>(null);
+  const [voiceDurationSec, setVoiceDurationSec] = useState<number | null>(null);
   const [stitching, setStitching] = useState(false);
   const [progressText, setProgressText] = useState("");
   const [localOutputUrl, setLocalOutputUrl] = useState<string | null>(null);
@@ -203,6 +204,32 @@ export function VideoStitcher({
   useEffect(() => {
     setVoiceScript(initialVoiceoverScript || "");
   }, [initialVoiceoverScript]);
+
+  useEffect(() => {
+    if (!savedVoiceoverAudioUrl) {
+      setVoiceDurationSec(null);
+      return;
+    }
+    let cancelled = false;
+    const audio = new Audio(savedVoiceoverAudioUrl);
+    const onLoaded = () => {
+      if (!cancelled && Number.isFinite(audio.duration)) {
+        setVoiceDurationSec(Math.round(audio.duration * 10) / 10);
+      }
+    };
+    audio.addEventListener("loadedmetadata", onLoaded);
+    return () => {
+      cancelled = true;
+      audio.removeEventListener("loadedmetadata", onLoaded);
+    };
+  }, [savedVoiceoverAudioUrl]);
+
+  const estimatedVideoDurationSec = ordered.reduce((sum, clip) => {
+    const dur = Number(clip.trimDurationSec);
+    const baseSec = Number.isFinite(dur) && dur > 0.5 ? dur : 5;
+    const speedFactor = clip.speed && clip.speed > 0 ? clip.speed : 1;
+    return sum + baseSec / speedFactor;
+  }, 0);
 
   useEffect(() => {
     setOrdered((prev) => {
@@ -362,7 +389,9 @@ export function VideoStitcher({
       const targetW = exportQuality === "1080p" ? 1080 : 720;
       const targetH = exportQuality === "1080p" ? 1920 : 1280;
       const normalizedFiles: string[] = [];
+      const tempFiles = new Set<string>(["concat.txt", "voice.mp3", "bgm.mp3", "output.mp4"]);
 
+      try {
       for (let i = 0; i < ordered.length; i++) {
         const scene = ordered[i];
         setProgressText(
@@ -370,6 +399,9 @@ export function VideoStitcher({
         );
         const rawName = `raw_${i}.mp4`;
         const normName = `norm_${i}.mp4`;
+        const overlayName = `overlay_${i}.png`;
+        tempFiles.add(rawName);
+        tempFiles.add(normName);
         await ffmpeg.writeFile(rawName, await fetchFile(scene.videoUrl));
 
         const trimStart = Number(scene.trimStartSec);
@@ -407,7 +439,7 @@ export function VideoStitcher({
             preset: textPreset,
             position: textPosition,
           });
-          const overlayName = `overlay_${i}.png`;
+          tempFiles.add(overlayName);
           await ffmpeg.writeFile(overlayName, pngBytes);
 
           await ffmpeg.exec([
@@ -427,6 +459,7 @@ export function VideoStitcher({
             "-an",
             normName,
           ]);
+          await ffmpeg.deleteFile(overlayName).catch(() => {});
         } else {
           baseFilters.push("format=yuv420p");
           await ffmpeg.exec([
@@ -444,6 +477,8 @@ export function VideoStitcher({
           ]);
         }
 
+        // Free raw scene immediately to keep browser virtual RAM low
+        await ffmpeg.deleteFile(rawName).catch(() => {});
         normalizedFiles.push(normName);
       }
 
@@ -572,6 +607,12 @@ export function VideoStitcher({
       setLocalOutputBlob(blob);
       setLocalOutputUrl(objectUrl);
       setProgressText("Hoàn tất! Sẵn sàng tải MP4 chuẩn 9:16.");
+      } finally {
+        // Always clean FFmpeg virtual filesystem to prevent browser RAM leak across multiple exports
+        for (const f of tempFiles) {
+          await ffmpeg.deleteFile(f).catch(() => {});
+        }
+      }
     } catch (e) {
       setError(
         e instanceof Error
@@ -997,6 +1038,15 @@ export function VideoStitcher({
                 </label>
               </div>
             </div>
+
+            {voiceDurationSec !== null &&
+              voiceDurationSec > estimatedVideoDurationSec + 1.5 && (
+                <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                  <strong>Cảnh báo lệch thời lượng:</strong> Giọng đọc KOC dài{" "}
+                  <strong>{voiceDurationSec.toFixed(1)}s</strong> trong khi tổng video ước tính khoảng{" "}
+                  <strong>{estimatedVideoDurationSec.toFixed(1)}s</strong> — cuối giọng đọc có thể bị cắt. Hãy tăng tốc độ đọc, rút gọn lời thoại hoặc giảm Speed clip xuống `0.8x`.
+                </div>
+              )}
 
             <button
               type="button"

@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { kocProfiles, products, videoAssets, videoBriefs } from "@/db/schema";
 import { generateSceneAngleImage } from "@/lib/ai/video-producer";
+import { deleteMediaUrl } from "@/lib/storage";
 import type { SceneAsset } from "@/types/agent";
 
 export const maxDuration = 60;
@@ -84,6 +85,10 @@ export async function POST(request: Request) {
       });
     }
 
+    const previousAngleUrl =
+      asset.sceneAssets.find((sa) => sa.sceneNumber === body.sceneNumber)
+        ?.angleImageUrl ?? null;
+
     const updatedScenes: SceneAsset[] = brief.scenes.map((s) => {
       const existing = asset.sceneAssets.find(
         (sa) => sa.sceneNumber === s.sceneNumber
@@ -104,6 +109,14 @@ export async function POST(request: Request) {
       .set({ sceneAssets: updatedScenes, updatedAt: new Date() })
       .where(eq(videoAssets.id, asset.id))
       .returning();
+
+    if (
+      previousAngleUrl &&
+      previousAngleUrl !== angleImageUrl &&
+      previousAngleUrl !== asset.masterTryOnImageUrl
+    ) {
+      await deleteMediaUrl(previousAngleUrl).catch(() => {});
+    }
 
     return NextResponse.json({ videoAsset: updated });
   } catch (error) {

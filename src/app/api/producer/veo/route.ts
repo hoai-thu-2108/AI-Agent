@@ -99,12 +99,16 @@ export async function POST(request: Request) {
           { status: 400 }
         );
       }
+      const oldVideoUrl = currentSceneAsset?.videoUrl;
       const updated = await updateScene({
         videoUrl: body.videoUrl,
         mode: "manual_pro",
         status: "done",
         errorMessage: null,
       });
+      if (oldVideoUrl && oldVideoUrl !== body.videoUrl) {
+        await deleteMediaUrl(oldVideoUrl).catch(() => {});
+      }
       return NextResponse.json({ videoAsset: updated });
     }
 
@@ -210,6 +214,15 @@ export async function GET(request: Request) {
       .set({ sceneAssets: nextScenes, updatedAt: new Date() })
       .where(eq(videoAssets.id, asset.id))
       .returning();
+
+    if (
+      !poll.error &&
+      poll.videoUrl &&
+      sceneAsset.videoUrl &&
+      sceneAsset.videoUrl !== poll.videoUrl
+    ) {
+      await deleteMediaUrl(sceneAsset.videoUrl).catch(() => {});
+    }
 
     return NextResponse.json({
       done: true,

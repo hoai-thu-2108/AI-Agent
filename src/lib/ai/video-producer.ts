@@ -90,6 +90,8 @@ export async function generateMasterTryOnImage(params: {
   scenario?: string | null;
   backgroundImageUrl?: string | null;
   backgroundLabel?: string | null;
+  previousQaIssues?: string[];
+  regenerationNotes?: string;
 }): Promise<string> {
   const ai = getGenAiClient();
   const scenarioMeta = getScenarioMeta(params.scenario);
@@ -109,6 +111,21 @@ export async function generateMasterTryOnImage(params: {
     ]);
 
   const lockList = params.productAnalysis.patternAndDesignLock.join("; ");
+  const feedbackLines: string[] = [];
+  if (params.previousQaIssues?.length) {
+    feedbackLines.push(
+      `Previous QA caught these defects (MUST FIX ALL): ${params.previousQaIssues.join("; ")}.`
+    );
+  }
+  if (params.regenerationNotes?.trim()) {
+    feedbackLines.push(
+      `User specific adjustment request: ${params.regenerationNotes.trim()}.`
+    );
+  }
+  const feedbackBlock =
+    feedbackLines.length > 0
+      ? `\n4. CRITICAL CORRECTIONS FOR THIS REGENERATION:\n   ${feedbackLines.join("\n   ")}`
+      : "";
 
   const prompt = `STRICT FASHION VIRTUAL TRY-ON TASK (9:16 vertical portrait, photorealistic editorial photography).
 
@@ -128,7 +145,7 @@ NON-NEGOTIABLE RULES:
        ? "LOCK BACKGROUND 100%: Place the KOC naturally standing inside the EXACT room/location shown in the FINAL Background Reference Image. Preserve the exact wall color, furniture, doorway/mirror layout, floor perspective, and natural light direction from the background image (natural shadows on the floor, realistic scale). Do NOT invent a different room or alter the background architecture."
        : scenarioMeta.englishEnvironmentLock
    }
-   Vertical 9:16 framing, sharp focus on garment texture and patterns, full-body shot from head to toe.`;
+   Vertical 9:16 framing, sharp focus on garment texture and patterns, full-body shot from head to toe.${feedbackBlock}`;
 
   const response = await ai.models.generateContent({
     model: AI_MODELS.image,

@@ -12,6 +12,7 @@ import {
   evaluateTryOnFidelity,
   generateMasterTryOnImage,
 } from "@/lib/ai/video-producer";
+import { deleteMediaUrl } from "@/lib/storage";
 
 export const maxDuration = 60;
 
@@ -22,6 +23,7 @@ export async function POST(request: Request) {
       action?: "generate" | "manual" | "qa" | "select_history" | "approve_images";
       imageUrl?: string;
       approved?: boolean;
+      regenerationNotes?: string;
     };
 
     if (!body.briefId) {
@@ -97,7 +99,43 @@ export async function POST(request: Request) {
       return NextResponse.json({ videoAsset: updated });
     }
 
-    let masterTryOnUrl = existingAsset?.masterTryOnImageUrl ?? null;
+    // Independent QA action (split from image generation to prevent 60s Vercel Hobby timeout)
+    if (body.action === "qa") {
+      const targetUrl = existingAsset?.masterTryOnImageUrl;
+      if (!existingAsset || !targetUrl) {
+        return NextResponse.json(
+          { error: "Chưa có ảnh Master Try-on để kiểm tra QA." },
+          { status: 400 }
+        );
+      }
+
+      const qaReport = await evaluateTryOnFidelity({
+        tryOnImageUrl: targetUrl,
+        kocFaceUrl: koc.faceImageUrl,
+        productImageUrls: product.imageUrls,
+        productAnalysis: product.analysis,
+      });
+
+      const updatedHistory: TryOnHistoryItem[] = (
+        existingAsset.tryOnHistory ?? []
+      ).map((h) =>
+        h.imageUrl === targetUrl ? { ...h, qaScore: qaReport.overallScore } : h
+      );
+
+      const [updated] = await db
+        .update(videoAssets)
+        .set({
+          qaReport,
+          tryOnHistory: updatedHistory,
+          updatedAt: new Date(),
+        })
+        .where(eq(videoAssets.id, existingAsset.id))
+        .returning();
+
+      return NextResponse.json({ videoAsset: updated });
+    }
+
+    let masterTryOnUrl: string;
 
     if (body.action === "manual") {
       if (!body.imageUrl) {
@@ -107,7 +145,7 @@ export async function POST(request: Request) {
         );
       }
       masterTryOnUrl = body.imageUrl;
-    } else if (body.action !== "qa") {
+    } else {
       masterTryOnUrl = await generateMasterTryOnImage({
         kocFullBodyUrl: koc.fullBodyImageUrl,
         kocFaceUrl: koc.faceImageUrl,
@@ -119,64 +157,70 @@ export async function POST(request: Request) {
         scenario: brief.scenario,
         backgroundImageUrl: brief.backgroundImageUrl,
         backgroundLabel: brief.backgroundLabel,
+        previousQaIssues: existingAsset?.qaReport?.issues,
+        regenerationNotes: body.regenerationNotes,
       });
     }
 
-    if (!masterTryOnUrl) {
-      return NextResponse.json(
-        { error: "Chưa có ảnh Master Try-on để kiểm tra QA." },
-        { status: 400 }
-      );
-    }
-
-    // Automatically run AI Vision QA comparing Try-on vs Original Product & KOC
-    const qaReport = await evaluateTryOnFidelity({
-      tryOnImageUrl: masterTryOnUrl,
-      kocFaceUrl: koc.faceImageUrl,
-      productImageUrls: product.imageUrls,
-      productAnalysis: product.analysis,
-    });
-
     const prevHistory: TryOnHistoryItem[] = existingAsset?.tryOnHistory ?? [];
-    const nextHistory: TryOnHistoryItem[] = [
+    const combinedHistory: TryOnHistoryItem[] = [
       {
         imageUrl: masterTryOnUrl,
-        qaScore: qaReport.overallScore,
+        qaScore: null,
         createdAt: new Date().toISOString(),
       },
       ...prevHistory.filter((h) => h.imageUrl !== masterTryOnUrl),
-    ].slice(0, 5);
+    ];
+    const nextHistory = combinedHistory.slice(0, 5);
+    const evictedHistory = combinedHistory.slice(5);
 
+    let savedAsset;
     if (existingAsset) {
       const [updated] = await db
         .update(videoAssets)
         .set({
           masterTryOnImageUrl: masterTryOnUrl,
           tryOnHistory: nextHistory,
-          qaReport,
-          ...(body.action !== "qa" ? { imagesApproved: false } : {}),
+          qaReport: null,
+          imagesApproved: false,
           updatedAt: new Date(),
         })
         .where(eq(videoAssets.id, existingAsset.id))
         .returning();
-      return NextResponse.json({ videoAsset: updated });
+      savedAsset = updated;
+    } else {
+      const [created] = await db
+        .insert(videoAssets)
+        .values({
+          briefId: brief.id,
+          masterTryOnImageUrl: masterTryOnUrl,
+          tryOnHistory: nextHistory,
+          qaReport: null,
+          sceneAssets: brief.scenes.map((s) => ({
+            sceneNumber: s.sceneNumber,
+            status: "idle" as const,
+          })),
+        })
+        .returning();
+      savedAsset = created;
     }
 
-    const [created] = await db
-      .insert(videoAssets)
-      .values({
-        briefId: brief.id,
-        masterTryOnImageUrl: masterTryOnUrl,
-        tryOnHistory: nextHistory,
-        qaReport,
-        sceneAssets: brief.scenes.map((s) => ({
-          sceneNumber: s.sceneNumber,
-          status: "idle" as const,
-        })),
-      })
-      .returning();
+    // Clean up evicted history images from R2 (excluding any still referenced in sceneAssets)
+    if (evictedHistory.length > 0) {
+      const activeSceneUrls = new Set(
+        (savedAsset.sceneAssets ?? [])
+          .map((s) => s.angleImageUrl)
+          .filter(Boolean)
+      );
+      await Promise.allSettled(
+        evictedHistory
+          .map((h) => h.imageUrl)
+          .filter((u) => u && u !== masterTryOnUrl && !activeSceneUrls.has(u))
+          .map((u) => deleteMediaUrl(u))
+      );
+    }
 
-    return NextResponse.json({ videoAsset: created });
+    return NextResponse.json({ videoAsset: savedAsset });
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Tạo ảnh Master Try-on thất bại.";

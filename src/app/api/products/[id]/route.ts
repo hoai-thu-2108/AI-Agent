@@ -102,18 +102,22 @@ export async function DELETE(
           .where(inArray(videoAssets.briefId, briefIds))
       : [];
 
-    const urlsToDelete: string[] = [...product.imageUrls];
+    const urlsToDelete = new Set<string>(product.imageUrls);
     for (const asset of assets) {
-      if (asset.masterTryOnImageUrl) urlsToDelete.push(asset.masterTryOnImageUrl);
-      if (asset.finalMp4Url) urlsToDelete.push(asset.finalMp4Url);
+      if (asset.masterTryOnImageUrl) urlsToDelete.add(asset.masterTryOnImageUrl);
+      if (asset.voiceoverAudioUrl) urlsToDelete.add(asset.voiceoverAudioUrl);
+      if (asset.finalMp4Url) urlsToDelete.add(asset.finalMp4Url);
+      for (const h of asset.tryOnHistory ?? []) {
+        if (h.imageUrl) urlsToDelete.add(h.imageUrl);
+      }
       for (const s of asset.sceneAssets ?? []) {
-        if (s.angleImageUrl) urlsToDelete.push(s.angleImageUrl);
-        if (s.videoUrl) urlsToDelete.push(s.videoUrl);
+        if (s.angleImageUrl) urlsToDelete.add(s.angleImageUrl);
+        if (s.videoUrl) urlsToDelete.add(s.videoUrl);
       }
     }
 
     await db.delete(products).where(eq(products.id, productId));
-    await Promise.allSettled(urlsToDelete.map((u) => deleteMediaUrl(u)));
+    await Promise.allSettled([...urlsToDelete].map((u) => deleteMediaUrl(u)));
 
     return NextResponse.json({ ok: true });
   } catch (error) {

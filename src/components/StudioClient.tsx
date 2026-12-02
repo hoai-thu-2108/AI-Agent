@@ -158,6 +158,7 @@ export function StudioClient({ productId }: { productId: number }) {
 
   // Stage 03 & 04: Image Studio & Video Studio
   const [tryOnLoading, setTryOnLoading] = useState(false);
+  const [tryOnFeedbackNote, setTryOnFeedbackNote] = useState("");
   const [angleLoadingScene, setAngleLoadingScene] = useState<number | null>(null);
   const [veoStartingScene, setVeoStartingScene] = useState<number | null>(null);
   const [uploadingScene, setUploadingScene] = useState<number | null>(null);
@@ -570,6 +571,9 @@ export function StudioClient({ productId }: { productId: number }) {
           action,
           imageUrl,
           approved,
+          ...(action === "generate" && tryOnFeedbackNote.trim()
+            ? { regenerationNotes: tryOnFeedbackNote.trim() }
+            : {}),
         }),
       });
       const json = (await res.json()) as {
@@ -580,17 +584,48 @@ export function StudioClient({ productId }: { productId: number }) {
         throw new Error(json.error || "Thao tác Try-on thất bại.");
       }
       upsertAssetInState(json.videoAsset);
-      showToast(
-        action === "qa"
-          ? "Đã chấm điểm QA độ khớp sản phẩm!"
-          : action === "select_history"
-            ? "Đã khôi phục phiên bản ảnh Try-on trước đó!"
-            : action === "approve_images"
-              ? approved
+
+      if (action === "generate" || action === "manual") {
+        if (action === "generate") setTryOnFeedbackNote("");
+        showToast("Đã lưu ảnh Try-on! Đang chạy AI Vision QA chấm điểm...");
+        // Step 2: Independent QA request to avoid 60s Vercel Hobby timeout
+        try {
+          const qaRes = await fetch("/api/producer/tryon", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              briefId: activeBrief.id,
+              action: "qa",
+            }),
+          });
+          const qaJson = (await qaRes.json()) as {
+            videoAsset?: VideoAsset;
+            error?: string;
+          };
+          if (qaRes.ok && qaJson.videoAsset) {
+            upsertAssetInState(qaJson.videoAsset);
+            showToast("Đã hoàn tất ảnh Master Try-on & chấm điểm AI QA!");
+          } else {
+            showToast(
+              "Đã lưu ảnh Try-on (bạn có thể bấm Chấm lại QA nếu cần)."
+            );
+          }
+        } catch {
+          showToast(
+            "Đã lưu ảnh Try-on (AI QA đang bận, bạn có thể bấm Chấm lại QA)."
+          );
+        }
+      } else {
+        showToast(
+          action === "qa"
+            ? "Đã chấm điểm QA độ khớp sản phẩm!"
+            : action === "select_history"
+              ? "Đã khôi phục phiên bản ảnh Try-on trước đó!"
+              : approved
                 ? "Đã duyệt Bộ Ảnh! Video Studio (Bước 04) đã mở khóa."
                 : "Đã bỏ duyệt ảnh để chỉnh sửa lại."
-              : "Đã tạo Master Try-on & chạy AI QA!"
-      );
+        );
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi Image Studio.");
     } finally {
@@ -1995,6 +2030,27 @@ export function StudioClient({ productId }: { productId: number }) {
                     </label>
                   </div>
                 </div>
+
+                {/* Quick Regeneration Feedback Note (auto-combines with previous QA issues) */}
+                {activeAsset?.masterTryOnImageUrl && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-violet-500/20 bg-white/[0.03] px-3.5 py-2">
+                    <span className="text-[11px] font-semibold text-violet-300">
+                      Ghi chú sửa khi tạo lại:
+                    </span>
+                    <input
+                      type="text"
+                      value={tryOnFeedbackNote}
+                      onChange={(e) => setTryOnFeedbackNote(e.target.value)}
+                      placeholder="VD: làm váy dài qua gối, giữ đúng hàng cúc gỗ, ánh sáng ấm hơn..."
+                      className="min-w-[220px] flex-1 bg-transparent text-xs text-white placeholder:text-purple-200/40 focus:outline-none"
+                    />
+                    {activeAsset.qaReport?.issues?.length ? (
+                      <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                        + Tự động đính kèm {activeAsset.qaReport.issues.length} lỗi QA
+                      </span>
+                    ) : null}
+                  </div>
+                )}
 
                 {/* Active Locked Background Strip inside Image Studio */}
                 <div className="studio-dark-subcard flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
