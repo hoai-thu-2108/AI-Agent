@@ -4,8 +4,10 @@ import { AI_MODELS, getGoogleProvider } from "./clients";
 import {
   getCreativeStyleMeta,
   getScenarioMeta,
+  getViralPlaybookMeta,
   type CreativeStyleId,
   type VideoScenario,
+  type ViralPlaybookId,
 } from "@/lib/concept-library";
 import {
   VIDEO_FORMATS,
@@ -94,6 +96,7 @@ export async function generateStructuredVideoBrief(params: {
   scenario?: VideoScenario;
   backgroundLabel?: string | null;
   creativeStyleId?: CreativeStyleId;
+  playbookId?: ViralPlaybookId | null;
   preferredAesthetic?: string;
   customNotes?: string;
 }): Promise<GeneratedVideoBrief> {
@@ -104,6 +107,7 @@ export async function generateStructuredVideoBrief(params: {
   const styleMeta = getCreativeStyleMeta(
     params.creativeStyleId || params.preferredAesthetic
   );
+  const playbookMeta = getViralPlaybookMeta(params.playbookId);
 
   const { object } = await generateObject({
     model: google(AI_MODELS.creative),
@@ -133,7 +137,17 @@ ${params.characterDna}
   → English Style Directive: "${styleMeta.englishStyleDirective}"
 - Số cảnh đề xuất: ${formatMeta.defaultSceneCount} cảnh dọc 9:16 (mỗi cảnh 5-8 giây)
 ${params.customNotes ? `- Yêu cầu thêm từ người dùng: ${params.customNotes}` : ""}
-
+${
+  playbookMeta
+    ? `
+=== 3B. KHUÔN MẪU VIRAL PLAYBOOK THỰC CHIẾN (BẮT BUỘC BÁM SÁT NHỊP & CẤU TRÚC) ===
+- Playbook đã chọn: ${playbookMeta.label} (${playbookMeta.durationSec}s · Hợp: ${playbookMeta.targetTag})
+- Công thức Hook mẫu: ${playbookMeta.hookFormula}
+- Sườn phân cảnh chuẩn viral:
+${playbookMeta.directorBlueprint}
+`
+    : ""
+}
 === 4. QUY TẮC BẮT BUỘC CHO PROMPT HÌNH ẢNH & VEO 3 ===
 1. BẢO TOÀN SẢN PHẨM 100%: Mọi imagePrompt và veoVideoPrompt PHẢI khóa chặt chi tiết từ "englishProductLockPrompt":
    "${params.analysis.englishProductLockPrompt}"

@@ -32,10 +32,13 @@ import {
 import {
   CREATIVE_STYLES,
   VIDEO_SCENARIOS,
+  VIRAL_PLAYBOOKS,
   getCreativeStyleMeta,
   getScenarioMeta,
   type CreativeStyleId,
   type VideoScenario,
+  type ViralPlaybookId,
+  type ViralPlaybookMeta,
 } from "@/lib/concept-library";
 import {
   VIDEO_FORMATS,
@@ -87,6 +90,7 @@ export function StudioClient({ productId }: { productId: number }) {
   const [uploadingBg, setUploadingBg] = useState(false);
   const [creativeStyleId, setCreativeStyleId] =
     useState<CreativeStyleId>("korean_minimalist");
+  const [playbookId, setPlaybookId] = useState<ViralPlaybookId | null>(null);
   const [customNotes, setCustomNotes] = useState("");
   const [generatingBrief, setGeneratingBrief] = useState(false);
   const [savingBrief, setSavingBrief] = useState(false);
@@ -368,6 +372,26 @@ export function StudioClient({ productId }: { productId: number }) {
     }
   }
 
+  function applyViralPlaybook(pb: ViralPlaybookMeta) {
+    if (playbookId === pb.id) {
+      setPlaybookId(null);
+      showToast("Đã bỏ chọn Viral Playbook (tự do theo 3 trục).");
+      return;
+    }
+    setPlaybookId(pb.id);
+    setFormat(pb.defaultFormat);
+    setScenario(pb.defaultScenario);
+    setCreativeStyleId(pb.defaultStyle);
+    if (pb.defaultScenario === "koc_home" && data?.koc?.homeBackgrounds?.length) {
+      setBackgroundImageUrl(data.koc.homeBackgrounds[0].imageUrl);
+      setBackgroundLabel(data.koc.homeBackgrounds[0].name);
+    } else if (pb.defaultScenario !== "koc_home") {
+      setBackgroundImageUrl(null);
+      setBackgroundLabel(null);
+    }
+    showToast(`Đã áp dụng Playbook: ${pb.label}`);
+  }
+
   async function handleGenerateBrief() {
     setError(null);
     setGeneratingBrief(true);
@@ -381,6 +405,7 @@ export function StudioClient({ productId }: { productId: number }) {
           backgroundImageUrl,
           backgroundLabel,
           creativeStyleId,
+          playbookId,
           customNotes,
         }),
       });
@@ -1194,6 +1219,78 @@ export function StudioClient({ productId }: { productId: number }) {
                 Sản phẩm này được phân tích trước khi có tính năng AI đề xuất 3 Concept. Bạn có thể bấm nút bên trên để lấy 3 gợi ý AI, hoặc tự phối 3 trục bên dưới ngay.
               </div>
             )}
+          </div>
+
+          {/* ZONE 1B: 6 Battle-Tested Viral Playbook Templates */}
+          <div className="studio-card space-y-4 p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-zinc-900">
+                  Khuôn mẫu Viral Playbook (6 công thức thực chiến từ video mẫu)
+                </h2>
+                <p className="mt-0.5 text-xs text-stone-500">
+                  Chọn 1 công thức để Agent 03 bám sát đúng cấu trúc Hook, nhịp cắt cảnh và góc máy từ bộ video viral của bạn (bấm lại để bỏ chọn).
+                </p>
+              </div>
+              {playbookId && (
+                <button
+                  type="button"
+                  onClick={() => setPlaybookId(null)}
+                  className="text-xs font-medium text-stone-500 underline hover:text-zinc-900"
+                >
+                  Bỏ chọn Playbook
+                </button>
+              )}
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+              {VIRAL_PLAYBOOKS.map((pb) => {
+                const active = playbookId === pb.id;
+                return (
+                  <button
+                    key={pb.id}
+                    type="button"
+                    onClick={() => applyViralPlaybook(pb)}
+                    className={cn(
+                      "flex flex-col justify-between rounded-2xl border p-4 text-left transition-all",
+                      active
+                        ? "border-rose-500 bg-rose-50/50 ring-2 ring-rose-200 shadow-xs"
+                        : "border-stone-200 bg-stone-50/40 hover:border-stone-400 hover:bg-white"
+                    )}
+                  >
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <span className="rounded-md bg-zinc-900 px-2 py-0.5 text-[10px] font-bold text-white">
+                          {pb.targetTag}
+                        </span>
+                        <span
+                          className={cn(
+                            "rounded-md px-2 py-0.5 text-[10px] font-semibold",
+                            pb.audioType === "voiceover"
+                              ? "bg-violet-100 text-violet-800"
+                              : pb.audioType === "pure_visual"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-amber-100 text-amber-800"
+                          )}
+                        >
+                          {pb.audioType === "voiceover"
+                            ? `Voiceover · ${pb.durationSec}s`
+                            : pb.audioType === "pure_visual"
+                              ? `Thuần Visual · ${pb.durationSec}s`
+                              : `Nhạc + Text · ${pb.durationSec}s`}
+                        </span>
+                      </div>
+                      <div className="text-sm font-bold text-zinc-900">
+                        {pb.label}
+                      </div>
+                      <p className="text-xs leading-relaxed text-stone-600">
+                        {pb.summary}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* ZONE 2: Composable 3-Axis Selector (Format x Scenario x Creative Style) */}

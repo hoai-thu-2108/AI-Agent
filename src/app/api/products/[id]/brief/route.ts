@@ -7,6 +7,7 @@ import {
   VIDEO_SCENARIOS,
   type CreativeStyleId,
   type VideoScenario,
+  type ViralPlaybookId,
 } from "@/lib/concept-library";
 import type { SceneAsset, VideoBriefScene, VideoFormat } from "@/types/agent";
 
@@ -25,6 +26,7 @@ export async function POST(
       backgroundImageUrl?: string | null;
       backgroundLabel?: string | null;
       creativeStyleId?: CreativeStyleId;
+      playbookId?: ViralPlaybookId | null;
       preferredAesthetic?: string;
       customNotes?: string;
     };
@@ -82,6 +84,7 @@ export async function POST(
       scenario,
       backgroundLabel: body.backgroundLabel || null,
       creativeStyleId: body.creativeStyleId,
+      playbookId: body.playbookId || null,
       preferredAesthetic: body.preferredAesthetic,
       customNotes: body.customNotes,
     });
