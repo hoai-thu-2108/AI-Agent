@@ -775,7 +775,7 @@ export function StudioClient({ productId }: { productId: number }) {
   const readyStitchScenes =
     activeBrief && activeAsset
       ? activeBrief.scenes
-          .map((scene) => {
+          .map((scene, idx) => {
             const sa = activeAsset.sceneAssets.find(
               (a) => a.sceneNumber === scene.sceneNumber
             );
@@ -784,11 +784,20 @@ export function StudioClient({ productId }: { productId: number }) {
               sceneNumber: scene.sceneNumber,
               title: scene.title,
               videoUrl: sa.videoUrl,
+              defaultText:
+                scene.onScreenText ||
+                (idx === 0 ? activeBrief.hook3s : ""),
             };
           })
           .filter(
-            (x): x is { sceneNumber: number; title: string; videoUrl: string } =>
-              Boolean(x)
+            (
+              x
+            ): x is {
+              sceneNumber: number;
+              title: string;
+              videoUrl: string;
+              defaultText: string;
+            } => Boolean(x)
           )
       : [];
 

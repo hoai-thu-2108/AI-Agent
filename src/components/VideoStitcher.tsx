@@ -10,7 +10,10 @@ import {
   Loader2,
   Mic,
   Music,
+  Scissors,
+  Sparkles,
   Trash2,
+  Type,
   Upload,
   Wand2,
 } from "lucide-react";
@@ -21,7 +24,18 @@ export interface StitchSceneInput {
   sceneNumber: number;
   title: string;
   videoUrl: string;
+  defaultText?: string;
 }
+
+interface EditableSceneClip extends StitchSceneInput {
+  overlayText: string;
+  trimStartSec: string; // "" or number string
+  trimDurationSec: string; // "" = full clip
+  speed: number; // 0.8 | 1 | 1.25 | 1.5
+}
+
+type TextStylePreset = "tiktok_pill" | "viral_yellow" | "minimal_editorial";
+type TextPosition = "top" | "center" | "bottom";
 
 interface VideoStitcherProps {
   briefId: number;
@@ -36,6 +50,108 @@ interface VideoStitcherProps {
   onFinalSaved: (finalMp4Url: string | null) => void;
 }
 
+/**
+ * Renders crisp Vietnamese Unicode text onto a transparent PNG using HTML5 Canvas
+ * so FFmpeg.wasm can overlay it cleanly without missing-font/diacritic issues.
+ */
+async function renderVietnameseOverlayPng(params: {
+  text: string;
+  width: number;
+  height: number;
+  preset: TextStylePreset;
+  position: TextPosition;
+}): Promise<Uint8Array> {
+  const canvas = document.createElement("canvas");
+  canvas.width = params.width;
+  canvas.height = params.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas 2D không khả dụng.");
+
+  ctx.clearRect(0, 0, params.width, params.height);
+
+  const fontSize = Math.round(params.width * 0.048);
+  const lineHeight = Math.round(fontSize * 1.38);
+  const maxTextWidth = Math.round(params.width * 0.82);
+  ctx.font = `700 ${fontSize}px "Be Vietnam Pro", system-ui, -apple-system, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  // Word-wrap Vietnamese text cleanly
+  const paragraphs = params.text.trim().split("\n");
+  const lines: string[] = [];
+  for (const para of paragraphs) {
+    const words = para.trim().split(/\s+/).filter(Boolean);
+    let current = "";
+    for (const word of words) {
+      const candidate = current ? `${current} ${word}` : word;
+      if (ctx.measureText(candidate).width > maxTextWidth && current) {
+        lines.push(current);
+        current = word;
+      } else {
+        current = candidate;
+      }
+    }
+    if (current) lines.push(current);
+  }
+
+  const totalHeight = lines.length * lineHeight;
+  const startY =
+    params.position === "top"
+      ? Math.round(params.height * 0.16)
+      : params.position === "bottom"
+        ? Math.round(params.height * 0.76) - totalHeight / 2
+        : Math.round(params.height * 0.48) - totalHeight / 2;
+
+  const centerX = Math.round(params.width / 2);
+  const padX = Math.round(fontSize * 0.65);
+  const padY = Math.round(fontSize * 0.35);
+
+  lines.forEach((line, idx) => {
+    const y = startY + idx * lineHeight;
+    const textW = ctx.measureText(line).width;
+
+    if (params.preset === "tiktok_pill") {
+      const boxW = textW + padX * 2;
+      const boxH = fontSize + padY * 1.6;
+      const boxX = centerX - boxW / 2;
+      const boxY = y - boxH / 2;
+      const r = Math.round(fontSize * 0.35);
+
+      ctx.fillStyle = "rgba(18, 15, 36, 0.78)";
+      ctx.beginPath();
+      ctx.roundRect(boxX, boxY, boxW, boxH, r);
+      ctx.fill();
+
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(line, centerX, y + 1);
+    } else if (params.preset === "viral_yellow") {
+      ctx.lineWidth = Math.max(4, Math.round(fontSize * 0.16));
+      ctx.strokeStyle = "rgba(15, 10, 28, 0.95)";
+      ctx.lineJoin = "round";
+      ctx.strokeText(line, centerX, y);
+
+      ctx.fillStyle = "#fde047";
+      ctx.fillText(line, centerX, y);
+    } else {
+      ctx.shadowColor = "rgba(0, 0, 0, 0.75)";
+      ctx.shadowBlur = Math.round(fontSize * 0.35);
+      ctx.shadowOffsetY = 2;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(line, centerX, y);
+      ctx.shadowColor = "transparent";
+      ctx.shadowBlur = 0;
+    }
+  });
+
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error("Xuất PNG text thất bại."))),
+      "image/png"
+    );
+  });
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
 export function VideoStitcher({
   briefId,
   productName,
@@ -48,7 +164,23 @@ export function VideoStitcher({
   onAssetUpdated,
   onFinalSaved,
 }: VideoStitcherProps) {
-  const [ordered, setOrdered] = useState<StitchSceneInput[]>(scenes);
+  const [ordered, setOrdered] = useState<EditableSceneClip[]>(() =>
+    scenes.map((s) => ({
+      ...s,
+      overlayText: s.defaultText || "",
+      trimStartSec: "",
+      trimDurationSec: "",
+      speed: 1,
+    }))
+  );
+
+  // Auto-Edit Text & Transition Config
+  const [enableTextOverlay, setEnableTextOverlay] = useState(true);
+  const [textPreset, setTextPreset] = useState<TextStylePreset>("tiktok_pill");
+  const [textPosition, setTextPosition] = useState<TextPosition>("top");
+  const [transitionMode, setTransitionMode] = useState<"cut" | "fade">("fade");
+
+  // Voiceover Config
   const [voiceScript, setVoiceScript] = useState(initialVoiceoverScript || "");
   const [voiceModel, setVoiceModel] = useState(
     defaultVoiceModel || "vi-VN-HoaiMyNeural"
@@ -77,9 +209,25 @@ export function VideoStitcher({
       const existingMap = new Map(scenes.map((s) => [s.sceneNumber, s]));
       const kept = prev
         .filter((p) => existingMap.has(p.sceneNumber))
-        .map((p) => existingMap.get(p.sceneNumber)!);
+        .map((p) => {
+          const latest = existingMap.get(p.sceneNumber)!;
+          return {
+            ...p,
+            title: latest.title,
+            videoUrl: latest.videoUrl,
+            defaultText: latest.defaultText,
+          };
+        });
       const existingNums = new Set(kept.map((k) => k.sceneNumber));
-      const added = scenes.filter((s) => !existingNums.has(s.sceneNumber));
+      const added: EditableSceneClip[] = scenes
+        .filter((s) => !existingNums.has(s.sceneNumber))
+        .map((s) => ({
+          ...s,
+          overlayText: s.defaultText || "",
+          trimStartSec: "",
+          trimDurationSec: "",
+          speed: 1,
+        }));
       return [...kept, ...added];
     });
   }, [scenes]);
@@ -91,6 +239,22 @@ export function VideoStitcher({
     const [item] = copy.splice(index, 1);
     copy.splice(nextIdx, 0, item);
     setOrdered(copy);
+  }
+
+  function updateClip(index: number, patch: Partial<EditableSceneClip>) {
+    setOrdered((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item))
+    );
+  }
+
+  function handleAutoFillFromBrief() {
+    setEnableTextOverlay(true);
+    setOrdered((prev) =>
+      prev.map((item) => ({
+        ...item,
+        overlayText: item.defaultText || item.overlayText,
+      }))
+    );
   }
 
   async function handleGenerateVoice() {
@@ -172,7 +336,7 @@ export function VideoStitcher({
     if (ordered.length === 0) return;
     setError(null);
     setStitching(true);
-    setProgressText("Đang khởi tạo FFmpeg.wasm trên trình duyệt...");
+    setProgressText("Đang khởi tạo FFmpeg.wasm Auto-Editor trên trình duyệt...");
 
     try {
       const { FFmpeg } = await import("@ffmpeg/ffmpeg");
@@ -195,38 +359,95 @@ export function VideoStitcher({
         ffmpegRef.current = ffmpeg;
       }
 
+      const targetW = exportQuality === "1080p" ? 1080 : 720;
+      const targetH = exportQuality === "1080p" ? 1920 : 1280;
       const normalizedFiles: string[] = [];
 
       for (let i = 0; i < ordered.length; i++) {
         const scene = ordered[i];
         setProgressText(
-          `Đang chuẩn hóa Cảnh ${scene.sceneNumber} (${i + 1}/${ordered.length}) về 9:16...`
+          `Đang dựng Cảnh ${scene.sceneNumber} (${i + 1}/${ordered.length}) · Trim, Speed, Text...`
         );
         const rawName = `raw_${i}.mp4`;
         const normName = `norm_${i}.mp4`;
         await ffmpeg.writeFile(rawName, await fetchFile(scene.videoUrl));
 
-        const targetW = exportQuality === "1080p" ? 1080 : 720;
-        const targetH = exportQuality === "1080p" ? 1920 : 1280;
+        const trimStart = Number(scene.trimStartSec);
+        const trimDur = Number(scene.trimDurationSec);
+        const inputArgs: string[] = [];
+        if (Number.isFinite(trimStart) && trimStart > 0) {
+          inputArgs.push("-ss", String(trimStart));
+        }
+        inputArgs.push("-i", rawName);
+        if (Number.isFinite(trimDur) && trimDur > 0.5) {
+          inputArgs.push("-t", String(trimDur));
+        }
 
-        await ffmpeg.exec([
-          "-i",
-          rawName,
-          "-vf",
-          `scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},fps=30,format=yuv420p`,
-          "-c:v",
-          "libx264",
-          "-preset",
-          "ultrafast",
-          "-crf",
-          exportQuality === "1080p" ? "21" : "23",
-          "-an",
-          normName,
-        ]);
+        const speedFactor =
+          scene.speed && scene.speed !== 1 ? Number(scene.speed) : 1;
+        const baseFilters: string[] = [
+          `scale=${targetW}:${targetH}:force_original_aspect_ratio=increase`,
+          `crop=${targetW}:${targetH}`,
+        ];
+        if (speedFactor !== 1) {
+          baseFilters.push(`setpts=PTS/${speedFactor.toFixed(2)}`);
+        }
+        baseFilters.push("fps=30");
+        if (transitionMode === "fade" && i > 0) {
+          baseFilters.push("fade=t=in:st=0:d=0.25");
+        }
+
+        const overlayStr = enableTextOverlay ? scene.overlayText.trim() : "";
+
+        if (overlayStr) {
+          const pngBytes = await renderVietnameseOverlayPng({
+            text: overlayStr,
+            width: targetW,
+            height: targetH,
+            preset: textPreset,
+            position: textPosition,
+          });
+          const overlayName = `overlay_${i}.png`;
+          await ffmpeg.writeFile(overlayName, pngBytes);
+
+          await ffmpeg.exec([
+            ...inputArgs,
+            "-i",
+            overlayName,
+            "-filter_complex",
+            `[0:v]${baseFilters.join(",")}[bg];[bg][1:v]overlay=0:0,format=yuv420p[vout]`,
+            "-map",
+            "[vout]",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            exportQuality === "1080p" ? "21" : "23",
+            "-an",
+            normName,
+          ]);
+        } else {
+          baseFilters.push("format=yuv420p");
+          await ffmpeg.exec([
+            ...inputArgs,
+            "-vf",
+            baseFilters.join(","),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            exportQuality === "1080p" ? "21" : "23",
+            "-an",
+            normName,
+          ]);
+        }
+
         normalizedFiles.push(normName);
       }
 
-      setProgressText("Đang ghép các cảnh thành video 9:16...");
+      setProgressText("Đang ghép Timeline hoàn chỉnh...");
       const concatList = normalizedFiles.map((f) => `file '${f}'`).join("\n");
       await ffmpeg.writeFile(
         "concat.txt",
@@ -409,14 +630,26 @@ export function VideoStitcher({
 
   return (
     <div className="studio-dark-panel space-y-6 p-6">
-      <div>
-        <h3 className="flex items-center gap-2 text-base font-bold text-white">
-          <Film className="h-4 w-4 text-violet-400" />
-          Bước 5–6: Voiceover KOC, Timeline Ghép Scene &amp; Xuất MP4 9:16
-        </h3>
-        <p className="mt-0.5 text-xs text-purple-200/70">
-          Tạo giọng đọc KOC tiếng Việt miễn phí (Edge Neural TTS) hoặc upload file giọng riêng, FFmpeg.wasm tự mix Giọng KOC (100%) + Nhạc nền (18%) ngay trên trình duyệt.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="flex items-center gap-2 text-base font-bold text-white">
+            <Film className="h-4 w-4 text-violet-400" />
+            Bước 5–6: Auto-Edit Video Studio (Text Hook tiếng Việt, Trim, Speed, Voiceover &amp; Export 9:16)
+          </h3>
+          <p className="mt-0.5 text-xs text-purple-200/70">
+            Tự động đốt chữ Text Hook tiếng Việt nét căng bằng Canvas, cắt tỉa &amp; chỉnh tốc độ từng cảnh, chuyển cảnh Fade và mix Giọng KOC (100%) + Nhạc nền (18%) ngay trên trình duyệt.
+          </p>
+        </div>
+        {ordered.length > 0 && (
+          <button
+            type="button"
+            onClick={handleAutoFillFromBrief}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-violet-400/30 bg-violet-500/15 px-3 py-1.5 text-xs font-semibold text-violet-200 hover:bg-violet-500/25"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Auto-Fill Text từ Brief</span>
+          </button>
+        )}
       </div>
 
       {error && (
@@ -455,7 +688,7 @@ export function VideoStitcher({
         </div>
 
         <textarea
-          rows={3}
+          rows={2}
           value={voiceScript}
           onChange={(e) => setVoiceScript(e.target.value)}
           placeholder="Nhập hoặc chỉnh sửa lời thoại review tiếng Việt (~45–75 chữ cho video 15–25s)..."
@@ -522,100 +755,247 @@ export function VideoStitcher({
         )}
       </div>
 
-      {/* Stitch Controls & Preview */}
+      {/* Stitch & Auto-Edit Controls + Preview */}
       {ordered.length === 0 ? (
         <div className="rounded-xl border border-dashed border-white/15 bg-white/[0.03] p-6 text-center text-xs text-purple-200/60">
           Chưa có clip scene nào hoàn tất ở Bước 4. Hãy render bằng Veo 3 API hoặc upload clip từ Google Pro trước.
         </div>
       ) : (
-        <div className="grid gap-6 lg:grid-cols-2">
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <div className="text-xs font-semibold uppercase tracking-wide text-purple-200/70">
-                Thứ tự Timeline ({ordered.length} clip sẵn sàng)
+        <div className="grid gap-6 lg:grid-cols-12">
+          <div className="space-y-4 lg:col-span-7">
+            {/* Global Text & Transition Settings */}
+            <div className="studio-dark-subcard space-y-3 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-white">
+                  <input
+                    type="checkbox"
+                    checked={enableTextOverlay}
+                    onChange={(e) => setEnableTextOverlay(e.target.checked)}
+                    className="h-4 w-4 rounded accent-violet-500"
+                  />
+                  <Type className="h-3.5 w-3.5 text-cyan-300" />
+                  <span>Đốt Text Hook tiếng Việt lên video</span>
+                </label>
+
+                <div className="flex items-center gap-1.5 text-[11px]">
+                  <span className="text-purple-200/60">Chuyển cảnh:</span>
+                  <button
+                    type="button"
+                    onClick={() => setTransitionMode("cut")}
+                    className={`rounded-md px-2 py-0.5 font-medium ${
+                      transitionMode === "cut"
+                        ? "bg-violet-600 text-white"
+                        : "bg-white/5 text-purple-200"
+                    }`}
+                  >
+                    Cắt nhanh
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTransitionMode("fade")}
+                    className={`rounded-md px-2 py-0.5 font-medium ${
+                      transitionMode === "fade"
+                        ? "bg-violet-600 text-white"
+                        : "bg-white/5 text-purple-200"
+                    }`}
+                  >
+                    Fade mượt
+                  </button>
+                </div>
               </div>
+
+              {enableTextOverlay && (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <select
+                    value={textPreset}
+                    onChange={(e) =>
+                      setTextPreset(e.target.value as TextStylePreset)
+                    }
+                    className="rounded-lg border border-white/15 bg-[#1b1633] px-2.5 py-1.5 text-xs text-purple-100"
+                  >
+                    <option value="tiktok_pill">
+                      Style chữ: Nền Pill tối chữ trắng (TikTok)
+                    </option>
+                    <option value="viral_yellow">
+                      Style chữ: Chữ vàng viền đen (Viral Hook)
+                    </option>
+                    <option value="minimal_editorial">
+                      Style chữ: Chữ trắng đổ bóng nhẹ (Editorial)
+                    </option>
+                  </select>
+
+                  <select
+                    value={textPosition}
+                    onChange={(e) =>
+                      setTextPosition(e.target.value as TextPosition)
+                    }
+                    className="rounded-lg border border-white/15 bg-[#1b1633] px-2.5 py-1.5 text-xs text-purple-100"
+                  >
+                    <option value="top">Vị trí chữ: Phía trên (Chuẩn Reels)</option>
+                    <option value="center">Vị trí chữ: Giữa khung hình</option>
+                    <option value="bottom">Vị trí chữ: Phía dưới</option>
+                  </select>
+                </div>
+              )}
+            </div>
+
+            {/* Per-Scene Timeline Cards (Order + Text + Trim + Speed) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-purple-200/70">
+                <span>Timeline từng cảnh ({ordered.length} clip)</span>
+                <span className="flex items-center gap-1 text-[10px] normal-case text-purple-300/70">
+                  <Scissors className="h-3 w-3" />
+                  Bỏ trống Trim để giữ nguyên cả clip
+                </span>
+              </div>
+
               {ordered.map((s, idx) => (
                 <div
                   key={s.sceneNumber}
-                  className="studio-dark-subcard flex items-center justify-between px-3.5 py-2.5 text-xs"
+                  className="studio-dark-subcard space-y-2.5 p-3.5 text-xs"
                 >
-                  <div className="font-medium text-white">
-                    #{idx + 1} · Cảnh {s.sceneNumber}: {s.title}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-bold text-white">
+                      #{idx + 1} · Cảnh {s.sceneNumber}: {s.title}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => moveScene(idx, -1)}
+                        className="rounded-md border border-white/15 bg-white/5 p-1 text-purple-200 hover:bg-white/15 disabled:opacity-30"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === ordered.length - 1}
+                        onClick={() => moveScene(idx, 1)}
+                        className="rounded-md border border-white/15 bg-white/5 p-1 text-purple-200 hover:bg-white/15 disabled:opacity-30"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() => moveScene(idx, -1)}
-                      className="rounded-md border border-white/15 bg-white/5 p-1 text-purple-200 hover:bg-white/15 disabled:opacity-30"
-                    >
-                      <ArrowUp className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === ordered.length - 1}
-                      onClick={() => moveScene(idx, 1)}
-                      className="rounded-md border border-white/15 bg-white/5 p-1 text-purple-200 hover:bg-white/15 disabled:opacity-30"
-                    >
-                      <ArrowDown className="h-3.5 w-3.5" />
-                    </button>
+
+                  {enableTextOverlay && (
+                    <input
+                      type="text"
+                      value={s.overlayText}
+                      onChange={(e) =>
+                        updateClip(idx, { overlayText: e.target.value })
+                      }
+                      placeholder="Chữ hiện trên cảnh này (bỏ trống nếu không hiện chữ)..."
+                      className="w-full rounded-lg border border-white/15 bg-black/30 px-2.5 py-1.5 text-xs text-purple-50 placeholder:text-purple-200/35 focus:border-violet-400 focus:outline-none"
+                    />
+                  )}
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="mb-0.5 block text-[10px] text-purple-200/60">
+                        Cắt từ giây
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.5"
+                        value={s.trimStartSec}
+                        onChange={(e) =>
+                          updateClip(idx, { trimStartSec: e.target.value })
+                        }
+                        placeholder="0"
+                        className="w-full rounded-lg border border-white/15 bg-black/30 px-2 py-1 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-0.5 block text-[10px] text-purple-200/60">
+                        Lấy (giây)
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        step="0.5"
+                        value={s.trimDurationSec}
+                        onChange={(e) =>
+                          updateClip(idx, { trimDurationSec: e.target.value })
+                        }
+                        placeholder="Hết clip"
+                        className="w-full rounded-lg border border-white/15 bg-black/30 px-2 py-1 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-0.5 block text-[10px] text-purple-200/60">
+                        Tốc độ
+                      </label>
+                      <select
+                        value={s.speed}
+                        onChange={(e) =>
+                          updateClip(idx, { speed: Number(e.target.value) })
+                        }
+                        className="w-full rounded-lg border border-white/15 bg-[#1b1633] px-2 py-1 text-xs text-white"
+                      >
+                        <option value={0.8}>0.8x (Chậm)</option>
+                        <option value={1}>1.0x (Chuẩn)</option>
+                        <option value={1.25}>1.25x (Nhịp nhanh)</option>
+                        <option value={1.5}>1.5x (TikTok nhanh)</option>
+                      </select>
+                    </div>
                   </div>
                 </div>
               ))}
             </div>
 
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-purple-200/80">
-                Quy cách xuất MP4 (tỷ lệ dọc 9:16, H.264, 30 fps)
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setExportQuality("1080p")}
-                  className={`rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
-                    exportQuality === "1080p"
-                      ? "border-violet-400 bg-violet-600/30 text-white"
-                      : "border-white/15 bg-white/5 text-purple-200 hover:bg-white/10"
-                  }`}
-                >
-                  <div className="font-semibold">1080 × 1920 (Full HD)</div>
-                  <div className="text-[10px] text-purple-200/70">
-                    Chuẩn sắc nét TikTok / Reels
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setExportQuality("720p")}
-                  className={`rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
-                    exportQuality === "720p"
-                      ? "border-violet-400 bg-violet-600/30 text-white"
-                      : "border-white/15 bg-white/5 text-purple-200 hover:bg-white/10"
-                  }`}
-                >
-                  <div className="font-semibold">720 × 1280 (HD Nhanh)</div>
-                  <div className="text-[10px] text-purple-200/70">
-                    Ghép nhanh ~2x, nhẹ dung lượng
-                  </div>
-                </button>
+            {/* Quality + BGM */}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-purple-200/80">
+                  Quy cách xuất MP4 (9:16 · H.264)
+                </label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setExportQuality("1080p")}
+                    className={`rounded-xl border px-2.5 py-2 text-left text-xs transition-colors ${
+                      exportQuality === "1080p"
+                        ? "border-violet-400 bg-violet-600/30 text-white"
+                        : "border-white/15 bg-white/5 text-purple-200 hover:bg-white/10"
+                    }`}
+                  >
+                    <div className="font-semibold">1080p HD</div>
+                    <div className="text-[10px] text-purple-200/70">Chuẩn nét</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExportQuality("720p")}
+                    className={`rounded-xl border px-2.5 py-2 text-left text-xs transition-colors ${
+                      exportQuality === "720p"
+                        ? "border-violet-400 bg-violet-600/30 text-white"
+                        : "border-white/15 bg-white/5 text-purple-200 hover:bg-white/10"
+                    }`}
+                  >
+                    <div className="font-semibold">720p</div>
+                    <div className="text-[10px] text-purple-200/70">Xuất nhanh</div>
+                  </button>
+                </div>
               </div>
-            </div>
 
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-purple-200/80">
-                Nhạc nền MP3 (tùy chọn — tự hạ âm lượng còn 18% nếu có giọng KOC)
-              </label>
-              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2.5 text-xs text-purple-100 hover:bg-white/10">
-                <Music className="h-4 w-4 text-cyan-300" />
-                <span className="truncate">
-                  {musicFile ? musicFile.name : "Chọn file nhạc nền (.mp3 / .m4a)"}
-                </span>
-                <input
-                  type="file"
-                  accept="audio/*"
-                  className="hidden"
-                  onChange={(e) => setMusicFile(e.target.files?.[0] || null)}
-                />
-              </label>
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-purple-200/80">
+                  Nhạc nền MP3 (hạ 18% nếu có giọng)
+                </label>
+                <label className="flex h-[54px] cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 text-xs text-purple-100 hover:bg-white/10">
+                  <Music className="h-4 w-4 shrink-0 text-cyan-300" />
+                  <span className="truncate">
+                    {musicFile ? musicFile.name : "Chọn file .mp3 / .m4a"}
+                  </span>
+                  <input
+                    type="file"
+                    accept="audio/*"
+                    className="hidden"
+                    onChange={(e) => setMusicFile(e.target.files?.[0] || null)}
+                  />
+                </label>
+              </div>
             </div>
 
             <button
@@ -633,18 +1013,20 @@ export function VideoStitcher({
                 <>
                   <Wand2 className="h-4 w-4" />
                   <span>
-                    Export Video{savedVoiceoverAudioUrl ? " + Giọng KOC" : ""}
-                    {musicFile ? " + Nhạc nền" : ""} → MP4 9:16
+                    Auto-Edit &amp; Export MP4 9:16
+                    {enableTextOverlay ? " + Text" : ""}
+                    {savedVoiceoverAudioUrl ? " + Voice" : ""}
                   </span>
                 </>
               )}
             </button>
           </div>
 
-          <div className="space-y-3">
+          {/* Right 5 Cols: Centered 9:16 Video Preview */}
+          <div className="space-y-3 lg:col-span-5">
             {previewUrl ? (
               <>
-                <div className="mx-auto aspect-[9/16] max-w-[260px] overflow-hidden rounded-2xl border border-violet-400/30 bg-black shadow-lg shadow-violet-950/60">
+                <div className="mx-auto aspect-[9/16] max-w-[270px] overflow-hidden rounded-2xl border border-violet-400/30 bg-black shadow-lg shadow-violet-950/60">
                   <video
                     src={previewUrl}
                     controls
@@ -696,9 +1078,9 @@ export function VideoStitcher({
                 </div>
               </>
             ) : (
-              <div className="flex h-full min-h-[260px] flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-white/[0.03] p-6 text-center text-xs text-purple-200/60">
+              <div className="flex h-full min-h-[300px] flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-white/[0.03] p-6 text-center text-xs text-purple-200/60">
                 <Film className="mb-2 h-6 w-6 text-violet-400" />
-                Video MP4 9:16 hoàn chỉnh sẽ hiển thị ở đây sau khi Export.
+                Video MP4 9:16 hoàn chỉnh (đã đốt Text Hook, Voiceover &amp; Nhạc nền) sẽ hiển thị ở đây sau khi Export.
               </div>
             )}
           </div>
