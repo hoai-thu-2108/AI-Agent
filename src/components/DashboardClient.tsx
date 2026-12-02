@@ -231,128 +231,139 @@ export function DashboardClient() {
         </div>
       )}
 
-      {/* KOC Status Banner */}
-      {!loading &&
-        (koc ? (
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-5 py-3.5">
-            <div className="flex items-center gap-3">
-              <img
-                src={koc.faceImageUrl}
-                alt={koc.name}
-                className="h-10 w-10 rounded-full border border-emerald-300 object-cover"
-              />
-              <div>
-                <div className="flex items-center gap-1.5 text-sm font-semibold text-emerald-950">
-                  <UserCheck className="h-4 w-4 text-emerald-600" />
-                  Đã khóa KOC cố định: {koc.name}
-                </div>
-                <p className="line-clamp-1 max-w-xl text-xs text-emerald-800/80">
-                  {koc.characterDna}
-                </p>
-              </div>
+      {/* Hero Banner + Production Overview (Ref Image 1) */}
+      <div className="grid gap-5 lg:grid-cols-12">
+        {/* Dreamy Lavender Welcome Hero */}
+        <div className="hero-lavender-banner relative flex flex-col justify-between overflow-hidden rounded-3xl p-6 lg:col-span-7 sm:flex-row sm:items-center">
+          <div className="relative z-10 max-w-md space-y-3">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/75 px-3 py-1 text-[11px] font-bold text-violet-800 backdrop-blur-xs">
+              <Sparkles className="h-3 w-3 text-violet-600" />
+              AI Fashion Creative Studio
+            </span>
+            <h1 className="text-2xl font-bold tracking-tight text-[#1e1242]">
+              Xin chào! Sẵn sàng tạo video viral hôm nay?
+            </h1>
+            <p className="text-xs leading-relaxed text-[#4c3f78]">
+              Khóa KOC cố định · Bảo toàn họa tiết sản phẩm · 6 Viral Playbook · Veo 3 &amp; Voiceover KOC.
+            </p>
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <button
+                onClick={() => setShowForm((v) => !v)}
+                className="btn-ai-magic inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-bold"
+              >
+                {showForm ? (
+                  <>
+                    <X className="h-3.5 w-3.5" />
+                    <span>Đóng form tạo mới</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Tạo chiến dịch mới</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </>
+                )}
+              </button>
+              <Link
+                href="/koc"
+                className="inline-flex items-center gap-1.5 rounded-full border border-violet-200 bg-white/80 px-4 py-2.5 text-xs font-semibold text-violet-900 hover:bg-white"
+              >
+                <UserCheck className="h-3.5 w-3.5 text-violet-600" />
+                <span>{koc ? `KOC: ${koc.name}` : "Khóa KOC ngay"}</span>
+              </Link>
             </div>
-            <Link
-              href="/koc"
-              className="rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-medium text-emerald-900 hover:bg-emerald-50"
-            >
-              Chỉnh sửa KOC
-            </Link>
           </div>
-        ) : (
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4">
-            <div className="flex items-start gap-3">
-              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
-              <div>
-                <div className="text-sm font-semibold text-amber-950">
-                  Bạn chưa khóa nhân vật KOC cố định
-                </div>
-                <p className="text-xs text-amber-800">
-                  Hãy upload ảnh toàn thân &amp; ảnh chân dung KOC 1 lần duy nhất để Agent 03 &amp; 04 giữ nguyên nhân vật xuyên suốt mọi video.
-                </p>
-              </div>
-            </div>
-            <Link
-              href="/koc"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-700"
-            >
-              <span>Thiết lập KOC ngay</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
-        ))}
 
-      {/* 4 Compact Dashboard KPI Cards (Mục 7.1) */}
-      {!loading && (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-          <div className="studio-card p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+          {koc?.faceImageUrl && (
+            <div className="relative mt-4 hidden shrink-0 sm:mt-0 sm:block">
+              <div className="relative h-36 w-32 overflow-hidden rounded-2xl border-2 border-white/80 shadow-lg shadow-violet-900/15">
+                <img
+                  src={koc.faceImageUrl}
+                  alt={koc.name}
+                  className="h-full w-full object-cover"
+                />
+                <span className="absolute right-1.5 bottom-1.5 rounded-full bg-emerald-500 px-2 py-0.5 text-[9px] font-bold text-white shadow">
+                  KOC Lock
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* 2x2 Production Overview Card */}
+        <div className="studio-card flex flex-col justify-between p-5 lg:col-span-5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-[#18142b]">
+              Tổng quan sản xuất
+            </h2>
+            <span className="rounded-full bg-[#f3eeff] px-2.5 py-0.5 text-[10px] font-semibold text-violet-700">
+              Live Neon DB
+            </span>
+          </div>
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            <div className="rounded-2xl border border-purple-100/80 bg-[#faf8ff] p-3.5">
+              <div className="text-[11px] font-medium text-[#6c6784]">
                 Tổng chiến dịch
-              </span>
-              <span className="h-2 w-2 rounded-full bg-zinc-900" />
+              </div>
+              <div className="mt-1 text-2xl font-bold tabular-nums text-[#18142b]">
+                {products.length}
+              </div>
             </div>
-            <div className="mt-2 text-2xl font-bold tabular-nums text-zinc-900">
-              {products.length}
-            </div>
-          </div>
-          <div className="studio-card p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+            <div className="rounded-2xl border border-amber-100 bg-amber-50/50 p-3.5">
+              <div className="text-[11px] font-medium text-amber-800">
                 Chờ phê duyệt
-              </span>
-              <span className="h-2 w-2 rounded-full bg-amber-500" />
+              </div>
+              <div className="mt-1 text-2xl font-bold tabular-nums text-amber-600">
+                {products.filter((p) => p.needsApproval).length}
+              </div>
             </div>
-            <div className="mt-2 text-2xl font-bold tabular-nums text-amber-600">
-              {products.filter((p) => p.needsApproval).length}
-            </div>
-          </div>
-          <div className="studio-card p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+            <div className="rounded-2xl border border-rose-100 bg-rose-50/50 p-3.5">
+              <div className="text-[11px] font-medium text-rose-800">
                 Đang render / Lỗi
-              </span>
-              <span className="h-2 w-2 rounded-full bg-rose-500" />
+              </div>
+              <div className="mt-1 text-2xl font-bold tabular-nums text-rose-600">
+                {products.reduce(
+                  (acc, p) =>
+                    acc + (p.renderingCount ?? 0) + (p.failedCount ?? 0),
+                  0
+                )}
+              </div>
             </div>
-            <div className="mt-2 text-2xl font-bold tabular-nums text-rose-600">
-              {products.reduce(
-                (acc, p) =>
-                  acc + (p.renderingCount ?? 0) + (p.failedCount ?? 0),
-                0
-              )}
-            </div>
-          </div>
-          <div className="studio-card p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+            <div className="rounded-2xl border border-emerald-100 bg-emerald-50/60 p-3.5">
+              <div className="text-[11px] font-medium text-emerald-800">
                 MP4 9:16 hoàn tất
-              </span>
-              <span className="h-2 w-2 rounded-full bg-emerald-500" />
-            </div>
-            <div className="mt-2 text-2xl font-bold tabular-nums text-emerald-600">
-              {products.filter((p) => p.hasFinalMp4).length}
+              </div>
+              <div className="mt-1 text-2xl font-bold tabular-nums text-emerald-600">
+                {products.filter((p) => p.hasFinalMp4).length}
+              </div>
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* KOC Warning Banner if not locked yet */}
+      {!loading && !koc && (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+            <div>
+              <div className="text-sm font-semibold text-amber-950">
+                Bạn chưa khóa nhân vật KOC cố định
+              </div>
+              <p className="text-xs text-amber-800">
+                Hãy upload ảnh toàn thân, chân dung &amp; phòng cố định KOC 1 lần duy nhất để mọi video giữ nguyên nhân vật.
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/koc"
+            className="inline-flex items-center gap-1.5 rounded-full bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+          >
+            <span>Thiết lập KOC ngay</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
         </div>
       )}
-
-      {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-zinc-900">
-            Thư viện Sản phẩm &amp; Studio Video
-          </h1>
-          <p className="text-sm text-zinc-500">
-            Thêm ảnh sản phẩm thời trang → Agent 02 phân tích → Agent 03 lên Video Brief 8 mục → Agent 04 Try-on &amp; Veo 3 → Agent 05 viết Content.
-          </p>
-        </div>
-        <button
-          onClick={() => setShowForm((v) => !v)}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-zinc-800"
-        >
-          {showForm ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-          <span>{showForm ? "Đóng form" : "Thêm sản phẩm mới"}</span>
-        </button>
-      </div>
 
       {error && (
         <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
@@ -606,7 +617,7 @@ export function DashboardClient() {
                 <div className="mt-4 flex items-center justify-between gap-2 border-t border-zinc-100 pt-3">
                   <Link
                     href={`/studio/${p.id}`}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3 py-2 text-xs font-semibold text-white shadow-xs hover:bg-violet-700"
                   >
                     <span>Mở Studio</span>
                     <ArrowRight className="h-3.5 w-3.5" />

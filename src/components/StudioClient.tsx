@@ -66,6 +66,57 @@ interface StudioPayload {
 
 type StudioTab = "analyst" | "director" | "images" | "video" | "social";
 
+function ScoreRing({
+  score,
+  label,
+  sub,
+  color,
+}: {
+  score: number;
+  label: string;
+  sub: string;
+  color: string;
+}) {
+  const radius = 20;
+  const circumference = 2 * Math.PI * radius;
+  const offset = circumference - (Math.min(100, Math.max(0, score)) / 100) * circumference;
+
+  return (
+    <div className="studio-dark-subcard flex items-center justify-between px-3.5 py-2.5">
+      <div>
+        <div className="text-xs font-semibold text-white">{label}</div>
+        <div className="text-[10px] text-purple-200/60">{sub}</div>
+      </div>
+      <div className="relative flex h-12 w-12 shrink-0 items-center justify-center">
+        <svg className="h-12 w-12 -rotate-90" viewBox="0 0 48 48">
+          <circle
+            cx="24"
+            cy="24"
+            r={radius}
+            fill="none"
+            stroke="rgba(255,255,255,0.1)"
+            strokeWidth="4"
+          />
+          <circle
+            cx="24"
+            cy="24"
+            r={radius}
+            fill="none"
+            stroke={color}
+            strokeWidth="4"
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={offset}
+          />
+        </svg>
+        <span className="absolute text-[11px] font-bold tabular-nums text-white">
+          {score}%
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export function StudioClient({ productId }: { productId: number }) {
   const [data, setData] = useState<StudioPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1876,20 +1927,20 @@ export function StudioClient({ productId }: { productId: number }) {
             </div>
           ) : (
             <>
-              {/* Master Try-on + Side-by-Side QA */}
-              <div className="studio-card space-y-5 p-6">
-                <div className="flex flex-wrap items-center justify-between gap-3">
+              {/* Master Try-on + Side-by-Side QA — Cosmic Dark Studio (Ref Image 2: Deena Studio) */}
+              <div className="studio-dark-panel space-y-5 p-6">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
                   <div>
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-base font-bold text-zinc-900">
-                        1. Ảnh Master Try-on (KOC mặc sản phẩm) &amp; Kiểm định Product Fidelity
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-base font-bold text-white">
+                        1. Character Lock &amp; Master Try-on Studio
                       </h2>
                       <span
                         className={cn(
                           "rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
                           activeAsset?.imagesApproved
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-amber-100 text-amber-800"
+                            ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/30"
+                            : "bg-amber-500/20 text-amber-300 border border-amber-400/30"
                         )}
                       >
                         {activeAsset?.imagesApproved
@@ -1897,8 +1948,8 @@ export function StudioClient({ productId }: { productId: number }) {
                           : "Chờ duyệt"}
                       </span>
                     </div>
-                    <p className="mt-0.5 text-xs text-stone-500">
-                      Soi kỹ họa tiết, đường nét sản phẩm và khuôn mặt KOC. Chỉ khi bạn bấm <strong>Duyệt Bộ Ảnh</strong> thì Video Studio mới mở khóa Render Veo 3.
+                    <p className="mt-0.5 text-xs text-purple-200/70">
+                      Soi kỹ độ khớp KOC &amp; họa tiết sản phẩm bằng Consistency Score trước khi bấm Duyệt mở khóa Veo 3.
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -1920,7 +1971,7 @@ export function StudioClient({ productId }: { productId: number }) {
                       </span>
                     </button>
 
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-stone-50">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-medium text-purple-100 hover:bg-white/10">
                       <Upload className="h-3.5 w-3.5" />
                       <span>Upload ảnh Try-on ngoài</span>
                       <input
@@ -1936,27 +1987,27 @@ export function StudioClient({ productId }: { productId: number }) {
                   </div>
                 </div>
 
-                {/* Active Locked Background Strip inside Image Studio (Quick-switch without regenerating Brief!) */}
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-stone-50/80 px-4 py-2.5 text-xs">
+                {/* Active Locked Background Strip inside Image Studio */}
+                <div className="studio-dark-subcard flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
                   <div className="flex items-center gap-2.5">
                     {activeBrief.backgroundImageUrl ? (
                       <img
                         src={activeBrief.backgroundImageUrl}
                         alt="Locked Background"
-                        className="h-10 w-8 rounded-md border border-stone-200 object-cover"
+                        className="h-10 w-8 rounded-md border border-white/15 object-cover"
                       />
                     ) : null}
                     <div>
-                      <div className="font-semibold text-zinc-900">
+                      <div className="font-semibold text-white">
                         Bối cảnh đang khóa:{" "}
-                        <span className="text-rose-700">
+                        <span className="text-violet-300">
                           {activeBrief.backgroundImageUrl
                             ? activeBrief.backgroundLabel || "Ảnh nền cố định"
                             : `AI tự dựng (${getScenarioMeta(activeBrief.scenario).label})`}
                         </span>
                       </div>
-                      <div className="text-[11px] text-stone-500">
-                        Đổi nhanh phòng KOC hoặc upload ảnh quán cafe / phố riêng trước khi bấm Tạo Master Try-on.
+                      <div className="text-[11px] text-purple-200/60">
+                        Đổi nhanh phòng KOC hoặc upload ảnh quán cafe / phố riêng trước khi tạo Master Try-on.
                       </div>
                     </div>
                   </div>
@@ -1971,14 +2022,14 @@ export function StudioClient({ productId }: { productId: number }) {
                         className={cn(
                           "rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors",
                           activeBrief.backgroundImageUrl === bg.imageUrl
-                            ? "border-rose-500 bg-rose-600 text-white"
-                            : "border-stone-300 bg-white text-zinc-700 hover:bg-stone-100"
+                            ? "border-violet-400 bg-violet-600 text-white"
+                            : "border-white/15 bg-white/5 text-purple-100 hover:bg-white/10"
                         )}
                       >
                         {bg.name}
                       </button>
                     ))}
-                    <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:bg-stone-100">
+                    <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-purple-100 hover:bg-white/10">
                       {uploadingBg ? (
                         <Loader2 className="h-3 w-3 animate-spin" />
                       ) : (
@@ -1999,7 +2050,7 @@ export function StudioClient({ productId }: { productId: number }) {
                       <button
                         type="button"
                         onClick={() => handleUpdateBriefBackground(null, null)}
-                        className="rounded-lg border border-stone-200 bg-white px-2 py-1 text-[11px] text-stone-500 hover:bg-stone-100"
+                        className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-purple-200/70 hover:bg-white/10"
                       >
                         Bỏ ảnh nền
                       </button>
@@ -2007,28 +2058,36 @@ export function StudioClient({ productId }: { productId: number }) {
                   </div>
                 </div>
 
+                {/* 3-Column Deena Studio Comparison */}
                 <div className="grid gap-5 md:grid-cols-3">
+                  {/* Col 1: Original Product Reference */}
                   <div className="space-y-2">
-                    <div className="text-xs font-semibold text-stone-500">
-                      Sản phẩm gốc (Chuẩn họa tiết)
+                    <div className="text-xs font-semibold text-purple-200/80">
+                      Original Product (Chuẩn họa tiết)
                     </div>
-                    <img
-                      src={product.imageUrls[0]}
-                      alt="Original Product"
-                      className="aspect-[3/4] w-full rounded-xl border border-stone-200 object-cover"
-                    />
+                    <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-white/5">
+                      <img
+                        src={product.imageUrls[0]}
+                        alt="Original Product"
+                        className="aspect-[3/4] w-full object-cover"
+                      />
+                      <span className="absolute top-2.5 left-2.5 rounded-full bg-black/65 px-2.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-xs">
+                        Original
+                      </span>
+                    </div>
                   </div>
 
+                  {/* Col 2: Master Try-on Preview */}
                   <div className="space-y-2">
-                    <div className="text-xs font-semibold text-stone-500">
-                      Ảnh KOC Master Try-on
+                    <div className="text-xs font-semibold text-purple-200/80">
+                      KOC Master Try-on Candidate
                     </div>
                     {activeAsset?.masterTryOnImageUrl ? (
-                      <div className="relative">
+                      <div className="relative overflow-hidden rounded-2xl border border-violet-400/35 bg-black/30 shadow-lg shadow-violet-950/50">
                         <img
                           src={activeAsset.masterTryOnImageUrl}
                           alt="Master Try-on"
-                          className="aspect-[3/4] w-full rounded-xl border border-stone-200 object-cover"
+                          className="aspect-[3/4] w-full object-cover"
                         />
                         <button
                           type="button"
@@ -2038,114 +2097,124 @@ export function StudioClient({ productId }: { productId: number }) {
                               `master-tryon-${product.id}.png`
                             )
                           }
-                          className="absolute right-2 bottom-2 rounded-lg bg-zinc-900/80 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-zinc-900"
+                          className="absolute right-2.5 bottom-2.5 rounded-lg bg-black/75 px-2.5 py-1.5 text-[11px] font-medium text-white backdrop-blur-xs hover:bg-black"
                         >
                           <Download className="mr-1 inline h-3 w-3" />
                           Tải ảnh
                         </button>
                       </div>
                     ) : (
-                      <div className="flex aspect-[3/4] items-center justify-center rounded-xl border-2 border-dashed border-stone-200 bg-stone-50 p-4 text-center text-xs text-stone-500">
+                      <div className="flex aspect-[3/4] items-center justify-center rounded-2xl border-2 border-dashed border-white/15 bg-white/[0.03] p-4 text-center text-xs text-purple-200/60">
                         Bấm &ldquo;Tạo Master Try-on&rdquo; hoặc upload ảnh Try-on bên trên.
                       </div>
                     )}
                   </div>
 
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-stone-500">
-                        Image QC Report (AI Vision QA)
-                      </span>
-                      {activeAsset?.masterTryOnImageUrl && (
-                        <button
-                          type="button"
-                          disabled={tryOnLoading}
-                          onClick={() => handleMasterTryOn("qa")}
-                          className="text-[11px] font-medium text-violet-600 hover:underline"
-                        >
-                          Chấm lại
-                        </button>
-                      )}
-                    </div>
-                    {activeAsset?.qaReport ? (
-                      <div
-                        className={cn(
-                          "space-y-3 rounded-xl border p-4",
-                          activeAsset.qaReport.passed
-                            ? "border-emerald-200 bg-emerald-50/70"
-                            : "border-amber-200 bg-amber-50/70"
+                  {/* Col 3: Consistency Score Rings (Ref Image 2) */}
+                  <div className="flex flex-col justify-between space-y-3">
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-purple-200/80">
+                          Consistency Score (AI QA)
+                        </span>
+                        {activeAsset?.masterTryOnImageUrl && (
+                          <button
+                            type="button"
+                            disabled={tryOnLoading}
+                            onClick={() => handleMasterTryOn("qa")}
+                            className="text-[11px] font-medium text-violet-300 hover:underline"
+                          >
+                            Chấm lại
+                          </button>
                         )}
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-zinc-900">
-                            Tổng điểm độ khớp
-                          </span>
-                          <span
+                      </div>
+
+                      {activeAsset?.qaReport ? (
+                        <div className="space-y-2">
+                          <ScoreRing
+                            score={activeAsset.qaReport.kocIdentityMatch}
+                            label="Core KOC Identity"
+                            sub="Khuôn mặt, tóc, vóc dáng"
+                            color="#a855f7"
+                          />
+                          <ScoreRing
+                            score={activeAsset.qaReport.patternAndPrintMatch}
+                            label="Pattern & Print Lock"
+                            sub="Họa tiết, đường may, logo"
+                            color="#ec4899"
+                          />
+                          <ScoreRing
+                            score={activeAsset.qaReport.silhouetteAndCutMatch}
+                            label="Silhouette & Fit"
+                            sub="Phom dáng, cổ & chiều dài"
+                            color="#f59e0b"
+                          />
+                          <ScoreRing
+                            score={activeAsset.qaReport.colorAccuracy}
+                            label="Color Accuracy"
+                            sub="Độ chuẩn màu sắc thật"
+                            color="#10b981"
+                          />
+
+                          <div
                             className={cn(
-                              "rounded-full px-2.5 py-0.5 text-sm font-bold tabular-nums",
+                              "rounded-xl border p-3 text-xs",
                               activeAsset.qaReport.passed
-                                ? "bg-emerald-600 text-white"
-                                : "bg-amber-600 text-white"
+                                ? "border-emerald-400/30 bg-emerald-500/10 text-emerald-200"
+                                : "border-amber-400/30 bg-amber-500/10 text-amber-200"
                             )}
                           >
-                            {activeAsset.qaReport.overallScore}/100
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2 text-xs">
-                          <div className="rounded-lg bg-white/85 p-2">
-                            <div className="text-[10px] text-stone-500">Giống KOC</div>
-                            <div className="font-bold tabular-nums">
-                              {activeAsset.qaReport.kocIdentityMatch}%
+                            <div className="font-bold">
+                              Tổng điểm: {activeAsset.qaReport.overallScore}/100 ·{" "}
+                              {activeAsset.qaReport.passed
+                                ? "Đạt chuẩn duyệt"
+                                : "Cần kiểm tra lại"}
                             </div>
-                          </div>
-                          <div className="rounded-lg bg-white/85 p-2">
-                            <div className="text-[10px] text-stone-500">
-                              Họa tiết / Đường nét
-                            </div>
-                            <div className="font-bold tabular-nums">
-                              {activeAsset.qaReport.patternAndPrintMatch}%
-                            </div>
-                          </div>
-                          <div className="rounded-lg bg-white/85 p-2">
-                            <div className="text-[10px] text-stone-500">Phom dáng</div>
-                            <div className="font-bold tabular-nums">
-                              {activeAsset.qaReport.silhouetteAndCutMatch}%
-                            </div>
-                          </div>
-                          <div className="rounded-lg bg-white/85 p-2">
-                            <div className="text-[10px] text-stone-500">Màu sắc</div>
-                            <div className="font-bold tabular-nums">
-                              {activeAsset.qaReport.colorAccuracy}%
-                            </div>
+                            <p className="mt-1 text-[11px] opacity-90">
+                              {activeAsset.qaReport.verdict}
+                            </p>
+                            {activeAsset.qaReport.issues.length > 0 && (
+                              <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[10px] text-amber-200/90">
+                                {activeAsset.qaReport.issues.map((iss, i) => (
+                                  <li key={i}>{iss}</li>
+                                ))}
+                              </ul>
+                            )}
                           </div>
                         </div>
+                      ) : (
+                        <div className="flex aspect-[3/4] items-center justify-center rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-center text-xs text-purple-200/60">
+                          Chỉ số Consistency Score sẽ tự động chấm ngay khi có ảnh Master Try-on.
+                        </div>
+                      )}
+                    </div>
 
-                        <p className="text-xs font-medium text-zinc-800">
-                          {activeAsset.qaReport.verdict}
-                        </p>
-
-                        {activeAsset.qaReport.issues.length > 0 && (
-                          <ul className="list-disc space-y-1 pl-4 text-[11px] text-amber-900">
-                            {activeAsset.qaReport.issues.map((iss, i) => (
-                              <li key={i}>{iss}</li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="flex aspect-[3/4] items-center justify-center rounded-xl border border-stone-200 bg-stone-50 p-4 text-center text-xs text-stone-500">
-                        Báo cáo QA sẽ tự động chạy ngay khi có ảnh Master Try-on.
-                      </div>
+                    {activeAsset?.masterTryOnImageUrl && (
+                      <button
+                        type="button"
+                        disabled={tryOnLoading}
+                        onClick={async () => {
+                          await handleMasterTryOn("approve_images", true);
+                          setActiveTab("video");
+                        }}
+                        className="btn-approve-glow inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                        <span>
+                          {activeAsset.imagesApproved
+                            ? "Đã duyệt → Mở Video Studio"
+                            : "Approve · Duyệt Bộ Ảnh"}
+                        </span>
+                      </button>
                     )}
                   </div>
                 </div>
 
-                {/* Try-on Version History */}
+                {/* Try-on Candidate Version Strip */}
                 {activeAsset && (activeAsset.tryOnHistory?.length ?? 0) > 1 && (
-                  <div className="border-t border-stone-100 pt-4">
-                    <div className="mb-2 text-xs font-semibold text-stone-600">
-                      Lịch sử các phiên bản Master Try-on (bấm để khôi phục bản đẹp nhất)
+                  <div className="border-t border-white/10 pt-4">
+                    <div className="mb-2 text-xs font-semibold text-purple-200/75">
+                      Lịch sử các phiên bản Candidate (bấm để chọn lại bản đẹp nhất)
                     </div>
                     <div className="flex flex-wrap gap-2.5">
                       {activeAsset.tryOnHistory.map((h, i) => {
@@ -2162,18 +2231,18 @@ export function StudioClient({ productId }: { productId: number }) {
                             className={cn(
                               "relative h-24 w-18 overflow-hidden rounded-xl border-2 transition-all",
                               selected
-                                ? "border-rose-500 ring-2 ring-rose-200"
-                                : "border-stone-200 opacity-75 hover:opacity-100"
+                                ? "border-fuchsia-400 ring-2 ring-fuchsia-500/40"
+                                : "border-white/15 opacity-70 hover:opacity-100"
                             )}
                           >
                             <img
                               src={h.imageUrl}
-                              alt={`Version ${i + 1}`}
+                              alt={`Candidate ${i + 1}`}
                               className="h-full w-full object-cover"
                             />
                             {typeof h.qaScore === "number" && (
-                              <span className="absolute bottom-1 left-1 rounded bg-zinc-900/80 px-1 py-0.5 text-[10px] font-bold text-white">
-                                {h.qaScore}đ
+                              <span className="absolute bottom-1 left-1 rounded bg-black/80 px-1 py-0.5 text-[10px] font-bold text-white">
+                                {h.qaScore}%
                               </span>
                             )}
                           </button>

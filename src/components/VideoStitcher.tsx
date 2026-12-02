@@ -408,35 +408,35 @@ export function VideoStitcher({
   const previewUrl = localOutputUrl || savedFinalMp4Url;
 
   return (
-    <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs space-y-6">
+    <div className="studio-dark-panel space-y-6 p-6">
       <div>
-        <h3 className="flex items-center gap-2 text-base font-semibold text-zinc-900">
-          <Film className="h-4 w-4 text-violet-600" />
-          Bước 5–6: Giọng đọc KOC (Voiceover), Ghép Scene &amp; Xuất MP4 9:16
+        <h3 className="flex items-center gap-2 text-base font-bold text-white">
+          <Film className="h-4 w-4 text-violet-400" />
+          Bước 5–6: Voiceover KOC, Timeline Ghép Scene &amp; Xuất MP4 9:16
         </h3>
-        <p className="mt-0.5 text-xs text-zinc-500">
-          Tạo giọng đọc KOC tiếng Việt miễn phí (Edge Neural TTS) hoặc upload file giọng riêng, sau đó FFmpeg.wasm tự mix Giọng KOC (100%) + Nhạc nền (18%) ngay trên trình duyệt.
+        <p className="mt-0.5 text-xs text-purple-200/70">
+          Tạo giọng đọc KOC tiếng Việt miễn phí (Edge Neural TTS) hoặc upload file giọng riêng, FFmpeg.wasm tự mix Giọng KOC (100%) + Nhạc nền (18%) ngay trên trình duyệt.
         </p>
       </div>
 
       {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+        <div className="rounded-xl border border-rose-400/30 bg-rose-500/15 p-3 text-xs text-rose-200">
           {error}
         </div>
       )}
 
       {/* KOC Voiceover Studio */}
-      <div className="rounded-xl border border-violet-200/80 bg-violet-50/40 p-4 space-y-3">
+      <div className="studio-dark-subcard space-y-3 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-violet-950">
-            <Mic className="h-4 w-4 text-violet-600" />
+          <div className="flex items-center gap-1.5 text-xs font-bold text-violet-300">
+            <Mic className="h-4 w-4 text-violet-400" />
             <span>Giọng đọc KOC (Voiceover tiếng Việt)</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={voiceModel}
               onChange={(e) => setVoiceModel(e.target.value)}
-              className="rounded-lg border border-violet-200 bg-white px-2 py-1 text-xs text-zinc-700"
+              className="rounded-lg border border-white/15 bg-[#1b1633] px-2.5 py-1 text-xs text-purple-100"
             >
               <option value="vi-VN-HoaiMyNeural">Nữ · Hoài My (Neural)</option>
               <option value="vi-VN-NamMinhNeural">Nam · Nam Minh (Neural)</option>
@@ -444,7 +444,7 @@ export function VideoStitcher({
             <select
               value={voiceRate}
               onChange={(e) => setVoiceRate(e.target.value)}
-              className="rounded-lg border border-violet-200 bg-white px-2 py-1 text-xs text-zinc-700"
+              className="rounded-lg border border-white/15 bg-[#1b1633] px-2.5 py-1 text-xs text-purple-100"
             >
               <option value="-5%">Tốc độ -5% (chậm rãi)</option>
               <option value="+0%">Tốc độ chuẩn</option>
@@ -459,7 +459,7 @@ export function VideoStitcher({
           value={voiceScript}
           onChange={(e) => setVoiceScript(e.target.value)}
           placeholder="Nhập hoặc chỉnh sửa lời thoại review tiếng Việt (~45–75 chữ cho video 15–25s)..."
-          className="w-full rounded-lg border border-violet-200 bg-white p-2.5 text-xs leading-relaxed text-zinc-800 focus:border-violet-500 focus:outline-none"
+          className="w-full rounded-xl border border-white/15 bg-black/30 p-3 text-xs leading-relaxed text-purple-50 placeholder:text-purple-200/40 focus:border-violet-400 focus:outline-none"
         />
 
         <div className="flex flex-wrap items-center gap-2">
@@ -467,7 +467,7 @@ export function VideoStitcher({
             type="button"
             disabled={generatingVoice || !voiceScript.trim()}
             onClick={handleGenerateVoice}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
+            className="btn-ai-magic inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold disabled:opacity-50"
           >
             {generatingVoice ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -481,7 +481,7 @@ export function VideoStitcher({
             </span>
           </button>
 
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50">
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-purple-100 hover:bg-white/10">
             {uploadingVoice ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
@@ -503,7 +503,7 @@ export function VideoStitcher({
             <button
               type="button"
               onClick={handleDeleteVoice}
-              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-2 text-xs font-medium text-red-600 hover:bg-red-50"
+              className="inline-flex items-center gap-1 rounded-xl border border-rose-400/30 bg-rose-500/10 px-2.5 py-2 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
             >
               <Trash2 className="h-3.5 w-3.5" />
               <span>Xóa giọng</span>
@@ -524,22 +524,22 @@ export function VideoStitcher({
 
       {/* Stitch Controls & Preview */}
       {ordered.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50 p-6 text-center text-xs text-zinc-500">
+        <div className="rounded-xl border border-dashed border-white/15 bg-white/[0.03] p-6 text-center text-xs text-purple-200/60">
           Chưa có clip scene nào hoàn tất ở Bước 4. Hãy render bằng Veo 3 API hoặc upload clip từ Google Pro trước.
         </div>
       ) : (
         <div className="grid gap-6 lg:grid-cols-2">
           <div className="space-y-4">
             <div className="space-y-2">
-              <div className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
-                Thứ tự ghép ({ordered.length} clip sẵn sàng)
+              <div className="text-xs font-semibold uppercase tracking-wide text-purple-200/70">
+                Thứ tự Timeline ({ordered.length} clip sẵn sàng)
               </div>
               {ordered.map((s, idx) => (
                 <div
                   key={s.sceneNumber}
-                  className="flex items-center justify-between rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-xs"
+                  className="studio-dark-subcard flex items-center justify-between px-3.5 py-2.5 text-xs"
                 >
-                  <div className="font-medium text-zinc-800">
+                  <div className="font-medium text-white">
                     #{idx + 1} · Cảnh {s.sceneNumber}: {s.title}
                   </div>
                   <div className="flex items-center gap-1">
@@ -547,7 +547,7 @@ export function VideoStitcher({
                       type="button"
                       disabled={idx === 0}
                       onClick={() => moveScene(idx, -1)}
-                      className="rounded-md border border-zinc-200 bg-white p-1 text-zinc-600 hover:bg-zinc-100 disabled:opacity-30"
+                      className="rounded-md border border-white/15 bg-white/5 p-1 text-purple-200 hover:bg-white/15 disabled:opacity-30"
                     >
                       <ArrowUp className="h-3.5 w-3.5" />
                     </button>
@@ -555,7 +555,7 @@ export function VideoStitcher({
                       type="button"
                       disabled={idx === ordered.length - 1}
                       onClick={() => moveScene(idx, 1)}
-                      className="rounded-md border border-zinc-200 bg-white p-1 text-zinc-600 hover:bg-zinc-100 disabled:opacity-30"
+                      className="rounded-md border border-white/15 bg-white/5 p-1 text-purple-200 hover:bg-white/15 disabled:opacity-30"
                     >
                       <ArrowDown className="h-3.5 w-3.5" />
                     </button>
@@ -565,7 +565,7 @@ export function VideoStitcher({
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-zinc-700">
+              <label className="mb-1.5 block text-xs font-medium text-purple-200/80">
                 Quy cách xuất MP4 (tỷ lệ dọc 9:16, H.264, 30 fps)
               </label>
               <div className="grid grid-cols-2 gap-2">
@@ -574,16 +574,12 @@ export function VideoStitcher({
                   onClick={() => setExportQuality("1080p")}
                   className={`rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
                     exportQuality === "1080p"
-                      ? "border-zinc-900 bg-zinc-900 text-white"
-                      : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                      ? "border-violet-400 bg-violet-600/30 text-white"
+                      : "border-white/15 bg-white/5 text-purple-200 hover:bg-white/10"
                   }`}
                 >
                   <div className="font-semibold">1080 × 1920 (Full HD)</div>
-                  <div
-                    className={`text-[10px] ${
-                      exportQuality === "1080p" ? "text-zinc-300" : "text-zinc-500"
-                    }`}
-                  >
+                  <div className="text-[10px] text-purple-200/70">
                     Chuẩn sắc nét TikTok / Reels
                   </div>
                 </button>
@@ -592,28 +588,24 @@ export function VideoStitcher({
                   onClick={() => setExportQuality("720p")}
                   className={`rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
                     exportQuality === "720p"
-                      ? "border-zinc-900 bg-zinc-900 text-white"
-                      : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                      ? "border-violet-400 bg-violet-600/30 text-white"
+                      : "border-white/15 bg-white/5 text-purple-200 hover:bg-white/10"
                   }`}
                 >
                   <div className="font-semibold">720 × 1280 (HD Nhanh)</div>
-                  <div
-                    className={`text-[10px] ${
-                      exportQuality === "720p" ? "text-zinc-300" : "text-zinc-500"
-                    }`}
-                  >
-                    Ghép nhanh hơn ~2x, nhẹ dung lượng
+                  <div className="text-[10px] text-purple-200/70">
+                    Ghép nhanh ~2x, nhẹ dung lượng
                   </div>
                 </button>
               </div>
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-zinc-700">
+              <label className="mb-1.5 block text-xs font-medium text-purple-200/80">
                 Nhạc nền MP3 (tùy chọn — tự hạ âm lượng còn 18% nếu có giọng KOC)
               </label>
-              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-700 hover:bg-zinc-50">
-                <Music className="h-4 w-4 text-zinc-400" />
+              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2.5 text-xs text-purple-100 hover:bg-white/10">
+                <Music className="h-4 w-4 text-cyan-300" />
                 <span className="truncate">
                   {musicFile ? musicFile.name : "Chọn file nhạc nền (.mp3 / .m4a)"}
                 </span>
@@ -630,7 +622,7 @@ export function VideoStitcher({
               type="button"
               disabled={stitching}
               onClick={handleStitch}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-zinc-800 disabled:opacity-50"
+              className="btn-ai-magic inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold disabled:opacity-50"
             >
               {stitching ? (
                 <>
@@ -641,7 +633,7 @@ export function VideoStitcher({
                 <>
                   <Wand2 className="h-4 w-4" />
                   <span>
-                    Ghép Video{savedVoiceoverAudioUrl ? " + Giọng KOC" : ""}
+                    Export Video{savedVoiceoverAudioUrl ? " + Giọng KOC" : ""}
                     {musicFile ? " + Nhạc nền" : ""} → MP4 9:16
                   </span>
                 </>
@@ -652,7 +644,7 @@ export function VideoStitcher({
           <div className="space-y-3">
             {previewUrl ? (
               <>
-                <div className="mx-auto aspect-[9/16] max-w-[260px] overflow-hidden rounded-2xl border border-zinc-200 bg-black">
+                <div className="mx-auto aspect-[9/16] max-w-[260px] overflow-hidden rounded-2xl border border-violet-400/30 bg-black shadow-lg shadow-violet-950/60">
                   <video
                     src={previewUrl}
                     controls
@@ -664,7 +656,7 @@ export function VideoStitcher({
                   <a
                     href={previewUrl}
                     download={`${productName.slice(0, 30)}-tiktok-9x16.mp4`}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
+                    className="btn-ai-magic inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold"
                   >
                     <Download className="h-3.5 w-3.5" />
                     <span>Tải MP4 về máy</span>
@@ -675,7 +667,7 @@ export function VideoStitcher({
                       type="button"
                       disabled={uploadingBlob}
                       onClick={handleSaveToCloud}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-medium text-purple-100 hover:bg-white/10"
                     >
                       {uploadingBlob ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -691,7 +683,7 @@ export function VideoStitcher({
                       type="button"
                       disabled={deletingFinal}
                       onClick={handleDeleteSavedFinal}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-100"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/30 bg-rose-500/15 px-3 py-2 text-xs font-medium text-rose-200 hover:bg-rose-500/25"
                     >
                       {deletingFinal ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -704,9 +696,9 @@ export function VideoStitcher({
                 </div>
               </>
             ) : (
-              <div className="flex h-full min-h-[240px] flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-200 bg-zinc-50 p-6 text-center text-xs text-zinc-500">
-                <Film className="mb-2 h-6 w-6 text-zinc-400" />
-                Video MP4 9:16 hoàn chỉnh sẽ hiển thị ở đây sau khi ghép.
+              <div className="flex h-full min-h-[260px] flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-white/[0.03] p-6 text-center text-xs text-purple-200/60">
+                <Film className="mb-2 h-6 w-6 text-violet-400" />
+                Video MP4 9:16 hoàn chỉnh sẽ hiển thị ở đây sau khi Export.
               </div>
             )}
           </div>

@@ -2,12 +2,12 @@
 
 @layer base {
   :root {
-    --studio-bg: #f8f7f4;
+    --studio-bg: #f5f3fb;
     --studio-surface: #ffffff;
-    --studio-sidebar: #111114;
-    --studio-ink: #141418;
-    --studio-muted: #6b6874;
-    --studio-border: #e7e5e0;
+    --studio-sidebar: #1c1735;
+    --studio-ink: #18142b;
+    --studio-muted: #6c6784;
+    --studio-border: #e9e4f5;
   }
 
   body {
@@ -16,7 +16,6 @@
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
-  /* Refined scrollbars */
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
@@ -25,30 +24,67 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: rgba(120, 113, 108, 0.28);
+    background: rgba(124, 58, 237, 0.22);
     border-radius: 999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(120, 113, 108, 0.48);
+    background: rgba(124, 58, 237, 0.42);
   }
 }
 
+/* Primary vibrant purple AI action button (Ref Image 1) */
 .btn-ai-magic {
-  background-image: linear-gradient(135deg, #e11d48 0%, #9333ea 55%, #4f46e5 100%);
+  background-image: linear-gradient(135deg, #6d28d9 0%, #7c3aed 55%, #9333ea 100%);
   color: #ffffff;
-  box-shadow: 0 4px 14px -3px rgba(147, 51, 234, 0.35);
+  box-shadow: 0 6px 18px -4px rgba(109, 40, 217, 0.42);
   transition: all 0.18s ease;
 }
 
 .btn-ai-magic:hover:not(:disabled) {
-  filter: brightness(1.06);
+  filter: brightness(1.07);
   transform: translateY(-0.5px);
-  box-shadow: 0 6px 18px -3px rgba(225, 29, 72, 0.38);
+  box-shadow: 0 8px 22px -4px rgba(124, 58, 237, 0.5);
 }
 
+/* Glowing Approve button (Ref Image 2 — Deena Studio) */
+.btn-approve-glow {
+  background-image: linear-gradient(90deg, #7c3aed 0%, #c026d3 55%, #f59e0b 100%);
+  color: #ffffff;
+  box-shadow: 0 6px 20px -4px rgba(192, 38, 211, 0.45);
+  transition: all 0.18s ease;
+}
+
+.btn-approve-glow:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-0.5px);
+}
+
+/* Soft Lavender-White Light Card (Ref Image 1) */
 .studio-card {
   background-color: #ffffff;
-  border: 1px solid #e7e5e0;
+  border: 1px solid #ece7f8;
+  border-radius: 1.25rem;
+  box-shadow: 0 4px 20px -6px rgba(91, 33, 182, 0.07);
+}
+
+/* Dreamy Lavender Hero Banner (Ref Image 1) */
+.hero-lavender-banner {
+  background: linear-gradient(125deg, #e7ddff 0%, #efe9ff 48%, #f9ecff 100%);
+  border: 1px solid #dfd4fe;
+  box-shadow: 0 10px 30px -10px rgba(109, 40, 217, 0.14);
+}
+
+/* Deep Cosmic Dark Panel for Image & Video Studio (Ref Image 2 & 3) */
+.studio-dark-panel {
+  background: linear-gradient(160deg, #131026 0%, #0d0b1a 100%);
+  border: 1px solid rgba(167, 139, 250, 0.18);
+  border-radius: 1.5rem;
+  color: #f4f2ff;
+  box-shadow: 0 14px 40px -12px rgba(13, 11, 26, 0.45);
+}
+
+.studio-dark-subcard {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(167, 139, 250, 0.14);
   border-radius: 1rem;
-  box-shadow: 0 1px 3px rgba(20, 20, 24, 0.04);
 }
