@@ -2668,6 +2668,9 @@ export function StudioClient({ productId }: { productId: number }) {
               <VideoStitcher
                 briefId={activeBrief.id}
                 productName={product.name}
+                briefFormat={activeBrief.format}
+                briefScenario={activeBrief.scenario}
+                briefAestheticStyle={activeBrief.aestheticStyle}
                 defaultVoiceModel={koc?.defaultTtsVoice}
                 defaultVoiceRate={koc?.defaultTtsRate}
                 initialVoiceoverScript={activeBrief.voiceoverScript}

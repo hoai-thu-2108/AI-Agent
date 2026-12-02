@@ -18,7 +18,9 @@ import {
   Wand2,
 } from "lucide-react";
 import { uploadFileToServer } from "@/lib/utils";
+import { getAutoEditPresetForBrief } from "@/lib/ai/skills/auto-edit-pacing.skill";
 import type { VideoAsset } from "@/db/schema";
+import type { VideoFormat } from "@/types/agent";
 
 export interface StitchSceneInput {
   sceneNumber: number;
@@ -40,6 +42,9 @@ type TextPosition = "top" | "center" | "bottom";
 interface VideoStitcherProps {
   briefId: number;
   productName: string;
+  briefFormat?: VideoFormat | null;
+  briefScenario?: string | null;
+  briefAestheticStyle?: string | null;
   defaultVoiceModel?: string | null;
   defaultVoiceRate?: string | null;
   initialVoiceoverScript?: string | null;
@@ -155,6 +160,9 @@ async function renderVietnameseOverlayPng(params: {
 export function VideoStitcher({
   briefId,
   productName,
+  briefFormat,
+  briefScenario,
+  briefAestheticStyle,
   defaultVoiceModel,
   defaultVoiceRate,
   initialVoiceoverScript,
@@ -164,6 +172,12 @@ export function VideoStitcher({
   onAssetUpdated,
   onFinalSaved,
 }: VideoStitcherProps) {
+  const smartPreset = getAutoEditPresetForBrief({
+    format: briefFormat,
+    scenario: briefScenario,
+    aestheticStyle: briefAestheticStyle,
+  });
+
   const [ordered, setOrdered] = useState<EditableSceneClip[]>(() =>
     scenes.map((s) => ({
       ...s,
@@ -174,11 +188,31 @@ export function VideoStitcher({
     }))
   );
 
-  // Auto-Edit Text & Transition Config
+  // Auto-Edit Text & Transition Config (initialized from Skill 06)
   const [enableTextOverlay, setEnableTextOverlay] = useState(true);
-  const [textPreset, setTextPreset] = useState<TextStylePreset>("tiktok_pill");
-  const [textPosition, setTextPosition] = useState<TextPosition>("top");
-  const [transitionMode, setTransitionMode] = useState<"cut" | "fade">("fade");
+  const [textPreset, setTextPreset] = useState<TextStylePreset>(
+    smartPreset.textPreset
+  );
+  const [textPosition, setTextPosition] = useState<TextPosition>(
+    smartPreset.textPosition
+  );
+  const [transitionMode, setTransitionMode] = useState<"cut" | "fade">(
+    smartPreset.transitionMode
+  );
+
+  function handleApplySmartPreset() {
+    setEnableTextOverlay(true);
+    setTextPreset(smartPreset.textPreset);
+    setTextPosition(smartPreset.textPosition);
+    setTransitionMode(smartPreset.transitionMode);
+    setOrdered((prev) =>
+      prev.map((clip) => ({
+        ...clip,
+        speed: smartPreset.recommendedSpeed,
+        overlayText: clip.overlayText || clip.defaultText || "",
+      }))
+    );
+  }
 
   // Voiceover Config
   const [voiceScript, setVoiceScript] = useState(initialVoiceoverScript || "");
@@ -806,6 +840,22 @@ export function VideoStitcher({
           <div className="space-y-4 lg:col-span-7">
             {/* Global Text & Transition Settings */}
             <div className="studio-dark-subcard space-y-3 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-violet-400/20 bg-violet-500/10 px-2.5 py-2 text-[11px]">
+                <div className="text-purple-100">
+                  <span className="font-semibold text-violet-300">
+                    Skill Auto-Edit gợi ý:
+                  </span>{" "}
+                  <strong>{smartPreset.label}</strong> — {smartPreset.reason}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleApplySmartPreset}
+                  className="shrink-0 rounded-md bg-violet-600 px-2.5 py-1 font-semibold text-white hover:bg-violet-500"
+                >
+                  Áp dụng 1-click
+                </button>
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-white">
                   <input

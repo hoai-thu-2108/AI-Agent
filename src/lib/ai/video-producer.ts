@@ -6,10 +6,12 @@ import {
   getGeminiApiKey,
   getGoogleProvider,
 } from "./clients";
+import { getQaDefectRubricSkill, getTryOnPromptCraftSkill } from "./skills";
 import { fetchMediaAsBase64, uploadMediaBuffer } from "@/lib/storage";
 import { getScenarioMeta } from "@/lib/concept-library";
 import type {
   ProductAnalysis,
+  ProductCategory,
   TryOnQaReport,
   VideoBriefScene,
 } from "@/types/agent";
@@ -86,6 +88,7 @@ export async function generateMasterTryOnImage(params: {
   characterDna: string;
   productImageUrls: string[];
   productAnalysis: ProductAnalysis;
+  productCategory?: ProductCategory;
   aestheticStyle: string;
   scenario?: string | null;
   backgroundImageUrl?: string | null;
@@ -145,7 +148,8 @@ NON-NEGOTIABLE RULES:
        ? "LOCK BACKGROUND 100%: Place the KOC naturally standing inside the EXACT room/location shown in the FINAL Background Reference Image. Preserve the exact wall color, furniture, doorway/mirror layout, floor perspective, and natural light direction from the background image (natural shadows on the floor, realistic scale). Do NOT invent a different room or alter the background architecture."
        : scenarioMeta.englishEnvironmentLock
    }
-   Vertical 9:16 framing, sharp focus on garment texture and patterns, full-body shot from head to toe.${feedbackBlock}`;
+   Vertical 9:16 framing, sharp focus on garment texture and patterns, full-body shot from head to toe.
+   ${getTryOnPromptCraftSkill(params.productCategory || "clothing")}${feedbackBlock}`;
 
   const response = await ai.models.generateContent({
     model: AI_MODELS.image,
@@ -190,6 +194,7 @@ export async function evaluateTryOnFidelity(params: {
   kocFaceUrl: string;
   productImageUrls: string[];
   productAnalysis: ProductAnalysis;
+  productCategory?: ProductCategory;
 }): Promise<TryOnQaReport> {
   const google = getGoogleProvider();
   const [tryOnImg, kocFace, productImg] = await Promise.all([
@@ -215,6 +220,8 @@ Hãy đối chiếu thật khắt khe 3 ảnh sau:
 
 Danh sách chi tiết sản phẩm BẮT BUỘC PHẢI KHỚP:
 ${params.productAnalysis.patternAndDesignLock.map((i) => `- ${i}`).join("\n")}
+
+${getQaDefectRubricSkill(params.productCategory || "clothing")}
 
 Hãy chấm điểm trung thực (0-100) cho độ giống KOC, độ khớp họa tiết/đường may, phom dáng, màu sắc và chỉ rõ các sai lệch (nếu có) bằng tiếng Việt.`,
           },

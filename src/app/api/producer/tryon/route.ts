@@ -114,6 +114,7 @@ export async function POST(request: Request) {
         kocFaceUrl: koc.faceImageUrl,
         productImageUrls: product.imageUrls,
         productAnalysis: product.analysis,
+        productCategory: product.category,
       });
 
       const updatedHistory: TryOnHistoryItem[] = (
@@ -153,6 +154,7 @@ export async function POST(request: Request) {
         characterDna: koc.characterDna,
         productImageUrls: product.imageUrls,
         productAnalysis: product.analysis,
+        productCategory: product.category,
         aestheticStyle: brief.aestheticStyle,
         scenario: brief.scenario,
         backgroundImageUrl: brief.backgroundImageUrl,

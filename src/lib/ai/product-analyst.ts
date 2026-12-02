@@ -1,6 +1,7 @@
 import { generateObject } from "ai";
 import { z } from "zod";
 import { AI_MODELS, getGoogleProvider } from "./clients";
+import { getFashionSpecSkill } from "./skills";
 import { fetchMediaAsBase64 } from "@/lib/storage";
 import type { ProductAnalysis, ProductCategory } from "@/types/agent";
 
@@ -113,7 +114,9 @@ Thông tin người dùng cung cấp:
 
 Nhiệm vụ quan trọng nhất:
 1. Liệt kê cực kỳ chi tiết các yếu tố trong "patternAndDesignLock" (họa tiết, đường cắt may, cổ áo, tay áo, cúc, khóa, nếp gấp, logo, dáng mũi/đế giày...) để làm chuẩn khóa thiết kế cho các agent tạo ảnh/video sau này.
-2. Viết "englishProductLockPrompt" bằng tiếng Anh sắc nét, mô tả đúng 100% sản phẩm thật trong ảnh để đưa vào prompt Try-on & Veo 3.`,
+2. Viết "englishProductLockPrompt" bằng tiếng Anh sắc nét, mô tả đúng 100% sản phẩm thật trong ảnh để đưa vào prompt Try-on & Veo 3.
+
+${getFashionSpecSkill(params.category)}`,
           },
           ...images.map((img) => ({
             type: "image" as const,

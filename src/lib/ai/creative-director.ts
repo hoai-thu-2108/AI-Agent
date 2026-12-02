@@ -1,6 +1,7 @@
 import { generateObject } from "ai";
 import { z } from "zod";
 import { AI_MODELS, getGoogleProvider } from "./clients";
+import { getVeoPromptCraftSkill, getViralHookPacingSkill } from "./skills";
 import {
   getCreativeStyleMeta,
   getScenarioMeta,
@@ -156,7 +157,12 @@ ${playbookMeta.directorBlueprint}
 3. KHÓA KOC CỐ ĐỊNH & KHÔNG MẤP MÁY MÔI: Vì hệ thống dùng Voiceover lồng tiếng (Edge TTS), trong veoVideoPrompt PHẢI ghi rõ "KOC does NOT speak and does NOT move lips, only natural soft smile and subtle relaxed expression" (cấm nhép miệng để không bị lệch tiếng!).
 4. CHUYỂN ĐỘNG AN TOÀN (motion_level: LOW): Chỉ dùng chuyển động chậm, mượt, tự nhiên (xoay nhẹ 30-45 độ, bước chậm, tay vuốt nhẹ tà váy/chất vải, camera push-in mượt). TRÁNH xoay 360 độ nhanh hoặc nhảy.
 5. ÂM THANH: Ghi rõ trong veoVideoPrompt là "natural subtle ambient sound only, no spoken dialogue, no background music".
-6. Nếu nhóm hàng là "footwear" (giày dép), có ít nhất 1 cảnh low-angle cận dáng giày bước đi và 1 cảnh toàn thân phối đồ.`,
+6. Nếu nhóm hàng là "footwear" (giày dép), có ít nhất 1 cảnh low-angle cận dáng giày bước đi và 1 cảnh toàn thân phối đồ.
+
+=== 5. BỘ SKILL CHUYÊN SÂU ĐƯỢC NẠP TỰ ĐỘNG ===
+${getViralHookPacingSkill(playbookMeta?.durationSec || 20)}
+
+${getVeoPromptCraftSkill(params.category)}`,
   });
 
   return object;

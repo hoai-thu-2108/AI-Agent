@@ -1,6 +1,7 @@
 import { generateObject } from "ai";
 import { z } from "zod";
 import { AI_MODELS, getGoogleProvider } from "./clients";
+import { getSocialPolicyCroSkill } from "./skills";
 import type { ProductAnalysis, SocialPostData } from "@/types/agent";
 
 const SocialPostSchema = z.object({
@@ -53,7 +54,9 @@ Dựa trên thông tin sản phẩm và kịch bản video dưới đây, hãy v
 - CTA định hướng: ${params.cta}
 - USP nổi bật: ${params.analysis.usp.join("; ")}
 - Chất liệu & form dáng: ${params.analysis.materialEstimate} | ${params.analysis.silhouetteAndFit}
-- Tệp khách hàng: ${params.analysis.targetAudience}`,
+- Tệp khách hàng: ${params.analysis.targetAudience}
+
+${getSocialPolicyCroSkill()}`,
   });
 
   return object;
