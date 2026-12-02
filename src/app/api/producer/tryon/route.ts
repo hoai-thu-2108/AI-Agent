@@ -19,8 +19,9 @@ export async function POST(request: Request) {
   try {
     const body = (await request.json()) as {
       briefId?: number;
-      action?: "generate" | "manual" | "qa" | "select_history";
+      action?: "generate" | "manual" | "qa" | "select_history" | "approve_images";
       imageUrl?: string;
+      approved?: boolean;
     };
 
     if (!body.briefId) {
@@ -59,6 +60,24 @@ export async function POST(request: Request) {
       .where(eq(videoAssets.briefId, brief.id))
       .limit(1);
 
+    if (body.action === "approve_images") {
+      if (!existingAsset?.masterTryOnImageUrl) {
+        return NextResponse.json(
+          { error: "Chưa có ảnh Master Try-on để phê duyệt." },
+          { status: 400 }
+        );
+      }
+      const [updated] = await db
+        .update(videoAssets)
+        .set({
+          imagesApproved: body.approved !== false,
+          updatedAt: new Date(),
+        })
+        .where(eq(videoAssets.id, existingAsset.id))
+        .returning();
+      return NextResponse.json({ videoAsset: updated });
+    }
+
     if (body.action === "select_history") {
       if (!existingAsset || !body.imageUrl) {
         return NextResponse.json(
@@ -70,6 +89,7 @@ export async function POST(request: Request) {
         .update(videoAssets)
         .set({
           masterTryOnImageUrl: body.imageUrl,
+          imagesApproved: false,
           updatedAt: new Date(),
         })
         .where(eq(videoAssets.id, existingAsset.id))
@@ -91,6 +111,7 @@ export async function POST(request: Request) {
       masterTryOnUrl = await generateMasterTryOnImage({
         kocFullBodyUrl: koc.fullBodyImageUrl,
         kocFaceUrl: koc.faceImageUrl,
+        kocExtraImageUrls: koc.extraImageUrls,
         characterDna: koc.characterDna,
         productImageUrls: product.imageUrls,
         productAnalysis: product.analysis,
@@ -130,6 +151,7 @@ export async function POST(request: Request) {
           masterTryOnImageUrl: masterTryOnUrl,
           tryOnHistory: nextHistory,
           qaReport,
+          ...(body.action !== "qa" ? { imagesApproved: false } : {}),
           updatedAt: new Date(),
         })
         .where(eq(videoAssets.id, existingAsset.id))

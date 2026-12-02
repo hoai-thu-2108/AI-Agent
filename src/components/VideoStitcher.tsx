@@ -26,6 +26,8 @@ export interface StitchSceneInput {
 interface VideoStitcherProps {
   briefId: number;
   productName: string;
+  defaultVoiceModel?: string | null;
+  defaultVoiceRate?: string | null;
   initialVoiceoverScript?: string | null;
   savedVoiceoverAudioUrl?: string | null;
   scenes: StitchSceneInput[];
@@ -37,6 +39,8 @@ interface VideoStitcherProps {
 export function VideoStitcher({
   briefId,
   productName,
+  defaultVoiceModel,
+  defaultVoiceRate,
   initialVoiceoverScript,
   savedVoiceoverAudioUrl,
   scenes,
@@ -46,8 +50,11 @@ export function VideoStitcher({
 }: VideoStitcherProps) {
   const [ordered, setOrdered] = useState<StitchSceneInput[]>(scenes);
   const [voiceScript, setVoiceScript] = useState(initialVoiceoverScript || "");
-  const [voiceModel, setVoiceModel] = useState("vi-VN-HoaiMyNeural");
-  const [voiceRate, setVoiceRate] = useState("+5%");
+  const [voiceModel, setVoiceModel] = useState(
+    defaultVoiceModel || "vi-VN-HoaiMyNeural"
+  );
+  const [voiceRate, setVoiceRate] = useState(defaultVoiceRate || "+5%");
+  const [exportQuality, setExportQuality] = useState<"720p" | "1080p">("1080p");
   const [generatingVoice, setGeneratingVoice] = useState(false);
   const [uploadingVoice, setUploadingVoice] = useState(false);
 
@@ -199,17 +206,20 @@ export function VideoStitcher({
         const normName = `norm_${i}.mp4`;
         await ffmpeg.writeFile(rawName, await fetchFile(scene.videoUrl));
 
+        const targetW = exportQuality === "1080p" ? 1080 : 720;
+        const targetH = exportQuality === "1080p" ? 1920 : 1280;
+
         await ffmpeg.exec([
           "-i",
           rawName,
           "-vf",
-          "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30,format=yuv420p",
+          `scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},fps=30,format=yuv420p`,
           "-c:v",
           "libx264",
           "-preset",
           "ultrafast",
           "-crf",
-          "23",
+          exportQuality === "1080p" ? "21" : "23",
           "-an",
           normName,
         ]);
@@ -552,6 +562,50 @@ export function VideoStitcher({
                   </div>
                 </div>
               ))}
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-zinc-700">
+                Quy cách xuất MP4 (tỷ lệ dọc 9:16, H.264, 30 fps)
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setExportQuality("1080p")}
+                  className={`rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
+                    exportQuality === "1080p"
+                      ? "border-zinc-900 bg-zinc-900 text-white"
+                      : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                  }`}
+                >
+                  <div className="font-semibold">1080 × 1920 (Full HD)</div>
+                  <div
+                    className={`text-[10px] ${
+                      exportQuality === "1080p" ? "text-zinc-300" : "text-zinc-500"
+                    }`}
+                  >
+                    Chuẩn sắc nét TikTok / Reels
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExportQuality("720p")}
+                  className={`rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
+                    exportQuality === "720p"
+                      ? "border-zinc-900 bg-zinc-900 text-white"
+                      : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                  }`}
+                >
+                  <div className="font-semibold">720 × 1280 (HD Nhanh)</div>
+                  <div
+                    className={`text-[10px] ${
+                      exportQuality === "720p" ? "text-zinc-300" : "text-zinc-500"
+                    }`}
+                  >
+                    Ghép nhanh hơn ~2x, nhẹ dung lượng
+                  </div>
+                </button>
+              </div>
             </div>
 
             <div>

@@ -10,6 +10,7 @@ import {
   Film,
   FolderCheck,
   Loader2,
+  Search,
   Trash2,
 } from "lucide-react";
 import { copyToClipboard } from "@/lib/utils";
@@ -34,6 +35,7 @@ interface LibraryItem {
 export function LibraryClient() {
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "ready_mp4" | "has_social">("all");
   const [toast, setToast] = useState<string | null>(null);
   const [deletingBriefId, setDeletingBriefId] = useState<number | null>(null);
@@ -74,6 +76,12 @@ export function LibraryClient() {
   }
 
   const filtered = items.filter((it) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      const matchName = it.productName.toLowerCase().includes(q);
+      const matchStyle = (it.aestheticStyle || "").toLowerCase().includes(q);
+      if (!matchName && !matchStyle) return false;
+    }
     if (filter === "ready_mp4") return Boolean(it.finalMp4Url);
     if (filter === "has_social") return Boolean(it.socialPost);
     return true;
@@ -108,7 +116,18 @@ export function LibraryClient() {
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white p-1 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Tìm sản phẩm, phong cách..."
+              className="w-56 rounded-xl border border-stone-200 bg-white py-2 pr-3 pl-8 text-xs focus:border-zinc-900 focus:outline-none"
+            />
+          </div>
+          <div className="flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white p-1 text-xs">
           {[
             { id: "all" as const, label: `Tất cả (${items.length})` },
             {
@@ -133,6 +152,7 @@ export function LibraryClient() {
               {tab.label}
             </button>
           ))}
+          </div>
         </div>
       </div>
 

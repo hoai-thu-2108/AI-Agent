@@ -120,6 +120,7 @@ export async function PATCH(request: Request) {
       hook3s?: string;
       cta?: string;
       voiceoverScript?: string;
+      status?: "draft" | "approved";
       scenes?: VideoBriefScene[];
     };
 
@@ -144,6 +145,9 @@ export async function PATCH(request: Request) {
         ...(body.cta !== undefined ? { cta: body.cta } : {}),
         ...(body.voiceoverScript !== undefined
           ? { voiceoverScript: body.voiceoverScript }
+          : {}),
+        ...(body.status === "draft" || body.status === "approved"
+          ? { status: body.status }
           : {}),
         ...(body.scenes !== undefined ? { scenes: body.scenes } : {}),
       })

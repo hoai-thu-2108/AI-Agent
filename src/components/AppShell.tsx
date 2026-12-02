@@ -147,24 +147,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {/* Workflow legend */}
         <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3.5">
           <div className="text-[10px] font-semibold tracking-widest text-zinc-400 uppercase">
-            Pipeline chuẩn
+            Pipeline 5 công đoạn
           </div>
           <ol className="mt-2.5 space-y-1.5 text-[11px] text-zinc-400">
             <li className="flex items-center gap-2">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+              <span>01 · Product Spec</span>
+            </li>
+            <li className="flex items-center gap-2">
               <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
-              <span>01 · Product Fidelity Spec</span>
+              <span>02 · Creative Studio</span>
             </li>
             <li className="flex items-center gap-2">
               <span className="h-1.5 w-1.5 rounded-full bg-fuchsia-400" />
-              <span>02 · Creative Director Brief</span>
+              <span>03 · Image Studio &amp; QA</span>
             </li>
             <li className="flex items-center gap-2">
               <span className="h-1.5 w-1.5 rounded-full bg-violet-400" />
-              <span>03 · Try-on, Veo 3 &amp; Voice</span>
+              <span>04 · Video Studio &amp; Voice</span>
             </li>
             <li className="flex items-center gap-2">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-              <span>04 · Social Content &amp; MP4</span>
+              <span>05 · Social &amp; Export</span>
             </li>
           </ol>
         </div>

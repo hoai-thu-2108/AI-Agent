@@ -81,6 +81,7 @@ function extractInlineImageFromGenAiResponse(response: unknown): {
 export async function generateMasterTryOnImage(params: {
   kocFullBodyUrl: string;
   kocFaceUrl: string;
+  kocExtraImageUrls?: string[];
   characterDna: string;
   productImageUrls: string[];
   productAnalysis: ProductAnalysis;
@@ -88,10 +89,14 @@ export async function generateMasterTryOnImage(params: {
 }): Promise<string> {
   const ai = getGenAiClient();
 
-  const [kocBody, kocFace, ...productImages] = await Promise.all([
+  const extraUrls = (params.kocExtraImageUrls ?? []).slice(0, 1);
+  const [kocBody, kocFace, extraImgs, productImages] = await Promise.all([
     fetchMediaAsBase64(params.kocFullBodyUrl),
     fetchMediaAsBase64(params.kocFaceUrl),
-    ...params.productImageUrls.slice(0, 2).map((u) => fetchMediaAsBase64(u)),
+    Promise.all(extraUrls.map((u) => fetchMediaAsBase64(u))),
+    Promise.all(
+      params.productImageUrls.slice(0, 2).map((u) => fetchMediaAsBase64(u))
+    ),
   ]);
 
   const lockList = params.productAnalysis.patternAndDesignLock.join("; ");
@@ -101,10 +106,10 @@ export async function generateMasterTryOnImage(params: {
 INPUT IMAGES:
 - Image 1: Fixed KOC full-body reference (KEEP exact person, body proportions, pose naturalness).
 - Image 2: Fixed KOC face reference (KEEP exact facial features, eyes, nose, lips, skin tone, hair).
-- Remaining image(s): The REAL fashion product to dress the KOC in.
+${extraImgs.length > 0 ? "- Next image: Additional KOC angle reference for facial & hair consistency.\n" : ""}- Remaining image(s): The REAL fashion product to dress the KOC in.
 
 NON-NEGOTIABLE RULES:
-1. LOCK KOC IDENTITY 100%: The person in the output MUST be the exact same KOC from Image 1 & 2. Character DNA: ${params.characterDna}. Do NOT alter her/his face, ethnicity, hairstyle, or body proportions.
+1. LOCK KOC IDENTITY 100%: The person in the output MUST be the exact same KOC from the KOC reference images. Character DNA: ${params.characterDna}. Do NOT alter her/his face, ethnicity, hairstyle, or body proportions.
 2. LOCK PRODUCT DESIGN 100%: Dress the KOC in the EXACT product shown in the product reference image(s): ${params.productAnalysis.englishProductLockPrompt}.
    MUST preserve verbatim: ${lockList}.
    ZERO hallucination, ZERO simplified prints, ZERO changed patterns, ZERO altered seams, buttons, neckline, sleeve length, or footwear shape.
@@ -119,6 +124,9 @@ NON-NEGOTIABLE RULES:
           { text: prompt },
           { inlineData: { data: kocBody.data, mimeType: kocBody.mimeType } },
           { inlineData: { data: kocFace.data, mimeType: kocFace.mimeType } },
+          ...extraImgs.map((img) => ({
+            inlineData: { data: img.data, mimeType: img.mimeType },
+          })),
           ...productImages.map((img) => ({
             inlineData: { data: img.data, mimeType: img.mimeType },
           })),
@@ -201,6 +209,7 @@ Hãy chấm điểm trung thực (0-100) cho độ giống KOC, độ khớp h�
 export async function generateSceneAngleImage(params: {
   masterTryOnUrl: string;
   kocFaceUrl: string;
+  kocExtraImageUrls?: string[];
   productImageUrl: string;
   characterDna: string;
   productAnalysis: ProductAnalysis;
@@ -208,25 +217,31 @@ export async function generateSceneAngleImage(params: {
 }): Promise<string> {
   const ai = getGenAiClient();
 
-  const [masterTryOn, kocFace, productImg] = await Promise.all([
+  const extraUrls = (params.kocExtraImageUrls ?? []).slice(0, 2);
+  const [masterTryOn, kocFace, extraImgs, productImg] = await Promise.all([
     fetchMediaAsBase64(params.masterTryOnUrl),
     fetchMediaAsBase64(params.kocFaceUrl),
+    Promise.all(extraUrls.map((u) => fetchMediaAsBase64(u))),
     fetchMediaAsBase64(params.productImageUrl),
   ]);
+
+  const focusStr = params.scene.productFocus?.length
+    ? `\n- Highlighted Product Focus for this shot: ${params.scene.productFocus.join(", ")}`
+    : "";
 
   const prompt = `MULTI-ANGLE FASHION CONSISTENCY PHOTOGRAPHY (9:16 vertical frame).
 
 INPUT IMAGES:
 - Image 1: Master Try-on photo (our KOC already wearing the exact product — keep the SAME person, SAME outfit, SAME lighting/environment continuity).
 - Image 2: KOC Face Reference (keep exact facial identity).
-- Image 3: Original Product Reference (keep 100% exact garment pattern, stitching, buttons, cut, and color).
+${extraImgs.length > 0 ? `- Next ${extraImgs.length} image(s): KOC side-angle / profile reference photos (use these to preserve exact side facial geometry & hair in 3/4 or angled shots).\n` : ""}- Final image: Original Product Reference (keep 100% exact garment pattern, stitching, buttons, cut, and color).
 
 SCENE DIRECTION (Scene ${params.scene.sceneNumber} — ${params.scene.shotType}):
 ${params.scene.imagePrompt}
 
 STRICT LOCKS:
 - KOC Identity: ${params.characterDna}
-- Product Lock: ${params.productAnalysis.englishProductLockPrompt}
+- Product Lock: ${params.productAnalysis.englishProductLockPrompt}${focusStr}
 - Never simplify, blur, or hallucinate any pattern or seam. Photorealistic 9:16 vertical shot.`;
 
   const response = await ai.models.generateContent({
@@ -243,6 +258,9 @@ STRICT LOCKS:
             },
           },
           { inlineData: { data: kocFace.data, mimeType: kocFace.mimeType } },
+          ...extraImgs.map((img) => ({
+            inlineData: { data: img.data, mimeType: img.mimeType },
+          })),
           {
             inlineData: {
               data: productImg.data,

@@ -30,15 +30,31 @@ export async function GET() {
       const latestAsset = latestBrief
         ? assetsByBriefId.get(latestBrief.id) ?? null
         : null;
-      const doneSceneVideos = (latestAsset?.sceneAssets ?? []).filter(
+      const sceneAssets = latestAsset?.sceneAssets ?? [];
+      const doneSceneVideos = sceneAssets.filter(
         (s) => s.status === "done" && s.videoUrl
       ).length;
+      const renderingCount = sceneAssets.filter(
+        (s) => s.status === "rendering_video"
+      ).length;
+      const failedCount = sceneAssets.filter(
+        (s) => s.status === "failed"
+      ).length;
+      const needsApproval =
+        !p.specApproved ||
+        (latestBrief !== null && latestBrief.status !== "approved") ||
+        (latestAsset?.masterTryOnImageUrl ? !latestAsset.imagesApproved : false);
 
       return {
         ...p,
         briefCount: productBriefs.length,
+        briefStatus: latestBrief?.status ?? null,
         hasMasterTryOn: Boolean(latestAsset?.masterTryOnImageUrl),
+        imagesApproved: Boolean(latestAsset?.imagesApproved),
         doneSceneVideos,
+        renderingCount,
+        failedCount,
+        needsApproval,
         hasFinalMp4: Boolean(latestAsset?.finalMp4Url),
       };
     });

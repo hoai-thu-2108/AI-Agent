@@ -73,6 +73,7 @@ export async function POST(request: Request) {
       angleImageUrl = await generateSceneAngleImage({
         masterTryOnUrl: asset.masterTryOnImageUrl,
         kocFaceUrl: koc.faceImageUrl,
+        kocExtraImageUrls: koc.extraImageUrls,
         productImageUrl: product.imageUrls[0],
         characterDna: koc.characterDna,
         productAnalysis: product.analysis,

@@ -11,6 +11,7 @@ import {
   Film,
   Image as ImageIcon,
   Loader2,
+  Lock,
   Megaphone,
   Play,
   RefreshCw,
@@ -51,7 +52,7 @@ interface StudioPayload {
   socialPosts: SocialPost[];
 }
 
-type StudioTab = "analyst" | "director" | "producer" | "social";
+type StudioTab = "analyst" | "director" | "images" | "video" | "social";
 
 const AESTHETIC_PRESETS = [
   "Korean",
@@ -71,20 +72,19 @@ export function StudioClient({ productId }: { productId: number }) {
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Agent 02 state
+  // Stage 01: Product Spec
   const [analyzing, setAnalyzing] = useState(false);
   const [savingSpec, setSavingSpec] = useState(false);
   const [editPatternLock, setEditPatternLock] = useState("");
   const [editEnglishLock, setEditEnglishLock] = useState("");
 
-  // Agent 03 state
+  // Stage 02: Creative Studio
   const [format, setFormat] = useState<VideoFormat>("fashion_try_on");
   const [preferredAesthetic, setPreferredAesthetic] = useState("");
   const [customNotes, setCustomNotes] = useState("");
   const [generatingBrief, setGeneratingBrief] = useState(false);
   const [savingBrief, setSavingBrief] = useState(false);
 
-  // Editable brief state
   const [editBrief, setEditBrief] = useState<{
     aestheticStyle: string;
     targetAudience: string;
@@ -95,13 +95,13 @@ export function StudioClient({ productId }: { productId: number }) {
     scenes: VideoBriefScene[];
   } | null>(null);
 
-  // Agent 04 state
+  // Stage 03 & 04: Image Studio & Video Studio
   const [tryOnLoading, setTryOnLoading] = useState(false);
   const [angleLoadingScene, setAngleLoadingScene] = useState<number | null>(null);
   const [veoStartingScene, setVeoStartingScene] = useState<number | null>(null);
   const [uploadingScene, setUploadingScene] = useState<number | null>(null);
 
-  // Agent 05 state
+  // Stage 05: Social Content
   const [generatingSocial, setGeneratingSocial] = useState(false);
 
   function showToast(msg: string) {
@@ -202,7 +202,20 @@ export function StudioClient({ productId }: { productId: number }) {
     return () => clearInterval(timer);
   }, [activeBrief, activeAsset]);
 
-  // --- Agent 02 ---
+  function upsertAssetInState(updated: VideoAsset) {
+    setData((prev) => {
+      if (!prev) return prev;
+      const exists = prev.videoAssets.some((a) => a.id === updated.id);
+      return {
+        ...prev,
+        videoAssets: exists
+          ? prev.videoAssets.map((a) => (a.id === updated.id ? updated : a))
+          : [updated, ...prev.videoAssets],
+      };
+    });
+  }
+
+  // --- Stage 01: Product Spec ---
   async function handleReanalyze() {
     setError(null);
     setAnalyzing(true);
@@ -211,9 +224,11 @@ export function StudioClient({ productId }: { productId: number }) {
         method: "POST",
       });
       const json = (await res.json()) as { product?: Product; error?: string };
-      if (!res.ok || !json.product) throw new Error(json.error || "Phân tích thất bại.");
+      if (!res.ok || !json.product) {
+        throw new Error(json.error || "Phân tích thất bại.");
+      }
       setData((prev) => (prev ? { ...prev, product: json.product! } : prev));
-      showToast("Agent 02 đã cập nhật phân tích sản phẩm!");
+      showToast("Đã phân tích lại sản phẩm!");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi Agent 02.");
     } finally {
@@ -221,7 +236,7 @@ export function StudioClient({ productId }: { productId: number }) {
     }
   }
 
-  async function handleSaveProductSpec() {
+  async function handleSaveProductSpec(approveSpec?: boolean) {
     setError(null);
     setSavingSpec(true);
     try {
@@ -235,6 +250,9 @@ export function StudioClient({ productId }: { productId: number }) {
         body: JSON.stringify({
           patternAndDesignLock,
           englishProductLockPrompt: editEnglishLock,
+          ...(typeof approveSpec === "boolean"
+            ? { specApproved: approveSpec }
+            : {}),
         }),
       });
       const json = (await res.json()) as { product?: Product; error?: string };
@@ -242,7 +260,11 @@ export function StudioClient({ productId }: { productId: number }) {
         throw new Error(json.error || "Lưu Product Spec thất bại.");
       }
       setData((prev) => (prev ? { ...prev, product: json.product! } : prev));
-      showToast("Đã lưu xác nhận thuộc tính bảo toàn sản phẩm!");
+      showToast(
+        approveSpec
+          ? "Đã xác nhận Product Spec! Chuyển sang Creative Studio được rồi."
+          : "Đã lưu chỉnh sửa Product Spec!"
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi lưu Product Spec.");
     } finally {
@@ -250,7 +272,7 @@ export function StudioClient({ productId }: { productId: number }) {
     }
   }
 
-  // --- Agent 03 ---
+  // --- Stage 02: Creative Studio ---
   async function handleGenerateBrief() {
     setError(null);
     setGeneratingBrief(true);
@@ -269,7 +291,9 @@ export function StudioClient({ productId }: { productId: number }) {
         videoAsset?: VideoAsset;
         error?: string;
       };
-      if (!res.ok || !json.brief) throw new Error(json.error || "Tạo Video Brief thất bại.");
+      if (!res.ok || !json.brief) {
+        throw new Error(json.error || "Tạo Video Brief thất bại.");
+      }
       setData((prev) =>
         prev
           ? {
@@ -282,7 +306,7 @@ export function StudioClient({ productId }: { productId: number }) {
           : prev
       );
       setSelectedBriefId(json.brief.id);
-      showToast("Agent 03 đã tạo Video Brief 8 mục!");
+      showToast("Creative Director đã tạo Video Brief & Storyboard!");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi Agent 03.");
     } finally {
@@ -290,7 +314,7 @@ export function StudioClient({ productId }: { productId: number }) {
     }
   }
 
-  async function handleSaveBriefEdits() {
+  async function handleSaveBriefEdits(nextStatus?: "draft" | "approved") {
     if (!activeBrief || !editBrief) return;
     setSavingBrief(true);
     setError(null);
@@ -301,10 +325,13 @@ export function StudioClient({ productId }: { productId: number }) {
         body: JSON.stringify({
           briefId: activeBrief.id,
           ...editBrief,
+          ...(nextStatus ? { status: nextStatus } : {}),
         }),
       });
       const json = (await res.json()) as { brief?: VideoBrief; error?: string };
-      if (!res.ok || !json.brief) throw new Error(json.error || "Lưu Brief thất bại.");
+      if (!res.ok || !json.brief) {
+        throw new Error(json.error || "Lưu Brief thất bại.");
+      }
       setData((prev) =>
         prev
           ? {
@@ -315,7 +342,11 @@ export function StudioClient({ productId }: { productId: number }) {
             }
           : prev
       );
-      showToast("Đã lưu chỉnh sửa Video Brief!");
+      showToast(
+        nextStatus === "approved"
+          ? "Đã duyệt Kịch bản & Storyboard!"
+          : "Đã lưu chỉnh sửa Video Brief!"
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi lưu Brief.");
     } finally {
@@ -323,54 +354,71 @@ export function StudioClient({ productId }: { productId: number }) {
     }
   }
 
-  // --- Agent 04 ---
-  function upsertAssetInState(updated: VideoAsset) {
-    setData((prev) => {
-      if (!prev) return prev;
-      const exists = prev.videoAssets.some((a) => a.id === updated.id);
-      return {
-        ...prev,
-        videoAssets: exists
-          ? prev.videoAssets.map((a) => (a.id === updated.id ? updated : a))
-          : [updated, ...prev.videoAssets],
-      };
-    });
+  function handleSyncSceneVoicesToScript() {
+    if (!editBrief) return;
+    const joined = editBrief.scenes
+      .map((s) => (s.voice || "").trim())
+      .filter(Boolean)
+      .join(" ");
+    if (!joined) {
+      showToast("Các phân cảnh chưa có lời thoại riêng để ghép.");
+      return;
+    }
+    setEditBrief({ ...editBrief, voiceoverScript: joined });
+    showToast("Đã đồng bộ lời thoại từ các phân cảnh vào Voiceover tổng!");
   }
 
+  // --- Stage 03: Image Studio ---
   async function handleMasterTryOn(
-    action: "generate" | "manual" | "qa" | "select_history",
-    manualFileOrUrl?: File | string
+    action: "generate" | "manual" | "qa" | "select_history" | "approve_images",
+    payload?: File | string | boolean
   ) {
     if (!activeBrief) return;
     setError(null);
     setTryOnLoading(true);
     try {
       let imageUrl: string | undefined;
-      if (action === "manual" && manualFileOrUrl instanceof File) {
-        imageUrl = await uploadFileToServer(manualFileOrUrl, "tryon");
-      } else if (
-        action === "select_history" &&
-        typeof manualFileOrUrl === "string"
-      ) {
-        imageUrl = manualFileOrUrl;
+      let approved: boolean | undefined;
+
+      if (action === "manual" && payload instanceof File) {
+        imageUrl = await uploadFileToServer(payload, "tryon");
+      } else if (action === "select_history" && typeof payload === "string") {
+        imageUrl = payload;
+      } else if (action === "approve_images") {
+        approved = typeof payload === "boolean" ? payload : true;
       }
+
       const res = await fetch("/api/producer/tryon", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ briefId: activeBrief.id, action, imageUrl }),
+        body: JSON.stringify({
+          briefId: activeBrief.id,
+          action,
+          imageUrl,
+          approved,
+        }),
       });
-      const json = (await res.json()) as { videoAsset?: VideoAsset; error?: string };
-      if (!res.ok || !json.videoAsset) throw new Error(json.error || "Try-on thất bại.");
+      const json = (await res.json()) as {
+        videoAsset?: VideoAsset;
+        error?: string;
+      };
+      if (!res.ok || !json.videoAsset) {
+        throw new Error(json.error || "Thao tác Try-on thất bại.");
+      }
       upsertAssetInState(json.videoAsset);
       showToast(
         action === "qa"
           ? "Đã chấm điểm QA độ khớp sản phẩm!"
           : action === "select_history"
             ? "Đã khôi phục phiên bản ảnh Try-on trước đó!"
-            : "Đã tạo Master Try-on & chạy AI QA!"
+            : action === "approve_images"
+              ? approved
+                ? "Đã duyệt Bộ Ảnh! Video Studio (Bước 04) đã mở khóa."
+                : "Đã bỏ duyệt ảnh để chỉnh sửa lại."
+              : "Đã tạo Master Try-on & chạy AI QA!"
       );
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Lỗi bước Master Try-on.");
+      setError(e instanceof Error ? e.message : "Lỗi Image Studio.");
     } finally {
       setTryOnLoading(false);
     }
@@ -394,8 +442,13 @@ export function StudioClient({ productId }: { productId: number }) {
           manualImageUrl,
         }),
       });
-      const json = (await res.json()) as { videoAsset?: VideoAsset; error?: string };
-      if (!res.ok || !json.videoAsset) throw new Error(json.error || "Tạo góc quay thất bại.");
+      const json = (await res.json()) as {
+        videoAsset?: VideoAsset;
+        error?: string;
+      };
+      if (!res.ok || !json.videoAsset) {
+        throw new Error(json.error || "Tạo góc quay thất bại.");
+      }
       upsertAssetInState(json.videoAsset);
       showToast(`Đã có ảnh góc quay cho Cảnh ${sceneNumber}!`);
     } catch (e) {
@@ -405,6 +458,7 @@ export function StudioClient({ productId }: { productId: number }) {
     }
   }
 
+  // --- Stage 04: Video Studio ---
   async function handleStartVeo(sceneNumber: number) {
     if (!activeBrief) return;
     setError(null);
@@ -419,10 +473,17 @@ export function StudioClient({ productId }: { productId: number }) {
           action: "start",
         }),
       });
-      const json = (await res.json()) as { videoAsset?: VideoAsset; error?: string };
-      if (!res.ok || !json.videoAsset) throw new Error(json.error || "Gọi Veo 3 API thất bại.");
+      const json = (await res.json()) as {
+        videoAsset?: VideoAsset;
+        error?: string;
+      };
+      if (!res.ok || !json.videoAsset) {
+        throw new Error(json.error || "Gọi Veo 3 API thất bại.");
+      }
       upsertAssetInState(json.videoAsset);
-      showToast(`Đã gửi Cảnh ${sceneNumber} lên Veo 3! Hệ thống đang tự theo dõi...`);
+      showToast(
+        `Đã gửi Cảnh ${sceneNumber} lên Veo 3! Hệ thống đang tự kiểm tra tiến độ...`
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi gọi Veo 3 API.");
     } finally {
@@ -446,8 +507,13 @@ export function StudioClient({ productId }: { productId: number }) {
           videoUrl,
         }),
       });
-      const json = (await res.json()) as { videoAsset?: VideoAsset; error?: string };
-      if (!res.ok || !json.videoAsset) throw new Error(json.error || "Lưu video thất bại.");
+      const json = (await res.json()) as {
+        videoAsset?: VideoAsset;
+        error?: string;
+      };
+      if (!res.ok || !json.videoAsset) {
+        throw new Error(json.error || "Lưu video thất bại.");
+      }
       upsertAssetInState(json.videoAsset);
       showToast(`Đã lưu clip Google Pro cho Cảnh ${sceneNumber}!`);
     } catch (e) {
@@ -470,8 +536,13 @@ export function StudioClient({ productId }: { productId: number }) {
           action: "delete_video",
         }),
       });
-      const json = (await res.json()) as { videoAsset?: VideoAsset; error?: string };
-      if (!res.ok || !json.videoAsset) throw new Error(json.error || "Xóa clip thất bại.");
+      const json = (await res.json()) as {
+        videoAsset?: VideoAsset;
+        error?: string;
+      };
+      if (!res.ok || !json.videoAsset) {
+        throw new Error(json.error || "Xóa clip thất bại.");
+      }
       upsertAssetInState(json.videoAsset);
       showToast(`Đã xóa video Cảnh ${sceneNumber} khỏi lưu trữ.`);
     } catch (e) {
@@ -479,7 +550,7 @@ export function StudioClient({ productId }: { productId: number }) {
     }
   }
 
-  // --- Agent 05 ---
+  // --- Stage 05: Social Content ---
   async function handleGenerateSocial() {
     setError(null);
     setGeneratingSocial(true);
@@ -489,12 +560,19 @@ export function StudioClient({ productId }: { productId: number }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ briefId: activeBrief?.id }),
       });
-      const json = (await res.json()) as { socialPost?: SocialPost; error?: string };
-      if (!res.ok || !json.socialPost) throw new Error(json.error || "Tạo content thất bại.");
+      const json = (await res.json()) as {
+        socialPost?: SocialPost;
+        error?: string;
+      };
+      if (!res.ok || !json.socialPost) {
+        throw new Error(json.error || "Tạo content thất bại.");
+      }
       setData((prev) =>
-        prev ? { ...prev, socialPosts: [json.socialPost!, ...prev.socialPosts] } : prev
+        prev
+          ? { ...prev, socialPosts: [json.socialPost!, ...prev.socialPosts] }
+          : prev
       );
-      showToast("Agent 05 đã viết xong content TikTok & Facebook!");
+      showToast("Social Writer đã tạo xong content TikTok & Facebook!");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi Agent 05.");
     } finally {
@@ -506,7 +584,7 @@ export function StudioClient({ productId }: { productId: number }) {
     return (
       <div className="flex items-center justify-center py-24 text-sm text-zinc-500">
         <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-        Đang mở Studio sản phẩm...
+        Đang mở Production Studio...
       </div>
     );
   }
@@ -534,14 +612,14 @@ export function StudioClient({ productId }: { productId: number }) {
               videoUrl: sa.videoUrl,
             };
           })
-          .filter((x): x is { sceneNumber: number; title: string; videoUrl: string } =>
-            Boolean(x)
+          .filter(
+            (x): x is { sceneNumber: number; title: string; videoUrl: string } =>
+              Boolean(x)
           )
       : [];
 
   return (
     <div className="space-y-6">
-      {/* Toast */}
       {toast && (
         <div className="fixed right-5 bottom-5 z-50 flex items-center gap-2 rounded-xl bg-zinc-900 px-4 py-3 text-xs font-medium text-white shadow-lg">
           <CheckCircle2 className="h-4 w-4 text-emerald-400" />
@@ -554,7 +632,7 @@ export function StudioClient({ productId }: { productId: number }) {
         <div className="flex items-center gap-3">
           <Link
             href="/"
-            className="rounded-xl border border-zinc-200 bg-white p-2 text-zinc-600 hover:bg-zinc-100"
+            className="rounded-xl border border-stone-200 bg-white p-2 text-zinc-600 hover:bg-stone-100"
           >
             <ArrowLeft className="h-4 w-4" />
           </Link>
@@ -562,7 +640,7 @@ export function StudioClient({ productId }: { productId: number }) {
             <h1 className="text-xl font-bold tracking-tight text-zinc-900">
               {product.name}
             </h1>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500">
               <span>
                 {product.category === "dress"
                   ? "Váy / Đầm"
@@ -573,13 +651,15 @@ export function StudioClient({ productId }: { productId: number }) {
               {product.price && (
                 <>
                   <span>·</span>
-                  <span className="font-semibold text-zinc-800">{product.price}</span>
+                  <span className="font-semibold text-zinc-800">
+                    {product.price}
+                  </span>
                 </>
               )}
               {koc ? (
                 <>
                   <span>·</span>
-                  <span className="text-emerald-700 font-medium">
+                  <span className="font-medium text-emerald-700">
                     KOC khóa: {koc.name}
                   </span>
                 </>
@@ -597,44 +677,66 @@ export function StudioClient({ productId }: { productId: number }) {
       </div>
 
       {error && (
-        <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+        <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
-      {/* 4-Stage Visual Production Pipeline Stepper */}
-      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+      {/* 5-Stage Visual Production Pipeline Stepper */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
         {[
           {
             id: "analyst" as const,
             step: "01",
-            label: "Product Fidelity",
-            sub: "Agent 02 · Khóa thuộc tính",
-            done: Boolean(product.analysis),
+            label: "Product Spec",
+            sub: product.specApproved ? "Đã xác nhận Spec" : "Chờ xác nhận Spec",
+            done: Boolean(product.specApproved),
             icon: ShieldCheck,
           },
           {
             id: "director" as const,
             step: "02",
             label: "Creative Studio",
-            sub: "Agent 03 · Video Brief 8 mục",
-            done: briefs.length > 0,
+            sub:
+              activeBrief?.status === "approved"
+                ? "Kịch bản đã duyệt"
+                : briefs.length > 0
+                  ? "Kịch bản nháp"
+                  : "Chưa tạo Brief",
+            done: activeBrief?.status === "approved",
             icon: Sparkles,
           },
           {
-            id: "producer" as const,
+            id: "images" as const,
             step: "03",
-            label: "Image & Video Studio",
-            sub: "Agent 04 · Try-on, Veo 3, Voice",
-            done: Boolean(activeAsset?.finalMp4Url || readyStitchScenes.length > 0),
+            label: "Image Studio",
+            sub: activeAsset?.imagesApproved
+              ? "Bộ ảnh đã duyệt"
+              : activeAsset?.masterTryOnImageUrl
+                ? "Chờ duyệt ảnh"
+                : "Try-on & Góc quay",
+            done: Boolean(activeAsset?.imagesApproved),
+            icon: ImageIcon,
+          },
+          {
+            id: "video" as const,
+            step: "04",
+            label: "Video Studio",
+            sub: activeAsset?.finalMp4Url
+              ? "MP4 9:16 xong"
+              : `${readyStitchScenes.length} clip sẵn sàng`,
+            done: Boolean(activeAsset?.finalMp4Url),
             icon: Film,
           },
           {
             id: "social" as const,
-            step: "04",
+            step: "05",
             label: "Social & Export",
-            sub: "Agent 05 · TikTok & Facebook",
+            sub:
+              socialPosts.length > 0
+                ? `${socialPosts.length} bộ bài đăng`
+                : "TikTok & Facebook",
             done: socialPosts.length > 0,
             icon: Megaphone,
           },
@@ -647,7 +749,7 @@ export function StudioClient({ productId }: { productId: number }) {
               type="button"
               onClick={() => setActiveTab(tab.id)}
               className={cn(
-                "flex items-center gap-3 rounded-2xl border px-3.5 py-3 text-left transition-all",
+                "flex items-center gap-2.5 rounded-2xl border px-3 py-3 text-left transition-all",
                 active
                   ? "border-zinc-900 bg-[#141418] text-white shadow-md shadow-zinc-900/10"
                   : "border-stone-200/90 bg-white text-zinc-700 hover:border-stone-300 hover:bg-stone-50"
@@ -655,11 +757,11 @@ export function StudioClient({ productId }: { productId: number }) {
             >
               <div
                 className={cn(
-                  "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-bold",
+                  "flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-xs font-bold",
                   active
                     ? "bg-gradient-to-br from-rose-500 to-violet-600 text-white"
                     : tab.done
-                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                      ? "border border-emerald-200 bg-emerald-50 text-emerald-700"
                       : "bg-stone-100 text-stone-500"
                 )}
               >
@@ -670,7 +772,7 @@ export function StudioClient({ productId }: { productId: number }) {
                 )}
               </div>
               <div className="min-w-0">
-                <div className="flex items-center gap-1.5 text-xs font-bold truncate">
+                <div className="flex items-center gap-1 text-xs font-bold truncate">
                   <span className={active ? "text-rose-300" : "text-stone-400"}>
                     {tab.step}
                   </span>
@@ -678,7 +780,7 @@ export function StudioClient({ productId }: { productId: number }) {
                 </div>
                 <div
                   className={cn(
-                    "truncate text-[11px]",
+                    "truncate text-[10px]",
                     active ? "text-zinc-400" : "text-stone-500"
                   )}
                 >
@@ -690,12 +792,12 @@ export function StudioClient({ productId }: { productId: number }) {
         })}
       </div>
 
-      {/* ================= TAB 1: AGENT 02 PRODUCT ANALYST ================= */}
+      {/* ================= STAGE 01: PRODUCT SPEC (AGENT 02) ================= */}
       {activeTab === "analyst" && (
         <div className="grid gap-6 lg:grid-cols-3">
           <div className="space-y-4">
-            <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs">
-              <div className="mb-3 text-xs font-semibold uppercase tracking-wide text-zinc-500">
+            <div className="studio-card p-4">
+              <div className="mb-3 text-xs font-semibold uppercase tracking-wide text-stone-500">
                 Ảnh sản phẩm gốc ({product.imageUrls.length})
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -705,7 +807,7 @@ export function StudioClient({ productId }: { productId: number }) {
                     src={url}
                     alt={`Original ${idx + 1}`}
                     className={cn(
-                      "w-full rounded-xl border border-zinc-100 object-cover",
+                      "w-full rounded-xl border border-stone-100 object-cover",
                       idx === 0 ? "col-span-2 aspect-[4/5]" : "aspect-square"
                     )}
                   />
@@ -715,27 +817,39 @@ export function StudioClient({ productId }: { productId: number }) {
                 type="button"
                 disabled={analyzing}
                 onClick={handleReanalyze}
-                className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
+                className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-stone-50"
               >
                 {analyzing ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <RefreshCw className="h-3.5 w-3.5" />
                 )}
-                <span>Chạy lại Agent 02 (Phân tích Vision)</span>
+                <span>Phân tích lại bằng Gemini Vision</span>
               </button>
             </div>
           </div>
 
-          <div className="lg:col-span-2 space-y-5">
+          <div className="space-y-5 lg:col-span-2">
             {product.analysis ? (
               <>
-                <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-base font-bold text-zinc-900">
-                      Hồ sơ Phân tích Sản phẩm
-                    </h2>
-                    <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+                <div className="studio-card space-y-4 p-6">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-base font-bold text-zinc-900">
+                        Product Specification &amp; Fidelity Lock
+                      </h2>
+                      <span
+                        className={cn(
+                          "rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
+                          product.specApproved
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-amber-100 text-amber-800"
+                        )}
+                      >
+                        {product.specApproved ? "Đã xác nhận Spec" : "Chờ xác nhận"}
+                      </span>
+                    </div>
+                    <span className="rounded-full bg-stone-100 px-2.5 py-1 text-xs font-semibold text-zinc-700">
                       {product.analysis.garmentType}
                     </span>
                   </div>
@@ -743,9 +857,9 @@ export function StudioClient({ productId }: { productId: number }) {
                     {product.analysis.summary}
                   </p>
 
-                  <div className="grid gap-4 sm:grid-cols-2 pt-2">
-                    <div className="rounded-xl bg-zinc-50 p-3.5">
-                      <div className="text-[11px] font-semibold uppercase text-zinc-500">
+                  <div className="grid gap-4 pt-2 sm:grid-cols-2">
+                    <div className="rounded-xl bg-stone-50 p-3.5">
+                      <div className="text-[11px] font-semibold uppercase text-stone-500">
                         Chất liệu &amp; Phom dáng
                       </div>
                       <p className="mt-1 text-xs text-zinc-800">
@@ -754,9 +868,15 @@ export function StudioClient({ productId }: { productId: number }) {
                       <p className="mt-1 text-xs text-zinc-800">
                         <strong>Phom dáng:</strong> {product.analysis.silhouetteAndFit}
                       </p>
+                      {product.analysis.colorPalette.length > 0 && (
+                        <p className="mt-1 text-xs text-zinc-800">
+                          <strong>Bảng màu:</strong>{" "}
+                          {product.analysis.colorPalette.join(", ")}
+                        </p>
+                      )}
                     </div>
-                    <div className="rounded-xl bg-zinc-50 p-3.5">
-                      <div className="text-[11px] font-semibold uppercase text-zinc-500">
+                    <div className="rounded-xl bg-stone-50 p-3.5">
+                      <div className="text-[11px] font-semibold uppercase text-stone-500">
                         Phân khúc giá &amp; Khách hàng
                       </div>
                       <p className="mt-1 text-xs text-zinc-800">
@@ -768,25 +888,21 @@ export function StudioClient({ productId }: { productId: number }) {
                     </div>
                   </div>
 
-                  {/* Strict Pattern & Design Lock (Editable!) */}
-                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 space-y-2.5">
+                  {/* Editable Pattern & Design Lock */}
+                  <div className="space-y-2.5 rounded-xl border border-amber-200 bg-amber-50/70 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 text-xs font-bold text-amber-950">
                         <ShieldCheck className="h-4 w-4 text-amber-600" />
-                        Chi tiết BẮT BUỘC GIỮ NGUYÊN 100% (mỗi dòng 1 chi tiết — sửa trực tiếp nếu AI thiếu)
+                        Thuộc tính BẮT BUỘC KHÓA (mỗi dòng 1 chi tiết: màu, họa tiết, cổ/tay, đường may, logo...)
                       </div>
                       <button
                         type="button"
                         disabled={savingSpec}
-                        onClick={handleSaveProductSpec}
-                        className="inline-flex items-center gap-1 rounded-lg bg-amber-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
+                        onClick={() => handleSaveProductSpec()}
+                        className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-50 disabled:opacity-50"
                       >
-                        {savingSpec ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Save className="h-3 w-3" />
-                        )}
-                        <span>Lưu xác nhận Spec</span>
+                        <Save className="h-3 w-3" />
+                        <span>Lưu nháp</span>
                       </button>
                     </div>
                     <textarea
@@ -825,49 +941,63 @@ export function StudioClient({ productId }: { productId: number }) {
                     </div>
                   </div>
 
-                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 space-y-1.5">
-                    <div className="text-[11px] font-semibold uppercase text-zinc-500">
-                      English Product Lock Prompt (Khóa cho Try-on &amp; Veo 3 — có thể chỉnh sửa)
+                  <div className="space-y-1.5 rounded-xl border border-stone-200 bg-stone-50 p-3.5">
+                    <div className="text-[11px] font-semibold uppercase text-stone-500">
+                      English Product Lock Prompt (Chèn cứng vào mọi prompt ảnh &amp; Veo 3)
                     </div>
                     <textarea
                       rows={3}
                       value={editEnglishLock}
                       onChange={(e) => setEditEnglishLock(e.target.value)}
-                      className="w-full rounded-lg border border-zinc-200 bg-white p-2 font-mono text-xs leading-relaxed text-zinc-700"
+                      className="w-full rounded-lg border border-stone-200 bg-white p-2 font-mono text-xs leading-relaxed text-zinc-700"
                     />
                   </div>
-                </div>
 
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("director")}
-                    className="inline-flex items-center gap-2 rounded-xl bg-zinc-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-zinc-800"
-                  >
-                    <span>Tiếp tục sang Agent 03 (Lên Video Brief)</span>
-                  </button>
+                  {/* Approval Gate 1 */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-4">
+                    <span className="text-xs text-stone-500">
+                      Kiểm tra kỹ thuộc tính khóa trước khi xác nhận sang Creative Studio.
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={savingSpec}
+                        onClick={async () => {
+                          await handleSaveProductSpec(true);
+                          setActiveTab("director");
+                        }}
+                        className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                        <span>
+                          {product.specApproved
+                            ? "Đã xác nhận Spec → Sang Creative Studio"
+                            : "Xác nhận Product Spec & Tiếp tục"}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </>
             ) : (
-              <div className="rounded-2xl border border-dashed border-zinc-300 bg-white p-12 text-center text-sm text-zinc-500">
-                Sản phẩm chưa được phân tích. Hãy bấm nút &ldquo;Chạy lại Agent 02&rdquo;.
+              <div className="studio-card border-dashed p-12 text-center text-sm text-stone-500">
+                Sản phẩm chưa được phân tích. Hãy bấm nút &ldquo;Phân tích lại bằng Gemini Vision&rdquo;.
               </div>
             )}
           </div>
         </div>
       )}
 
-      {/* ================= TAB 2: AGENT 03 CREATIVE DIRECTOR ================= */}
+      {/* ================= STAGE 02: CREATIVE STUDIO (AGENT 03) ================= */}
       {activeTab === "director" && (
         <div className="space-y-6">
-          {/* Format & Style Selector */}
-          <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs space-y-5">
+          <div className="studio-card space-y-5 p-6">
             <div>
               <h2 className="text-base font-bold text-zinc-900">
-                Agent 03 — Creative Director (Tạo Video Brief có cấu trúc 8 mục)
+                Creative Studio — Lên Video Brief 8 mục &amp; Storyboard chi tiết
               </h2>
-              <p className="mt-0.5 text-xs text-zinc-500">
-                Chọn 1 trong 4 format chuẩn dưới đây. Brief tạo ra sẽ chuyển thẳng cho Agent 04 thực thi (đã khóa KOC cố định &amp; chi tiết sản phẩm).
+              <p className="mt-0.5 text-xs text-stone-500">
+                Chọn 1 trong 4 format chuẩn. Mỗi phân cảnh sẽ tự động sinh mục đích (Hook/Body/Detail/CTA), lời thoại riêng, chi tiết sản phẩm nhấn mạnh và prompt khóa KOC.
               </p>
             </div>
 
@@ -880,8 +1010,8 @@ export function StudioClient({ productId }: { productId: number }) {
                   className={cn(
                     "flex flex-col rounded-xl border p-3.5 text-left transition-all",
                     format === f.id
-                      ? "border-zinc-900 bg-zinc-900 text-white shadow-xs"
-                      : "border-zinc-200 bg-zinc-50/70 text-zinc-800 hover:border-zinc-400"
+                      ? "border-zinc-900 bg-[#141418] text-white shadow-xs"
+                      : "border-stone-200 bg-stone-50/70 text-zinc-800 hover:border-stone-400"
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -891,7 +1021,7 @@ export function StudioClient({ productId }: { productId: number }) {
                         "rounded-md px-1.5 py-0.5 text-[10px] font-medium",
                         format === f.id
                           ? "bg-white/20 text-white"
-                          : "bg-zinc-200 text-zinc-700"
+                          : "bg-stone-200 text-zinc-700"
                       )}
                     >
                       {f.durationRange}
@@ -900,7 +1030,7 @@ export function StudioClient({ productId }: { productId: number }) {
                   <p
                     className={cn(
                       "mt-2 text-xs leading-relaxed",
-                      format === f.id ? "text-zinc-200" : "text-zinc-500"
+                      format === f.id ? "text-zinc-300" : "text-stone-500"
                     )}
                   >
                     {f.description}
@@ -912,7 +1042,7 @@ export function StudioClient({ productId }: { productId: number }) {
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-zinc-700">
-                  Phong cách video ưu tiên (tùy chọn — bỏ trống để AI tự đề xuất)
+                  Phong cách video ưu tiên (bỏ trống để AI tự chọn)
                 </label>
                 <div className="flex flex-wrap gap-1.5">
                   {AESTHETIC_PRESETS.map((a) => (
@@ -925,8 +1055,8 @@ export function StudioClient({ productId }: { productId: number }) {
                       className={cn(
                         "rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
                         preferredAesthetic === a
-                          ? "border-violet-600 bg-violet-600 text-white"
-                          : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100"
+                          ? "border-rose-600 bg-rose-600 text-white"
+                          : "border-stone-200 bg-white text-zinc-700 hover:bg-stone-100"
                       )}
                     >
                       {a}
@@ -937,14 +1067,14 @@ export function StudioClient({ productId }: { productId: number }) {
 
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-zinc-700">
-                  Ghi chú thêm cho đạo diễn (tùy chọn)
+                  Ghi chú thêm cho Creative Director (tùy chọn)
                 </label>
                 <input
                   type="text"
                   value={customNotes}
                   onChange={(e) => setCustomNotes(e.target.value)}
-                  placeholder="VD: Bối cảnh quán cafe Hàn Quốc nắng nhẹ, nhấn mạnh độ rủ của váy..."
-                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-xs focus:border-zinc-900 focus:outline-none"
+                  placeholder="VD: Bối cảnh quán cafe Hàn Quốc nắng nhẹ, nhấn mạnh độ rủ chất vải..."
+                  className="w-full rounded-lg border border-stone-300 px-3 py-2 text-xs focus:border-zinc-900 focus:outline-none"
                 />
               </div>
             </div>
@@ -952,15 +1082,16 @@ export function StudioClient({ productId }: { productId: number }) {
             <div className="flex flex-wrap items-center justify-between gap-3">
               {briefs.length > 0 && (
                 <div className="flex items-center gap-2 text-xs">
-                  <span className="text-zinc-500">Brief đã tạo:</span>
+                  <span className="text-stone-500">Phiên bản Brief:</span>
                   <select
                     value={activeBrief?.id ?? ""}
                     onChange={(e) => setSelectedBriefId(Number(e.target.value))}
-                    className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-medium"
+                    className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-medium"
                   >
                     {briefs.map((b) => (
                       <option key={b.id} value={b.id}>
-                        #{b.id} · {b.format} · {b.aestheticStyle}
+                        #{b.id} · {b.format} · {b.aestheticStyle} (
+                        {b.status === "approved" ? "Đã duyệt" : "Nháp"})
                       </option>
                     ))}
                   </select>
@@ -976,101 +1107,127 @@ export function StudioClient({ productId }: { productId: number }) {
                 {generatingBrief ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Agent 03 đang viết Video Brief 8 mục...</span>
+                    <span>Đang sinh Brief &amp; Storyboard...</span>
                   </>
                 ) : (
                   <>
                     <Sparkles className="h-4 w-4" />
-                    <span>Tạo Video Brief 8 mục</span>
+                    <span>Tạo Video Brief &amp; Storyboard</span>
                   </>
                 )}
               </button>
             </div>
           </div>
 
-          {/* Structured 8-part Editable Video Brief */}
           {activeBrief && editBrief && (
-            <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 pb-4">
-                <div>
+            <div className="studio-card space-y-5 p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-4">
+                <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-base font-bold text-zinc-900">
-                    Video Brief #{activeBrief.id} ·{" "}
+                    Brief #{activeBrief.id} ·{" "}
                     {VIDEO_FORMATS.find((f) => f.id === activeBrief.format)?.label}
                   </h3>
-                  <p className="text-xs text-zinc-500">
-                    Bạn có thể chỉnh sửa trực tiếp kịch bản &amp; prompt trước khi giao cho Agent 04.
-                  </p>
+                  <span
+                    className={cn(
+                      "rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
+                      activeBrief.status === "approved"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-amber-100 text-amber-800"
+                    )}
+                  >
+                    {activeBrief.status === "approved"
+                      ? "Đã duyệt Kịch bản"
+                      : "Bản nháp"}
+                  </span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={savingBrief}
-                    onClick={handleSaveBriefEdits}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-xs font-semibold text-zinc-800 hover:bg-zinc-50"
+                    onClick={() => handleSaveBriefEdits()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-zinc-800 hover:bg-stone-50"
                   >
                     {savingBrief ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
                       <Save className="h-3.5 w-3.5" />
                     )}
-                    <span>Lưu chỉnh sửa</span>
+                    <span>Lưu nháp</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => setActiveTab("producer")}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
+                    disabled={savingBrief}
+                    onClick={async () => {
+                      await handleSaveBriefEdits("approved");
+                      setActiveTab("images");
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
                   >
-                    <span>Chuyển sang Agent 04 sản xuất</span>
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>
+                      {activeBrief.status === "approved"
+                        ? "Đã duyệt → Sang Image Studio"
+                        : "Duyệt Kịch bản & Sang Image Studio"}
+                    </span>
                   </button>
                 </div>
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-zinc-600">
+                  <label className="mb-1 block text-xs font-semibold text-stone-600">
                     1. Phong cách video (Aesthetic)
                   </label>
                   <input
                     type="text"
                     value={editBrief.aestheticStyle}
                     onChange={(e) =>
-                      setEditBrief({ ...editBrief, aestheticStyle: e.target.value })
+                      setEditBrief({
+                        ...editBrief,
+                        aestheticStyle: e.target.value,
+                      })
                     }
-                    className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-zinc-600">
+                  <label className="mb-1 block text-xs font-semibold text-stone-600">
                     2. Đối tượng khách hàng mục tiêu
                   </label>
                   <input
                     type="text"
                     value={editBrief.targetAudience}
                     onChange={(e) =>
-                      setEditBrief({ ...editBrief, targetAudience: e.target.value })
+                      setEditBrief({
+                        ...editBrief,
+                        targetAudience: e.target.value,
+                      })
                     }
-                    className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-zinc-600">
+                <label className="mb-1 block text-xs font-semibold text-stone-600">
                   3. Concept video tổng thể
                 </label>
                 <textarea
                   rows={2}
                   value={editBrief.conceptSummary}
                   onChange={(e) =>
-                    setEditBrief({ ...editBrief, conceptSummary: e.target.value })
+                    setEditBrief({
+                      ...editBrief,
+                      conceptSummary: e.target.value,
+                    })
                   }
-                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                  className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
                 />
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-zinc-600">
+                  <label className="mb-1 block text-xs font-semibold text-stone-600">
                     4. Hook 3 giây đầu
                   </label>
                   <input
@@ -1079,11 +1236,11 @@ export function StudioClient({ productId }: { productId: number }) {
                     onChange={(e) =>
                       setEditBrief({ ...editBrief, hook3s: e.target.value })
                     }
-                    className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-zinc-600">
+                  <label className="mb-1 block text-xs font-semibold text-stone-600">
                     8. CTA dẫn về sản phẩm
                   </label>
                   <input
@@ -1092,15 +1249,25 @@ export function StudioClient({ productId }: { productId: number }) {
                     onChange={(e) =>
                       setEditBrief({ ...editBrief, cta: e.target.value })
                     }
-                    className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
                   />
                 </div>
               </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-violet-700">
-                  Lời thoại Voiceover tiếng Việt (dùng để tạo giọng đọc KOC bằng Edge TTS ở Bước 5)
-                </label>
+              {/* Voiceover Script */}
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-violet-700">
+                    Lời thoại Voiceover tổng (dùng tạo giọng KOC ở Bước 04)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleSyncSceneVoicesToScript}
+                    className="text-[11px] font-semibold text-violet-600 hover:underline"
+                  >
+                    Ghép tự động từ lời thoại các cảnh bên dưới
+                  </button>
+                </div>
                 <textarea
                   rows={3}
                   value={editBrief.voiceoverScript}
@@ -1115,33 +1282,43 @@ export function StudioClient({ productId }: { productId: number }) {
                 />
               </div>
 
-              {/* Scenes (5, 6, 7) */}
+              {/* Storyboard Scenes (Mục 6 schema: purpose, voice, productFocus, prompts) */}
               <div className="space-y-4 pt-2">
-                <div className="text-xs font-bold uppercase tracking-wide text-zinc-500">
-                  5–6–7. Kịch bản từng cảnh, Góc quay &amp; Prompt Ảnh / Veo 3 ({editBrief.scenes.length} cảnh)
+                <div className="text-xs font-bold uppercase tracking-wide text-stone-500">
+                  5–6–7. Storyboard từng phân cảnh ({editBrief.scenes.length} cảnh)
                 </div>
 
                 {editBrief.scenes.map((scene, idx) => (
                   <div
                     key={scene.sceneNumber}
-                    className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-4 space-y-3"
+                    className="space-y-3 rounded-xl border border-stone-200 bg-stone-50/70 p-4"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="text-sm font-bold text-zinc-900">
-                        Cảnh {scene.sceneNumber}: {scene.title} ({scene.durationSec}s)
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-md bg-zinc-900 px-2 py-0.5 text-[11px] font-bold text-white">
+                          SC-0{scene.sceneNumber}
+                        </span>
+                        <span className="text-sm font-bold text-zinc-900">
+                          {scene.title} ({scene.durationSec}s)
+                        </span>
+                        {scene.purpose && (
+                          <span className="rounded-md bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
+                            {scene.purpose}
+                          </span>
+                        )}
                       </div>
-                      <div className="flex gap-2 text-[11px]">
-                        <span className="rounded-md bg-white px-2 py-0.5 border border-zinc-200 text-zinc-700">
+                      <div className="flex flex-wrap gap-1.5 text-[11px]">
+                        <span className="rounded-md border border-stone-200 bg-white px-2 py-0.5 text-zinc-700">
                           Góc: {scene.shotType}
                         </span>
-                        <span className="rounded-md bg-white px-2 py-0.5 border border-zinc-200 text-zinc-700">
+                        <span className="rounded-md border border-stone-200 bg-white px-2 py-0.5 text-zinc-700">
                           Camera: {scene.cameraMovement}
                         </span>
                       </div>
                     </div>
 
                     <p className="text-xs text-zinc-700">
-                      <strong>Kịch bản:</strong> {scene.actionDescription}{" "}
+                      <strong>Hành động KOC:</strong> {scene.actionDescription}{" "}
                       {scene.onScreenText && (
                         <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-900">
                           Text: &ldquo;{scene.onScreenText}&rdquo;
@@ -1149,9 +1326,42 @@ export function StudioClient({ productId }: { productId: number }) {
                       )}
                     </p>
 
+                    {scene.productFocus && scene.productFocus.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="font-semibold text-stone-500">
+                          Điểm sản phẩm nhấn mạnh:
+                        </span>
+                        {scene.productFocus.map((pf, pIdx) => (
+                          <span
+                            key={pIdx}
+                            className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 font-medium text-amber-900"
+                          >
+                            {pf}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-violet-700">
+                        Lời thoại riêng cảnh SC-0{scene.sceneNumber}
+                      </label>
+                      <input
+                        type="text"
+                        value={scene.voice || ""}
+                        onChange={(e) => {
+                          const next = [...editBrief.scenes];
+                          next[idx] = { ...scene, voice: e.target.value };
+                          setEditBrief({ ...editBrief, scenes: next });
+                        }}
+                        placeholder="Lời thoại ngắn khớp riêng với phân cảnh này..."
+                        className="w-full rounded-lg border border-violet-200 bg-white px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+
                     <div className="grid gap-3 lg:grid-cols-2">
                       <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-zinc-600">
+                        <label className="mb-1 block text-[11px] font-semibold text-stone-600">
                           Prompt Ảnh góc quay (Image Prompt)
                         </label>
                         <textarea
@@ -1162,11 +1372,11 @@ export function StudioClient({ productId }: { productId: number }) {
                             next[idx] = { ...scene, imagePrompt: e.target.value };
                             setEditBrief({ ...editBrief, scenes: next });
                           }}
-                          className="w-full rounded-lg border border-zinc-200 bg-white p-2 font-mono text-[11px] leading-relaxed"
+                          className="w-full rounded-lg border border-stone-200 bg-white p-2 font-mono text-[11px] leading-relaxed"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-zinc-600">
+                        <label className="mb-1 block text-[11px] font-semibold text-stone-600">
                           Prompt Video Veo 3 (Image-to-Video 9:16)
                         </label>
                         <textarea
@@ -1174,10 +1384,13 @@ export function StudioClient({ productId }: { productId: number }) {
                           value={scene.veoVideoPrompt}
                           onChange={(e) => {
                             const next = [...editBrief.scenes];
-                            next[idx] = { ...scene, veoVideoPrompt: e.target.value };
+                            next[idx] = {
+                              ...scene,
+                              veoVideoPrompt: e.target.value,
+                            };
                             setEditBrief({ ...editBrief, scenes: next });
                           }}
-                          className="w-full rounded-lg border border-zinc-200 bg-white p-2 font-mono text-[11px] leading-relaxed"
+                          className="w-full rounded-lg border border-stone-200 bg-white p-2 font-mono text-[11px] leading-relaxed"
                         />
                       </div>
                     </div>
@@ -1189,24 +1402,38 @@ export function StudioClient({ productId }: { productId: number }) {
         </div>
       )}
 
-      {/* ================= TAB 3: AGENT 04 VIDEO PRODUCER ================= */}
-      {activeTab === "producer" && (
+      {/* ================= STAGE 03: IMAGE STUDIO (TRY-ON, MULTI-ANGLE, QA & APPROVAL) ================= */}
+      {activeTab === "images" && (
         <div className="space-y-6">
           {!activeBrief ? (
-            <div className="rounded-2xl border border-dashed border-zinc-300 bg-white p-12 text-center text-sm text-zinc-500">
-              Hãy tạo Video Brief ở <strong>Agent 03</strong> trước để Agent 04 nhận Brief và sản xuất video.
+            <div className="studio-card border-dashed p-12 text-center text-sm text-stone-500">
+              Hãy tạo Video Brief ở <strong>02 · Creative Studio</strong> trước khi vào Image Studio.
             </div>
           ) : (
             <>
-              {/* Step 1-2: Master Try-on + Side-by-Side QA */}
-              <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs space-y-5">
+              {/* Master Try-on + Side-by-Side QA */}
+              <div className="studio-card space-y-5 p-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h2 className="text-base font-bold text-zinc-900">
-                      Bước 1–2: Tạo Ảnh KOC Mặc Thử (Master Try-on) &amp; Kiểm định QA
-                    </h2>
-                    <p className="text-xs text-zinc-500">
-                      Soi thật kỹ họa tiết, đường nét sản phẩm và khuôn mặt KOC trước khi sang bước tạo góc quay &amp; Veo 3.
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-base font-bold text-zinc-900">
+                        1. Ảnh Master Try-on (KOC mặc sản phẩm) &amp; Kiểm định Product Fidelity
+                      </h2>
+                      <span
+                        className={cn(
+                          "rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
+                          activeAsset?.imagesApproved
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-amber-100 text-amber-800"
+                        )}
+                      >
+                        {activeAsset?.imagesApproved
+                          ? "Đã duyệt bộ ảnh"
+                          : "Chờ duyệt"}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-stone-500">
+                      Soi kỹ họa tiết, đường nét sản phẩm và khuôn mặt KOC. Chỉ khi bạn bấm <strong>Duyệt Bộ Ảnh</strong> thì Video Studio mới mở khóa Render Veo 3.
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -1228,7 +1455,7 @@ export function StudioClient({ productId }: { productId: number }) {
                       </span>
                     </button>
 
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-stone-50">
                       <Upload className="h-3.5 w-3.5" />
                       <span>Upload ảnh Try-on ngoài</span>
                       <input
@@ -1244,21 +1471,20 @@ export function StudioClient({ productId }: { productId: number }) {
                   </div>
                 </div>
 
-                {/* Side-by-Side Comparison */}
                 <div className="grid gap-5 md:grid-cols-3">
                   <div className="space-y-2">
-                    <div className="text-xs font-semibold text-zinc-500">
+                    <div className="text-xs font-semibold text-stone-500">
                       Sản phẩm gốc (Chuẩn họa tiết)
                     </div>
                     <img
                       src={product.imageUrls[0]}
                       alt="Original Product"
-                      className="aspect-[3/4] w-full rounded-xl border border-zinc-200 object-cover"
+                      className="aspect-[3/4] w-full rounded-xl border border-stone-200 object-cover"
                     />
                   </div>
 
                   <div className="space-y-2">
-                    <div className="text-xs font-semibold text-zinc-500">
+                    <div className="text-xs font-semibold text-stone-500">
                       Ảnh KOC Master Try-on
                     </div>
                     {activeAsset?.masterTryOnImageUrl ? (
@@ -1266,7 +1492,7 @@ export function StudioClient({ productId }: { productId: number }) {
                         <img
                           src={activeAsset.masterTryOnImageUrl}
                           alt="Master Try-on"
-                          className="aspect-[3/4] w-full rounded-xl border border-zinc-200 object-cover"
+                          className="aspect-[3/4] w-full rounded-xl border border-stone-200 object-cover"
                         />
                         <button
                           type="button"
@@ -1278,22 +1504,21 @@ export function StudioClient({ productId }: { productId: number }) {
                           }
                           className="absolute right-2 bottom-2 rounded-lg bg-zinc-900/80 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-zinc-900"
                         >
-                          <Download className="inline mr-1 h-3 w-3" />
+                          <Download className="mr-1 inline h-3 w-3" />
                           Tải ảnh
                         </button>
                       </div>
                     ) : (
-                      <div className="flex aspect-[3/4] items-center justify-center rounded-xl border-2 border-dashed border-zinc-200 bg-zinc-50 p-4 text-center text-xs text-zinc-500">
+                      <div className="flex aspect-[3/4] items-center justify-center rounded-xl border-2 border-dashed border-stone-200 bg-stone-50 p-4 text-center text-xs text-stone-500">
                         Bấm &ldquo;Tạo Master Try-on&rdquo; hoặc upload ảnh Try-on bên trên.
                       </div>
                     )}
                   </div>
 
-                  {/* AI Vision QA Report */}
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-zinc-500">
-                        AI Vision QA (Chấm điểm độ khớp)
+                      <span className="text-xs font-semibold text-stone-500">
+                        Image QC Report (AI Vision QA)
                       </span>
                       {activeAsset?.masterTryOnImageUrl && (
                         <button
@@ -1309,7 +1534,7 @@ export function StudioClient({ productId }: { productId: number }) {
                     {activeAsset?.qaReport ? (
                       <div
                         className={cn(
-                          "rounded-xl border p-4 space-y-3",
+                          "space-y-3 rounded-xl border p-4",
                           activeAsset.qaReport.passed
                             ? "border-emerald-200 bg-emerald-50/70"
                             : "border-amber-200 bg-amber-50/70"
@@ -1321,7 +1546,7 @@ export function StudioClient({ productId }: { productId: number }) {
                           </span>
                           <span
                             className={cn(
-                              "rounded-full px-2.5 py-0.5 text-sm font-bold",
+                              "rounded-full px-2.5 py-0.5 text-sm font-bold tabular-nums",
                               activeAsset.qaReport.passed
                                 ? "bg-emerald-600 text-white"
                                 : "bg-amber-600 text-white"
@@ -1332,29 +1557,29 @@ export function StudioClient({ productId }: { productId: number }) {
                         </div>
 
                         <div className="grid grid-cols-2 gap-2 text-xs">
-                          <div className="rounded-lg bg-white/80 p-2">
-                            <div className="text-[10px] text-zinc-500">Giống KOC</div>
-                            <div className="font-bold">
+                          <div className="rounded-lg bg-white/85 p-2">
+                            <div className="text-[10px] text-stone-500">Giống KOC</div>
+                            <div className="font-bold tabular-nums">
                               {activeAsset.qaReport.kocIdentityMatch}%
                             </div>
                           </div>
-                          <div className="rounded-lg bg-white/80 p-2">
-                            <div className="text-[10px] text-zinc-500">
+                          <div className="rounded-lg bg-white/85 p-2">
+                            <div className="text-[10px] text-stone-500">
                               Họa tiết / Đường nét
                             </div>
-                            <div className="font-bold">
+                            <div className="font-bold tabular-nums">
                               {activeAsset.qaReport.patternAndPrintMatch}%
                             </div>
                           </div>
-                          <div className="rounded-lg bg-white/80 p-2">
-                            <div className="text-[10px] text-zinc-500">Phom dáng</div>
-                            <div className="font-bold">
+                          <div className="rounded-lg bg-white/85 p-2">
+                            <div className="text-[10px] text-stone-500">Phom dáng</div>
+                            <div className="font-bold tabular-nums">
                               {activeAsset.qaReport.silhouetteAndCutMatch}%
                             </div>
                           </div>
-                          <div className="rounded-lg bg-white/80 p-2">
-                            <div className="text-[10px] text-zinc-500">Màu sắc</div>
-                            <div className="font-bold">
+                          <div className="rounded-lg bg-white/85 p-2">
+                            <div className="text-[10px] text-stone-500">Màu sắc</div>
+                            <div className="font-bold tabular-nums">
                               {activeAsset.qaReport.colorAccuracy}%
                             </div>
                           </div>
@@ -1373,18 +1598,18 @@ export function StudioClient({ productId }: { productId: number }) {
                         )}
                       </div>
                     ) : (
-                      <div className="flex aspect-[3/4] items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-center text-xs text-zinc-500">
+                      <div className="flex aspect-[3/4] items-center justify-center rounded-xl border border-stone-200 bg-stone-50 p-4 text-center text-xs text-stone-500">
                         Báo cáo QA sẽ tự động chạy ngay khi có ảnh Master Try-on.
                       </div>
                     )}
                   </div>
                 </div>
 
-                {/* Master Try-on Version History */}
+                {/* Try-on Version History */}
                 {activeAsset && (activeAsset.tryOnHistory?.length ?? 0) > 1 && (
-                  <div className="border-t border-zinc-100 pt-4">
-                    <div className="mb-2 text-xs font-semibold text-zinc-600">
-                      Lịch sử các bản Master Try-on (bấm để chọn lại bản đẹp nhất)
+                  <div className="border-t border-stone-100 pt-4">
+                    <div className="mb-2 text-xs font-semibold text-stone-600">
+                      Lịch sử các phiên bản Master Try-on (bấm để khôi phục bản đẹp nhất)
                     </div>
                     <div className="flex flex-wrap gap-2.5">
                       {activeAsset.tryOnHistory.map((h, i) => {
@@ -1401,8 +1626,8 @@ export function StudioClient({ productId }: { productId: number }) {
                             className={cn(
                               "relative h-24 w-18 overflow-hidden rounded-xl border-2 transition-all",
                               selected
-                                ? "border-violet-600 ring-2 ring-violet-200"
-                                : "border-zinc-200 opacity-75 hover:opacity-100"
+                                ? "border-rose-500 ring-2 ring-rose-200"
+                                : "border-stone-200 opacity-75 hover:opacity-100"
                             )}
                           >
                             <img
@@ -1423,14 +1648,198 @@ export function StudioClient({ productId }: { productId: number }) {
                 )}
               </div>
 
-              {/* Step 3-4: Multi-Angle & Veo 3 Per Scene */}
+              {/* Multi-angle Scene Keyframes */}
+              <div className="studio-card space-y-4 p-6">
+                <div>
+                  <h2 className="text-base font-bold text-zinc-900">
+                    2. Tạo các Góc hình theo Storyboard (Multi-angle Keyframes)
+                  </h2>
+                  <p className="mt-0.5 text-xs text-stone-500">
+                    Tạo khung hình đầu (First Frame) riêng cho từng phân cảnh từ ảnh Master Try-on &amp; bộ ảnh góc nghiêng KOC.
+                  </p>
+                </div>
+
+                <div className="grid gap-4 md:grid-cols-3">
+                  {activeBrief.scenes.map((scene) => {
+                    const sa: SceneAsset = activeAsset?.sceneAssets.find(
+                      (x) => x.sceneNumber === scene.sceneNumber
+                    ) ?? { sceneNumber: scene.sceneNumber, status: "idle" };
+                    const previewImg =
+                      sa.angleImageUrl || activeAsset?.masterTryOnImageUrl || null;
+
+                    return (
+                      <div
+                        key={scene.sceneNumber}
+                        className="flex flex-col space-y-3 rounded-2xl border border-stone-200 bg-stone-50/60 p-4"
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-zinc-900">
+                              SC-0{scene.sceneNumber}: {scene.title}
+                            </span>
+                            {sa.angleImageUrl && (
+                              <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                Đã có góc riêng
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-stone-500">
+                            {scene.shotType}
+                          </div>
+                        </div>
+
+                        <div className="aspect-[9/16] overflow-hidden rounded-xl border border-stone-200 bg-white">
+                          {previewImg ? (
+                            <img
+                              src={previewImg}
+                              alt={`Scene ${scene.sceneNumber} Angle`}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-full items-center justify-center p-4 text-center text-xs text-stone-400">
+                              Cần tạo Master Try-on trước
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            disabled={
+                              angleLoadingScene === scene.sceneNumber ||
+                              !activeAsset?.masterTryOnImageUrl
+                            }
+                            onClick={() => handleGenerateAngle(scene.sceneNumber)}
+                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-xs font-semibold text-zinc-800 hover:bg-stone-100 disabled:opacity-40"
+                          >
+                            {angleLoadingScene === scene.sceneNumber ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <ImageIcon className="h-3.5 w-3.5" />
+                            )}
+                            <span>
+                              {sa.angleImageUrl ? "Tạo lại góc" : "Tạo ảnh góc"}
+                            </span>
+                          </button>
+
+                          <label
+                            title="Upload ảnh góc quay tự tạo"
+                            className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-xs text-zinc-700 hover:bg-stone-100"
+                          >
+                            <Upload className="h-3.5 w-3.5" />
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                if (f) handleGenerateAngle(scene.sceneNumber, f);
+                              }}
+                            />
+                          </label>
+
+                          {previewImg && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                triggerDownload(
+                                  previewImg,
+                                  `scene-${scene.sceneNumber}-frame.png`
+                                )
+                              }
+                              title="Tải ảnh góc quay này"
+                              className="rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-xs text-zinc-700 hover:bg-stone-100"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Approval Gate 3: Approve Images to unlock Video Studio */}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-4">
+                  <span className="text-xs text-stone-500">
+                    Xác nhận bộ ảnh chuẩn KOC &amp; họa tiết sản phẩm để mở khóa Render Veo 3.
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {activeAsset?.imagesApproved && (
+                      <button
+                        type="button"
+                        disabled={tryOnLoading}
+                        onClick={() => handleMasterTryOn("approve_images", false)}
+                        className="rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-stone-50"
+                      >
+                        Bỏ duyệt để sửa lại
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={tryOnLoading || !activeAsset?.masterTryOnImageUrl}
+                      onClick={async () => {
+                        await handleMasterTryOn("approve_images", true);
+                        setActiveTab("video");
+                      }}
+                      className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      <span>
+                        {activeAsset?.imagesApproved
+                          ? "Đã duyệt ảnh → Sang Video Studio"
+                          : "Duyệt Bộ Ảnh & Mở khóa Video Studio"}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* ================= STAGE 04: VIDEO STUDIO (VEO 3 + VOICEOVER + FFMPEG 1080P) ================= */}
+      {activeTab === "video" && (
+        <div className="space-y-6">
+          {!activeBrief ? (
+            <div className="studio-card border-dashed p-12 text-center text-sm text-stone-500">
+              Hãy tạo Video Brief (Bước 02) và duyệt ảnh (Bước 03) trước khi vào Video Studio.
+            </div>
+          ) : (
+            <>
+              {/* Approval Gate Warning Banner */}
+              {!activeAsset?.imagesApproved && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-4">
+                  <div className="flex items-start gap-2.5 text-xs text-amber-950">
+                    <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                    <div>
+                      <div className="font-bold">
+                        Cổng phê duyệt: Bộ ảnh Try-on chưa được duyệt
+                      </div>
+                      <p className="mt-0.5 text-amber-800">
+                        Nút <strong>Render Veo 3 (Auto API)</strong> đang tạm khóa để tránh đốt quota khi bạn chưa duyệt ảnh. Bạn vẫn có thể Copy Prompt chạy Google Pro hoặc quay lại Bước 03 bấm Duyệt Bộ Ảnh.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("images")}
+                    className="rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+                  >
+                    Về 03 · Image Studio duyệt ảnh
+                  </button>
+                </div>
+              )}
+
+              {/* Per-Scene Veo 3 Studio */}
               <div className="space-y-4">
                 <div>
                   <h2 className="text-base font-bold text-zinc-900">
-                    Bước 3–4: Tạo các Góc hình &amp; Render Video Chuyển động (Veo 3 API / Google Pro)
+                    1. Tạo Video Chuyển động từng phân cảnh (Veo 3 API / Google Pro)
                   </h2>
-                  <p className="text-xs text-zinc-500">
-                    Mỗi cảnh lấy trực tiếp Prompt từ Video Brief. Bạn có thể bấm <strong>Render Veo 3 API</strong> hoặc <strong>Copy Prompt chạy trên Google Pro</strong> rồi upload clip MP4 vào.
+                  <p className="text-xs text-stone-500">
+                    Chạy song song 2 chế độ: gọi <strong>Veo 3 API tự động</strong> (đã bật Async Polling) hoặc <strong>Copy Prompt Pro + Upload MP4</strong>.
                   </p>
                 </div>
 
@@ -1446,15 +1855,15 @@ export function StudioClient({ productId }: { productId: number }) {
                     return (
                       <div
                         key={scene.sceneNumber}
-                        className="flex flex-col rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs space-y-3"
+                        className="studio-card flex flex-col space-y-3 p-4"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <div className="text-sm font-bold text-zinc-900">
-                              Cảnh {scene.sceneNumber}: {scene.title}
+                              SC-0{scene.sceneNumber}: {scene.title}
                             </div>
-                            <div className="text-[11px] text-zinc-500">
-                              {scene.shotType} · {scene.durationSec}s
+                            <div className="text-[11px] text-stone-500">
+                              {scene.cameraMovement} · {scene.durationSec}s
                             </div>
                           </div>
                           <span
@@ -1465,8 +1874,8 @@ export function StudioClient({ productId }: { productId: number }) {
                                 : sa.status === "rendering_video"
                                   ? "bg-violet-100 text-violet-800"
                                   : sa.status === "failed"
-                                    ? "bg-red-100 text-red-700"
-                                    : "bg-zinc-100 text-zinc-600"
+                                    ? "bg-rose-100 text-rose-700"
+                                    : "bg-stone-100 text-stone-600"
                             )}
                           >
                             {sa.status === "done"
@@ -1475,14 +1884,11 @@ export function StudioClient({ productId }: { productId: number }) {
                                 ? "Veo 3 đang render..."
                                 : sa.status === "failed"
                                   ? "Lỗi"
-                                  : sa.angleImageUrl
-                                    ? "Đã có ảnh góc"
-                                    : "Chờ ảnh"}
+                                  : "Sẵn sàng"}
                           </span>
                         </div>
 
-                        {/* Visual preview: Video if done, else Angle Image */}
-                        <div className="relative aspect-[9/16] overflow-hidden rounded-xl border border-zinc-200 bg-zinc-100">
+                        <div className="relative aspect-[9/16] overflow-hidden rounded-xl border border-stone-200 bg-stone-100">
                           {sa.videoUrl ? (
                             <video
                               src={sa.videoUrl}
@@ -1497,67 +1903,29 @@ export function StudioClient({ productId }: { productId: number }) {
                               className="h-full w-full object-cover"
                             />
                           ) : (
-                            <div className="flex h-full items-center justify-center p-4 text-center text-xs text-zinc-400">
-                              Chưa có ảnh Master Try-on / ảnh góc quay
+                            <div className="flex h-full items-center justify-center p-4 text-center text-xs text-stone-400">
+                              Chưa có ảnh từ Bước 03
                             </div>
                           )}
                         </div>
 
                         {sa.errorMessage && (
-                          <div className="rounded-lg bg-red-50 p-2 text-[11px] text-red-700">
+                          <div className="rounded-lg bg-rose-50 p-2 text-[11px] text-rose-700">
                             {sa.errorMessage}
                           </div>
                         )}
 
-                        {/* Step 3 Controls: Angle image */}
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            disabled={
-                              angleLoadingScene === scene.sceneNumber ||
-                              !activeAsset?.masterTryOnImageUrl
-                            }
-                            onClick={() => handleGenerateAngle(scene.sceneNumber)}
-                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-50 disabled:opacity-40"
-                          >
-                            {angleLoadingScene === scene.sceneNumber ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <ImageIcon className="h-3.5 w-3.5" />
-                            )}
-                            <span>
-                              {sa.angleImageUrl ? "Tạo lại góc" : "Tạo ảnh góc"}
-                            </span>
-                          </button>
-
-                          {effectiveImage && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                triggerDownload(
-                                  effectiveImage,
-                                  `scene-${scene.sceneNumber}-frame.png`
-                                )
-                              }
-                              title="Tải ảnh khung hình đầu để đưa vào Google Pro/Flow"
-                              className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-700 hover:bg-zinc-50"
-                            >
-                              <Download className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </div>
-
-                        {/* Step 4 Controls: Dual Mode Veo 3 API + Google Pro */}
-                        <div className="space-y-2 border-t border-zinc-100 pt-2.5">
+                        <div className="space-y-2 border-t border-stone-100 pt-2.5">
                           <button
                             type="button"
                             disabled={
                               veoStartingScene === scene.sceneNumber ||
                               sa.status === "rendering_video" ||
-                              !effectiveImage
+                              !effectiveImage ||
+                              !activeAsset?.imagesApproved
                             }
                             onClick={() => handleStartVeo(scene.sceneNumber)}
-                            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-2 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-40"
+                            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#141418] px-3 py-2 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-40"
                           >
                             {veoStartingScene === scene.sceneNumber ||
                             sa.status === "rendering_video" ? (
@@ -1588,7 +1956,7 @@ export function StudioClient({ productId }: { productId: number }) {
                               <span>Copy Prompt Pro</span>
                             </button>
 
-                            <label className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50">
+                            <label className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-[11px] font-medium text-zinc-700 hover:bg-stone-50">
                               {uploadingScene === scene.sceneNumber ? (
                                 <Loader2 className="h-3 w-3 animate-spin" />
                               ) : (
@@ -1610,11 +1978,13 @@ export function StudioClient({ productId }: { productId: number }) {
                           {sa.videoUrl && (
                             <button
                               type="button"
-                              onClick={() => handleDeleteSceneVideo(scene.sceneNumber)}
-                              className="inline-flex w-full items-center justify-center gap-1 rounded-lg text-[11px] font-medium text-red-600 hover:bg-red-50 py-1"
+                              onClick={() =>
+                                handleDeleteSceneVideo(scene.sceneNumber)
+                              }
+                              className="inline-flex w-full items-center justify-center gap-1 rounded-lg py-1 text-[11px] font-medium text-rose-600 hover:bg-rose-50"
                             >
                               <Trash2 className="h-3 w-3" />
-                              <span>Xóa clip cảnh này (tiết kiệm Blob)</span>
+                              <span>Xóa clip cảnh này (tiết kiệm R2)</span>
                             </button>
                           )}
                         </div>
@@ -1624,10 +1994,12 @@ export function StudioClient({ productId }: { productId: number }) {
                 </div>
               </div>
 
-              {/* Step 5-6: KOC Voiceover + Client-side FFmpeg.wasm Video Stitcher */}
+              {/* Voiceover KOC + FFmpeg.wasm 720p/1080p Stitcher */}
               <VideoStitcher
                 briefId={activeBrief.id}
                 productName={product.name}
+                defaultVoiceModel={koc?.defaultTtsVoice}
+                defaultVoiceRate={koc?.defaultTtsRate}
                 initialVoiceoverScript={activeBrief.voiceoverScript}
                 savedVoiceoverAudioUrl={activeAsset?.voiceoverAudioUrl}
                 scenes={readyStitchScenes}
@@ -1644,23 +2016,23 @@ export function StudioClient({ productId }: { productId: number }) {
         </div>
       )}
 
-      {/* ================= TAB 4: AGENT 05 SOCIAL WRITER ================= */}
+      {/* ================= STAGE 05: SOCIAL & EXPORT (AGENT 05) ================= */}
       {activeTab === "social" && (
         <div className="space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs">
+          <div className="studio-card flex flex-wrap items-center justify-between gap-3 p-5">
             <div>
               <h2 className="text-base font-bold text-zinc-900">
-                Agent 05 — Viết Content Đăng TikTok &amp; Facebook
+                Social &amp; Export — Viết Content Đăng TikTok &amp; Facebook
               </h2>
-              <p className="text-xs text-zinc-500">
-                Tự động lấy phân tích từ Agent 02 và kịch bản từ Agent 03 để viết caption tự nhiên, hashtag ngách và mẫu comment gắn link.
+              <p className="text-xs text-stone-500">
+                Tự động lấy Product Spec &amp; Video Brief để viết caption tự nhiên, hashtag ngách và mẫu comment gắn link affiliate.
               </p>
             </div>
             <button
               type="button"
               disabled={generatingSocial}
               onClick={handleGenerateSocial}
-              className="inline-flex items-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-zinc-800 disabled:opacity-50"
+              className="btn-ai-magic inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold disabled:opacity-50"
             >
               {generatingSocial ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -1668,25 +2040,23 @@ export function StudioClient({ productId }: { productId: number }) {
                 <Sparkles className="h-4 w-4" />
               )}
               <span>
-                {socialPosts.length > 0 ? "Tạo thêm phương án mới" : "Tạo Content MXH"}
+                {socialPosts.length > 0
+                  ? "Tạo thêm phương án mới"
+                  : "Tạo Content MXH"}
               </span>
             </button>
           </div>
 
           {socialPosts.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-zinc-300 bg-white p-12 text-center text-sm text-zinc-500">
+            <div className="studio-card border-dashed p-12 text-center text-sm text-stone-500">
               Chưa có bài đăng nào. Bấm &ldquo;Tạo Content MXH&rdquo; để Agent 05 viết ngay.
             </div>
           ) : (
             socialPosts.map((post) => {
               const fullTiktok = `${post.tiktokHook}\n\n${post.tiktokCaption}\n\n${post.tiktokCta}\n\n${post.tiktokHashtags.join(" ")}`;
               return (
-                <div
-                  key={post.id}
-                  className="grid gap-5 lg:grid-cols-2"
-                >
-                  {/* TikTok Card */}
-                  <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs space-y-3">
+                <div key={post.id} className="grid gap-5 lg:grid-cols-2">
+                  <div className="studio-card space-y-3 p-5">
                     <div className="flex items-center justify-between">
                       <span className="rounded-lg bg-zinc-900 px-2.5 py-1 text-xs font-bold text-white">
                         TikTok
@@ -1697,7 +2067,7 @@ export function StudioClient({ productId }: { productId: number }) {
                           await copyToClipboard(fullTiktok);
                           showToast("Đã copy trọn bộ caption TikTok!");
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+                        className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-stone-50"
                       >
                         <Check className="h-3.5 w-3.5" />
                         <span>Copy tất cả</span>
@@ -1716,7 +2086,7 @@ export function StudioClient({ productId }: { productId: number }) {
                       {post.tiktokHashtags.map((tag) => (
                         <span
                           key={tag}
-                          className="rounded-md bg-zinc-100 px-2 py-0.5 text-xs text-zinc-700"
+                          className="rounded-md bg-stone-100 px-2 py-0.5 text-xs text-zinc-700"
                         >
                           {tag}
                         </span>
@@ -1724,8 +2094,7 @@ export function StudioClient({ productId }: { productId: number }) {
                     </div>
                   </div>
 
-                  {/* Facebook Card */}
-                  <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs space-y-3">
+                  <div className="studio-card space-y-3 p-5">
                     <div className="flex items-center justify-between">
                       <span className="rounded-lg bg-blue-600 px-2.5 py-1 text-xs font-bold text-white">
                         Facebook Reels / Post
@@ -1736,7 +2105,7 @@ export function StudioClient({ productId }: { productId: number }) {
                           await copyToClipboard(post.facebookPost);
                           showToast("Đã copy bài đăng Facebook!");
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+                        className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-stone-50"
                       >
                         <ClipboardCopy className="h-3.5 w-3.5" />
                         <span>Copy bài viết</span>
@@ -1745,7 +2114,7 @@ export function StudioClient({ productId }: { productId: number }) {
                     <p className="whitespace-pre-line text-sm text-zinc-700">
                       {post.facebookPost}
                     </p>
-                    <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-3 space-y-1.5">
+                    <div className="space-y-1.5 rounded-xl border border-blue-100 bg-blue-50/70 p-3">
                       <div className="flex items-center justify-between">
                         <span className="text-[11px] font-bold text-blue-900">
                           Mẫu Comment đầu gắn link
@@ -1775,4 +2144,3 @@ export function StudioClient({ productId }: { productId: number }) {
     </div>
   );
 }
-

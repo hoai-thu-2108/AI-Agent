@@ -69,9 +69,12 @@ export interface VideoBriefScene {
   sceneNumber: number;
   title: string;
   durationSec: number;
+  purpose?: string; // e.g., "Hook", "Khoe form dáng", "Cận họa tiết & chất vải", "CTA"
   shotType: string; // e.g., "Full-body front", "Close-up fabric & pattern", "3/4 angle slow turn"
   cameraMovement: string; // e.g., "Slow push-in", "Gentle handheld pan", "Static locked tripod"
   actionDescription: string; // Vietnamese action script
+  voice?: string; // Vietnamese voiceover line for this specific scene
+  productFocus?: string[]; // Key product attributes highlighted in this scene
   onScreenText: string; // Optional short text overlay suggestion
   imagePrompt: string; // English prompt for generating this scene's angle image from Master Try-on
   veoVideoPrompt: string; // English prompt for Veo 3 Image-to-Video (locked KOC + garment fidelity)

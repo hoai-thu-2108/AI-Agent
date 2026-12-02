@@ -30,6 +30,8 @@ export function KocSetupClient() {
   const [voiceStyle, setVoiceStyle] = useState(
     "Nữ Việt Nam giọng Hà Nội nhẹ nhàng, tự nhiên, gần gũi kiểu review thật"
   );
+  const [defaultTtsVoice, setDefaultTtsVoice] = useState("vi-VN-HoaiMyNeural");
+  const [defaultTtsRate, setDefaultTtsRate] = useState("+5%");
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -52,6 +54,8 @@ export function KocSetupClient() {
             data.koc.voiceStyle ||
               "Nữ Việt Nam giọng Hà Nội nhẹ nhàng, tự nhiên, gần gũi kiểu review thật"
           );
+          setDefaultTtsVoice(data.koc.defaultTtsVoice || "vi-VN-HoaiMyNeural");
+          setDefaultTtsRate(data.koc.defaultTtsRate || "+5%");
         }
       })
       .catch((e) => setError(e instanceof Error ? e.message : "Lỗi tải dữ liệu KOC"))
@@ -121,6 +125,8 @@ export function KocSetupClient() {
           characterDna,
           styleNotes,
           voiceStyle,
+          defaultTtsVoice,
+          defaultTtsRate,
         }),
       });
       const data = (await res.json()) as { koc?: KocProfile; error?: string };
@@ -367,17 +373,47 @@ export function KocSetupClient() {
             </div>
           </div>
 
-          <div>
-            <label className="mb-1.5 block text-sm font-medium text-zinc-700">
-              Phong cách giọng nói &amp; văn phong KOC (dùng cho Voiceover &amp; Content)
-            </label>
-            <input
-              type="text"
-              value={voiceStyle}
-              onChange={(e) => setVoiceStyle(e.target.value)}
-              placeholder="VD: Nữ 26 tuổi, giọng Hà Nội nhẹ nhàng, review chân thật, gần gũi..."
-              className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
-            />
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div className="sm:col-span-1">
+              <label className="mb-1.5 block text-sm font-medium text-zinc-700">
+                Giọng đọc AI mặc định (TTS)
+              </label>
+              <select
+                value={defaultTtsVoice}
+                onChange={(e) => setDefaultTtsVoice(e.target.value)}
+                className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+              >
+                <option value="vi-VN-HoaiMyNeural">Nữ · Hoài My (Neural)</option>
+                <option value="vi-VN-NamMinhNeural">Nam · Nam Minh (Neural)</option>
+              </select>
+            </div>
+            <div className="sm:col-span-1">
+              <label className="mb-1.5 block text-sm font-medium text-zinc-700">
+                Tốc độ đọc mặc định
+              </label>
+              <select
+                value={defaultTtsRate}
+                onChange={(e) => setDefaultTtsRate(e.target.value)}
+                className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+              >
+                <option value="-5%">-5% (chậm rãi)</option>
+                <option value="+0%">Chuẩn (0%)</option>
+                <option value="+5%">+5% (nhịp TikTok)</option>
+                <option value="+12%">+12% (nhanh)</option>
+              </select>
+            </div>
+            <div className="sm:col-span-1">
+              <label className="mb-1.5 block text-sm font-medium text-zinc-700">
+                Văn phong giọng KOC
+              </label>
+              <input
+                type="text"
+                value={voiceStyle}
+                onChange={(e) => setVoiceStyle(e.target.value)}
+                placeholder="VD: Nữ 26 tuổi, giọng Hà Nội tự nhiên..."
+                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+              />
+            </div>
           </div>
 
           <div>

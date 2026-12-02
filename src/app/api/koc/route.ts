@@ -25,6 +25,8 @@ export async function POST(request: Request) {
       characterDna?: string;
       styleNotes?: string;
       voiceStyle?: string;
+      defaultTtsVoice?: string;
+      defaultTtsRate?: string;
     };
 
     if (!body.fullBodyImageUrl || !body.faceImageUrl || !body.characterDna) {
@@ -53,6 +55,10 @@ export async function POST(request: Request) {
           characterDna: body.characterDna.trim(),
           styleNotes: body.styleNotes?.trim() || null,
           voiceStyle: body.voiceStyle?.trim() || null,
+          defaultTtsVoice:
+            body.defaultTtsVoice?.trim() || existing[0].defaultTtsVoice,
+          defaultTtsRate:
+            body.defaultTtsRate?.trim() || existing[0].defaultTtsRate,
           updatedAt: new Date(),
         })
         .where(eq(kocProfiles.id, existing[0].id))
@@ -73,6 +79,8 @@ export async function POST(request: Request) {
         characterDna: body.characterDna.trim(),
         styleNotes: body.styleNotes?.trim() || null,
         voiceStyle: body.voiceStyle?.trim() || null,
+        defaultTtsVoice: body.defaultTtsVoice?.trim() || "vi-VN-HoaiMyNeural",
+        defaultTtsRate: body.defaultTtsRate?.trim() || "+5%",
       })
       .returning();
 

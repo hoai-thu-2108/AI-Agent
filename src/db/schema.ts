@@ -3,6 +3,7 @@ import {
   serial,
   text,
   integer,
+  boolean,
   timestamp,
   jsonb,
 } from "drizzle-orm/pg-core";
@@ -30,6 +31,8 @@ export const kocProfiles = pgTable("koc_profiles", {
   characterDna: text("character_dna").notNull(),
   styleNotes: text("style_notes"),
   voiceStyle: text("voice_style"),
+  defaultTtsVoice: text("default_tts_voice").notNull().default("vi-VN-HoaiMyNeural"),
+  defaultTtsRate: text("default_tts_rate").notNull().default("+5%"),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
@@ -42,6 +45,7 @@ export const products = pgTable("products", {
   notes: text("notes"),
   imageUrls: jsonb("image_urls").$type<string[]>().notNull().default([]),
   analysis: jsonb("analysis").$type<ProductAnalysis | null>(),
+  specApproved: boolean("spec_approved").notNull().default(false),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -57,6 +61,7 @@ export const videoBriefs = pgTable("video_briefs", {
   hook3s: text("hook_3s").notNull(),
   cta: text("cta").notNull(),
   voiceoverScript: text("voiceover_script"),
+  status: text("status").$type<"draft" | "approved">().notNull().default("draft"),
   totalDurationSec: integer("total_duration_sec").notNull().default(20),
   scenes: jsonb("scenes").$type<VideoBriefScene[]>().notNull().default([]),
   createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -74,6 +79,7 @@ export const videoAssets = pgTable("video_assets", {
     .notNull()
     .default([]),
   qaReport: jsonb("qa_report").$type<TryOnQaReport | null>(),
+  imagesApproved: boolean("images_approved").notNull().default(false),
   sceneAssets: jsonb("scene_assets").$type<SceneAsset[]>().notNull().default([]),
   voiceoverAudioUrl: text("voiceover_audio_url"),
   finalMp4Url: text("final_mp4_url"),

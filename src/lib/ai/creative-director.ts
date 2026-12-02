@@ -13,6 +13,9 @@ const SceneSchema = z.object({
   sceneNumber: z.number().int().min(1),
   title: z.string().describe("Tên ngắn của cảnh bằng tiếng Việt (VD: Toàn thân khoe form dáng)"),
   durationSec: z.number().int().min(4).max(10),
+  purpose: z
+    .string()
+    .describe("Mục đích phân cảnh: Hook / Khoe form dáng / Cận họa tiết & chất vải / CTA"),
   shotType: z
     .string()
     .describe("Loại khung hình (VD: Toàn thân 9:16, Cận cảnh họa tiết/chất vải, Góc nghiêng 3/4)"),
@@ -22,6 +25,14 @@ const SceneSchema = z.object({
   actionDescription: z
     .string()
     .describe("Kịch bản hành động chi tiết của KOC trong cảnh bằng tiếng Việt"),
+  voice: z
+    .string()
+    .describe("Lời thoại voiceover tiếng Việt riêng cho cảnh này (1-2 câu ngắn khớp thời lượng cảnh, không emoji)"),
+  productFocus: z
+    .array(z.string())
+    .min(1)
+    .max(4)
+    .describe("Các chi tiết sản phẩm cần làm nổi bật ở cảnh này (VD: màu sắc, cổ vuông, họa tiết hoa nhí)"),
   onScreenText: z
     .string()
     .describe("Gợi ý chữ chèn ngắn trên màn hình TikTok/Reels (tiếng Việt, dưới 10 từ)"),

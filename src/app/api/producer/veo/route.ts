@@ -108,7 +108,17 @@ export async function POST(request: Request) {
       return NextResponse.json({ videoAsset: updated });
     }
 
-    // Default: action === "start" (Auto Veo 3 API)
+    // Default: action === "start" (Auto Veo 3 API) — Enforce Image Approval Gate
+    if (!asset.imagesApproved) {
+      return NextResponse.json(
+        {
+          error:
+            "Chưa duyệt bộ ảnh Try-on! Hãy vào Bước 03 (Image Studio) kiểm tra họa tiết/KOC và bấm 'Duyệt Bộ Ảnh' trước khi render Veo 3 để tránh tốn quota.",
+        },
+        { status: 400 }
+      );
+    }
+
     const sourceImageUrl =
       currentSceneAsset?.angleImageUrl || asset.masterTryOnImageUrl;
 

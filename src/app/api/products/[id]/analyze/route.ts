@@ -35,7 +35,7 @@ export async function POST(
 
     const [updated] = await db
       .update(products)
-      .set({ analysis })
+      .set({ analysis, specApproved: false })
       .where(eq(products.id, productId))
       .returning();
 
@@ -57,6 +57,7 @@ export async function PATCH(
     const body = (await request.json()) as {
       patternAndDesignLock?: string[];
       englishProductLockPrompt?: string;
+      specApproved?: boolean;
     };
 
     const db = getDb();
@@ -89,7 +90,12 @@ export async function PATCH(
 
     const [updated] = await db
       .update(products)
-      .set({ analysis: updatedAnalysis })
+      .set({
+        analysis: updatedAnalysis,
+        ...(typeof body.specApproved === "boolean"
+          ? { specApproved: body.specApproved }
+          : {}),
+      })
       .where(eq(products.id, productId))
       .returning();
 

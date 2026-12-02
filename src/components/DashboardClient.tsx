@@ -32,8 +32,13 @@ function formatBytes(bytes: number): string {
 
 interface DashboardProduct extends Product {
   briefCount: number;
+  briefStatus?: "draft" | "approved" | null;
   hasMasterTryOn: boolean;
+  imagesApproved?: boolean;
   doneSceneVideos: number;
+  renderingCount?: number;
+  failedCount?: number;
+  needsApproval?: boolean;
   hasFinalMp4: boolean;
 }
 
@@ -276,7 +281,7 @@ export function DashboardClient() {
           </div>
         ))}
 
-      {/* 4 Compact Dashboard KPI Cards */}
+      {/* 4 Compact Dashboard KPI Cards (Mục 7.1) */}
       {!loading && (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <div className="studio-card p-4">
@@ -293,23 +298,27 @@ export function DashboardClient() {
           <div className="studio-card p-4">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
-                Đã có Try-on
+                Chờ phê duyệt
               </span>
-              <span className="h-2 w-2 rounded-full bg-rose-500" />
+              <span className="h-2 w-2 rounded-full bg-amber-500" />
             </div>
-            <div className="mt-2 text-2xl font-bold tabular-nums text-rose-600">
-              {products.filter((p) => p.hasMasterTryOn).length}
+            <div className="mt-2 text-2xl font-bold tabular-nums text-amber-600">
+              {products.filter((p) => p.needsApproval).length}
             </div>
           </div>
           <div className="studio-card p-4">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
-                Clip scene xong
+                Đang render / Lỗi
               </span>
-              <span className="h-2 w-2 rounded-full bg-violet-500" />
+              <span className="h-2 w-2 rounded-full bg-rose-500" />
             </div>
-            <div className="mt-2 text-2xl font-bold tabular-nums text-violet-600">
-              {products.reduce((acc, p) => acc + p.doneSceneVideos, 0)}
+            <div className="mt-2 text-2xl font-bold tabular-nums text-rose-600">
+              {products.reduce(
+                (acc, p) =>
+                  acc + (p.renderingCount ?? 0) + (p.failedCount ?? 0),
+                0
+              )}
             </div>
           </div>
           <div className="studio-card p-4">
