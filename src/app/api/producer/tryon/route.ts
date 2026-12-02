@@ -116,6 +116,7 @@ export async function POST(request: Request) {
         productImageUrls: product.imageUrls,
         productAnalysis: product.analysis,
         aestheticStyle: brief.aestheticStyle,
+        scenario: brief.scenario,
       });
     }
 

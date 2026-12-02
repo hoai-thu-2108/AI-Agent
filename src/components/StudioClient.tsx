@@ -30,7 +30,16 @@ import {
   uploadFileToServer,
 } from "@/lib/utils";
 import {
+  CREATIVE_STYLES,
+  VIDEO_SCENARIOS,
+  getCreativeStyleMeta,
+  getScenarioMeta,
+  type CreativeStyleId,
+  type VideoScenario,
+} from "@/lib/concept-library";
+import {
   VIDEO_FORMATS,
+  type RecommendedConcept,
   type SceneAsset,
   type VideoBriefScene,
   type VideoFormat,
@@ -54,16 +63,6 @@ interface StudioPayload {
 
 type StudioTab = "analyst" | "director" | "images" | "video" | "social";
 
-const AESTHETIC_PRESETS = [
-  "Korean",
-  "Minimalist",
-  "Vintage",
-  "Y2K",
-  "Streetwear",
-  "Old Money",
-  "Casual Chic",
-];
-
 export function StudioClient({ productId }: { productId: number }) {
   const [data, setData] = useState<StudioPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -78,9 +77,11 @@ export function StudioClient({ productId }: { productId: number }) {
   const [editPatternLock, setEditPatternLock] = useState("");
   const [editEnglishLock, setEditEnglishLock] = useState("");
 
-  // Stage 02: Creative Studio
+  // Stage 02: Creative Studio (3-axis Composable Concept)
   const [format, setFormat] = useState<VideoFormat>("fashion_try_on");
-  const [preferredAesthetic, setPreferredAesthetic] = useState("");
+  const [scenario, setScenario] = useState<VideoScenario>("cafe");
+  const [creativeStyleId, setCreativeStyleId] =
+    useState<CreativeStyleId>("korean_minimalist");
   const [customNotes, setCustomNotes] = useState("");
   const [generatingBrief, setGeneratingBrief] = useState(false);
   const [savingBrief, setSavingBrief] = useState(false);
@@ -143,6 +144,12 @@ export function StudioClient({ productId }: { productId: number }) {
         data.product.analysis.patternAndDesignLock.join("\n")
       );
       setEditEnglishLock(data.product.analysis.englishProductLockPrompt);
+      const topRec = data.product.analysis.recommendedConcepts?.[0];
+      if (topRec) {
+        setFormat(topRec.format);
+        setScenario(topRec.scenario);
+        setCreativeStyleId(topRec.creativeStyle);
+      }
     }
   }, [data?.product.analysis]);
 
@@ -273,6 +280,13 @@ export function StudioClient({ productId }: { productId: number }) {
   }
 
   // --- Stage 02: Creative Studio ---
+  function applyRecommendedConcept(rec: RecommendedConcept) {
+    setFormat(rec.format);
+    setScenario(rec.scenario);
+    setCreativeStyleId(rec.creativeStyle);
+    showToast(`Đã áp dụng Concept: ${rec.title}`);
+  }
+
   async function handleGenerateBrief() {
     setError(null);
     setGeneratingBrief(true);
@@ -282,7 +296,8 @@ export function StudioClient({ productId }: { productId: number }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           format,
-          preferredAesthetic,
+          scenario,
+          creativeStyleId,
           customNotes,
         }),
       });
@@ -991,98 +1006,239 @@ export function StudioClient({ productId }: { productId: number }) {
       {/* ================= STAGE 02: CREATIVE STUDIO (AGENT 03) ================= */}
       {activeTab === "director" && (
         <div className="space-y-6">
+          {/* ZONE 1: AI Recommended Concept Combos */}
+          <div className="studio-card space-y-4 p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-zinc-900">
+                  Khu vực 1 — AI đề xuất Concept phù hợp nhất cho sản phẩm này
+                </h2>
+                <p className="mt-0.5 text-xs text-stone-500">
+                  Bấm 1 click vào thẻ gợi ý để điền nhanh cả 3 trục (Format × Bối cảnh × Phong cách) bên dưới.
+                </p>
+              </div>
+              {(!product.analysis?.recommendedConcepts ||
+                product.analysis.recommendedConcepts.length === 0) && (
+                <button
+                  type="button"
+                  disabled={analyzing}
+                  onClick={handleReanalyze}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-stone-50"
+                >
+                  {analyzing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  <span>Chạy lại Agent 02 để nhận 3 gợi ý AI</span>
+                </button>
+              )}
+            </div>
+
+            {product.analysis?.recommendedConcepts &&
+            product.analysis.recommendedConcepts.length > 0 ? (
+              <div className="grid gap-3.5 md:grid-cols-3">
+                {product.analysis.recommendedConcepts.map((rec, idx) => {
+                  const isSelected =
+                    format === rec.format &&
+                    scenario === rec.scenario &&
+                    creativeStyleId === rec.creativeStyle;
+                  const fLabel =
+                    VIDEO_FORMATS.find((f) => f.id === rec.format)?.label ||
+                    rec.format;
+                  const sLabel = getScenarioMeta(rec.scenario).label;
+                  const stLabel = getCreativeStyleMeta(rec.creativeStyle).label;
+
+                  return (
+                    <button
+                      key={`${rec.format}-${rec.scenario}-${rec.creativeStyle}-${idx}`}
+                      type="button"
+                      onClick={() => applyRecommendedConcept(rec)}
+                      className={cn(
+                        "flex flex-col justify-between rounded-2xl border p-4 text-left transition-all",
+                        isSelected
+                          ? "border-rose-500 bg-rose-50/40 ring-2 ring-rose-200/80 shadow-xs"
+                          : "border-stone-200 bg-stone-50/50 hover:border-stone-400 hover:bg-white"
+                      )}
+                    >
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={cn(
+                              "rounded-full px-2 py-0.5 text-[10px] font-bold",
+                              idx === 0
+                                ? "bg-rose-600 text-white"
+                                : "bg-zinc-900 text-white"
+                            )}
+                          >
+                            {idx === 0
+                              ? `Đề xuất #1 · ${rec.matchScore}%`
+                              : `Gợi ý #${idx + 1} · ${rec.matchScore}%`}
+                          </span>
+                          {isSelected && (
+                            <span className="text-[11px] font-bold text-rose-600">
+                              Đang chọn
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="text-sm font-bold text-zinc-900">
+                          {rec.title}
+                        </div>
+
+                        <div className="flex flex-wrap gap-1 text-[10px] font-semibold">
+                          <span className="rounded bg-white px-2 py-0.5 border border-stone-200 text-zinc-700">
+                            {fLabel}
+                          </span>
+                          <span className="rounded bg-amber-50 px-2 py-0.5 border border-amber-200 text-amber-800">
+                            {sLabel}
+                          </span>
+                          <span className="rounded bg-violet-50 px-2 py-0.5 border border-violet-200 text-violet-700">
+                            {stLabel}
+                          </span>
+                        </div>
+
+                        <p className="text-xs leading-relaxed text-stone-600">
+                          {rec.reason}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-stone-200 bg-stone-50 p-4 text-xs text-stone-500">
+                Sản phẩm này được phân tích trước khi có tính năng AI đề xuất 3 Concept. Bạn có thể bấm nút bên trên để lấy 3 gợi ý AI, hoặc tự phối 3 trục bên dưới ngay.
+              </div>
+            )}
+          </div>
+
+          {/* ZONE 2: Composable 3-Axis Selector (Format x Scenario x Creative Style) */}
           <div className="studio-card space-y-5 p-6">
             <div>
               <h2 className="text-base font-bold text-zinc-900">
-                Creative Studio — Lên Video Brief 8 mục &amp; Storyboard chi tiết
+                Khu vực 2 — Tự cấu hình 3 trục độc lập (Format × Bối cảnh × Phong cách)
               </h2>
               <p className="mt-0.5 text-xs text-stone-500">
-                Chọn 1 trong 4 format chuẩn. Mỗi phân cảnh sẽ tự động sinh mục đích (Hook/Body/Detail/CTA), lời thoại riêng, chi tiết sản phẩm nhấn mạnh và prompt khóa KOC.
+                Bối cảnh bạn chọn sẽ được khóa cứng ánh sáng &amp; phông nền nhất quán cho cả ảnh Master Try-on, góc quay và Veo 3 (tránh lệch màu sản phẩm).
               </p>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {VIDEO_FORMATS.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setFormat(f.id)}
-                  className={cn(
-                    "flex flex-col rounded-xl border p-3.5 text-left transition-all",
-                    format === f.id
-                      ? "border-zinc-900 bg-[#141418] text-white shadow-xs"
-                      : "border-stone-200 bg-stone-50/70 text-zinc-800 hover:border-stone-400"
-                  )}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-bold">{f.label}</span>
-                    <span
-                      className={cn(
-                        "rounded-md px-1.5 py-0.5 text-[10px] font-medium",
-                        format === f.id
-                          ? "bg-white/20 text-white"
-                          : "bg-stone-200 text-zinc-700"
-                      )}
-                    >
-                      {f.durationRange}
-                    </span>
-                  </div>
-                  <p
+            {/* Axis A: Content Format */}
+            <div className="space-y-2">
+              <div className="text-xs font-bold uppercase tracking-wide text-stone-500">
+                Nhóm A · Hình thức nội dung (Content Format)
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {VIDEO_FORMATS.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setFormat(f.id)}
                     className={cn(
-                      "mt-2 text-xs leading-relaxed",
-                      format === f.id ? "text-zinc-300" : "text-stone-500"
+                      "flex flex-col rounded-xl border p-3.5 text-left transition-all",
+                      format === f.id
+                        ? "border-zinc-900 bg-[#141418] text-white shadow-xs"
+                        : "border-stone-200 bg-stone-50/70 text-zinc-800 hover:border-stone-400"
                     )}
                   >
-                    {f.description}
-                  </p>
-                </button>
-              ))}
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-zinc-700">
-                  Phong cách video ưu tiên (bỏ trống để AI tự chọn)
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {AESTHETIC_PRESETS.map((a) => (
-                    <button
-                      key={a}
-                      type="button"
-                      onClick={() =>
-                        setPreferredAesthetic((prev) => (prev === a ? "" : a))
-                      }
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold">{f.label}</span>
+                      <span
+                        className={cn(
+                          "rounded-md px-1.5 py-0.5 text-[10px] font-medium",
+                          format === f.id
+                            ? "bg-white/20 text-white"
+                            : "bg-stone-200 text-zinc-700"
+                        )}
+                      >
+                        {f.durationRange}
+                      </span>
+                    </div>
+                    <p
                       className={cn(
-                        "rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
-                        preferredAesthetic === a
-                          ? "border-rose-600 bg-rose-600 text-white"
-                          : "border-stone-200 bg-white text-zinc-700 hover:bg-stone-100"
+                        "mt-2 text-xs leading-relaxed",
+                        format === f.id ? "text-zinc-300" : "text-stone-500"
                       )}
                     >
-                      {a}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-zinc-700">
-                  Ghi chú thêm cho Creative Director (tùy chọn)
-                </label>
-                <input
-                  type="text"
-                  value={customNotes}
-                  onChange={(e) => setCustomNotes(e.target.value)}
-                  placeholder="VD: Bối cảnh quán cafe Hàn Quốc nắng nhẹ, nhấn mạnh độ rủ chất vải..."
-                  className="w-full rounded-lg border border-stone-300 px-3 py-2 text-xs focus:border-zinc-900 focus:outline-none"
-                />
+                      {f.description}
+                    </p>
+                  </button>
+                ))}
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              {briefs.length > 0 && (
+            {/* Axis B: Lifestyle Scenario */}
+            <div className="space-y-2">
+              <div className="text-xs font-bold uppercase tracking-wide text-stone-500">
+                Nhóm B · Bối cảnh sử dụng (Lifestyle Scenario — Khóa ánh sáng nhất quán)
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+                {VIDEO_SCENARIOS.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setScenario(s.id)}
+                    className={cn(
+                      "rounded-xl border p-3 text-left transition-all",
+                      scenario === s.id
+                        ? "border-amber-500 bg-amber-50 text-amber-950 ring-1 ring-amber-400"
+                        : "border-stone-200 bg-white text-zinc-800 hover:border-stone-400"
+                    )}
+                  >
+                    <div className="text-xs font-bold">{s.label}</div>
+                    <div className="mt-0.5 text-[10px] text-stone-500">
+                      {s.subtitle}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Axis C: Creative Style */}
+            <div className="space-y-2">
+              <div className="text-xs font-bold uppercase tracking-wide text-stone-500">
+                Nhóm C · Phong cách thể hiện (Creative Style · Motion an toàn mức LOW)
+              </div>
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {CREATIVE_STYLES.map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setCreativeStyleId(st.id)}
+                    className={cn(
+                      "rounded-xl border p-3 text-left transition-all",
+                      creativeStyleId === st.id
+                        ? "border-violet-600 bg-violet-50 text-violet-950 ring-1 ring-violet-400"
+                        : "border-stone-200 bg-white text-zinc-800 hover:border-stone-400"
+                    )}
+                  >
+                    <div className="text-xs font-bold">{st.label}</div>
+                    <div className="mt-0.5 text-[11px] text-stone-500">
+                      {st.description}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-zinc-700">
+                Ghi chú thêm cho Creative Director (tùy chọn)
+              </label>
+              <input
+                type="text"
+                value={customNotes}
+                onChange={(e) => setCustomNotes(e.target.value)}
+                placeholder="VD: Nhấn mạnh độ rủ của tà váy và chi tiết cổ vuông, không cần quá nhiều text..."
+                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-xs focus:border-zinc-900 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-4">
+              {briefs.length > 0 ? (
                 <div className="flex items-center gap-2 text-xs">
-                  <span className="text-stone-500">Phiên bản Brief:</span>
+                  <span className="text-stone-500">Brief đã tạo:</span>
                   <select
                     value={activeBrief?.id ?? ""}
                     onChange={(e) => setSelectedBriefId(Number(e.target.value))}
@@ -1090,11 +1246,21 @@ export function StudioClient({ productId }: { productId: number }) {
                   >
                     {briefs.map((b) => (
                       <option key={b.id} value={b.id}>
-                        #{b.id} · {b.format} · {b.aestheticStyle} (
+                        #{b.id} · {b.format} · {getScenarioMeta(b.scenario).label} ·{" "}
+                        {b.aestheticStyle} (
                         {b.status === "approved" ? "Đã duyệt" : "Nháp"})
                       </option>
                     ))}
                   </select>
+                </div>
+              ) : (
+                <div className="text-xs text-stone-500">
+                  Đang chọn:{" "}
+                  <strong className="text-zinc-900">
+                    {VIDEO_FORMATS.find((f) => f.id === format)?.label} +{" "}
+                    {getScenarioMeta(scenario).label} +{" "}
+                    {getCreativeStyleMeta(creativeStyleId).label}
+                  </strong>
                 </div>
               )}
 
@@ -1112,7 +1278,7 @@ export function StudioClient({ productId }: { productId: number }) {
                 ) : (
                   <>
                     <Sparkles className="h-4 w-4" />
-                    <span>Tạo Video Brief &amp; Storyboard</span>
+                    <span>Chọn Concept này &amp; Tạo Kịch bản</span>
                   </>
                 )}
               </button>

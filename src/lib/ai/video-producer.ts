@@ -7,6 +7,7 @@ import {
   getGoogleProvider,
 } from "./clients";
 import { fetchMediaAsBase64, uploadMediaBuffer } from "@/lib/storage";
+import { getScenarioMeta } from "@/lib/concept-library";
 import type {
   ProductAnalysis,
   TryOnQaReport,
@@ -86,8 +87,10 @@ export async function generateMasterTryOnImage(params: {
   productImageUrls: string[];
   productAnalysis: ProductAnalysis;
   aestheticStyle: string;
+  scenario?: string | null;
 }): Promise<string> {
   const ai = getGenAiClient();
+  const scenarioMeta = getScenarioMeta(params.scenario);
 
   const extraUrls = (params.kocExtraImageUrls ?? []).slice(0, 1);
   const [kocBody, kocFace, extraImgs, productImages] = await Promise.all([
@@ -113,7 +116,9 @@ NON-NEGOTIABLE RULES:
 2. LOCK PRODUCT DESIGN 100%: Dress the KOC in the EXACT product shown in the product reference image(s): ${params.productAnalysis.englishProductLockPrompt}.
    MUST preserve verbatim: ${lockList}.
    ZERO hallucination, ZERO simplified prints, ZERO changed patterns, ZERO altered seams, buttons, neckline, sleeve length, or footwear shape.
-3. SETTING & LIGHTING: Clean, flattering ${params.aestheticStyle} aesthetic background with soft natural studio/daylight lighting, sharp focus on garment texture and patterns, vertical 9:16 framing, full-body shot from head to toe.`;
+3. CONSISTENT SETTING & LIGHTING (${scenarioMeta.label} · ${params.aestheticStyle}):
+   ${scenarioMeta.englishEnvironmentLock}
+   Vertical 9:16 framing, sharp focus on garment texture and patterns, full-body shot from head to toe.`;
 
   const response = await ai.models.generateContent({
     model: AI_MODELS.image,
@@ -213,9 +218,11 @@ export async function generateSceneAngleImage(params: {
   productImageUrl: string;
   characterDna: string;
   productAnalysis: ProductAnalysis;
+  scenario?: string | null;
   scene: VideoBriefScene;
 }): Promise<string> {
   const ai = getGenAiClient();
+  const scenarioMeta = getScenarioMeta(params.scenario);
 
   const extraUrls = (params.kocExtraImageUrls ?? []).slice(0, 2);
   const [masterTryOn, kocFace, extraImgs, productImg] = await Promise.all([
@@ -242,6 +249,7 @@ ${params.scene.imagePrompt}
 STRICT LOCKS:
 - KOC Identity: ${params.characterDna}
 - Product Lock: ${params.productAnalysis.englishProductLockPrompt}${focusStr}
+- Environment & Lighting Lock (${scenarioMeta.label}): ${scenarioMeta.englishEnvironmentLock}
 - Never simplify, blur, or hallucinate any pattern or seam. Photorealistic 9:16 vertical shot.`;
 
   const response = await ai.models.generateContent({

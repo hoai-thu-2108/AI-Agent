@@ -77,6 +77,7 @@ export async function POST(request: Request) {
         productImageUrl: product.imageUrls[0],
         characterDna: koc.characterDna,
         productAnalysis: product.analysis,
+        scenario: brief.scenario,
         scene,
       });
     }

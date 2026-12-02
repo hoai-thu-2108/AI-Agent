@@ -3,6 +3,11 @@ import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { kocProfiles, products, videoAssets, videoBriefs } from "@/db/schema";
 import { generateStructuredVideoBrief } from "@/lib/ai/creative-director";
+import {
+  VIDEO_SCENARIOS,
+  type CreativeStyleId,
+  type VideoScenario,
+} from "@/lib/concept-library";
 import type { SceneAsset, VideoBriefScene, VideoFormat } from "@/types/agent";
 
 export const maxDuration = 60;
@@ -16,6 +21,8 @@ export async function POST(
     const productId = Number(id);
     const body = (await request.json()) as {
       format?: VideoFormat;
+      scenario?: VideoScenario;
+      creativeStyleId?: CreativeStyleId;
       preferredAesthetic?: string;
       customNotes?: string;
     };
@@ -55,6 +62,12 @@ export async function POST(
         ? body.format
         : "fashion_try_on";
 
+    const scenario: VideoScenario = VIDEO_SCENARIOS.some(
+      (s) => s.id === body.scenario
+    )
+      ? (body.scenario as VideoScenario)
+      : "minimal_studio";
+
     const generated = await generateStructuredVideoBrief({
       productName: product.name,
       category: product.category,
@@ -64,6 +77,8 @@ export async function POST(
       characterDna: koc.characterDna,
       voiceStyle: koc.voiceStyle,
       format,
+      scenario,
+      creativeStyleId: body.creativeStyleId,
       preferredAesthetic: body.preferredAesthetic,
       customNotes: body.customNotes,
     });
@@ -73,6 +88,7 @@ export async function POST(
       .values({
         productId,
         format,
+        scenario,
         aestheticStyle: generated.aestheticStyle,
         targetAudience: generated.targetAudience,
         conceptSummary: generated.conceptSummary,

@@ -2,6 +2,12 @@ import { generateObject } from "ai";
 import { z } from "zod";
 import { AI_MODELS, getGoogleProvider } from "./clients";
 import {
+  getCreativeStyleMeta,
+  getScenarioMeta,
+  type CreativeStyleId,
+  type VideoScenario,
+} from "@/lib/concept-library";
+import {
   VIDEO_FORMATS,
   type ProductAnalysis,
   type ProductCategory,
@@ -85,18 +91,24 @@ export async function generateStructuredVideoBrief(params: {
   characterDna: string;
   voiceStyle?: string | null;
   format: VideoFormat;
+  scenario?: VideoScenario;
+  creativeStyleId?: CreativeStyleId;
   preferredAesthetic?: string;
   customNotes?: string;
 }): Promise<GeneratedVideoBrief> {
   const google = getGoogleProvider();
   const formatMeta =
     VIDEO_FORMATS.find((f) => f.id === params.format) || VIDEO_FORMATS[0];
+  const scenarioMeta = getScenarioMeta(params.scenario);
+  const styleMeta = getCreativeStyleMeta(
+    params.creativeStyleId || params.preferredAesthetic
+  );
 
   const { object } = await generateObject({
     model: google(AI_MODELS.creative),
     schema: VideoBriefSchema,
     prompt: `Bạn là Agent 03 — Creative Director (Giám đốc Sáng tạo Video Thời trang TikTok/Reels).
-Nhiệm vụ của bạn là lập một **Video Brief có cấu trúc đầy đủ 8 mục** để chuyển thẳng cho Agent 04 (Video Producer) thực thi mà không cần suy nghĩ lại prompt.
+Nhiệm vụ của bạn là lập một **Video Brief có cấu trúc đầy đủ 8 mục** để chuyển thẳng cho Image Studio & Video Studio thực thi mà không cần suy nghĩ lại prompt.
 
 === 1. THÔNG TIN SẢN PHẨM ===
 - Tên: ${params.productName}
@@ -110,22 +122,26 @@ Nhiệm vụ của bạn là lập một **Video Brief có cấu trúc đầy đ
 - Character DNA (PHẢI giữ nguyên 100% trong mọi imagePrompt và veoVideoPrompt):
 ${params.characterDna}
 
-=== 3. FORMAT VIDEO ĐƯỢC CHỌN ===
-- Format: ${formatMeta.label} (${formatMeta.durationRange})
-- Mô tả format: ${formatMeta.description}
+=== 3. CẤU HÌNH CONCEPT 3 TRỤC ĐÃ CHỌN (DATA-DRIVEN CONFIG) ===
+- Trục 1 — Format: ${formatMeta.label} (${formatMeta.durationRange}) · ${formatMeta.description}
+- Trục 2 — Bối cảnh (Scenario): ${scenarioMeta.label} (${scenarioMeta.subtitle})
+  → Environment & Lighting Lock (PHẢI giữ nhất quán 100% bối cảnh & ánh sáng này xuyên suốt các cảnh để KHÔNG bị lệch màu vải sản phẩm):
+  "${scenarioMeta.englishEnvironmentLock}"
+- Trục 3 — Phong cách thể hiện (Creative Style): ${styleMeta.label} (${styleMeta.description})
+  → Camera & Motion Config: ${styleMeta.cameraStyle} | motion_level = ${styleMeta.motionLevel}
+  → English Style Directive: "${styleMeta.englishStyleDirective}"
 - Số cảnh đề xuất: ${formatMeta.defaultSceneCount} cảnh dọc 9:16 (mỗi cảnh 5-8 giây)
-${params.preferredAesthetic ? `- Phong cách ưu tiên từ người dùng: ${params.preferredAesthetic}` : ""}
 ${params.customNotes ? `- Yêu cầu thêm từ người dùng: ${params.customNotes}` : ""}
 
 === 4. QUY TẮC BẮT BUỘC CHO PROMPT HÌNH ẢNH & VEO 3 ===
 1. BẢO TOÀN SẢN PHẨM 100%: Mọi imagePrompt và veoVideoPrompt PHẢI khóa chặt chi tiết từ "englishProductLockPrompt":
    "${params.analysis.englishProductLockPrompt}"
    Không được thay đổi họa tiết, đường may, màu sắc, cổ áo, nút/khóa hay kiểu dáng giày.
-2. KHÓA KOC CỐ ĐỊNH: Luôn giữ nguyên khuôn mặt, mái tóc và vóc dáng theo Character DNA ở trên.
-3. CHUYỂN ĐỘNG AN TOÀN CHO VEO 3: Video là Image-to-Video (9:16 vertical). Chỉ dùng chuyển động tự nhiên, mượt, tốc độ chậm-vừa (VD: nhẹ nhàng xoay góc 30-45 độ, bước chậm tự nhiên, tay vuốt nhẹ chất vải, gió nhẹ làm bay tà váy, camera push-in mượt). TRÁNH xoay 360 độ quá nhanh hoặc cắt cảnh đột ngột vì dễ làm méo họa tiết.
-4. ÂM THANH: Ghi rõ trong veoVideoPrompt là "natural subtle ambient room/street sound only, no spoken dialogue, no background music" để người dùng tự ghép nhạc trend & voiceover tiếng Việt sau.
-5. Nếu nhóm hàng là "footwear" (giày dép), đảm bảo có ít nhất 1 cảnh cận dáng giày bước đi/góc thấp (low-angle shot) và 1 cảnh toàn thân phối đồ.
-6. Nếu format là "outfit_transformation", Cảnh 1 là trạng thái trước/cơ bản hoặc khoảnh khắc chuyển tiếp, Cảnh 2 là KOC diện trọn bộ sản phẩm thật cuốn hút.`,
+2. KHÓA BỐI CẢNH & ÁNH SÁNG ĐỒNG NHẤT: Mọi phân cảnh trong video PHẢI giữ cùng 1 bối cảnh & hướng sáng (${scenarioMeta.label}) — chỉ thay đổi góc máy (toàn thân → góc 3/4 → cận chất vải/họa tiết) để màu sản phẩm không bị lệch tông giữa các cảnh.
+3. KHÓA KOC CỐ ĐỊNH & KHÔNG MẤP MÁY MÔI: Vì hệ thống dùng Voiceover lồng tiếng (Edge TTS), trong veoVideoPrompt PHẢI ghi rõ "KOC does NOT speak and does NOT move lips, only natural soft smile and subtle relaxed expression" (cấm nhép miệng để không bị lệch tiếng!).
+4. CHUYỂN ĐỘNG AN TOÀN (motion_level: LOW): Chỉ dùng chuyển động chậm, mượt, tự nhiên (xoay nhẹ 30-45 độ, bước chậm, tay vuốt nhẹ tà váy/chất vải, camera push-in mượt). TRÁNH xoay 360 độ nhanh hoặc nhảy.
+5. ÂM THANH: Ghi rõ trong veoVideoPrompt là "natural subtle ambient sound only, no spoken dialogue, no background music".
+6. Nếu nhóm hàng là "footwear" (giày dép), có ít nhất 1 cảnh low-angle cận dáng giày bước đi và 1 cảnh toàn thân phối đồ.`,
   });
 
   return object;

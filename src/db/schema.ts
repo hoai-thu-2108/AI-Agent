@@ -7,6 +7,7 @@ import {
   timestamp,
   jsonb,
 } from "drizzle-orm/pg-core";
+import type { VideoScenario } from "@/lib/concept-library";
 import type {
   ProductAnalysis,
   ProductCategory,
@@ -55,6 +56,7 @@ export const videoBriefs = pgTable("video_briefs", {
     .notNull()
     .references(() => products.id, { onDelete: "cascade" }),
   format: text("format").$type<VideoFormat>().notNull().default("fashion_try_on"),
+  scenario: text("scenario").$type<VideoScenario>().notNull().default("minimal_studio"),
   aestheticStyle: text("aesthetic_style").notNull(),
   targetAudience: text("target_audience").notNull(),
   conceptSummary: text("concept_summary").notNull(),

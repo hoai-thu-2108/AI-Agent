@@ -1,3 +1,5 @@
+import type { CreativeStyleId, VideoScenario } from "@/lib/concept-library";
+
 export type ProductCategory = "clothing" | "dress" | "footwear";
 
 export type VideoFormat =
@@ -5,6 +7,15 @@ export type VideoFormat =
   | "product_review"
   | "outfit_transformation"
   | "product_showcase";
+
+export interface RecommendedConcept {
+  title: string;
+  format: VideoFormat;
+  scenario: VideoScenario;
+  creativeStyle: CreativeStyleId;
+  matchScore: number; // 70-99 relative semantic fit score
+  reason: string; // Concrete Vietnamese explanation
+}
 
 export interface VideoFormatMeta {
   id: VideoFormat;
@@ -61,6 +72,7 @@ export interface ProductAnalysis {
   usp: string[];
   painPointsSolved: string[];
   recommendedAesthetics: string[]; // Korean, Minimalist, Vintage, Y2K, Streetwear...
+  recommendedConcepts?: RecommendedConcept[]; // Top 3 AI-recommended Format x Scenario x CreativeStyle combos
   reviewAngles: string[];
   englishProductLockPrompt: string; // Concise English visual spec used to lock garment fidelity
 }

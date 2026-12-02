@@ -4,6 +4,43 @@ import { AI_MODELS, getGoogleProvider } from "./clients";
 import { fetchMediaAsBase64 } from "@/lib/storage";
 import type { ProductAnalysis, ProductCategory } from "@/types/agent";
 
+const RecommendedConceptSchema = z.object({
+  title: z
+    .string()
+    .describe("Tên combo ngắn gọn dễ hiểu, VD: Try-on + Đi cà phê · Korean Minimalist"),
+  format: z.enum([
+    "fashion_try_on",
+    "product_review",
+    "outfit_transformation",
+    "product_showcase",
+  ]),
+  scenario: z.enum([
+    "cafe",
+    "street",
+    "office",
+    "travel",
+    "date_night",
+    "minimal_studio",
+  ]),
+  creativeStyle: z.enum([
+    "korean_minimalist",
+    "natural_ugc",
+    "luxury_editorial",
+    "cinematic_fashion",
+    "cute_girly",
+    "streetwear_y2k",
+  ]),
+  matchScore: z
+    .number()
+    .int()
+    .min(75)
+    .max(98)
+    .describe("Điểm mức độ phù hợp tương đối (75-98) để xếp hạng ưu tiên"),
+  reason: z
+    .string()
+    .describe("1 câu giải thích thực tế bằng tiếng Việt tại sao tổ hợp này hợp với sản phẩm và dễ viral"),
+});
+
 const ProductAnalysisSchema = z.object({
   summary: z.string().describe("Tóm tắt ngắn gọn sản phẩm bằng tiếng Việt (2-3 câu)"),
   garmentType: z.string().describe("Loại sản phẩm cụ thể, VD: Váy midi hoa nhí cổ vuông, Giày sneaker đế độn..."),
@@ -21,7 +58,13 @@ const ProductAnalysisSchema = z.object({
   painPointsSolved: z.array(z.string()).describe("Nỗi đau/nhu cầu thời trang sản phẩm giải quyết được (che khuyết điểm, hack dáng, dễ phối...)"),
   recommendedAesthetics: z
     .array(z.string())
-    .describe("2-3 phong cách phù hợp nhất từ: Korean, Minimalist, Vintage, Y2K, Streetwear, Old Money, Casual Chic"),
+    .describe("2-3 phong cách phù hợp nhất từ: Korean Minimalist, Natural UGC, Luxury Editorial, Cinematic Fashion, Cute & Girly, Streetwear / Y2K"),
+  recommendedConcepts: z
+    .array(RecommendedConceptSchema)
+    .length(3)
+    .describe(
+      "Đề xuất đúng 3 tổ hợp Concept (Format × Bối cảnh × Phong cách) phù hợp nhất cho sản phẩm này, sắp xếp từ cao xuống thấp theo matchScore, các bối cảnh nên đa dạng nhau."
+    ),
   reviewAngles: z.array(z.string()).describe("3 góc review thực tế, dễ viral trên TikTok/Reels"),
   englishProductLockPrompt: z
     .string()
