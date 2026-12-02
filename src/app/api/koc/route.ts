@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { kocProfiles } from "@/db/schema";
+import { kocProfiles, type KocBackgroundItem } from "@/db/schema";
 
 export async function GET() {
   try {
@@ -22,6 +22,7 @@ export async function POST(request: Request) {
       fullBodyImageUrl?: string;
       faceImageUrl?: string;
       extraImageUrls?: string[];
+      homeBackgrounds?: KocBackgroundItem[];
       characterDna?: string;
       styleNotes?: string;
       voiceStyle?: string;
@@ -39,6 +40,19 @@ export async function POST(request: Request) {
       );
     }
 
+    const cleanHomeBackgrounds: KocBackgroundItem[] | undefined = Array.isArray(
+      body.homeBackgrounds
+    )
+      ? body.homeBackgrounds
+          .filter((b) => b && typeof b.imageUrl === "string" && b.imageUrl)
+          .slice(0, 4)
+          .map((b, idx) => ({
+            id: b.id || `bg-${idx + 1}`,
+            name: (b.name || `Góc phòng ${idx + 1}`).trim(),
+            imageUrl: b.imageUrl,
+          }))
+      : undefined;
+
     const db = getDb();
     const existing = await db.select().from(kocProfiles).limit(1);
 
@@ -52,6 +66,9 @@ export async function POST(request: Request) {
           extraImageUrls: Array.isArray(body.extraImageUrls)
             ? body.extraImageUrls.slice(0, 2)
             : existing[0].extraImageUrls,
+          ...(cleanHomeBackgrounds !== undefined
+            ? { homeBackgrounds: cleanHomeBackgrounds }
+            : {}),
           characterDna: body.characterDna.trim(),
           styleNotes: body.styleNotes?.trim() || null,
           voiceStyle: body.voiceStyle?.trim() || null,
@@ -76,6 +93,7 @@ export async function POST(request: Request) {
         extraImageUrls: Array.isArray(body.extraImageUrls)
           ? body.extraImageUrls.slice(0, 2)
           : [],
+        homeBackgrounds: cleanHomeBackgrounds ?? [],
         characterDna: body.characterDna.trim(),
         styleNotes: body.styleNotes?.trim() || null,
         voiceStyle: body.voiceStyle?.trim() || null,

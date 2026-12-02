@@ -1,4 +1,5 @@
 export type VideoScenario =
+  | "koc_home"
   | "cafe"
   | "street"
   | "office"
@@ -31,6 +32,13 @@ export interface CreativeStyleMeta {
 }
 
 export const VIDEO_SCENARIOS: VideoScenarioMeta[] = [
+  {
+    id: "koc_home",
+    label: "Phòng của KOC",
+    subtitle: "Góc nhà cố định (Phòng ngủ / Khách)",
+    englishEnvironmentLock:
+      "Consistent cozy modern Vietnamese apartment interior belonging to the KOC (bedroom mirror corner or bright living room doorway), warm neutral plaster walls, soft natural window daylight, clean uncluttered home framing with true-to-life garment color accuracy.",
+  },
   {
     id: "cafe",
     label: "Đi cà phê",

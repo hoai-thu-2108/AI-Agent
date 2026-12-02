@@ -88,19 +88,25 @@ export async function generateMasterTryOnImage(params: {
   productAnalysis: ProductAnalysis;
   aestheticStyle: string;
   scenario?: string | null;
+  backgroundImageUrl?: string | null;
+  backgroundLabel?: string | null;
 }): Promise<string> {
   const ai = getGenAiClient();
   const scenarioMeta = getScenarioMeta(params.scenario);
 
   const extraUrls = (params.kocExtraImageUrls ?? []).slice(0, 1);
-  const [kocBody, kocFace, extraImgs, productImages] = await Promise.all([
-    fetchMediaAsBase64(params.kocFullBodyUrl),
-    fetchMediaAsBase64(params.kocFaceUrl),
-    Promise.all(extraUrls.map((u) => fetchMediaAsBase64(u))),
-    Promise.all(
-      params.productImageUrls.slice(0, 2).map((u) => fetchMediaAsBase64(u))
-    ),
-  ]);
+  const [kocBody, kocFace, extraImgs, productImages, bgImage] =
+    await Promise.all([
+      fetchMediaAsBase64(params.kocFullBodyUrl),
+      fetchMediaAsBase64(params.kocFaceUrl),
+      Promise.all(extraUrls.map((u) => fetchMediaAsBase64(u))),
+      Promise.all(
+        params.productImageUrls.slice(0, 2).map((u) => fetchMediaAsBase64(u))
+      ),
+      params.backgroundImageUrl
+        ? fetchMediaAsBase64(params.backgroundImageUrl)
+        : Promise.resolve(null),
+    ]);
 
   const lockList = params.productAnalysis.patternAndDesignLock.join("; ");
 
@@ -109,15 +115,19 @@ export async function generateMasterTryOnImage(params: {
 INPUT IMAGES:
 - Image 1: Fixed KOC full-body reference (KEEP exact person, body proportions, pose naturalness).
 - Image 2: Fixed KOC face reference (KEEP exact facial features, eyes, nose, lips, skin tone, hair).
-${extraImgs.length > 0 ? "- Next image: Additional KOC angle reference for facial & hair consistency.\n" : ""}- Remaining image(s): The REAL fashion product to dress the KOC in.
+${extraImgs.length > 0 ? "- Next image: Additional KOC angle reference for facial & hair consistency.\n" : ""}- Product image(s): The REAL fashion product to dress the KOC in.${bgImage ? `\n- FINAL IMAGE: LOCKED BACKGROUND REFERENCE PHOTO (${params.backgroundLabel || "KOC Room / Location"}).` : ""}
 
 NON-NEGOTIABLE RULES:
 1. LOCK KOC IDENTITY 100%: The person in the output MUST be the exact same KOC from the KOC reference images. Character DNA: ${params.characterDna}. Do NOT alter her/his face, ethnicity, hairstyle, or body proportions.
 2. LOCK PRODUCT DESIGN 100%: Dress the KOC in the EXACT product shown in the product reference image(s): ${params.productAnalysis.englishProductLockPrompt}.
    MUST preserve verbatim: ${lockList}.
    ZERO hallucination, ZERO simplified prints, ZERO changed patterns, ZERO altered seams, buttons, neckline, sleeve length, or footwear shape.
-3. CONSISTENT SETTING & LIGHTING (${scenarioMeta.label} · ${params.aestheticStyle}):
-   ${scenarioMeta.englishEnvironmentLock}
+3. CONSISTENT SETTING & LIGHTING (${params.backgroundLabel || scenarioMeta.label} · ${params.aestheticStyle}):
+   ${
+     bgImage
+       ? "LOCK BACKGROUND 100%: Place the KOC naturally standing inside the EXACT room/location shown in the FINAL Background Reference Image. Preserve the exact wall color, furniture, doorway/mirror layout, floor perspective, and natural light direction from the background image (natural shadows on the floor, realistic scale). Do NOT invent a different room or alter the background architecture."
+       : scenarioMeta.englishEnvironmentLock
+   }
    Vertical 9:16 framing, sharp focus on garment texture and patterns, full-body shot from head to toe.`;
 
   const response = await ai.models.generateContent({
@@ -135,6 +145,9 @@ NON-NEGOTIABLE RULES:
           ...productImages.map((img) => ({
             inlineData: { data: img.data, mimeType: img.mimeType },
           })),
+          ...(bgImage
+            ? [{ inlineData: { data: bgImage.data, mimeType: bgImage.mimeType } }]
+            : []),
         ],
       },
     ],
@@ -219,18 +232,24 @@ export async function generateSceneAngleImage(params: {
   characterDna: string;
   productAnalysis: ProductAnalysis;
   scenario?: string | null;
+  backgroundImageUrl?: string | null;
+  backgroundLabel?: string | null;
   scene: VideoBriefScene;
 }): Promise<string> {
   const ai = getGenAiClient();
   const scenarioMeta = getScenarioMeta(params.scenario);
 
   const extraUrls = (params.kocExtraImageUrls ?? []).slice(0, 2);
-  const [masterTryOn, kocFace, extraImgs, productImg] = await Promise.all([
-    fetchMediaAsBase64(params.masterTryOnUrl),
-    fetchMediaAsBase64(params.kocFaceUrl),
-    Promise.all(extraUrls.map((u) => fetchMediaAsBase64(u))),
-    fetchMediaAsBase64(params.productImageUrl),
-  ]);
+  const [masterTryOn, kocFace, extraImgs, productImg, bgImage] =
+    await Promise.all([
+      fetchMediaAsBase64(params.masterTryOnUrl),
+      fetchMediaAsBase64(params.kocFaceUrl),
+      Promise.all(extraUrls.map((u) => fetchMediaAsBase64(u))),
+      fetchMediaAsBase64(params.productImageUrl),
+      params.backgroundImageUrl
+        ? fetchMediaAsBase64(params.backgroundImageUrl)
+        : Promise.resolve(null),
+    ]);
 
   const focusStr = params.scene.productFocus?.length
     ? `\n- Highlighted Product Focus for this shot: ${params.scene.productFocus.join(", ")}`
@@ -241,7 +260,7 @@ export async function generateSceneAngleImage(params: {
 INPUT IMAGES:
 - Image 1: Master Try-on photo (our KOC already wearing the exact product — keep the SAME person, SAME outfit, SAME lighting/environment continuity).
 - Image 2: KOC Face Reference (keep exact facial identity).
-${extraImgs.length > 0 ? `- Next ${extraImgs.length} image(s): KOC side-angle / profile reference photos (use these to preserve exact side facial geometry & hair in 3/4 or angled shots).\n` : ""}- Final image: Original Product Reference (keep 100% exact garment pattern, stitching, buttons, cut, and color).
+${extraImgs.length > 0 ? `- Next ${extraImgs.length} image(s): KOC side-angle / profile reference photos (use these to preserve exact side facial geometry & hair in 3/4 or angled shots).\n` : ""}- Product image: Original Product Reference (keep 100% exact garment pattern, stitching, buttons, cut, and color).${bgImage ? `\n- FINAL IMAGE: Locked Background Reference (${params.backgroundLabel || "KOC Room / Location"}) — keep the EXACT same room/location & lighting from Image 1 and this background photo.` : ""}
 
 SCENE DIRECTION (Scene ${params.scene.sceneNumber} — ${params.scene.shotType}):
 ${params.scene.imagePrompt}
@@ -249,7 +268,7 @@ ${params.scene.imagePrompt}
 STRICT LOCKS:
 - KOC Identity: ${params.characterDna}
 - Product Lock: ${params.productAnalysis.englishProductLockPrompt}${focusStr}
-- Environment & Lighting Lock (${scenarioMeta.label}): ${scenarioMeta.englishEnvironmentLock}
+- Environment & Lighting Lock (${params.backgroundLabel || scenarioMeta.label}): ${bgImage ? "Maintain the EXACT room/location, walls, furniture, and natural lighting shown in the Background Reference Image and Master Try-on photo." : scenarioMeta.englishEnvironmentLock}
 - Never simplify, blur, or hallucinate any pattern or seam. Photorealistic 9:16 vertical shot.`;
 
   const response = await ai.models.generateContent({
@@ -275,6 +294,9 @@ STRICT LOCKS:
               mimeType: productImg.mimeType,
             },
           },
+          ...(bgImage
+            ? [{ inlineData: { data: bgImage.data, mimeType: bgImage.mimeType } }]
+            : []),
         ],
       },
     ],

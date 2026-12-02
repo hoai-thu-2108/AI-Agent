@@ -15,6 +15,7 @@ const RecommendedConceptSchema = z.object({
     "product_showcase",
   ]),
   scenario: z.enum([
+    "koc_home",
     "cafe",
     "street",
     "office",

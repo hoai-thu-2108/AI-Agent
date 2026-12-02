@@ -78,6 +78,8 @@ export async function POST(request: Request) {
         characterDna: koc.characterDna,
         productAnalysis: product.analysis,
         scenario: brief.scenario,
+        backgroundImageUrl: brief.backgroundImageUrl,
+        backgroundLabel: brief.backgroundLabel,
         scene,
       });
     }

@@ -22,6 +22,8 @@ export async function POST(
     const body = (await request.json()) as {
       format?: VideoFormat;
       scenario?: VideoScenario;
+      backgroundImageUrl?: string | null;
+      backgroundLabel?: string | null;
       creativeStyleId?: CreativeStyleId;
       preferredAesthetic?: string;
       customNotes?: string;
@@ -66,7 +68,7 @@ export async function POST(
       (s) => s.id === body.scenario
     )
       ? (body.scenario as VideoScenario)
-      : "minimal_studio";
+      : "koc_home";
 
     const generated = await generateStructuredVideoBrief({
       productName: product.name,
@@ -78,6 +80,7 @@ export async function POST(
       voiceStyle: koc.voiceStyle,
       format,
       scenario,
+      backgroundLabel: body.backgroundLabel || null,
       creativeStyleId: body.creativeStyleId,
       preferredAesthetic: body.preferredAesthetic,
       customNotes: body.customNotes,
@@ -89,6 +92,8 @@ export async function POST(
         productId,
         format,
         scenario,
+        backgroundImageUrl: body.backgroundImageUrl || null,
+        backgroundLabel: body.backgroundLabel?.trim() || null,
         aestheticStyle: generated.aestheticStyle,
         targetAudience: generated.targetAudience,
         conceptSummary: generated.conceptSummary,
@@ -136,6 +141,8 @@ export async function PATCH(request: Request) {
       hook3s?: string;
       cta?: string;
       voiceoverScript?: string;
+      backgroundImageUrl?: string | null;
+      backgroundLabel?: string | null;
       status?: "draft" | "approved";
       scenes?: VideoBriefScene[];
     };
@@ -161,6 +168,12 @@ export async function PATCH(request: Request) {
         ...(body.cta !== undefined ? { cta: body.cta } : {}),
         ...(body.voiceoverScript !== undefined
           ? { voiceoverScript: body.voiceoverScript }
+          : {}),
+        ...(body.backgroundImageUrl !== undefined
+          ? { backgroundImageUrl: body.backgroundImageUrl }
+          : {}),
+        ...(body.backgroundLabel !== undefined
+          ? { backgroundLabel: body.backgroundLabel }
           : {}),
         ...(body.status === "draft" || body.status === "approved"
           ? { status: body.status }

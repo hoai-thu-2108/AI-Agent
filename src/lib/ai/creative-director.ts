@@ -92,6 +92,7 @@ export async function generateStructuredVideoBrief(params: {
   voiceStyle?: string | null;
   format: VideoFormat;
   scenario?: VideoScenario;
+  backgroundLabel?: string | null;
   creativeStyleId?: CreativeStyleId;
   preferredAesthetic?: string;
   customNotes?: string;
@@ -124,9 +125,9 @@ ${params.characterDna}
 
 === 3. CẤU HÌNH CONCEPT 3 TRỤC ĐÃ CHỌN (DATA-DRIVEN CONFIG) ===
 - Trục 1 — Format: ${formatMeta.label} (${formatMeta.durationRange}) · ${formatMeta.description}
-- Trục 2 — Bối cảnh (Scenario): ${scenarioMeta.label} (${scenarioMeta.subtitle})
+- Trục 2 — Bối cảnh (Scenario): ${scenarioMeta.label} (${scenarioMeta.subtitle})${params.backgroundLabel ? ` · Ảnh nền khóa cố định: "${params.backgroundLabel}"` : ""}
   → Environment & Lighting Lock (PHẢI giữ nhất quán 100% bối cảnh & ánh sáng này xuyên suốt các cảnh để KHÔNG bị lệch màu vải sản phẩm):
-  "${scenarioMeta.englishEnvironmentLock}"
+  "${params.backgroundLabel ? `Exact room/location from the locked reference background photo (${params.backgroundLabel}) — keep identical walls, furniture, lighting, and perspective across every scene.` : scenarioMeta.englishEnvironmentLock}"
 - Trục 3 — Phong cách thể hiện (Creative Style): ${styleMeta.label} (${styleMeta.description})
   → Camera & Motion Config: ${styleMeta.cameraStyle} | motion_level = ${styleMeta.motionLevel}
   → English Style Directive: "${styleMeta.englishStyleDirective}"

@@ -77,9 +77,14 @@ export function StudioClient({ productId }: { productId: number }) {
   const [editPatternLock, setEditPatternLock] = useState("");
   const [editEnglishLock, setEditEnglishLock] = useState("");
 
-  // Stage 02: Creative Studio (3-axis Composable Concept)
+  // Stage 02: Creative Studio (3-axis Composable Concept + Background Lock)
   const [format, setFormat] = useState<VideoFormat>("fashion_try_on");
-  const [scenario, setScenario] = useState<VideoScenario>("cafe");
+  const [scenario, setScenario] = useState<VideoScenario>("koc_home");
+  const [backgroundImageUrl, setBackgroundImageUrl] = useState<string | null>(
+    null
+  );
+  const [backgroundLabel, setBackgroundLabel] = useState<string | null>(null);
+  const [uploadingBg, setUploadingBg] = useState(false);
   const [creativeStyleId, setCreativeStyleId] =
     useState<CreativeStyleId>("korean_minimalist");
   const [customNotes, setCustomNotes] = useState("");
@@ -120,6 +125,11 @@ export function StudioClient({ productId }: { productId: number }) {
       setData(payload);
       if (payload.briefs.length > 0) {
         setSelectedBriefId((prev) => prev ?? payload.briefs[0].id);
+      } else if (payload.koc?.homeBackgrounds?.length) {
+        // Auto-select KOC's first fixed home room by default for brand-new campaigns
+        const firstRoom = payload.koc.homeBackgrounds[0];
+        setBackgroundImageUrl((prev) => prev ?? firstRoom.imageUrl);
+        setBackgroundLabel((prev) => prev ?? firstRoom.name);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi tải Studio.");
@@ -284,7 +294,78 @@ export function StudioClient({ productId }: { productId: number }) {
     setFormat(rec.format);
     setScenario(rec.scenario);
     setCreativeStyleId(rec.creativeStyle);
+    if (rec.scenario === "koc_home" && data?.koc?.homeBackgrounds?.length) {
+      setBackgroundImageUrl(data.koc.homeBackgrounds[0].imageUrl);
+      setBackgroundLabel(data.koc.homeBackgrounds[0].name);
+    } else if (rec.scenario !== "koc_home") {
+      // Clear home room photo when switching to outdoor/cafe scenario unless user uploads a custom one
+      setBackgroundImageUrl(null);
+      setBackgroundLabel(null);
+    }
     showToast(`Đã áp dụng Concept: ${rec.title}`);
+  }
+
+  async function handleCustomBackgroundUpload(
+    file: File,
+    updateActiveBriefImmediately = false
+  ) {
+    setError(null);
+    setUploadingBg(true);
+    try {
+      const url = await uploadFileToServer(file, "koc");
+      const label = `Bối cảnh riêng (${getScenarioMeta(scenario).label})`;
+      if (updateActiveBriefImmediately && activeBrief) {
+        await handleUpdateBriefBackground(url, label);
+      } else {
+        setBackgroundImageUrl(url);
+        setBackgroundLabel(label);
+        showToast("Đã tải ảnh bối cảnh riêng thành công!");
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Upload ảnh bối cảnh thất bại.");
+    } finally {
+      setUploadingBg(false);
+    }
+  }
+
+  async function handleUpdateBriefBackground(
+    nextUrl: string | null,
+    nextLabel: string | null
+  ) {
+    if (!activeBrief) return;
+    setError(null);
+    try {
+      const res = await fetch(`/api/products/${productId}/brief`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          briefId: activeBrief.id,
+          backgroundImageUrl: nextUrl,
+          backgroundLabel: nextLabel,
+        }),
+      });
+      const json = (await res.json()) as { brief?: VideoBrief; error?: string };
+      if (!res.ok || !json.brief) {
+        throw new Error(json.error || "Cập nhật ảnh nền thất bại.");
+      }
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              briefs: prev.briefs.map((b) =>
+                b.id === json.brief!.id ? json.brief! : b
+              ),
+            }
+          : prev
+      );
+      showToast(
+        nextUrl
+          ? `Đã khóa ảnh nền: ${nextLabel || "Ảnh nền tùy chỉnh"}`
+          : "Đã chuyển sang chế độ AI tự dựng bối cảnh!"
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Lỗi đổi ảnh nền.");
+    }
   }
 
   async function handleGenerateBrief() {
@@ -297,6 +378,8 @@ export function StudioClient({ productId }: { productId: number }) {
         body: JSON.stringify({
           format,
           scenario,
+          backgroundImageUrl,
+          backgroundLabel,
           creativeStyleId,
           customNotes,
         }),
@@ -1169,16 +1252,26 @@ export function StudioClient({ productId }: { productId: number }) {
             </div>
 
             {/* Axis B: Lifestyle Scenario */}
-            <div className="space-y-2">
+            <div className="space-y-3">
               <div className="text-xs font-bold uppercase tracking-wide text-stone-500">
                 Nhóm B · Bối cảnh sử dụng (Lifestyle Scenario — Khóa ánh sáng nhất quán)
               </div>
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
                 {VIDEO_SCENARIOS.map((s) => (
                   <button
                     key={s.id}
                     type="button"
-                    onClick={() => setScenario(s.id)}
+                    onClick={() => {
+                      setScenario(s.id);
+                      if (
+                        s.id === "koc_home" &&
+                        !backgroundImageUrl &&
+                        koc?.homeBackgrounds?.length
+                      ) {
+                        setBackgroundImageUrl(koc.homeBackgrounds[0].imageUrl);
+                        setBackgroundLabel(koc.homeBackgrounds[0].name);
+                      }
+                    }}
                     className={cn(
                       "rounded-xl border p-3 text-left transition-all",
                       scenario === s.id
@@ -1192,6 +1285,115 @@ export function StudioClient({ productId }: { productId: number }) {
                     </div>
                   </button>
                 ))}
+              </div>
+
+              {/* Background Reference Photo Picker (KOC Fixed Rooms + Custom Cafe/Outdoor Upload) */}
+              <div className="rounded-xl border border-stone-200 bg-stone-50/70 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-zinc-800">
+                    Ảnh nền khóa Background (Khuyên dùng phòng cố định của KOC hoặc upload ảnh quán cafe / phố riêng)
+                  </div>
+                  {backgroundImageUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBackgroundImageUrl(null);
+                        setBackgroundLabel(null);
+                      }}
+                      className="text-[11px] font-medium text-stone-500 hover:text-zinc-900 underline"
+                    >
+                      Bỏ ảnh nền (để AI tự vẽ)
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {/* Fixed KOC Home Rooms */}
+                  {(koc?.homeBackgrounds ?? []).map((bg) => {
+                    const selected = backgroundImageUrl === bg.imageUrl;
+                    return (
+                      <button
+                        key={bg.id}
+                        type="button"
+                        onClick={() => {
+                          setScenario("koc_home");
+                          setBackgroundImageUrl(bg.imageUrl);
+                          setBackgroundLabel(bg.name);
+                        }}
+                        className={cn(
+                          "flex items-center gap-2 rounded-xl border p-1.5 pr-3 text-left transition-all",
+                          selected
+                            ? "border-rose-500 bg-rose-50 ring-1 ring-rose-300"
+                            : "border-stone-200 bg-white hover:border-stone-400"
+                        )}
+                      >
+                        <img
+                          src={bg.imageUrl}
+                          alt={bg.name}
+                          className="h-11 w-8 rounded-lg object-cover"
+                        />
+                        <div>
+                          <div className="text-[11px] font-bold text-zinc-900">
+                            {bg.name}
+                          </div>
+                          <div className="text-[10px] text-stone-500">
+                            Phòng cố định KOC
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+
+                  {/* Show custom uploaded background preview if not one of KOC home backgrounds */}
+                  {backgroundImageUrl &&
+                    !(koc?.homeBackgrounds ?? []).some(
+                      (b) => b.imageUrl === backgroundImageUrl
+                    ) && (
+                      <div className="flex items-center gap-2 rounded-xl border border-rose-500 bg-rose-50 p-1.5 pr-3 ring-1 ring-rose-300">
+                        <img
+                          src={backgroundImageUrl}
+                          alt="Custom Background"
+                          className="h-11 w-8 rounded-lg object-cover"
+                        />
+                        <div>
+                          <div className="text-[11px] font-bold text-zinc-900">
+                            {backgroundLabel || "Ảnh bối cảnh riêng"}
+                          </div>
+                          <div className="text-[10px] text-rose-700">
+                            Đang khóa nền riêng
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                  {/* Upload custom background for Cafe / Street / Travel */}
+                  <label className="inline-flex h-14 cursor-pointer items-center gap-1.5 rounded-xl border border-dashed border-stone-300 bg-white px-3.5 text-xs font-medium text-zinc-700 hover:border-stone-500 hover:bg-stone-50">
+                    {uploadingBg ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Upload className="h-4 w-4 text-stone-400" />
+                    )}
+                    <span>+ Upload ảnh nền riêng (Cafe / Phố...)</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleCustomBackgroundUpload(f, false);
+                      }}
+                    />
+                  </label>
+
+                  {(koc?.homeBackgrounds?.length ?? 0) === 0 && (
+                    <Link
+                      href="/koc"
+                      className="text-[11px] font-medium text-violet-700 underline"
+                    >
+                      Chưa có ảnh phòng KOC? Thêm trong mục KOC Cố định →
+                    </Link>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -1634,6 +1836,77 @@ export function StudioClient({ productId }: { productId: number }) {
                         }}
                       />
                     </label>
+                  </div>
+                </div>
+
+                {/* Active Locked Background Strip inside Image Studio (Quick-switch without regenerating Brief!) */}
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-stone-50/80 px-4 py-2.5 text-xs">
+                  <div className="flex items-center gap-2.5">
+                    {activeBrief.backgroundImageUrl ? (
+                      <img
+                        src={activeBrief.backgroundImageUrl}
+                        alt="Locked Background"
+                        className="h-10 w-8 rounded-md border border-stone-200 object-cover"
+                      />
+                    ) : null}
+                    <div>
+                      <div className="font-semibold text-zinc-900">
+                        Bối cảnh đang khóa:{" "}
+                        <span className="text-rose-700">
+                          {activeBrief.backgroundImageUrl
+                            ? activeBrief.backgroundLabel || "Ảnh nền cố định"
+                            : `AI tự dựng (${getScenarioMeta(activeBrief.scenario).label})`}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-stone-500">
+                        Đổi nhanh phòng KOC hoặc upload ảnh quán cafe / phố riêng trước khi bấm Tạo Master Try-on.
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(koc?.homeBackgrounds ?? []).map((bg) => (
+                      <button
+                        key={bg.id}
+                        type="button"
+                        onClick={() =>
+                          handleUpdateBriefBackground(bg.imageUrl, bg.name)
+                        }
+                        className={cn(
+                          "rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors",
+                          activeBrief.backgroundImageUrl === bg.imageUrl
+                            ? "border-rose-500 bg-rose-600 text-white"
+                            : "border-stone-300 bg-white text-zinc-700 hover:bg-stone-100"
+                        )}
+                      >
+                        {bg.name}
+                      </button>
+                    ))}
+                    <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:bg-stone-100">
+                      {uploadingBg ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Upload className="h-3 w-3" />
+                      )}
+                      <span>Upload nền riêng</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) handleCustomBackgroundUpload(f, true);
+                        }}
+                      />
+                    </label>
+                    {activeBrief.backgroundImageUrl && (
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateBriefBackground(null, null)}
+                        className="rounded-lg border border-stone-200 bg-white px-2 py-1 text-[11px] text-stone-500 hover:bg-stone-100"
+                      >
+                        Bỏ ảnh nền
+                      </button>
+                    )}
                   </div>
                 </div>
 

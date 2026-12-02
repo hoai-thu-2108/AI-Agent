@@ -9,22 +9,26 @@ import {
   AlertCircle,
   Loader2,
   UserCheck,
+  Home,
 } from "lucide-react";
 import { uploadFileToServer } from "@/lib/utils";
-import type { KocProfile } from "@/db/schema";
+import type { KocBackgroundItem, KocProfile } from "@/db/schema";
 
 export function KocSetupClient() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [extracting, setExtracting] = useState(false);
   const [uploadingField, setUploadingField] = useState<
-    "body" | "face" | "extra" | null
+    "body" | "face" | "extra" | "bg" | null
   >(null);
 
   const [name, setName] = useState("KOC Chính");
   const [fullBodyImageUrl, setFullBodyImageUrl] = useState("");
   const [faceImageUrl, setFaceImageUrl] = useState("");
   const [extraImageUrls, setExtraImageUrls] = useState<string[]>([]);
+  const [homeBackgrounds, setHomeBackgrounds] = useState<KocBackgroundItem[]>(
+    []
+  );
   const [characterDna, setCharacterDna] = useState("");
   const [styleNotes, setStyleNotes] = useState("");
   const [voiceStyle, setVoiceStyle] = useState(
@@ -48,6 +52,7 @@ export function KocSetupClient() {
           setFullBodyImageUrl(data.koc.fullBodyImageUrl);
           setFaceImageUrl(data.koc.faceImageUrl);
           setExtraImageUrls(data.koc.extraImageUrls ?? []);
+          setHomeBackgrounds(data.koc.homeBackgrounds ?? []);
           setCharacterDna(data.koc.characterDna);
           setStyleNotes(data.koc.styleNotes || "");
           setVoiceStyle(
@@ -62,7 +67,10 @@ export function KocSetupClient() {
       .finally(() => setLoading(false));
   }, []);
 
-  async function handleFileUpload(file: File, field: "body" | "face" | "extra") {
+  async function handleFileUpload(
+    file: File,
+    field: "body" | "face" | "extra" | "bg"
+  ) {
     setError(null);
     setSavedNotice(null);
     setUploadingField(field);
@@ -70,7 +78,24 @@ export function KocSetupClient() {
       const url = await uploadFileToServer(file, "koc");
       if (field === "body") setFullBodyImageUrl(url);
       else if (field === "face") setFaceImageUrl(url);
-      else setExtraImageUrls((prev) => [...prev, url].slice(0, 2));
+      else if (field === "extra")
+        setExtraImageUrls((prev) => [...prev, url].slice(0, 2));
+      else {
+        setHomeBackgrounds((prev) => {
+          const defaultNames = [
+            "Góc gương phòng ngủ",
+            "Lối cửa phòng khách",
+            "Góc ban công / cửa sổ",
+            "Phòng thử đồ của KOC",
+          ];
+          const nextName =
+            defaultNames[prev.length] || `Góc phòng ${prev.length + 1}`;
+          return [
+            ...prev,
+            { id: `home-${Date.now()}`, name: nextName, imageUrl: url },
+          ].slice(0, 4);
+        });
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Upload ảnh thất bại.");
     } finally {
@@ -122,6 +147,7 @@ export function KocSetupClient() {
           fullBodyImageUrl,
           faceImageUrl,
           extraImageUrls,
+          homeBackgrounds,
           characterDna,
           styleNotes,
           voiceStyle,
@@ -321,11 +347,90 @@ export function KocSetupClient() {
           </div>
         </div>
 
+        {/* Fixed KOC Home Room Backgrounds (1-4 indoor corners) */}
+        <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs space-y-4">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-semibold text-zinc-900">
+              <Home className="h-4 w-4 text-rose-600" />
+              <span>2. Bối cảnh cố định tại nhà của KOC (1–4 góc phòng)</span>
+            </h2>
+            <p className="mt-1 text-xs text-zinc-500">
+              Upload sẵn 1–2 ảnh không gian quen thuộc của KOC (VD: <strong>Góc gương phòng ngủ</strong>, <strong>Lối cửa phòng khách</strong>). Khi tạo video Try-on/Review, bạn chỉ cần 1 click chọn phòng này để khóa ánh sáng và tạo độ nhận diện kênh cực tự nhiên.
+            </p>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {homeBackgrounds.map((bg, idx) => (
+              <div
+                key={bg.id}
+                className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50/70 p-2.5"
+              >
+                <div className="relative aspect-[9/16] overflow-hidden rounded-lg border border-zinc-200 bg-white">
+                  <img
+                    src={bg.imageUrl}
+                    alt={bg.name}
+                    className="h-full w-full object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setHomeBackgrounds((prev) =>
+                        prev.filter((item) => item.id !== bg.id)
+                      )
+                    }
+                    className="absolute top-1.5 right-1.5 rounded-full bg-zinc-900/80 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-red-600"
+                  >
+                    Xóa
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={bg.name}
+                  onChange={(e) => {
+                    const next = [...homeBackgrounds];
+                    next[idx] = { ...bg, name: e.target.value };
+                    setHomeBackgrounds(next);
+                  }}
+                  placeholder="Tên góc phòng..."
+                  className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-800 focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+            ))}
+
+            {homeBackgrounds.length < 4 && (
+              <label className="flex aspect-[9/16] cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-zinc-300 bg-zinc-50 p-4 text-center text-xs text-zinc-600 hover:border-zinc-400 hover:bg-zinc-100">
+                {uploadingField === "bg" ? (
+                  <Loader2 className="h-5 w-5 animate-spin text-zinc-500" />
+                ) : (
+                  <>
+                    <Upload className="mb-2 h-5 w-5 text-zinc-400" />
+                    <span className="font-semibold text-zinc-700">
+                      + Thêm góc phòng KOC
+                    </span>
+                    <span className="mt-1 text-[10px] text-zinc-500">
+                      Ảnh dọc 9:16 phòng ngủ / phòng khách
+                    </span>
+                  </>
+                )}
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleFileUpload(f, "bg");
+                  }}
+                />
+              </label>
+            )}
+          </div>
+        </div>
+
         <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs space-y-4">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="text-base font-semibold text-zinc-900">
-                2. Thông tin &amp; Character DNA (Khóa Prompt)
+                3. Thông tin, Giọng đọc mặc định &amp; Character DNA (Khóa Prompt)
               </h2>
               <p className="text-xs text-zinc-500">
                 Đoạn Character DNA bằng tiếng Anh sẽ được tự động chèn cứng vào mọi prompt ảnh &amp; Veo 3.

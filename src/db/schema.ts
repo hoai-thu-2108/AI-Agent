@@ -23,12 +23,22 @@ export interface TryOnHistoryItem {
   createdAt: string;
 }
 
+export interface KocBackgroundItem {
+  id: string;
+  name: string;
+  imageUrl: string;
+}
+
 export const kocProfiles = pgTable("koc_profiles", {
   id: serial("id").primaryKey(),
   name: text("name").notNull().default("KOC Chính"),
   fullBodyImageUrl: text("full_body_image_url").notNull(),
   faceImageUrl: text("face_image_url").notNull(),
   extraImageUrls: jsonb("extra_image_urls").$type<string[]>().notNull().default([]),
+  homeBackgrounds: jsonb("home_backgrounds")
+    .$type<KocBackgroundItem[]>()
+    .notNull()
+    .default([]),
   characterDna: text("character_dna").notNull(),
   styleNotes: text("style_notes"),
   voiceStyle: text("voice_style"),
@@ -56,7 +66,9 @@ export const videoBriefs = pgTable("video_briefs", {
     .notNull()
     .references(() => products.id, { onDelete: "cascade" }),
   format: text("format").$type<VideoFormat>().notNull().default("fashion_try_on"),
-  scenario: text("scenario").$type<VideoScenario>().notNull().default("minimal_studio"),
+  scenario: text("scenario").$type<VideoScenario>().notNull().default("koc_home"),
+  backgroundImageUrl: text("background_image_url"),
+  backgroundLabel: text("background_label"),
   aestheticStyle: text("aesthetic_style").notNull(),
   targetAudience: text("target_audience").notNull(),
   conceptSummary: text("concept_summary").notNull(),
