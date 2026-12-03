@@ -6,6 +6,7 @@ import {
   pollVeo3Operation,
   startVeo3SceneRender,
 } from "@/lib/ai/video-producer";
+import { formatFriendlyAiError } from "@/lib/ai/clients";
 import { deleteMediaUrl } from "@/lib/storage";
 import type { SceneAsset } from "@/types/agent";
 
@@ -150,9 +151,15 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ videoAsset: updated, operationName });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Khởi chạy Veo 3 thất bại.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const formatted = formatFriendlyAiError(
+      error,
+      "Khởi chạy Veo 3 thất bại.",
+      "video"
+    );
+    return NextResponse.json(
+      { error: formatted.message },
+      { status: formatted.status }
+    );
   }
 }
 

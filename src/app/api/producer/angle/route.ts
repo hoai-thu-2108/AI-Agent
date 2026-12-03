@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { kocProfiles, products, videoAssets, videoBriefs } from "@/db/schema";
 import { generateSceneAngleImage } from "@/lib/ai/video-producer";
+import { formatFriendlyAiError } from "@/lib/ai/clients";
 import { deleteMediaUrl } from "@/lib/storage";
 import type { SceneAsset } from "@/types/agent";
 
@@ -120,9 +121,15 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ videoAsset: updated });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Tạo ảnh góc quay thất bại.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const formatted = formatFriendlyAiError(
+      error,
+      "Tạo ảnh góc quay thất bại.",
+      "image"
+    );
+    return NextResponse.json(
+      { error: formatted.message },
+      { status: formatted.status }
+    );
   }
 }
 

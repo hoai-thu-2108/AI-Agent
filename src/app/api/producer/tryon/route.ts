@@ -12,6 +12,7 @@ import {
   evaluateTryOnFidelity,
   generateMasterTryOnImage,
 } from "@/lib/ai/video-producer";
+import { formatFriendlyAiError } from "@/lib/ai/clients";
 import { deleteMediaUrl } from "@/lib/storage";
 
 export const maxDuration = 60;
@@ -224,8 +225,14 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ videoAsset: savedAsset });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Tạo ảnh Master Try-on thất bại.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const formatted = formatFriendlyAiError(
+      error,
+      "Tạo ảnh Master Try-on thất bại.",
+      "image"
+    );
+    return NextResponse.json(
+      { error: formatted.message },
+      { status: formatted.status }
+    );
   }
 }

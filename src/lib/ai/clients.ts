@@ -124,3 +124,78 @@ export async function runWithModelFallback<T>(
     : new Error("Tất cả model Gemini dự phòng đều đang bận. Vui lòng thử lại sau ít phút.");
 }
 
+/**
+ * Translates raw Google GenAI / Gemini JSON error payloads into concise,
+ * actionable Vietnamese messages for the Studio UI.
+ */
+export function formatFriendlyAiError(
+  error: unknown,
+  fallbackMessage: string,
+  context: "image" | "video" | "text" = "text"
+): { message: string; status: number } {
+  const raw = getErrorMessage(error);
+  const lower = raw.toLowerCase();
+
+  const isQuotaOrRateLimit =
+    lower.includes("429") ||
+    lower.includes("resource_exhausted") ||
+    lower.includes("exceeded your current quota") ||
+    lower.includes("limit: 0") ||
+    lower.includes("rate limit");
+
+  if (isQuotaOrRateLimit) {
+    if (context === "image") {
+      return {
+        status: 429,
+        message:
+          'API tạo ảnh Gemini (gemini-3.1-flash-image) bị khóa limit = 0 trên gói Free Tier. Hãy bấm nút "Copy Prompt Try-on" (hoặc Copy Prompt góc quay) để tạo ảnh miễn phí trên Gemini Web / Google AI Pro rồi bấm "Upload ảnh Try-on ngoài" — hệ thống vẫn tự chấm điểm AI QA miễn phí! (Hoặc bật Billing trên Google AI Studio để tạo tự động 1 chạm.)',
+      };
+    }
+    if (context === "video") {
+      return {
+        status: 429,
+        message:
+          'Veo 3 API yêu cầu bật Billing trên Google AI Studio (Free Tier limit = 0). Hãy bấm "Copy Prompt Veo 3" để tạo video miễn phí bằng Google Flow / Veo Pro rồi bấm "Upload MP4 Pro".',
+      };
+    }
+    return {
+      status: 429,
+      message:
+        "Gemini API đang vượt giới hạn tần suất tạm thời (429). Vui lòng chờ vài giây rồi thử lại.",
+    };
+  }
+
+  if (
+    lower.includes("503") ||
+    lower.includes("high demand") ||
+    lower.includes("overloaded") ||
+    lower.includes("unavailable")
+  ) {
+    return {
+      status: 503,
+      message:
+        "Máy chủ Google Gemini đang quá tải tạm thời (503). Vui lòng thử lại sau 1–2 phút.",
+    };
+  }
+
+  // Try to unwrap nested JSON error strings returned by @google/genai
+  try {
+    const parsed = JSON.parse(raw) as {
+      error?: { message?: string; code?: number };
+    };
+    if (parsed?.error?.message) {
+      return {
+        status: parsed.error.code === 400 ? 400 : 500,
+        message: parsed.error.message.split("\n")[0],
+      };
+    }
+  } catch {
+    // not JSON, keep raw message
+  }
+
+  return {
+    status: 500,
+    message: raw || fallbackMessage,
+  };
+}
+
