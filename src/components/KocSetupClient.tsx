@@ -103,6 +103,23 @@ export function KocSetupClient() {
     }
   }
 
+  async function parseJsonSafely<T>(res: Response): Promise<T | null> {
+    const raw = await res.text();
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      if (res.status === 504) {
+        throw new Error(
+          "Server AI phản hồi quá thời gian chờ (504). Vui lòng thử lại sau vài giây."
+        );
+      }
+      throw new Error(
+        `Server trả về lỗi không hợp lệ (HTTP ${res.status}). Vui lòng thử lại.`
+      );
+    }
+  }
+
   async function handleExtractDna() {
     if (!fullBodyImageUrl || !faceImageUrl) {
       setError("Hãy upload đủ cả ảnh toàn thân và ảnh chân dung trước khi trích xuất DNA.");
@@ -121,9 +138,9 @@ export function KocSetupClient() {
           styleNotes,
         }),
       });
-      const data = (await res.json()) as { characterDna?: string; error?: string };
-      if (!res.ok || !data.characterDna) {
-        throw new Error(data.error || "Không trích xuất được Character DNA.");
+      const data = await parseJsonSafely<{ characterDna?: string; error?: string }>(res);
+      if (!res.ok || !data?.characterDna) {
+        throw new Error(data?.error || "Không trích xuất được Character DNA.");
       }
       setCharacterDna(data.characterDna);
     } catch (e) {
@@ -155,9 +172,9 @@ export function KocSetupClient() {
           defaultTtsRate,
         }),
       });
-      const data = (await res.json()) as { koc?: KocProfile; error?: string };
-      if (!res.ok || !data.koc) {
-        throw new Error(data.error || "Lưu hồ sơ KOC thất bại.");
+      const data = await parseJsonSafely<{ koc?: KocProfile; error?: string }>(res);
+      if (!res.ok || !data?.koc) {
+        throw new Error(data?.error || "Lưu hồ sơ KOC thất bại.");
       }
       setSavedNotice("Đã khóa hồ sơ KOC cố định thành công! Toàn bộ Agent sẽ dùng nhân vật này.");
     } catch (e) {

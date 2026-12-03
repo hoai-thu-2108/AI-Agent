@@ -28,6 +28,20 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ characterDna });
   } catch (error) {
+    const isTimeout =
+      error instanceof Error &&
+      (error.name === "TimeoutError" ||
+        error.name === "AbortError" ||
+        /timeout|aborted/i.test(error.message));
+    if (isTimeout) {
+      return NextResponse.json(
+        {
+          error:
+            "AI phản hồi quá chậm (quá 45 giây). Vui lòng thử bấm trích xuất lại sau vài giây.",
+        },
+        { status: 504 }
+      );
+    }
     const message =
       error instanceof Error ? error.message : "Trích xuất Character DNA thất bại.";
     return NextResponse.json({ error: message }, { status: 500 });

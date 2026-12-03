@@ -16,6 +16,8 @@ export async function extractKocCharacterDna(params: {
 
   const { text } = await generateText({
     model: google(AI_MODELS.text),
+    maxRetries: 1,
+    abortSignal: AbortSignal.timeout(45_000),
     messages: [
       {
         role: "user",
