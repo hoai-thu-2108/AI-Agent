@@ -1,6 +1,6 @@
 import { generateObject } from "ai";
 import { z } from "zod";
-import { AI_MODELS, getGoogleProvider } from "./clients";
+import { AI_MODELS, getGoogleProvider, runWithModelFallback } from "./clients";
 import { getVeoPromptCraftSkill, getViralHookPacingSkill } from "./skills";
 import {
   getCreativeStyleMeta,
@@ -110,10 +110,15 @@ export async function generateStructuredVideoBrief(params: {
   );
   const playbookMeta = getViralPlaybookMeta(params.playbookId);
 
-  const { object } = await generateObject({
-    model: google(AI_MODELS.creative),
-    schema: VideoBriefSchema,
-    prompt: `Bạn là Agent 03 — Creative Director (Giám đốc Sáng tạo Video Thời trang TikTok/Reels).
+  const { object } = await runWithModelFallback(
+    AI_MODELS.creative,
+    (modelId, signal) =>
+      generateObject({
+        model: google(modelId),
+        maxRetries: 0,
+        abortSignal: signal,
+        schema: VideoBriefSchema,
+        prompt: `Bạn là Agent 03 — Creative Director (Giám đốc Sáng tạo Video Thời trang TikTok/Reels).
 Nhiệm vụ của bạn là lập một **Video Brief có cấu trúc đầy đủ 8 mục** để chuyển thẳng cho Image Studio & Video Studio thực thi mà không cần suy nghĩ lại prompt.
 
 === 1. THÔNG TIN SẢN PHẨM ===
@@ -163,7 +168,9 @@ ${playbookMeta.directorBlueprint}
 ${getViralHookPacingSkill(playbookMeta?.durationSec || 20)}
 
 ${getVeoPromptCraftSkill(params.category)}`,
-  });
+      }),
+    { label: "Agent03-CreativeDirector", perModelTimeoutMs: 22_000 }
+  );
 
   return object;
 }

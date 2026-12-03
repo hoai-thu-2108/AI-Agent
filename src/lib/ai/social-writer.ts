@@ -1,6 +1,6 @@
 import { generateObject } from "ai";
 import { z } from "zod";
-import { AI_MODELS, getGoogleProvider } from "./clients";
+import { AI_MODELS, getGoogleProvider, runWithModelFallback } from "./clients";
 import { getSocialPolicyCroSkill } from "./skills";
 import type { ProductAnalysis, SocialPostData } from "@/types/agent";
 
@@ -39,10 +39,15 @@ export async function generateSocialContent(params: {
 }): Promise<SocialPostData> {
   const google = getGoogleProvider();
 
-  const { object } = await generateObject({
-    model: google(AI_MODELS.text),
-    schema: SocialPostSchema,
-    prompt: `Bạn là Agent 05 — Chuyên gia viết Content bán hàng Thời trang trên TikTok & Facebook Việt Nam.
+  const { object } = await runWithModelFallback(
+    AI_MODELS.text,
+    (modelId, signal) =>
+      generateObject({
+        model: google(modelId),
+        maxRetries: 0,
+        abortSignal: signal,
+        schema: SocialPostSchema,
+        prompt: `Bạn là Agent 05 — Chuyên gia viết Content bán hàng Thời trang trên TikTok & Facebook Việt Nam.
 Dựa trên thông tin sản phẩm và kịch bản video dưới đây, hãy viết bộ content tự nhiên, gần gũi như KOC review thật (tránh văn phong quảng cáo cứng nhắc).
 
 - Tên sản phẩm: ${params.productName}
@@ -57,7 +62,9 @@ Dựa trên thông tin sản phẩm và kịch bản video dưới đây, hãy v
 - Tệp khách hàng: ${params.analysis.targetAudience}
 
 ${getSocialPolicyCroSkill()}`,
-  });
+      }),
+    { label: "Agent05-SocialWriter", perModelTimeoutMs: 18_000 }
+  );
 
   return object;
 }

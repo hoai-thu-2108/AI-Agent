@@ -5,6 +5,7 @@ import {
   getGenAiClient,
   getGeminiApiKey,
   getGoogleProvider,
+  runWithModelFallback,
 } from "./clients";
 import { getQaDefectRubricSkill, getTryOnPromptCraftSkill } from "./skills";
 import { fetchMediaAsBase64, uploadMediaBuffer } from "@/lib/storage";
@@ -203,16 +204,21 @@ export async function evaluateTryOnFidelity(params: {
     fetchMediaAsBase64(params.productImageUrls[0]),
   ]);
 
-  const { object } = await generateObject({
-    model: google(AI_MODELS.text),
-    schema: TryOnQaSchema,
-    messages: [
-      {
-        role: "user",
-        content: [
+  const { object } = await runWithModelFallback(
+    AI_MODELS.text,
+    (modelId, signal) =>
+      generateObject({
+        model: google(modelId),
+        maxRetries: 0,
+        abortSignal: signal,
+        schema: TryOnQaSchema,
+        messages: [
           {
-            type: "text",
-            text: `Bạn là hệ thống QA kiểm định chất lượng ảnh Try-on thời trang.
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: `Bạn là hệ thống QA kiểm định chất lượng ảnh Try-on thời trang.
 Hãy đối chiếu thật khắt khe 3 ảnh sau:
 - Ảnh 1: Ảnh KOC mặc thử (Try-on output)
 - Ảnh 2: Ảnh chân dung KOC gốc
@@ -224,23 +230,25 @@ ${params.productAnalysis.patternAndDesignLock.map((i) => `- ${i}`).join("\n")}
 ${getQaDefectRubricSkill(params.productCategory || "clothing")}
 
 Hãy chấm điểm trung thực (0-100) cho độ giống KOC, độ khớp họa tiết/đường may, phom dáng, màu sắc và chỉ rõ các sai lệch (nếu có) bằng tiếng Việt.`,
-          },
-          {
-            type: "image",
-            image: `data:${tryOnImg.mimeType};base64,${tryOnImg.data}`,
-          },
-          {
-            type: "image",
-            image: `data:${kocFace.mimeType};base64,${kocFace.data}`,
-          },
-          {
-            type: "image",
-            image: `data:${productImg.mimeType};base64,${productImg.data}`,
+              },
+              {
+                type: "image",
+                image: `data:${tryOnImg.mimeType};base64,${tryOnImg.data}`,
+              },
+              {
+                type: "image",
+                image: `data:${kocFace.mimeType};base64,${kocFace.data}`,
+              },
+              {
+                type: "image",
+                image: `data:${productImg.mimeType};base64,${productImg.data}`,
+              },
+            ],
           },
         ],
-      },
-    ],
-  });
+      }),
+    { label: "Agent04b-VisionQA", perModelTimeoutMs: 18_000 }
+  );
 
   return object;
 }

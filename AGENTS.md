@@ -25,7 +25,7 @@
 - **Framework:** Next.js 15 (App Router, TypeScript, Tailwind CSS v4) + Drizzle ORM + `@neondatabase/serverless`
 - **AI SDKs:** `@ai-sdk/google` (Vercel AI SDK) + `@google/genai`
 - **Active Model IDs (`src/lib/ai/clients.ts`)** — verified via smoke test:
-  - Text / Vision / QA / Creative / Social: `gemini-3.5-flash` (Free Tier \$0 on current key; note: `gemini-2.5-flash` is deprecated 404 for new keys)
+  - Text / Vision / QA / Creative / Social: `gemini-3.5-flash` (primary, Free Tier \$0) with automatic `runWithModelFallback` chain on 503/429/timeout -> `gemini-3-flash-preview` -> `gemini-3.5-flash-lite` -> `gemini-flash-lite-latest` (note: `gemini-2.5-flash` is deprecated 404 for new keys)
   - Image Generation (Try-on / Multi-Angle): `gemini-3.1-flash-image` (free-tier API key returns `429` without billing -> Studio supports Hybrid Manual Pro Upload for \$0 API cost)
   - Video Generation: `veo-3.0-generate-001` (Async start/poll in `/api/producer/veo`; Studio supports Copy Prompt -> Google Flow/Veo Pro -> Upload MP4 for \$0 API cost)
 
@@ -41,7 +41,7 @@
 5. `social_posts`: TikTok (hook, caption, hashtags, CTA) & Facebook (post, first comment for affiliate link).
 
 ### 5 AI Agents (`src/lib/ai/`) — On-Demand Only (Never Background Loops)
-- **Agent 01 — KOC DNA Extractor** (`src/lib/ai/koc-dna.ts`): Extracts permanent `characterDna` from fixed KOC photos.
+- **Agent 01 — KOC DNA Extractor** (`src/lib/ai/koc-dna.ts`): Extracts permanent `characterDna` from fixed KOC photos (`maxRetries: 1`, `AbortSignal.timeout(45_000)`; `/api/koc/extract-dna` returns clean JSON HTTP 504 on timeout and `KocSetupClient.tsx` parses responses via `parseJsonSafely`).
 - **Agent 02 — Product Analyst** (`src/lib/ai/product-analyst.ts`): Vision analysis -> `patternAndDesignLock`, `englishProductLockPrompt`, and Top 3 Concept Combos.
 - **Agent 03 — Creative Director** (`src/lib/ai/creative-director.ts`): Combines Product Spec + Character DNA + 3-Axis Concept (`Format × Scenario × Style`) or 1 of 6 **Viral Playbooks** (`src/lib/concept-library.ts`) -> full storyboard + Veo 3 prompts.
 - **Agent 04 — Visual & Video Producer** (`src/lib/ai/video-producer.ts`):
@@ -71,13 +71,22 @@
 - `/login` — PIN lock screen.
 - Client uploads (`src/lib/utils.ts`) automatically resize/compress images > 1600px / 350KB to JPEG before uploading to R2.
 
+### Active Fixed KOC Profile (Locked in Production DB & R2)
+- **KOC Name:** `Xu` · **TikTok Channel:** `Xu 1m67 Phối Đồ`
+- **Persona:** 21-year-old Vietnamese woman, 1m67 / 48kg, fair rosy natural skin, long straight jet-black hair to lower chest with wispy see-through bangs, minimal no-makeup makeup look, Hanoi voice (`vi-VN-HoaiMyNeural`, `+5%`).
+- **Locked Reference Assets (4 KOC photos + 3 harmonized apartment backgrounds):**
+  - KOC photos: Full-body, Face front, 3/4 angle looking camera (`extra[0]`, used for Try-on & Angle), Front smile (`extra[1]`, used for Angle).
+  - Home backgrounds (unified dark walnut flooring, dark walnut baseboards, warm off-white walls): `Phòng khách chính (Toàn thân)`, `Lối cửa ra vào (OOTD / Giày)`, `Góc sofa nắng nhẹ (Ngồi / Review)`.
+- **Local Backup Folder:** `koc-assets/` (local-only, untracked — NEVER commit to public repo).
+
 ---
 
 ## 4. Strict Operational Rules & Quirks
 
 1. **Windows PowerShell 5.1:** `npm` and `npx` scripts are blocked by execution policy — ALWAYS use `npm.cmd` and `npx.cmd`. Do NOT use `&&` in PowerShell 5.1; use `;` and check `$LASTEXITCODE`.
 2. **Do NOT touch other projects:** Never modify or delete any unrelated projects on the user's Vercel (`bich-nguyet-ip`, `prototype`), Neon (`bich-nguyet-ip-db`, `neon-aureolin-mountain`), or Cloudflare accounts.
-3. **Git Hygiene (CRITICAL):** The workspace folder may contain unrelated untracked `.md` documents (e.g., `Main_Workflow_Checklist.md`, `LIMS_Rebuild_*.md`). NEVER run blind `git add .`. Always stage specific paths (`git add src/ AGENTS.md ...`). Never commit `.env.local` or `docs/refs/*.mp4`.
+3. **Git Hygiene (CRITICAL):** The workspace folder may contain unrelated untracked `.md` documents (e.g., `Main_Workflow_Checklist.md`, `LIMS_Rebuild_*.md`) and local KOC media (`koc-assets/`). NEVER run blind `git add .`. Always stage specific paths (`git add src/ AGENTS.md ...`). Never commit `.env.local`, `koc-assets/`, or `docs/refs/*.mp4`.
 4. **Deployment Cadence:** Prefer verifying with `npx.cmd tsc --noEmit` + `npm.cmd run build` and committing locally first; push to `origin/main` (triggering Vercel deploy) when the user asks or a batch of features is complete.
 5. **Neon Drizzle Migrations:** If `drizzle-kit push` fails on Postgres 17 with `error 42P16 (column "id" is in a primary key)`, apply schema additions using idempotent `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` via `@neondatabase/serverless`.
 6. **Language:** Communicate concisely in Vietnamese with clickable `file://` links.
+

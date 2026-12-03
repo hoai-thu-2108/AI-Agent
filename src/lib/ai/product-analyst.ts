@@ -1,6 +1,6 @@
 import { generateObject } from "ai";
 import { z } from "zod";
-import { AI_MODELS, getGoogleProvider } from "./clients";
+import { AI_MODELS, getGoogleProvider, runWithModelFallback } from "./clients";
 import { getFashionSpecSkill } from "./skills";
 import { fetchMediaAsBase64 } from "@/lib/storage";
 import type { ProductAnalysis, ProductCategory } from "@/types/agent";
@@ -94,16 +94,21 @@ export async function analyzeProductWithVision(params: {
         ? "Giày dép"
         : "Quần áo thời trang";
 
-  const { object } = await generateObject({
-    model: google(AI_MODELS.text),
-    schema: ProductAnalysisSchema,
-    messages: [
-      {
-        role: "user",
-        content: [
+  const { object } = await runWithModelFallback(
+    AI_MODELS.text,
+    (modelId, signal) =>
+      generateObject({
+        model: google(modelId),
+        maxRetries: 0,
+        abortSignal: signal,
+        schema: ProductAnalysisSchema,
+        messages: [
           {
-            type: "text",
-            text: `Bạn là Agent 02 — Chuyên gia Phân tích Sản phẩm Thời trang & Thị trường (Shopee/TikTok Việt Nam).
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: `Bạn là Agent 02 — Chuyên gia Phân tích Sản phẩm Thời trang & Thị trường (Shopee/TikTok Việt Nam).
 Hãy quan sát thật kỹ các ảnh sản phẩm đính kèm và phân tích chính xác (tuyệt đối không bịa đặt chi tiết không có trong ảnh).
 
 Thông tin người dùng cung cấp:
@@ -117,15 +122,17 @@ Nhiệm vụ quan trọng nhất:
 2. Viết "englishProductLockPrompt" bằng tiếng Anh sắc nét, mô tả đúng 100% sản phẩm thật trong ảnh để đưa vào prompt Try-on & Veo 3.
 
 ${getFashionSpecSkill(params.category)}`,
+              },
+              ...images.map((img) => ({
+                type: "image" as const,
+                image: `data:${img.mimeType};base64,${img.data}`,
+              })),
+            ],
           },
-          ...images.map((img) => ({
-            type: "image" as const,
-            image: `data:${img.mimeType};base64,${img.data}`,
-          })),
         ],
-      },
-    ],
-  });
+      }),
+    { label: "Agent02-ProductAnalyst", perModelTimeoutMs: 18_000 }
+  );
 
   return object;
 }
