@@ -79,6 +79,7 @@ export async function POST(request: Request) {
         productImageUrl: product.imageUrls[0],
         characterDna: koc.characterDna,
         productAnalysis: product.analysis,
+        stylingItems: product.stylingItems ?? [],
         scenario: brief.scenario,
         backgroundImageUrl: brief.backgroundImageUrl,
         backgroundLabel: brief.backgroundLabel,

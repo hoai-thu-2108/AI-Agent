@@ -116,6 +116,7 @@ export async function POST(request: Request) {
         productImageUrls: product.imageUrls,
         productAnalysis: product.analysis,
         productCategory: product.category,
+        stylingItems: product.stylingItems ?? [],
       });
 
       const updatedHistory: TryOnHistoryItem[] = (
@@ -156,6 +157,7 @@ export async function POST(request: Request) {
         productImageUrls: product.imageUrls,
         productAnalysis: product.analysis,
         productCategory: product.category,
+        stylingItems: product.stylingItems ?? [],
         aestheticStyle: brief.aestheticStyle,
         scenario: brief.scenario,
         backgroundImageUrl: brief.backgroundImageUrl,

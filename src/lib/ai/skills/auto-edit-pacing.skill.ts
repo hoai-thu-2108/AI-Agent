@@ -3,32 +3,21 @@ import type {
   AsmrPreset,
   AutoEditColorPreset,
   AutoEditSfxMode,
+  AutoEditSpeedProfile,
+  AutoEditTextPosition,
+  AutoEditTextPreset,
   AutoEditTextTimingMode,
+  AutoEditTransitionMode,
   DeliveryMode,
   VideoFormat,
 } from "@/types/agent";
 
-export type AutoEditTextPreset =
-  | "tiktok_pill"
-  | "viral_yellow"
-  | "minimal_editorial"
-  | "glass_blur"
-  | "fashion_serif"
-  | "pastel_sticker"
-  | "bold_pop";
-export type AutoEditTextPosition = "top" | "center" | "bottom";
-export type AutoEditTransitionMode =
-  | "cut"
-  | "dissolve"
-  | "flash_white"
-  | "warm_flash"
-  | "slide_left"
-  | "zoom_in";
-export type AutoEditSpeedProfile =
-  | "normal"
-  | "slow_mo"
-  | "fast"
-  | "ramp_editorial";
+export type {
+  AutoEditSpeedProfile,
+  AutoEditTextPosition,
+  AutoEditTextPreset,
+  AutoEditTransitionMode,
+};
 
 export interface AutoEditPacingPreset {
   label: string;
@@ -68,6 +57,8 @@ export function getAutoEditPresetForBrief(params: {
   const deliveryMode: DeliveryMode = params.deliveryMode || "voiceover_broll";
   const asmrPreset: AsmrPreset = params.asmrPreset || "none";
   const hasAsmr = asmrPreset !== "none";
+  const safeHookPosition: AutoEditTextPosition =
+    deliveryMode === "visual_music_only" ? "bottom" : "top";
 
   // Priority 1: Veo 3 Native Talking-Head -> Hard Cut + 1.0x speed + Native Audio + Ducking + Auto-Caption
   if (deliveryMode === "veo_talking_head") {
@@ -103,7 +94,7 @@ export function getAutoEditPresetForBrief(params: {
         "Chuyển cảnh Flash Vàng Cam (ref-36) + SFX tiếng bấm máy + Text Hook 3.5s đầu + Nhãn OOTD LOOK bên trái + Watermark giỏ hàng.",
       transitionMode: "warm_flash",
       textPreset: "bold_pop",
-      textPosition: "top",
+      textPosition: safeHookPosition,
       textTimingMode: "hook_3_5s",
       enableWatermark: true,
       enableLookBadge: true,
@@ -134,7 +125,7 @@ export function getAutoEditPresetForBrief(params: {
         "Chuyển cảnh Dissolve mượt + Text Hook ẩn sau 3.5s (ref-03, 12) + Watermark giỏ hàng tinh tế + Nét vải Crisp.",
       transitionMode: "dissolve",
       textPreset: "fashion_serif",
-      textPosition: "top",
+      textPosition: safeHookPosition,
       textTimingMode: deliveryMode === "visual_music_only" ? "hook_3_5s" : "hook_3_5s",
       enableWatermark: true,
       enableLookBadge: false,
@@ -160,7 +151,7 @@ export function getAutoEditPresetForBrief(params: {
         "Chuyển cảnh Slide mượt + Tông Warm Cafe nhẹ + Text Hook 3.5s đầu + SFX Ting nhẹ nhàng.",
       transitionMode: "slide_left",
       textPreset: "glass_blur",
-      textPosition: "top",
+      textPosition: safeHookPosition,
       textTimingMode: "hook_3_5s",
       enableWatermark: true,
       enableLookBadge: false,
@@ -190,7 +181,7 @@ export function getAutoEditPresetForBrief(params: {
         "Chuyển cảnh Zoom mượt + Tăng nét vi mô chất vải/giày + SFX Whoosh + Text Hook 3.5s đầu.",
       transitionMode: "zoom_in",
       textPreset: "tiktok_pill",
-      textPosition: "top",
+      textPosition: safeHookPosition,
       textTimingMode: "hook_3_5s",
       enableWatermark: true,
       enableLookBadge: false,
@@ -220,7 +211,7 @@ export function getAutoEditPresetForBrief(params: {
         : "Giữ trọn source + Dynamic Ducking (12% khi nói ↔ 38% B-roll) + Auto-Caption dưới đáy + Watermark giỏ hàng",
     transitionMode: deliveryMode === "visual_music_only" ? "warm_flash" : "dissolve",
     textPreset: "glass_blur",
-    textPosition: "top",
+    textPosition: safeHookPosition,
     textTimingMode: "hook_3_5s",
     enableWatermark: true,
     enableLookBadge: deliveryMode === "visual_music_only",

@@ -11,6 +11,7 @@ import type { VideoScenario } from "@/lib/concept-library";
 import type {
   AsmrPreset,
   AudioBeatMap,
+  AutoEditSavedConfig,
   DeliveryMode,
   KocMakeupPreset,
   MarketplacePlatform,
@@ -90,6 +91,9 @@ export const videoBriefs = pgTable("video_briefs", {
     .references(() => products.id, { onDelete: "cascade" }),
   format: text("format").$type<VideoFormat>().notNull().default("fashion_try_on"),
   scenario: text("scenario").$type<VideoScenario>().notNull().default("koc_home"),
+  playbookId: text("playbook_id"),
+  sceneCount: integer("scene_count"),
+  customNotes: text("custom_notes"),
   backgroundImageUrl: text("background_image_url"),
   backgroundLabel: text("background_label"),
   makeupPresetId: text("makeup_preset_id"),
@@ -132,6 +136,7 @@ export const videoAssets = pgTable("video_assets", {
   sceneAssets: jsonb("scene_assets").$type<SceneAsset[]>().notNull().default([]),
   voiceoverAudioUrl: text("voiceover_audio_url"),
   finalMp4Url: text("final_mp4_url"),
+  autoEditConfig: jsonb("auto_edit_config").$type<AutoEditSavedConfig | null>(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 

@@ -149,7 +149,8 @@ export async function renderAutoEditMp4(
 
   const targetW = params.exportQuality === "1080p" ? 1080 : 720;
   const targetH = params.exportQuality === "1080p" ? 1920 : 1280;
-  const crf = params.exportQuality === "1080p" ? "21" : "23";
+  const targetFps = params.exportQuality === "1080p" ? 30 : 24;
+  const crf = params.exportQuality === "1080p" ? "21" : "24";
 
   const { audioConfig } = params;
   const keepNativeAudio = audioConfig.keepNativeAudio;
@@ -240,14 +241,14 @@ export async function renderAutoEditMp4(
         const d3 = Math.max(0.4, effectiveRawDur - t2) / 1.3;
         outDur = d1 + d2 + d3;
         const colorSuffix = colorFilter ? `,${colorFilter}` : "";
-        videoChain = `[0:v]${scaleCrop}${colorSuffix},fps=30,split=3[s1][s2][s3];[s1]trim=0:${t1},setpts=(PTS-STARTPTS)/1.35[v1];[s2]trim=${t1}:${t2},setpts=(PTS-STARTPTS)/0.85[v2];[s3]trim=${t2},setpts=(PTS-STARTPTS)/1.30[v3];[v1][v2][v3]concat=n=3:v=1:a=0,fps=30[bg0]`;
+        videoChain = `[0:v]${scaleCrop}${colorSuffix},fps=${targetFps},split=3[s1][s2][s3];[s1]trim=0:${t1},setpts=(PTS-STARTPTS)/1.35[v1];[s2]trim=${t1}:${t2},setpts=(PTS-STARTPTS)/0.85[v2];[s3]trim=${t2},setpts=(PTS-STARTPTS)/1.30[v3];[v1][v2][v3]concat=n=3:v=1:a=0,fps=${targetFps}[bg0]`;
       } else {
         const baseFilters: string[] = [scaleCrop];
         if (colorFilter) baseFilters.push(colorFilter);
         if (speedFactor !== 1) {
           baseFilters.push(`setpts=PTS/${speedFactor.toFixed(2)}`);
         }
-        baseFilters.push("fps=30");
+        baseFilters.push(`fps=${targetFps}`);
         videoChain = `[0:v]${baseFilters.join(",")}[bg0]`;
       }
 
@@ -488,9 +489,84 @@ export async function renderAutoEditMp4(
       );
     }
 
-    // 2. Optional 50/50 Split-Screen mode (ref-09: hstack 2 selected clips)
+    // Audio assets & Dynamic Ducking helpers (shared between Unified xfade pass & Pass 3 fallback/cut)
+    const hasVoice = Boolean(audioConfig.voiceoverAudioUrl);
+    const hasMusic = Boolean(audioConfig.musicFile || audioConfig.bgmTrackUrl);
+    const bgmBaseVol = Math.max(0, Math.min(1, audioConfig.bgmVolumePct / 100));
+    const useMusic = hasMusic && bgmBaseVol > 0.01;
+    let voiceLoaded = false;
+    let bgmLoaded = false;
+    let sfxLoaded = false;
+
+    const ensureAudioFiles = async (needSfx: boolean) => {
+      if (hasVoice && audioConfig.voiceoverAudioUrl && !voiceLoaded) {
+        report("Đang tải giọng đọc KOC...");
+        await ffmpeg.writeFile(
+          "voice.mp3",
+          await fetchFile(audioConfig.voiceoverAudioUrl)
+        );
+        voiceLoaded = true;
+      }
+      if (useMusic && !bgmLoaded) {
+        report("Đang tải nhạc nền MP3...");
+        const bgmBytes = audioConfig.musicFile
+          ? await fetchFile(audioConfig.musicFile)
+          : await fetchFile(audioConfig.bgmTrackUrl!);
+        await ffmpeg.writeFile("bgm.mp3", bgmBytes);
+        bgmLoaded = true;
+      }
+      if (needSfx && !sfxLoaded) {
+        report(`Đang nạp SFX chuyển cảnh (${audioConfig.autoSfxMode})...`);
+        await ffmpeg.writeFile(
+          "sfx.mp3",
+          await fetchFile(`/sfx/${audioConfig.autoSfxMode}.mp3`)
+        );
+        sfxLoaded = true;
+      }
+    };
+
+    const buildSpeakingWindows = (
+      transDurOverlap: number
+    ): Array<[number, number]> => {
+      const windows: Array<[number, number]> = [];
+      let tCursor = 0;
+      for (let i = 0; i < normalizedDurations.length; i++) {
+        const start = Number(tCursor.toFixed(2));
+        const end = Number((tCursor + normalizedDurations[i]).toFixed(2));
+        if (sceneSpeakingFlags[i]) {
+          windows.push([start, end]);
+        }
+        tCursor =
+          i < normalizedDurations.length - 1
+            ? Math.max(0, end - transDurOverlap)
+            : end;
+      }
+      return windows;
+    };
+
+    const buildBgmVolumeFilter = (
+      speakingWindows: Array<[number, number]>
+    ): string => {
+      if (
+        audioConfig.enableDynamicDucking &&
+        speakingWindows.length > 0 &&
+        speakingWindows.length < normalizedDurations.length
+      ) {
+        // BGM ducks to 10-12% on talking scenes, breathes up to 38% on silent B-roll!
+        const duckVol = Math.min(0.12, Math.max(0.08, bgmBaseVol));
+        const brollVol = Math.max(0.35, Math.min(0.45, bgmBaseVol * 2.5));
+        const cond = speakingWindows
+          .map(([s, e]) => `between(t,${s},${e})`)
+          .join("+");
+        return `volume='if(${cond},${duckVol.toFixed(2)},${brollVol.toFixed(2)})':eval=frame`;
+      }
+      return `volume=${bgmBaseVol.toFixed(2)}`;
+    };
+
+    // 2. Optional 50/50 Split-Screen mode (ref-09: hstack 2 selected clips) OR Timeline Stitching
     let stitchedInputArgs: string[] = [];
     const cutOffsetsSec: number[] = [];
+    let xfadeUnifiedDone = false;
 
     if (
       params.splitScreen?.enabled &&
@@ -564,7 +640,7 @@ export async function renderAutoEditMp4(
 
       if (effectiveTransition !== "cut" && normalizedFiles.length >= 2) {
         report(
-          `Đang ghép chuyển cảnh mượt (${effectiveTransition}) giữ trọn ~${Math.round(normalizedDurations.reduce((a, b) => a + b, 0))}s...`
+          `Đang ghép chuyển cảnh mượt (${effectiveTransition}) + trộn âm thanh 1 pass (~${Math.round(normalizedDurations.reduce((a, b) => a + b, 0))}s)...`
         );
         // Technical Safeguard #2: warm_flash maps to fadewhite (NEVER nonexistent fadeorange!) + warm gradient PNG
         const xfadeMap: Record<Exclude<AutoEditTransitionMode, "cut">, string> = {
@@ -598,7 +674,7 @@ export async function renderAutoEditMp4(
 
           if (keepNativeAudio) {
             const outALabel =
-              i === normalizedFiles.length - 1 ? "[afinal]" : `[ax${i}]`;
+              i === normalizedFiles.length - 1 ? "[anat_xf]" : `[ax${i}]`;
             audioFilterParts.push(
               `${prevALabel}[${i}:a]acrossfade=d=${transDur}:c1=tri:c2=tri${outALabel}`
             );
@@ -607,13 +683,17 @@ export async function renderAutoEditMp4(
           accDuration = accDuration + normalizedDurations[i] - transDur;
         }
 
+        const useXfadeSfx =
+          audioConfig.autoSfxMode !== "none" && cutOffsetsSec.length > 0;
+        await ensureAudioFiles(useXfadeSfx);
+
         let xfadeCode = 1;
         try {
-          let filterComplex = keepNativeAudio
-            ? `${videoFilterParts.join(";")};[vxfade]format=yuv420p[vfinal];${audioFilterParts.join(";")}`
-            : `${videoFilterParts.join(";")};[vxfade]format=yuv420p[vfinal]`;
+          const hasWarmLeak =
+            effectiveTransition === "warm_flash" && cutOffsetsSec.length > 0;
+          const filterParts: string[] = [...videoFilterParts];
 
-          if (effectiveTransition === "warm_flash" && cutOffsetsSec.length > 0) {
+          if (hasWarmLeak) {
             const leakPng = await renderWarmLightLeakPng(targetW, targetH);
             await ffmpeg.writeFile("warm_leak.png", leakPng);
             const leakInputIdx = normalizedFiles.length;
@@ -624,35 +704,95 @@ export async function renderAutoEditMp4(
                   `between(t,${Math.max(0, o - 0.12).toFixed(2)},${(o + 0.28).toFixed(2)})`
               )
               .join("+");
-            filterComplex = keepNativeAudio
-              ? `${videoFilterParts.join(";")};[vxfade][${leakInputIdx}:v]overlay=0:0:enable='${enableExpr}',format=yuv420p[vfinal];${audioFilterParts.join(";")}`
-              : `${videoFilterParts.join(";")};[vxfade][${leakInputIdx}:v]overlay=0:0:enable='${enableExpr}',format=yuv420p[vfinal]`;
+            filterParts.push(
+              `[vxfade][${leakInputIdx}:v]overlay=0:0:enable='${enableExpr}',format=yuv420p[vfinal]`
+            );
+          } else {
+            filterParts.push(`[vxfade]format=yuv420p[vfinal]`);
+          }
+
+          // Unified audio mix inside the exact same xfade pass (zero extra re-encode or mux pass!)
+          let aInputIdx = normalizedFiles.length + (hasWarmLeak ? 1 : 0);
+          const unifiedMixLabels: string[] = [];
+
+          if (keepNativeAudio) {
+            filterParts.push(...audioFilterParts);
+            const natVol = hasVoice ? "0.20" : "1.0";
+            filterParts.push(`[anat_xf]volume=${natVol},apad[anat]`);
+            unifiedMixLabels.push("[anat]");
+          }
+
+          if (hasVoice) {
+            xfadeInputs.push("-i", "voice.mp3");
+            filterParts.push(`[${aInputIdx}:a]volume=1.0,apad[avoice]`);
+            unifiedMixLabels.push("[avoice]");
+            aInputIdx++;
+          }
+
+          if (useMusic) {
+            xfadeInputs.push("-stream_loop", "-1", "-i", "bgm.mp3");
+            const xfadeSpeakingWindows = buildSpeakingWindows(transDur);
+            filterParts.push(
+              `[${aInputIdx}:a]${buildBgmVolumeFilter(xfadeSpeakingWindows)}[abgm]`
+            );
+            unifiedMixLabels.push("[abgm]");
+            aInputIdx++;
+          }
+
+          if (useXfadeSfx) {
+            const cappedCuts = cutOffsetsSec.slice(0, 5);
+            for (let k = 0; k < cappedCuts.length; k++) {
+              xfadeInputs.push("-i", "sfx.mp3");
+              const delayMs = Math.max(
+                0,
+                Math.round((cappedCuts[k] - 0.08) * 1000)
+              );
+              filterParts.push(
+                `[${aInputIdx}:a]adelay=${delayMs}|${delayMs},volume=0.45,apad[asfx${k}]`
+              );
+              unifiedMixLabels.push(`[asfx${k}]`);
+              aInputIdx++;
+            }
+          }
+
+          let unifiedAudioMapLabel: string | null = null;
+          if (unifiedMixLabels.length === 1) {
+            unifiedAudioMapLabel = unifiedMixLabels[0];
+          } else if (unifiedMixLabels.length > 1) {
+            // CRITICAL: normalize=0 prevents FFmpeg amix from dividing Xu's voice volume by N!
+            filterParts.push(
+              `${unifiedMixLabels.join("")}amix=inputs=${unifiedMixLabels.length}:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]`
+            );
+            unifiedAudioMapLabel = "[aout]";
           }
 
           xfadeCode = await ffmpeg.exec([
             ...xfadeInputs,
             "-filter_complex",
-            filterComplex,
+            filterParts.join(";"),
             "-map",
             "[vfinal]",
-            ...(keepNativeAudio ? ["-map", "[afinal]"] : []),
+            ...(unifiedAudioMapLabel ? ["-map", unifiedAudioMapLabel] : []),
             "-c:v",
             "libx264",
             "-preset",
             "ultrafast",
             "-crf",
             crf,
-            ...(keepNativeAudio
+            ...(unifiedAudioMapLabel
               ? ["-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "128k"]
               : ["-an"]),
-            "stitched_video.mp4",
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            "output.mp4",
           ]);
         } catch {
           xfadeCode = 1;
         }
 
         if (xfadeCode === 0) {
-          stitchedInputArgs = ["-i", "stitched_video.mp4"];
+          xfadeUnifiedDone = true;
         } else {
           await writeConcatFallback();
         }
@@ -662,164 +802,119 @@ export async function renderAutoEditMp4(
       }
     }
 
-    // 3. Final Audio Mixing: Native Audio + Voiceover + Dynamic Ducking BGM + Auto SFX (amix normalize=0!)
-    const hasVoice = Boolean(audioConfig.voiceoverAudioUrl);
-    const hasMusic = Boolean(audioConfig.musicFile || audioConfig.bgmTrackUrl);
-    const bgmBaseVol = Math.max(0, Math.min(1, audioConfig.bgmVolumePct / 100));
-    const useSfx =
-      audioConfig.autoSfxMode !== "none" && cutOffsetsSec.length > 0;
+    // 3. Final Audio Mixing (for Cut / Split-Screen / xfade Fallback — uses -c:v copy, 0 video re-encode!)
+    if (!xfadeUnifiedDone) {
+      const useSfx =
+        audioConfig.autoSfxMode !== "none" && cutOffsetsSec.length > 0;
+      await ensureAudioFiles(useSfx);
 
-    if (hasVoice && audioConfig.voiceoverAudioUrl) {
-      report("Đang tải giọng đọc KOC...");
-      await ffmpeg.writeFile("voice.mp3", await fetchFile(audioConfig.voiceoverAudioUrl));
-    }
-    if (hasMusic) {
-      report("Đang tải nhạc nền MP3...");
-      const bgmBytes = audioConfig.musicFile
-        ? await fetchFile(audioConfig.musicFile)
-        : await fetchFile(audioConfig.bgmTrackUrl!);
-      await ffmpeg.writeFile("bgm.mp3", bgmBytes);
-    }
-    if (useSfx) {
-      report(`Đang nạp SFX chuyển cảnh (${audioConfig.autoSfxMode})...`);
-      await ffmpeg.writeFile(
-        "sfx.mp3",
-        await fetchFile(`/sfx/${audioConfig.autoSfxMode}.mp3`)
-      );
-    }
+      const speakingWindows = buildSpeakingWindows(0);
+      const mixInputs: string[] = [...stitchedInputArgs];
+      const mixChains: string[] = [];
+      const mixStreamLabels: string[] = [];
+      let aInputIdx = 1; // 0 is stitched video (+ optional native audio)
 
-    // Build Dynamic Audio Ducking volume expression from exact scene speaking windows!
-    const speakingWindows: Array<[number, number]> = [];
-    let tCursor = 0;
-    for (let i = 0; i < normalizedDurations.length; i++) {
-      const start = Number(tCursor.toFixed(2));
-      const end = Number((tCursor + normalizedDurations[i]).toFixed(2));
-      if (sceneSpeakingFlags[i]) {
-        speakingWindows.push([start, end]);
+      if (keepNativeAudio) {
+        const natVol = hasVoice ? "0.20" : "1.0";
+        mixChains.push(`[0:a]volume=${natVol},apad[anat]`);
+        mixStreamLabels.push("[anat]");
       }
-      tCursor = end;
-    }
 
-    const buildBgmVolumeFilter = (): string => {
-      if (
-        audioConfig.enableDynamicDucking &&
-        speakingWindows.length > 0 &&
-        speakingWindows.length < normalizedDurations.length
-      ) {
-        // BGM ducks to 10-12% on talking scenes, breathes up to 38% on silent B-roll!
-        const duckVol = Math.min(0.12, Math.max(0.08, bgmBaseVol));
-        const brollVol = Math.max(0.35, Math.min(0.45, bgmBaseVol * 2.5));
-        const cond = speakingWindows
-          .map(([s, e]) => `between(t,${s},${e})`)
-          .join("+");
-        return `volume='if(${cond},${duckVol.toFixed(2)},${brollVol.toFixed(2)})':eval=frame`;
-      }
-      return `volume=${bgmBaseVol.toFixed(2)}`;
-    };
-
-    const mixInputs: string[] = [...stitchedInputArgs];
-    const mixChains: string[] = [];
-    const mixStreamLabels: string[] = [];
-    let aInputIdx = 1; // 0 is stitched video (+ optional native audio)
-
-    if (keepNativeAudio) {
-      const natVol = hasVoice ? "0.20" : "1.0";
-      mixChains.push(`[0:a]volume=${natVol},apad[anat]`);
-      mixStreamLabels.push("[anat]");
-    }
-
-    if (hasVoice) {
-      mixInputs.push("-i", "voice.mp3");
-      mixChains.push(`[${aInputIdx}:a]volume=1.0,apad[avoice]`);
-      mixStreamLabels.push("[avoice]");
-      aInputIdx++;
-    }
-
-    if (hasMusic && bgmBaseVol > 0.01) {
-      mixInputs.push("-stream_loop", "-1", "-i", "bgm.mp3");
-      mixChains.push(`[${aInputIdx}:a]${buildBgmVolumeFilter()}[abgm]`);
-      mixStreamLabels.push("[abgm]");
-      aInputIdx++;
-    }
-
-    if (useSfx) {
-      const cappedCuts = cutOffsetsSec.slice(0, 5);
-      for (let k = 0; k < cappedCuts.length; k++) {
-        mixInputs.push("-i", "sfx.mp3");
-        const delayMs = Math.max(0, Math.round((cappedCuts[k] - 0.08) * 1000));
-        mixChains.push(
-          `[${aInputIdx}:a]adelay=${delayMs}|${delayMs},volume=0.45[asfx${k}]`
-        );
-        mixStreamLabels.push(`[asfx${k}]`);
+      if (hasVoice) {
+        mixInputs.push("-i", "voice.mp3");
+        mixChains.push(`[${aInputIdx}:a]volume=1.0,apad[avoice]`);
+        mixStreamLabels.push("[avoice]");
         aInputIdx++;
       }
-    }
 
-    let finalCode = 0;
-    if (mixStreamLabels.length === 0) {
-      report("Đang xuất MP4 9:16...");
-      finalCode = await ffmpeg.exec([
-        ...stitchedInputArgs,
-        "-c:v",
-        "copy",
-        "-movflags",
-        "+faststart",
-        "output.mp4",
-      ]);
-    } else if (mixStreamLabels.length === 1) {
-      report("Đang hoàn thiện âm thanh & đóng gói MP4 9:16...");
-      finalCode = await ffmpeg.exec([
-        ...mixInputs,
-        "-filter_complex",
-        mixChains.join(";"),
-        "-map",
-        "0:v:0",
-        "-map",
-        mixStreamLabels[0],
-        "-c:v",
-        "copy",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "128k",
-        "-shortest",
-        "-movflags",
-        "+faststart",
-        "output.mp4",
-      ]);
-    } else {
-      report(
-        `Đang mix ${mixStreamLabels.length} lớp âm thanh (normalize=0 bảo toàn giọng Xu)...`
-      );
-      // CRITICAL: normalize=0 prevents FFmpeg amix from dividing Xu's voice volume by N when SFX/BGM are added!
-      mixChains.push(
-        `${mixStreamLabels.join("")}amix=inputs=${mixStreamLabels.length}:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]`
-      );
-      finalCode = await ffmpeg.exec([
-        ...mixInputs,
-        "-filter_complex",
-        mixChains.join(";"),
-        "-map",
-        "0:v:0",
-        "-map",
-        "[aout]",
-        "-c:v",
-        "copy",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "128k",
-        "-shortest",
-        "-movflags",
-        "+faststart",
-        "output.mp4",
-      ]);
-    }
+      if (useMusic) {
+        mixInputs.push("-stream_loop", "-1", "-i", "bgm.mp3");
+        mixChains.push(
+          `[${aInputIdx}:a]${buildBgmVolumeFilter(speakingWindows)}[abgm]`
+        );
+        mixStreamLabels.push("[abgm]");
+        aInputIdx++;
+      }
 
-    if (finalCode !== 0) {
-      throw new Error(
-        `Xuất MP4 cuối thất bại (mã FFmpeg ${finalCode}). Hãy thử chuyển sang chế độ ghép Cut thẳng.`
-      );
+      if (useSfx) {
+        const cappedCuts = cutOffsetsSec.slice(0, 5);
+        for (let k = 0; k < cappedCuts.length; k++) {
+          mixInputs.push("-i", "sfx.mp3");
+          const delayMs = Math.max(0, Math.round((cappedCuts[k] - 0.08) * 1000));
+          mixChains.push(
+            `[${aInputIdx}:a]adelay=${delayMs}|${delayMs},volume=0.45,apad[asfx${k}]`
+          );
+          mixStreamLabels.push(`[asfx${k}]`);
+          aInputIdx++;
+        }
+      }
+
+      let finalCode = 0;
+      if (mixStreamLabels.length === 0) {
+        report("Đang xuất MP4 9:16...");
+        finalCode = await ffmpeg.exec([
+          ...stitchedInputArgs,
+          "-c:v",
+          "copy",
+          "-movflags",
+          "+faststart",
+          "output.mp4",
+        ]);
+      } else if (mixStreamLabels.length === 1) {
+        report("Đang hoàn thiện âm thanh & đóng gói MP4 9:16...");
+        finalCode = await ffmpeg.exec([
+          ...mixInputs,
+          "-filter_complex",
+          mixChains.join(";"),
+          "-map",
+          "0:v:0",
+          "-map",
+          mixStreamLabels[0],
+          "-c:v",
+          "copy",
+          "-c:a",
+          "aac",
+          "-b:a",
+          "128k",
+          "-shortest",
+          "-movflags",
+          "+faststart",
+          "output.mp4",
+        ]);
+      } else {
+        report(
+          `Đang mix ${mixStreamLabels.length} lớp âm thanh (normalize=0 bảo toàn giọng Xu)...`
+        );
+        // CRITICAL: normalize=0 prevents FFmpeg amix from dividing Xu's voice volume by N when SFX/BGM are added!
+        mixChains.push(
+          `${mixStreamLabels.join("")}amix=inputs=${mixStreamLabels.length}:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]`
+        );
+        finalCode = await ffmpeg.exec([
+          ...mixInputs,
+          "-filter_complex",
+          mixChains.join(";"),
+          "-map",
+          "0:v:0",
+          "-map",
+          "[aout]",
+          "-c:v",
+          "copy",
+          "-c:a",
+          "aac",
+          "-b:a",
+          "128k",
+          "-shortest",
+          "-movflags",
+          "+faststart",
+          "output.mp4",
+        ]);
+      }
+
+      if (finalCode !== 0) {
+        throw new Error(
+          `Xuất MP4 cuối thất bại (mã FFmpeg ${finalCode}). Hãy thử chuyển sang chế độ ghép Cut thẳng.`
+        );
+      }
     }
 
     const outData = await ffmpeg.readFile("output.mp4");

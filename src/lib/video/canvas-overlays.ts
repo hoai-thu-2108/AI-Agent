@@ -81,8 +81,8 @@ export function splitVietnameseCaptions(
 
 /**
  * Renders crisp Vietnamese Unicode text onto a transparent PNG using HTML5 Canvas.
- * Note: When both Hook & Auto-Caption are enabled, Hook is locked to `top` (~16%)
- * and Auto-Caption is locked to `bottom` (~76%) so they NEVER overlap.
+ * Note: `top` is placed at 8.5% (safely above KOC head/sunglasses, below TikTok status bar).
+ * `bottom` uses 70% for Hook/Scene text (!compactCaption) and 76% for Auto-Caption (compactCaption).
  */
 export async function renderVietnameseOverlayPng(params: {
   text: string;
@@ -135,9 +135,10 @@ export async function renderVietnameseOverlayPng(params: {
   const totalHeight = lines.length * lineHeight;
   const startY =
     params.position === "top"
-      ? Math.round(params.height * 0.16)
+      ? Math.round(params.height * 0.085)
       : params.position === "bottom"
-        ? Math.round(params.height * 0.76) - totalHeight / 2
+        ? Math.round(params.height * (params.compactCaption ? 0.76 : 0.70)) -
+          totalHeight / 2
         : Math.round(params.height * 0.48) - totalHeight / 2;
 
   const centerX = Math.round(params.width / 2);

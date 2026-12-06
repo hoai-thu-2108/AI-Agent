@@ -286,22 +286,23 @@ export const VIRAL_PLAYBOOKS: ViralPlaybookMeta[] = [
     id: "street_visual_vibe",
     label: "Visual Lookbook Cafe / Dạo Phố (Candid)",
     targetTag: "Váy ren · Streetwear · Đi cafe",
-    durationSec: 16,
+    durationSec: 20,
     audioType: "pure_visual",
     defaultDeliveryMode: "visual_music_only",
-    defaultSceneCount: 2,
+    defaultSceneCount: 3,
     defaultAsmrPreset: "cafe_lifestyle",
     recommendedBgmNote: "US-UK Pop-R&B mượt hoặc Lo-fi chill (ref-04, 22, 23, 24)",
     summary:
-      "Thuần hình ảnh candid cực đời (0% thoại, tối giản text): tránh nhìn cam liên tục, chỉnh kính/vén tóc/tương tác cafe, ngoái cười chốt.",
+      "3 cảnh candid cực đời (0% thoại, luân chuyển tư thế rõ rệt): Ngồi bàn cafe vắt chân chạm cốc cafe/chỉnh kính → Cận chất vải & túi xách → Bước đi ngoái đầu cười chốt.",
     defaultFormat: "product_showcase",
-    defaultScenario: "street",
+    defaultScenario: "cafe",
     defaultStyle: "cinematic_fashion",
     hookFormula:
-      "Thuần Visual Candid Aesthetic + nhạc R&B chill (0% text hoặc 1 dòng nhẹ góc trên kiểu 'góc cafe chill...')",
-    directorBlueprint: `VIRAL PLAYBOOK: CANDID STREET / CAFE VISUAL LOOKBOOK (from ref-04, ref-23, ref-24):
-- Scene 1 (8s · Effortless Candid Vibe · silent_broll): Medium-full shot on a clean uncluttered boutique sidewalk or sunlit cafe corner. KOC styled with sunglasses/shoulder bag looks casually off-camera (candid gaze, NOT staring stiffly at lens), gently tucking hair behind ear and adjusting sunglasses/bag strap.
-- Scene 2 (8s · Self-Zoom & Over-Shoulder Killing Smile · silent_broll): KOC walks 2 relaxed steps closer, executes a gentle 3/4 turn looking back over her shoulder directly into the lens for the first time with a warm natural smile and light closing wave.`,
+      "Thuần Visual Candid Aesthetic + nhạc R&B chill (0% text hoặc 1 dòng nhẹ góc dưới kiểu 'góc cafe chill cuối tuần...')",
+    directorBlueprint: `VIRAL PLAYBOOK: CANDID CAFE / STREET VISUAL LOOKBOOK (from ref-04, ref-23, ref-24 — 3 DISTINCT REAL-LIFE POSES):
+- Scene 1 (8s · Seated Cafe Candid & Prop Interaction · silent_broll): KOC seated naturally at a sunlit minimalist cafe table with legs gracefully crossed, one hand holding or lightly touching an iced coffee cup on the table and the other adjusting her sunglasses frame or tucking hair behind ear. Candid off-camera gaze looking softly toward the sunlit window before glancing briefly toward the lens.
+- Scene 2 (4s–8s · Standing/Leaning Tactile Detail · silent_broll): Medium close-up standing or lightly leaning beside the wooden cafe chair/sunlit plaster wall (DIFFERENT pose & framing from Scene 1). One hand gently smooths the collar/lapel/buttons/fabric weave while the other holds the handbag strap; slight head tilt showcasing garment silhouette, texture, and paired accessories.
+- Scene 3 (8s · Walking Away & Over-Shoulder Killing Smile · silent_broll): Full-body 3/4 rear-side angle along the sunlit cafe walkway or clean boutique sidewalk (DIFFERENT pose & framing from Scene 2). KOC takes 2–3 relaxed steps forward/away, then turns smoothly back over her shoulder to look straight into the lens with a radiant natural smile and a subtle closing hand wave.`,
   },
   {
     id: "shoe_unbox_onfeet",

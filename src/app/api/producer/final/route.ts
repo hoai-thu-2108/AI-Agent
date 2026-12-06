@@ -30,7 +30,7 @@ export async function POST(request: Request) {
     }
 
     if (existing.finalMp4Url && existing.finalMp4Url !== body.finalMp4Url) {
-      await deleteMediaUrl(existing.finalMp4Url);
+      await deleteMediaUrl(existing.finalMp4Url).catch(() => {});
     }
 
     const [updated] = await db

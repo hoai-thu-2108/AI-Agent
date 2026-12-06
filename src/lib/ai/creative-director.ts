@@ -11,6 +11,10 @@ import {
   type ViralPlaybookId,
 } from "@/lib/concept-library";
 import {
+  buildSceneBeatSlices,
+  formatBeatChoreographyPromptBlock,
+} from "@/lib/video/beat-choreography";
+import {
   VIDEO_FORMATS,
   type AsmrPreset,
   type AudioBeatMap,
@@ -22,12 +26,59 @@ import {
   type VideoFormat,
 } from "@/types/agent";
 
+function buildStylingLockTable(stylingItems?: StylingAccessoryItem[]): {
+  vietnameseList: string;
+  englishLockTable: string;
+} {
+  const validItems = (stylingItems ?? []).filter(
+    (s) => s.name?.trim() || s.englishVisualLock?.trim()
+  );
+  if (validItems.length === 0) {
+    return {
+      vietnameseList: "Phối đồ tối giản thanh lịch hợp bối cảnh",
+      englishLockTable: "",
+    };
+  }
+
+  const vietnameseList = validItems
+    .map((s) => `[${s.slot}] ${s.name.trim()}`)
+    .join(", ");
+
+  const rows = validItems.map((s, idx) => {
+    const lock = s.englishVisualLock?.trim() || s.name.trim();
+    return `  ${idx + 1}. [${s.slot}] ${s.name.trim()} -> MANDATORY ENGLISH LOCK: "${lock}"`;
+  });
+
+  const englishLockTable = `MANDATORY STYLING LOCK TABLE (COPY EXACT COLORS, MATERIALS & DETAILS VERBATIM INTO EVERY imagePrompt & veoVideoPrompt — ZERO COLOR/ITEM DRIFT ALLOWED):
+${rows.join("\n")}
+  * STRICT RULE: Every styling item above MUST keep its exact color, material, and shape in ALL scenes (e.g., NEVER turn a dark brown leather bag into a beige/cream bag, NEVER swap shoes/inner top/sunglasses across scenes).`;
+
+  return { vietnameseList, englishLockTable };
+}
+
+const UNIVERSAL_POSE_DIVERSITY_BLOCK = `UNIVERSAL POSE & ACTION DIVERSITY RULES (APPLIES TO ALL 8 VIRAL PLAYBOOKS & FREEFORM CONCEPTS):
+- STRICTLY FORBIDDEN for any two consecutive scenes (SC-0N and SC-0(N+1)) to repeat the same static straight-standing pose OR the same shot framing size.
+- Actively alternate posture, body angle, and real-life human interaction across scenes (e.g., Seated candid with prop interaction -> Standing/leaning medium close-up tactile fabric detail -> Walking away & over-shoulder smile; OR Full-body asymmetric contrapposto -> 3/4 side/back drape turn -> Medium close-up expression & self-zoom).
+- MANDATORY KEYFRAME POSE CHANGE: Every scene's \`imagePrompt\` MUST describe a starting pose, camera framing, and facial expression CLEARLY DIFFERENT from the neutral Master Try-on reference image (avoid cloning the exact standing Master Try-on pose across scenes).
+- BACKGROUND LOCK (CRITICAL): Every scene's \`imagePrompt\` MUST include an explicit \`BACKGROUND LOCK:\` clause keeping 100% identical walls, flooring, furniture, decor, lighting direction, and color temperature from the locked environment.`;
+
 const SceneSchema = z.object({
   sceneNumber: z.number().int().min(1),
   title: z
     .string()
     .describe("Tên ngắn của cảnh bằng tiếng Việt (VD: Trung-cận Hook nói thẳng nỗi lo)"),
-  durationSec: z.number().int().min(4).max(10),
+  durationSec: z.number().int().min(4).max(8),
+  recommendedClipSec: z
+    .number()
+    .int()
+    .min(4)
+    .max(8)
+    .optional()
+    .describe("Thời lượng clip Veo 3 gợi ý cho cảnh này (4 hoặc 8 giây)"),
+  beatSyncCue: z
+    .string()
+    .optional()
+    .describe("Gợi ý nhịp cắt/bắt beat ngắn gọn bằng tiếng Việt cho UI (VD: '0.0–3.4s: Tạo đà chậm · 3.4s BEAT DROP: Đổi dáng')"),
   purpose: z
     .string()
     .describe("Mục đích phân cảnh: Hook / Chứng minh phom dáng / Cận chất vải / Phối đồ / CTA"),
@@ -90,12 +141,12 @@ const SceneSchema = z.object({
   imagePrompt: z
     .string()
     .describe(
-      "English prompt for generating this scene's 9:16 keyframe image from the Master Try-on image. CRITICAL: If speakingMode is 'veo_lip_sync', MUST explicitly frame as an eye-level medium close-up (chest-up framing) so facial articulation has maximum sharpness; strictly preserve KOC identity and 100% of product details/color/length."
+      "English prompt for generating this scene's 9:16 keyframe image from the Master Try-on image. CRITICAL: (1) MUST start in a pose, framing, and expression DIFFERENT from the Master Try-on image; (2) MUST include an explicit 'BACKGROUND LOCK:' clause preserving 100% of walls, floor, furniture, and lighting; (3) Copy every MANDATORY STYLING LOCK item verbatim with zero color drift; (4) If speakingMode is 'veo_lip_sync', MUST explicitly frame as an eye-level medium close-up (chest-up framing)."
     ),
   veoVideoPrompt: z
     .string()
     .describe(
-      "English Image-to-Video prompt for Veo 3 (vertical 9:16, 8s 3-beat choreography). If speakingMode is 'veo_lip_sync', MUST embed the exact Voice DNA Lock, Vietnamese Lip-Sync articulation rules, and exact Vietnamese Dialogue string from `voice`. If 'silent_broll', MUST strictly enforce closed lips / no speech. Embed the active Optional ASMR foley block if asmrPreset != 'none'. Always command 0% BGM and preserve 100% garment/KOC/environment fidelity."
+      "English Image-to-Video prompt for Veo 3 (vertical 9:16, matching this scene's 4s or 8s choreography). MUST embed the scene's beat choreography timing, copy every MANDATORY STYLING LOCK item verbatim with zero color drift, and keep 100% garment/KOC/environment fidelity. If speakingMode is 'veo_lip_sync', MUST embed the exact Voice DNA Lock, Vietnamese Lip-Sync articulation rules, and exact Vietnamese Dialogue string from `voice`. If 'silent_broll', MUST strictly enforce closed lips / no speech. Embed the active Optional ASMR foley block if asmrPreset != 'none'. Always command 0% BGM."
     ),
 });
 
@@ -115,8 +166,21 @@ const VideoBriefSchema = z.object({
     .describe(
       'Lời thoại tổng hợp tiếng Việt tự nhiên (ghép các câu voice có lời; để "" nếu chế độ visual_music_only, không ghi chú ngoặc vuông hay emoji).'
     ),
-  totalDurationSec: z.number().int().min(8).max(48),
+  totalDurationSec: z.number().int().min(4).max(48),
   scenes: z.array(SceneSchema).min(1).max(6),
+});
+
+const RecompiledScenePromptsSchema = z.object({
+  imagePrompt: z
+    .string()
+    .describe(
+      "Updated English keyframe image prompt (9:16) reflecting all edited scene fields, with MANDATORY POSE & FRAMING CHANGE from Master Try-on, BACKGROUND LOCK, exact Product Lock, and verbatim Styling Lock items."
+    ),
+  veoVideoPrompt: z
+    .string()
+    .describe(
+      "Updated English Veo 3 Image-to-Video prompt (9:16) matching the scene's exact durationSec (4s or 8s), edited actions/expression/micro-actions, beat choreography timing, exact Product & Styling Lock, KOC DNA, lip-sync or closed-lip rules, active ASMR preset, and 0% BGM."
+    ),
 });
 
 export interface GeneratedVideoBrief {
@@ -178,20 +242,33 @@ export async function generateStructuredVideoBrief(params: {
       ? Math.round(params.sceneCount)
       : playbookMeta?.defaultSceneCount || formatMeta.defaultSceneCount || 3;
   const effectiveSceneCount = Math.max(1, Math.min(6, requestedSceneCount));
-  const targetDurationSec = effectiveSceneCount * 8;
+  const beatSlices = buildSceneBeatSlices({
+    audioBeatMap: params.audioBeatMap,
+    sceneCount: effectiveSceneCount,
+    deliveryMode,
+  });
+  const targetDurationSec = Math.max(
+    4,
+    Math.min(
+      48,
+      beatSlices.reduce((sum, s) => sum + s.recommendedClipSec, 0)
+    )
+  );
+  const beatChoreographyBlock = formatBeatChoreographyPromptBlock(
+    beatSlices,
+    params.audioBeatMap
+  );
 
   const heightCm = params.kocHeightCm || 167;
   const weightKg = params.kocWeightKg || 48;
   const heightText = `${Math.floor(heightCm / 100)}m${String(heightCm % 100).padStart(2, "0")}`;
 
-  const stylingLockEnglish = (params.stylingItems ?? [])
-    .filter((s) => s.name?.trim() || s.englishVisualLock?.trim())
-    .map((s) => s.englishVisualLock?.trim() || s.name.trim())
-    .join("; ");
-  const stylingLockVietnamese = (params.stylingItems ?? [])
-    .filter((s) => s.name?.trim())
-    .map((s) => s.name.trim())
-    .join(", ");
+  const { vietnameseList: stylingLockVietnamese, englishLockTable: stylingLockTable } =
+    buildStylingLockTable(params.stylingItems);
+
+  const environmentLockEnglish = params.backgroundLabel
+    ? `Exact room/location from the locked reference background photo (${params.backgroundLabel}) — keep identical walls, flooring, furniture, decor, lighting direction, and perspective across every scene.`
+    : scenarioMeta.englishEnvironmentLock;
 
   // Smart scene choreography allocation tailored to flexible sceneCount & deliveryMode
   const sceneAllocationGuide =
@@ -199,9 +276,9 @@ export async function generateStructuredVideoBrief(params: {
       ? effectiveSceneCount === 1
         ? "- 1 cảnh duy nhất (8s): Trung-cận cảnh (chest-up, veo_lip_sync) nói trọn câu Hook + 1 ưu điểm thật + chốt mềm (18–24 từ)."
         : effectiveSceneCount === 2
-          ? "- Cảnh 1 (veo_lip_sync · Trung-cận chest-up): Hook nói trực tiếp đánh thẳng nỗi lo (18–24 từ).\n- Cảnh 2 (silent_broll · Toàn thân/Tự bước tới cam): Im môi mỉm cười chứng minh phom dáng & chất vải (voice = \"\")."
-          : `- Phân bổ xen kẽ Talking-Head & B-roll chuẩn ref-05/30/36/37 cho đúng ${effectiveSceneCount} cảnh:\n  * Cảnh 1: \`speakingMode: "veo_lip_sync"\` (Trung-cận chest-up, nói 18–24 từ Hook).\n  * Các cảnh giữa (SC-02..SC-0${effectiveSceneCount - 1}): Ưu tiên \`speakingMode: "silent_broll"\` (Toàn thân xoay dáng / Cận chất vải / Self-zoom, đặt \`voice: ""\`), chỉ dùng thêm tối đa 1 cảnh \`veo_lip_sync\` trung-cận nếu ${effectiveSceneCount} >= 4.\n  * Cảnh cuối (SC-0${effectiveSceneCount}): \`speakingMode: "veo_lip_sync"\` (Trung-cận chest-up, nói 18–24 từ chốt anti-hype + CTA mềm, 0.8s cuối khép môi cười).`
-      : `- Chia đúng **${effectiveSceneCount} cảnh** dọc 9:16 (mỗi cảnh 8s, tổng ${targetDurationSec}s), TẤT CẢ đều đặt \`speakingMode: "silent_broll"\`, đa dạng cỡ cảnh trong cùng 1 không gian (Toàn thân -> Trung cảnh/Tương tác vải -> Cận chi tiết/Góc 3/4 -> Kết dáng).`;
+          ? "- Cảnh 1 (veo_lip_sync · Trung-cận chest-up · 8s): Hook nói trực tiếp đánh thẳng nỗi lo (18–24 từ).\n- Cảnh 2 (silent_broll · Toàn thân/Tự bước tới cam): Im môi mỉm cười chứng minh phom dáng & chất vải (voice = \"\")."
+          : `- Phân bổ xen kẽ Talking-Head & B-roll chuẩn ref-05/30/36/37 cho đúng ${effectiveSceneCount} cảnh:\n  * Cảnh 1: \`speakingMode: "veo_lip_sync"\` (Trung-cận chest-up, 8s, nói 18–24 từ Hook).\n  * Các cảnh giữa (SC-02..SC-0${effectiveSceneCount - 1}): Ưu tiên \`speakingMode: "silent_broll"\` (Toàn thân xoay dáng / Ngồi tương tác / Cận chất vải / Self-zoom, đặt \`voice: ""\`), chỉ dùng thêm tối đa 1 cảnh \`veo_lip_sync\` trung-cận nếu ${effectiveSceneCount} >= 4.\n  * Cảnh cuối (SC-0${effectiveSceneCount}): \`speakingMode: "veo_lip_sync"\` (Trung-cận chest-up, 8s, nói 18–24 từ chốt anti-hype + CTA mềm, 0.8s cuối khép môi cười).`
+      : `- Chia đúng **${effectiveSceneCount} cảnh** dọc 9:16 (thời lượng từng cảnh khớp 4s hoặc 8s theo bảng 3C, tổng ~${targetDurationSec}s), TẤT CẢ đều đặt \`speakingMode: "silent_broll"\`, đa dạng tư thế & cỡ cảnh trong cùng 1 không gian (KHÔNG lặp 2 cảnh đứng thẳng liên tiếp).`;
 
   const perModelTimeoutMs = effectiveSceneCount >= 5 ? 28_000 : 22_000;
 
@@ -236,11 +313,11 @@ ${params.characterDna}
 === 3. CẤU HÌNH CONCEPT, CHẾ ĐỘ THỂ HIỆN & SỐ PHÂN CẢNH ===
 - Chế độ thể hiện (\`deliveryMode\`): **${deliveryMode}**
 - Âm thanh ASMR nền (\`asmrPreset\`): **${asmrPreset}**
-- Số phân cảnh BẮT BUỘC: Đúng **${effectiveSceneCount} cảnh** dọc 9:16 (mỗi cảnh 8 giây -> \`totalDurationSec = ${targetDurationSec}\`)
+- Số phân cảnh BẮT BUỘC: Đúng **${effectiveSceneCount} cảnh** dọc 9:16 (từng cảnh dài 4s hoặc 8s theo bảng 3C -> \`totalDurationSec = ${targetDurationSec}\`)
 - Trục 1 — Format: ${formatMeta.label} (${formatMeta.durationRange}) · ${formatMeta.description}
 - Trục 2 — Bối cảnh (Scenario): ${scenarioMeta.label} (${scenarioMeta.subtitle})${params.backgroundLabel ? ` · Ảnh nền khóa cố định: "${params.backgroundLabel}"` : ""}
   → Environment & Lighting Lock (giữ nhất quán 100% xuyên suốt ${effectiveSceneCount} cảnh để KHÔNG lệch màu vải):
-  "${params.backgroundLabel ? `Exact room/location from the locked reference background photo (${params.backgroundLabel}) — keep identical walls, furniture, lighting, and perspective across every scene.` : scenarioMeta.englishEnvironmentLock}"
+  "${environmentLockEnglish}"
 - Trục 3 — Phong cách thể hiện (Creative Style): ${styleMeta.label} (${styleMeta.description})
   → Camera & Motion Config: ${styleMeta.cameraStyle} | motion_level = ${styleMeta.motionLevel}
   → English Style Directive: "${styleMeta.englishStyleDirective}"
@@ -256,33 +333,25 @@ ${playbookMeta.directorBlueprint}
 `
     : ""
 }
-${
-  params.audioBeatMap
-    ? `
-=== 3C. NHỊP NHẠC MUSIC-FIRST (AUDIO BEAT MAP TỪ AGENT 06A — BIÊN ĐẠO KHỚP BEAT-DROP) ===
-- Nhịp nhạc: ${params.audioBeatMap.bpm} BPM | Energy: ${params.audioBeatMap.energyCurve} | Tổng dài: ${params.audioBeatMap.durationSec}s
-- Điểm Beat-Drop mạnh nhất: **${params.audioBeatMap.beatDropSec} giây** | Các mốc cắt đề xuất: ${params.audioBeatMap.recommendedCutsSec.join("s, ")}s
-- Quy tắc biên đạo khớp nhạc (chỉ khớp mốc năng lượng & chuyển cảnh, không ép Veo 3 hát nhép):
-  * Cảnh 1 (Intro build-up trước ${params.audioBeatMap.beatDropSec}s): Động tác tạo đà nhẹ nhàng/chỉ Text Hook, kết thúc bằng 1 cử chỉ kích hoạt chuyển cảnh rõ ràng (chỉ cam / xoay vai / vung tay nhẹ), đặt \`transitionHint: "beat_drop"\`.
-  * Cảnh 2 (Ngay cú Beat-Drop): Mở bùng năng lượng ngay từ giây 0.0 của clip (biến hình lên đồ, bước tiến tự tin tới cam, xoay bung tà váy) để khi Auto-Edit cắt đúng ${params.audioBeatMap.beatDropSec}s video ăn khớp 90–95% nhịp drop!
-`
-    : ""
-}
+${beatChoreographyBlock}
+
 === 4. QUY TẮC BẮT BUỘC CHO PHÂN CẢNH, IMAGE PROMPT & VEO 3 ===
 1. BẢO TOÀN SẢN PHẨM & PHỐI ĐỒ 100%: Mọi \`imagePrompt\` và \`veoVideoPrompt\` PHẢI khóa chặt chi tiết từ "englishProductLockPrompt":
    "${params.analysis.englishProductLockPrompt}"
    - Khóa màu sắc đang quay: "${params.selectedColor || "exact colorway in reference image"}".
-   ${stylingLockEnglish ? `- Khóa bộ đồ phối kèm (KHÔNG tự đổi quần/váy/giày/túi): "${stylingLockEnglish}".` : ""}
+   ${stylingLockTable ? `\n${stylingLockTable}\n` : ""}
    - Khóa Makeup & Tóc: Makeup="${params.makeupDirective || "natural fresh makeup"}" | Hair="${params.hairDirective || "long straight jet-black hair with wispy see-through bangs"}".
    - KHÔNG thay đổi họa tiết, đường may, màu sắc, chiều dài sản phẩm hay tự biến áo thường thành croptop.
-2. KHÓA BỐI CẢNH THỐNG NHẤT & PHÂN BỔ ĐÚNG ${effectiveSceneCount} CẢNH:
+2. ĐA DẠNG TƯ THẾ, HÀNH ĐỘNG & KHÓA NỀN 100%:
+${UNIVERSAL_POSE_DIVERSITY_BLOCK}
+3. KHÓA BỐI CẢNH THỐNG NHẤT & PHÂN BỔ ĐÚNG ${effectiveSceneCount} CẢNH:
    - Mọi cảnh PHẢI giữ **cùng 1 không gian thống nhất** (${params.backgroundLabel ? `exact locked reference background "${params.backgroundLabel}"` : scenarioMeta.label}), KHÔNG đổi sang phòng/quán khác.
    ${sceneAllocationGuide}
-3. ÉP KHUNG HÌNH CHEST-UP CHO CẢNH NÓI KHỚP MIỆNG (\`veo_lip_sync\`):
+4. ÉP KHUNG HÌNH CHEST-UP CHO CẢNH NÓI KHỚP MIỆNG (\`veo_lip_sync\`):
    - BẤT KỲ cảnh nào có \`speakingMode: "veo_lip_sync"\` BẮT BUỘC viết \`imagePrompt\` ở khung hình **"vertical 9:16 eye-level medium close-up (chest-up framing)"** để mặt Xu đủ lớn và sắc nét khi đưa vào Veo 3 lip-sync.
    - BẤT KỲ cảnh nào là toàn thân (\`full-body\`) hoặc cận vải/giày PHẢI đặt \`speakingMode: "silent_broll"\`.
-4. Nếu nhóm hàng là "footwear" (giày dép), có ít nhất 1 cảnh low-angle/cafe POV cận dáng giày và 1 cảnh toàn thân phối đồ.
-5. Ghi đúng \`asmrPreset: "${asmrPreset}"\` vào từng cảnh (trừ cảnh bạn chủ động để "none" nếu không có tiếp xúc vật lý).
+5. Nếu nhóm hàng là "footwear" (giày dép), có ít nhất 1 cảnh low-angle/cafe POV cận dáng giày và 1 cảnh toàn thân phối đồ.
+6. Ghi đúng \`asmrPreset: "${asmrPreset}"\` vào từng cảnh (trừ cảnh bạn chủ động để "none" nếu không có tiếp xúc vật lý).
 
 === 5. BỘ SKILL CHUYÊN SÂU ĐƯỢC NẠP CHỌN LỌC (SELECTIVE INJECTION) ===
 ${getViralHookPacingSkill({
@@ -301,12 +370,27 @@ ${getVeoPromptCraftSkill(params.category, {
     { label: "Agent03-CreativeDirector", perModelTimeoutMs }
   );
 
-  // Normalize deliveryMode & scene speakingMode/asmrPreset cleanly
-  const normalizedScenes: VideoBriefScene[] = object.scenes.map((scene) => {
+  // Normalize deliveryMode, speakingMode, recommendedClipSec (4 | 8), beatSyncCue & totalDurationSec
+  const normalizedScenes: VideoBriefScene[] = object.scenes.map((scene, idx) => {
     const isLipSync =
       deliveryMode === "veo_talking_head" && scene.speakingMode === "veo_lip_sync";
+    const slice = beatSlices[idx];
+    const rawRecommended =
+      scene.recommendedClipSec ?? slice?.recommendedClipSec ?? scene.durationSec;
+    const recommendedClipSec: 4 | 8 = isLipSync
+      ? 8
+      : rawRecommended <= 5
+        ? 4
+        : 8;
+    const normalizedDurationSec = isLipSync
+      ? 8
+      : Math.max(4, Math.min(8, Math.round(scene.durationSec || recommendedClipSec)));
+
     return {
       ...scene,
+      durationSec: normalizedDurationSec,
+      recommendedClipSec,
+      beatSyncCue: scene.beatSyncCue?.trim() || slice?.beatSyncCue || undefined,
       speakingMode: isLipSync ? "veo_lip_sync" : "silent_broll",
       asmrPreset: scene.asmrPreset || asmrPreset,
       voice:
@@ -317,6 +401,14 @@ ${getVeoPromptCraftSkill(params.category, {
             : scene.voice,
     };
   });
+
+  const normalizedTotalDurationSec = Math.max(
+    4,
+    Math.min(
+      48,
+      normalizedScenes.reduce((sum, s) => sum + (s.durationSec || 8), 0)
+    )
+  );
 
   const normalizedVoiceover =
     deliveryMode === "visual_music_only"
@@ -332,6 +424,153 @@ ${getVeoPromptCraftSkill(params.category, {
     ...object,
     deliveryMode,
     voiceoverScript: normalizedVoiceover,
+    totalDurationSec: normalizedTotalDurationSec,
     scenes: normalizedScenes,
+  };
+}
+
+/**
+ * Fast single-scene recompiler (3-5s) that regenerates ONLY `imagePrompt` and `veoVideoPrompt`
+ * after the user manually edits a scene's storyboard fields in Step 02.
+ */
+export async function recompileScenePrompts(params: {
+  productName: string;
+  category: ProductCategory;
+  selectedColor?: string | null;
+  stylingItems?: StylingAccessoryItem[];
+  analysis: ProductAnalysis;
+  kocName: string;
+  kocHeightCm?: number | null;
+  kocWeightKg?: number | null;
+  characterDna: string;
+  makeupDirective?: string | null;
+  hairDirective?: string | null;
+  scenario?: VideoScenario;
+  backgroundLabel?: string | null;
+  aestheticStyle?: string | null;
+  deliveryMode: DeliveryMode;
+  asmrPreset?: AsmrPreset | null;
+  audioBeatMap?: AudioBeatMap | null;
+  totalScenes: number;
+  scene: VideoBriefScene;
+}): Promise<{
+  imagePrompt: string;
+  veoVideoPrompt: string;
+  recommendedClipSec: 4 | 8;
+  beatSyncCue?: string;
+}> {
+  const google = getGoogleProvider();
+  const scenarioMeta = getScenarioMeta(params.scenario);
+  const styleMeta = getCreativeStyleMeta(params.aestheticStyle);
+  const totalScenes = Math.max(1, Math.min(6, Math.round(params.totalScenes || 3)));
+  const isLipSync =
+    params.deliveryMode === "veo_talking_head" &&
+    params.scene.speakingMode === "veo_lip_sync";
+  const effectiveAsmr: AsmrPreset =
+    params.scene.asmrPreset || params.asmrPreset || "none";
+
+  const beatSlices = buildSceneBeatSlices({
+    audioBeatMap: params.audioBeatMap,
+    sceneCount: totalScenes,
+    deliveryMode: params.deliveryMode,
+  });
+  const matchedSlice =
+    beatSlices.find((s) => s.sceneNumber === params.scene.sceneNumber) ||
+    beatSlices[Math.max(0, Math.min(beatSlices.length - 1, params.scene.sceneNumber - 1))];
+
+  const effectiveClipSec: 4 | 8 = isLipSync
+    ? 8
+    : (params.scene.durationSec || matchedSlice?.recommendedClipSec || 8) <= 5
+      ? 4
+      : 8;
+
+  const heightCm = params.kocHeightCm || 167;
+  const weightKg = params.kocWeightKg || 48;
+  const heightText = `${Math.floor(heightCm / 100)}m${String(heightCm % 100).padStart(2, "0")}`;
+
+  const { englishLockTable: stylingLockTable } = buildStylingLockTable(
+    params.stylingItems
+  );
+  const environmentLockEnglish = params.backgroundLabel
+    ? `Exact room/location from the locked reference background photo (${params.backgroundLabel}) — keep 100% identical walls, flooring, furniture, decor, lighting direction, and color temperature.`
+    : scenarioMeta.englishEnvironmentLock;
+
+  const { object } = await runWithModelFallback(
+    AI_MODELS.creative,
+    (modelId, signal) =>
+      generateObject({
+        model: google(modelId),
+        maxRetries: 0,
+        abortSignal: signal,
+        schema: RecompiledScenePromptsSchema,
+        prompt: `You are Agent 03 — Precision Prompt Compiler for vertical 9:16 fashion Keyframe Image & Veo 3 Image-to-Video.
+Your job is to compile a fresh, production-ready \`imagePrompt\` and \`veoVideoPrompt\` strictly honoring the user's manually edited scene specification below.
+
+=== 1. PRODUCT & STYLING LOCKS (100% FIDELITY — ZERO DRIFT) ===
+- Product: ${params.productName} (${params.category})
+- Active Colorway Lock: "${params.selectedColor || "exact colorway in reference image"}"
+- English Product Lock: "${params.analysis.englishProductLockPrompt}"
+- Immutable Pattern/Design Lock: ${(params.analysis.patternAndDesignLock ?? []).join("; ")}
+${stylingLockTable ? `\n${stylingLockTable}\n` : ""}
+
+=== 2. KOC CHARACTER & APPEARANCE LOCK ===
+- KOC: ${params.kocName} (${heightText} / ${weightKg}kg)
+- Character DNA: ${params.characterDna}
+- Makeup Lock: ${params.makeupDirective || "Minimal fresh natural makeup"}
+- Hair Lock: ${params.hairDirective || "Long straight jet-black hair with wispy see-through bangs"}
+
+=== 3. ENVIRONMENT, STYLE & BACKGROUND LOCK ===
+- Scenario: ${scenarioMeta.label}${params.backgroundLabel ? ` (Locked Photo: ${params.backgroundLabel})` : ""}
+- BACKGROUND LOCK (CRITICAL — embed explicitly in imagePrompt): "${environmentLockEnglish}"
+- Visual Aesthetic Style: ${styleMeta.label} — "${styleMeta.englishStyleDirective}"
+- Camera Config: ${styleMeta.cameraStyle} | motion_level = LOW
+
+=== 4. USER-EDITED SCENE SPECIFICATION (SC-0${params.scene.sceneNumber} / ${totalScenes}) ===
+- Scene Title: ${params.scene.title}
+- Target Clip Duration: **${effectiveClipSec} seconds** (user set durationSec=${params.scene.durationSec}s)
+- Purpose: ${params.scene.purpose || "Fashion Showcase"}
+- Shot Type / Framing: ${params.scene.shotType}
+- Camera Movement: ${params.scene.cameraMovement}
+- Action Description (MUST be reflected faithfully): ${params.scene.actionDescription}
+- Expression & Eye Gaze: ${params.scene.expressionAndGaze || "Natural relaxed KOC expression"}
+- Micro-Actions: ${(params.scene.microActions ?? []).join(", ") || "Natural subtle human micro-movement"}
+- Product Focus: ${(params.scene.productFocus ?? []).join(", ") || "Overall silhouette and texture"}
+- On-Screen Text Context (do NOT render text inside image/video): ${params.scene.onScreenText || "(none)"}
+- Speaking Mode: **${isLipSync ? "veo_lip_sync" : "silent_broll"}**
+- Dialogue Voice Line: ${isLipSync ? `"${params.scene.voice || ""}"` : '(NONE — strictly closed lips, no speech)'}
+- ASMR Preset: ${effectiveAsmr}
+- Transition Hint: ${params.scene.transitionHint || "hard_cut"}
+
+=== 5. BEAT CHOREOGRAPHY & TIMING DIRECTIVE ===
+- Recommended Clip Duration: ${effectiveClipSec}s
+${matchedSlice ? `- Beat Window: ${matchedSlice.startSec.toFixed(1)}–${matchedSlice.endSec.toFixed(1)}s | Cue: ${matchedSlice.beatSyncCue}\n- Choreography Directive (adapt to exact ${effectiveClipSec}s duration): ${matchedSlice.englishChoreographyDirective}` : `- Pace smoothly for a ${effectiveClipSec}s vertical 9:16 fashion clip.`}
+
+=== 6. MANDATORY COMPILATION RULES ===
+1. MANDATORY POSE & FRAMING CHANGE (CRITICAL) in \`imagePrompt\`:
+   - Start in the exact pose, framing (${params.scene.shotType}), and expression (${params.scene.expressionAndGaze || "candid natural expression"}) described above — MUST clearly differ from the neutral Master Try-on standing pose.
+   - ${isLipSync ? 'Because speakingMode is "veo_lip_sync", MUST frame as "vertical 9:16 eye-level medium close-up (chest-up framing)".' : "Keep framing faithful to the user's edited shotType."}
+   - Include an explicit \`BACKGROUND LOCK:\` sentence keeping walls, floor, furniture, and lighting 100% identical to the locked environment.
+   - Copy EVERY item from the MANDATORY STYLING LOCK TABLE verbatim (zero color/material drift).
+2. \`veoVideoPrompt\` MUST:
+   - Be written for a **${effectiveClipSec}-second** vertical 9:16 Image-to-Video clip animating FROM this scene's keyframe image.
+   - Follow the edited \`cameraMovement\`, \`actionDescription\`, \`expressionAndGaze\`, \`microActions\`, and beat choreography timing.
+   - Copy EVERY item from the MANDATORY STYLING LOCK TABLE verbatim.
+   - Always command 0% BGM.
+
+=== 7. VEO 3 PROMPT CRAFT SKILL ===
+${getVeoPromptCraftSkill(params.category, {
+  deliveryMode: params.deliveryMode,
+  asmrPreset: effectiveAsmr,
+  sceneCount: totalScenes,
+})}`,
+      }),
+    { label: "Agent03-SceneRecompile", perModelTimeoutMs: 15_000 }
+  );
+
+  return {
+    imagePrompt: object.imagePrompt.trim(),
+    veoVideoPrompt: object.veoVideoPrompt.trim(),
+    recommendedClipSec: effectiveClipSec,
+    beatSyncCue: params.scene.beatSyncCue?.trim() || matchedSlice?.beatSyncCue || undefined,
   };
 }

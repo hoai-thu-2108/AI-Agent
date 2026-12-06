@@ -13,9 +13,25 @@ import { getScenarioMeta } from "@/lib/concept-library";
 import type {
   ProductAnalysis,
   ProductCategory,
+  StylingAccessoryItem,
+  TryOnQaCriteriaDetails,
   TryOnQaReport,
   VideoBriefScene,
 } from "@/types/agent";
+
+const QaCriterionDetailSchema = z.object({
+  score: z.number().int().min(0).max(100),
+  reason: z
+    .string()
+    .describe(
+      "Lý do sai lệch cụ thể bằng tiếng Việt nếu score < 100; để chuỗi rỗng '' nếu score === 100"
+    ),
+  fixPrompt: z
+    .string()
+    .describe(
+      "Câu lệnh sửa lỗi ngắn gọn bằng tiếng Anh để ghép thẳng vào prompt tạo lại Try-on nếu score < 100; để chuỗi rỗng '' nếu score === 100"
+    ),
+});
 
 const TryOnQaSchema = z.object({
   overallScore: z.number().int().min(0).max(100),
@@ -41,6 +57,26 @@ const TryOnQaSchema = z.object({
     .max(100)
     .describe("Độ chuẩn của phom dáng, cổ áo, tay áo, chiều dài hoặc dáng giày"),
   colorAccuracy: z.number().int().min(0).max(100),
+  stylingAndAccessoriesMatch: z
+    .number()
+    .int()
+    .min(0)
+    .max(100)
+    .optional()
+    .describe(
+      "Độ khớp màu sắc, chất liệu và kiểu dáng của đồ phối & phụ kiện đi kèm (chấm khi có danh sách đồ phối)"
+    ),
+  criteriaDetails: z
+    .object({
+      kocIdentity: QaCriterionDetailSchema,
+      patternAndPrint: QaCriterionDetailSchema,
+      silhouetteAndCut: QaCriterionDetailSchema,
+      colorAccuracy: QaCriterionDetailSchema,
+      stylingAndAccessories: QaCriterionDetailSchema.optional(),
+    })
+    .describe(
+      "Chi tiết chấm điểm kèm lý do tiếng Việt (reason) và câu lệnh sửa lỗi tiếng Anh (fixPrompt) cho từng tiêu chí"
+    ),
   issues: z
     .array(z.string())
     .describe("Các lỗi sai lệch cụ thể bằng tiếng Việt (nếu có, để trống nếu chuẩn)"),
@@ -48,6 +84,57 @@ const TryOnQaSchema = z.object({
     .string()
     .describe("Kết luận ngắn gọn bằng tiếng Việt: nên duyệt hay tạo lại"),
 });
+
+async function fetchStylingReferenceImages(
+  stylingItems: StylingAccessoryItem[] | undefined,
+  maxImages = 3
+): Promise<
+  Array<{
+    item: StylingAccessoryItem & { imageUrl: string };
+    media: { data: string; mimeType: string };
+  }>
+> {
+  const candidates = (stylingItems ?? [])
+    .filter((item): item is StylingAccessoryItem & { imageUrl: string } =>
+      Boolean(item.imageUrl)
+    )
+    .slice(0, maxImages);
+
+  if (candidates.length === 0) return [];
+
+  const results = await Promise.all(
+    candidates.map(async (item) => {
+      try {
+        const media = await fetchMediaAsBase64(item.imageUrl);
+        return { item, media };
+      } catch {
+        return null;
+      }
+    })
+  );
+
+  return results.filter(
+    (
+      entry
+    ): entry is {
+      item: StylingAccessoryItem & { imageUrl: string };
+      media: { data: string; mimeType: string };
+    } => entry !== null
+  );
+}
+
+function buildStylingLockLines(
+  stylingItems: StylingAccessoryItem[],
+  refIndexById?: Map<string, number>
+): string[] {
+  return stylingItems.map((item, idx) => {
+    const refIdx = refIndexById?.get(item.id);
+    const refTag =
+      refIdx !== undefined ? ` [MATCHES STYLING REF IMAGE #${refIdx}]` : "";
+    const lockDesc = item.englishVisualLock?.trim() || item.name;
+    return `   ${idx + 1}. [${item.slot.toUpperCase()}] ${item.name} — ${lockDesc}${refTag}`;
+  });
+}
 
 function extractInlineImageFromGenAiResponse(response: unknown): {
   buffer: Buffer;
@@ -90,6 +177,7 @@ export async function generateMasterTryOnImage(params: {
   productImageUrls: string[];
   productAnalysis: ProductAnalysis;
   productCategory?: ProductCategory;
+  stylingItems?: StylingAccessoryItem[];
   aestheticStyle: string;
   scenario?: string | null;
   backgroundImageUrl?: string | null;
@@ -99,9 +187,10 @@ export async function generateMasterTryOnImage(params: {
 }): Promise<string> {
   const ai = getGenAiClient();
   const scenarioMeta = getScenarioMeta(params.scenario);
+  const stylingItems = params.stylingItems ?? [];
 
   const extraUrls = (params.kocExtraImageUrls ?? []).slice(0, 1);
-  const [kocBody, kocFace, extraImgs, productImages, bgImage] =
+  const [kocBody, kocFace, extraImgs, productImages, stylingRefs, bgImage] =
     await Promise.all([
       fetchMediaAsBase64(params.kocFullBodyUrl),
       fetchMediaAsBase64(params.kocFaceUrl),
@@ -109,10 +198,24 @@ export async function generateMasterTryOnImage(params: {
       Promise.all(
         params.productImageUrls.slice(0, 2).map((u) => fetchMediaAsBase64(u))
       ),
+      fetchStylingReferenceImages(stylingItems, 3),
       params.backgroundImageUrl
         ? fetchMediaAsBase64(params.backgroundImageUrl)
         : Promise.resolve(null),
     ]);
+
+  const stylingRefIndexById = new Map<string, number>();
+  stylingRefs.forEach((ref, idx) => {
+    stylingRefIndexById.set(ref.item.id, idx + 1);
+  });
+
+  const stylingLockBlock =
+    stylingItems.length > 0
+      ? `\n3. PAIRED STYLING & ACCESSORIES LOCK (100% ITEM-BY-ITEM MATCH — DO NOT ALTER COLORS OR SUBSTITUTE):\n   Dress/style the KOC with EVERY paired item below matching the exact color, material, silhouette, and attached styling reference photo(s):\n${buildStylingLockLines(stylingItems, stylingRefIndexById).join("\n")}\n   NEVER change bag/shoe/inner-top/bottom colors, NEVER omit listed accessories, and NEVER invent unrequested items.`
+      : "";
+
+  const settingRuleNum = stylingItems.length > 0 ? 4 : 3;
+  const feedbackRuleNum = stylingItems.length > 0 ? 5 : 4;
 
   const lockList = params.productAnalysis.patternAndDesignLock.join("; ");
   const feedbackLines: string[] = [];
@@ -128,7 +231,14 @@ export async function generateMasterTryOnImage(params: {
   }
   const feedbackBlock =
     feedbackLines.length > 0
-      ? `\n4. CRITICAL CORRECTIONS FOR THIS REGENERATION:\n   ${feedbackLines.join("\n   ")}`
+      ? `\n${feedbackRuleNum}. CRITICAL CORRECTIONS FOR THIS REGENERATION:\n   ${feedbackLines.join("\n   ")}`
+      : "";
+
+  const stylingInputDesc =
+    stylingRefs.length > 0
+      ? `\n- Next ${stylingRefs.length} image(s): PAIRED STYLING & ACCESSORIES REFERENCE PHOTOS (${stylingRefs
+          .map((r, i) => `Styling Ref #${i + 1}: ${r.item.name}`)
+          .join("; ")}) — MUST match each item's exact color, texture, and shape 100%.`
       : "";
 
   const prompt = `STRICT FASHION VIRTUAL TRY-ON TASK (9:16 vertical portrait, photorealistic editorial photography).
@@ -136,14 +246,14 @@ export async function generateMasterTryOnImage(params: {
 INPUT IMAGES:
 - Image 1: Fixed KOC full-body reference (KEEP exact person, body proportions, pose naturalness).
 - Image 2: Fixed KOC face reference (KEEP exact facial features, eyes, nose, lips, skin tone, hair).
-${extraImgs.length > 0 ? "- Next image: Additional KOC angle reference for facial & hair consistency.\n" : ""}- Product image(s): The REAL fashion product to dress the KOC in.${bgImage ? `\n- FINAL IMAGE: LOCKED BACKGROUND REFERENCE PHOTO (${params.backgroundLabel || "KOC Room / Location"}).` : ""}
+${extraImgs.length > 0 ? "- Next image: Additional KOC angle reference for facial & hair consistency.\n" : ""}- Product image(s): The REAL hero fashion product to dress the KOC in.${stylingInputDesc}${bgImage ? `\n- FINAL IMAGE: LOCKED BACKGROUND REFERENCE PHOTO (${params.backgroundLabel || "KOC Room / Location"}).` : ""}
 
 NON-NEGOTIABLE RULES:
 1. LOCK KOC IDENTITY 100%: The person in the output MUST be the exact same KOC from the KOC reference images. Character DNA: ${params.characterDna}. Do NOT alter her/his face, ethnicity, hairstyle, or body proportions.
-2. LOCK PRODUCT DESIGN 100%: Dress the KOC in the EXACT product shown in the product reference image(s): ${params.productAnalysis.englishProductLockPrompt}.
+2. LOCK HERO PRODUCT DESIGN 100%: Dress the KOC in the EXACT product shown in the product reference image(s): ${params.productAnalysis.englishProductLockPrompt}.
    MUST preserve verbatim: ${lockList}.
-   ZERO hallucination, ZERO simplified prints, ZERO changed patterns, ZERO altered seams, buttons, neckline, sleeve length, or footwear shape.
-3. CONSISTENT SETTING & LIGHTING (${params.backgroundLabel || scenarioMeta.label} · ${params.aestheticStyle}):
+   ZERO hallucination, ZERO simplified prints, ZERO changed patterns, ZERO altered seams, buttons, neckline, sleeve length, or footwear shape.${stylingLockBlock}
+${settingRuleNum}. CONSISTENT SETTING & LIGHTING (${params.backgroundLabel || scenarioMeta.label} · ${params.aestheticStyle}):
    ${
      bgImage
        ? "LOCK BACKGROUND 100%: Place the KOC naturally standing inside the EXACT room/location shown in the FINAL Background Reference Image. Preserve the exact wall color, furniture, doorway/mirror layout, floor perspective, and natural light direction from the background image (natural shadows on the floor, realistic scale). Do NOT invent a different room or alter the background architecture."
@@ -167,6 +277,9 @@ NON-NEGOTIABLE RULES:
           ...productImages.map((img) => ({
             inlineData: { data: img.data, mimeType: img.mimeType },
           })),
+          ...stylingRefs.map((ref) => ({
+            inlineData: { data: ref.media.data, mimeType: ref.media.mimeType },
+          })),
           ...(bgImage
             ? [{ inlineData: { data: bgImage.data, mimeType: bgImage.mimeType } }]
             : []),
@@ -188,7 +301,7 @@ NON-NEGOTIABLE RULES:
 }
 
 /**
- * Agent 04 — Step 2b: AI Vision QA Check comparing Master Try-on against Original Product & KOC
+ * Agent 04 — Step 2b: AI Vision QA Check comparing Master Try-on against Original Product, KOC & Paired Styling
  */
 export async function evaluateTryOnFidelity(params: {
   tryOnImageUrl: string;
@@ -196,13 +309,46 @@ export async function evaluateTryOnFidelity(params: {
   productImageUrls: string[];
   productAnalysis: ProductAnalysis;
   productCategory?: ProductCategory;
+  stylingItems?: StylingAccessoryItem[];
 }): Promise<TryOnQaReport> {
   const google = getGoogleProvider();
-  const [tryOnImg, kocFace, productImg] = await Promise.all([
+  const stylingItems = params.stylingItems ?? [];
+  const hasStylingItems = stylingItems.length > 0;
+
+  const [tryOnImg, kocFace, productImg, stylingRefs] = await Promise.all([
     fetchMediaAsBase64(params.tryOnImageUrl),
     fetchMediaAsBase64(params.kocFaceUrl),
     fetchMediaAsBase64(params.productImageUrls[0]),
+    fetchStylingReferenceImages(stylingItems, 3),
   ]);
+
+  const stylingRefIndexById = new Map<string, number>();
+  stylingRefs.forEach((ref, idx) => {
+    stylingRefIndexById.set(ref.item.id, idx + 4);
+  });
+
+  const stylingImageLines =
+    stylingRefs.length > 0
+      ? `\n${stylingRefs
+          .map(
+            (ref, idx) =>
+              `- Ảnh ${idx + 4}: Ảnh tham chiếu đồ phối [${ref.item.slot}] ${ref.item.name} (${ref.item.englishVisualLock})`
+          )
+          .join("\n")}`
+      : "";
+
+  const stylingChecklistBlock = hasStylingItems
+    ? `\n\nDanh sách ĐỒ PHỐI & PHỤ KIỆN ĐI KÈM BẮT BUỘC KHỚP 100%:\n${stylingItems
+        .map((item, idx) => {
+          const refImgNum = stylingRefIndexById.get(item.id);
+          const refNote =
+            refImgNum !== undefined ? ` (đối chiếu Ảnh ${refImgNum})` : "";
+          return `${idx + 1}. [${item.slot}] ${item.name} — ${item.englishVisualLock}${refNote}`;
+        })
+        .join("\n")}`
+    : "";
+
+  const totalImages = 3 + stylingRefs.length;
 
   const { object } = await runWithModelFallback(
     AI_MODELS.text,
@@ -219,17 +365,18 @@ export async function evaluateTryOnFidelity(params: {
               {
                 type: "text",
                 text: `Bạn là hệ thống QA kiểm định chất lượng ảnh Try-on thời trang.
-Hãy đối chiếu thật khắt khe 3 ảnh sau:
+Hãy đối chiếu thật khắt khe ${totalImages} ảnh sau:
 - Ảnh 1: Ảnh KOC mặc thử (Try-on output)
 - Ảnh 2: Ảnh chân dung KOC gốc
-- Ảnh 3: Ảnh sản phẩm gốc
+- Ảnh 3: Ảnh sản phẩm chính gốc${stylingImageLines}
 
-Danh sách chi tiết sản phẩm BẮT BUỘC PHẢI KHỚP:
-${params.productAnalysis.patternAndDesignLock.map((i) => `- ${i}`).join("\n")}
+Danh sách chi tiết sản phẩm chính BẮT BUỘC PHẢI KHỚP:
+${params.productAnalysis.patternAndDesignLock.map((i) => `- ${i}`).join("\n")}${stylingChecklistBlock}
 
-${getQaDefectRubricSkill(params.productCategory || "clothing")}
+${getQaDefectRubricSkill(params.productCategory || "clothing", hasStylingItems)}
 
-Hãy chấm điểm trung thực (0-100) cho độ giống KOC, độ khớp họa tiết/đường may, phom dáng, màu sắc và chỉ rõ các sai lệch (nếu có) bằng tiếng Việt.`,
+Hãy chấm điểm trung thực (0-100) cho độ giống KOC (kocIdentityMatch), độ khớp họa tiết/đường may (patternAndPrintMatch), phom dáng (silhouetteAndCutMatch), màu sắc (colorAccuracy)${hasStylingItems ? ", và độ khớp đồ phối & phụ kiện (stylingAndAccessoriesMatch)" : ""}.
+Điền đầy đủ "criteriaDetails" gồm score, reason (tiếng Việt nếu score < 100, chuỗi rỗng nếu 100) và fixPrompt (tiếng Anh ngắn gọn để ghép thẳng vào prompt tạo lại nếu score < 100, chuỗi rỗng nếu 100).`,
               },
               {
                 type: "image",
@@ -243,14 +390,98 @@ Hãy chấm điểm trung thực (0-100) cho độ giống KOC, độ khớp h�
                 type: "image",
                 image: `data:${productImg.mimeType};base64,${productImg.data}`,
               },
+              ...stylingRefs.map((ref) => ({
+                type: "image" as const,
+                image: `data:${ref.media.mimeType};base64,${ref.media.data}`,
+              })),
             ],
           },
         ],
       }),
-    { label: "Agent04b-VisionQA", perModelTimeoutMs: 18_000 }
+    { label: "Agent04b-VisionQA", perModelTimeoutMs: 24_000 }
   );
 
-  return object;
+  const normalizedDetails: TryOnQaCriteriaDetails = {
+    kocIdentity: {
+      score: object.kocIdentityMatch,
+      reason:
+        object.kocIdentityMatch < 100
+          ? object.criteriaDetails.kocIdentity.reason.trim()
+          : "",
+      fixPrompt:
+        object.kocIdentityMatch < 100
+          ? object.criteriaDetails.kocIdentity.fixPrompt.trim()
+          : "",
+    },
+    patternAndPrint: {
+      score: object.patternAndPrintMatch,
+      reason:
+        object.patternAndPrintMatch < 100
+          ? object.criteriaDetails.patternAndPrint.reason.trim()
+          : "",
+      fixPrompt:
+        object.patternAndPrintMatch < 100
+          ? object.criteriaDetails.patternAndPrint.fixPrompt.trim()
+          : "",
+    },
+    silhouetteAndCut: {
+      score: object.silhouetteAndCutMatch,
+      reason:
+        object.silhouetteAndCutMatch < 100
+          ? object.criteriaDetails.silhouetteAndCut.reason.trim()
+          : "",
+      fixPrompt:
+        object.silhouetteAndCutMatch < 100
+          ? object.criteriaDetails.silhouetteAndCut.fixPrompt.trim()
+          : "",
+    },
+    colorAccuracy: {
+      score: object.colorAccuracy,
+      reason:
+        object.colorAccuracy < 100
+          ? object.criteriaDetails.colorAccuracy.reason.trim()
+          : "",
+      fixPrompt:
+        object.colorAccuracy < 100
+          ? object.criteriaDetails.colorAccuracy.fixPrompt.trim()
+          : "",
+    },
+  };
+
+  let stylingScore: number | undefined = undefined;
+  if (hasStylingItems) {
+    const rawStylingScore =
+      object.stylingAndAccessoriesMatch ??
+      object.criteriaDetails.stylingAndAccessories?.score ??
+      object.overallScore;
+    stylingScore = Math.max(0, Math.min(100, Math.round(rawStylingScore)));
+    normalizedDetails.stylingAndAccessories = {
+      score: stylingScore,
+      reason:
+        stylingScore < 100
+          ? (object.criteriaDetails.stylingAndAccessories?.reason ?? "").trim()
+          : "",
+      fixPrompt:
+        stylingScore < 100
+          ? (object.criteriaDetails.stylingAndAccessories?.fixPrompt ?? "").trim()
+          : "",
+    };
+  }
+
+  return {
+    overallScore: object.overallScore,
+    passed: object.passed,
+    kocIdentityMatch: object.kocIdentityMatch,
+    patternAndPrintMatch: object.patternAndPrintMatch,
+    silhouetteAndCutMatch: object.silhouetteAndCutMatch,
+    colorAccuracy: object.colorAccuracy,
+    ...(stylingScore !== undefined
+      ? { stylingAndAccessoriesMatch: stylingScore }
+      : {}),
+    criteriaDetails: normalizedDetails,
+    issues: object.issues,
+    verdict: object.verdict,
+  };
 }
 
 /**
@@ -263,6 +494,7 @@ export async function generateSceneAngleImage(params: {
   productImageUrl: string;
   characterDna: string;
   productAnalysis: ProductAnalysis;
+  stylingItems?: StylingAccessoryItem[];
   scenario?: string | null;
   backgroundImageUrl?: string | null;
   backgroundLabel?: string | null;
@@ -270,6 +502,7 @@ export async function generateSceneAngleImage(params: {
 }): Promise<string> {
   const ai = getGenAiClient();
   const scenarioMeta = getScenarioMeta(params.scenario);
+  const stylingItems = params.stylingItems ?? [];
 
   const extraUrls = (params.kocExtraImageUrls ?? []).slice(0, 2);
   const [masterTryOn, kocFace, extraImgs, productImg, bgImage] =
@@ -286,21 +519,43 @@ export async function generateSceneAngleImage(params: {
   const focusStr = params.scene.productFocus?.length
     ? `\n- Highlighted Product Focus for this shot: ${params.scene.productFocus.join(", ")}`
     : "";
+  const expressionStr = params.scene.expressionAndGaze?.trim()
+    ? `\n- Expression & Eye Gaze: ${params.scene.expressionAndGaze.trim()}`
+    : "";
+  const microActionsStr = params.scene.microActions?.length
+    ? `\n- Authentic Micro-Actions / Hand Placement: ${params.scene.microActions.join("; ")}`
+    : "";
+  const stylingLockStr =
+    stylingItems.length > 0
+      ? `\n- PAIRED STYLING LOCK (100% CONTINUITY — KEEP IDENTICAL TO MASTER TRY-ON):\n${buildStylingLockLines(stylingItems).join("\n")}\n  Do NOT change any accessory/shoe/bag/inner-top color or shape when changing camera angle.`
+      : "";
 
   const prompt = `MULTI-ANGLE FASHION CONSISTENCY PHOTOGRAPHY (9:16 vertical frame).
 
 INPUT IMAGES:
-- Image 1: Master Try-on photo (our KOC already wearing the exact product — keep the SAME person, SAME outfit, SAME lighting/environment continuity).
+- Image 1: Master Try-on photo (use ONLY to lock the EXACT person, outfit, paired styling, and room/location continuity — DO NOT copy her exact standing pose or camera framing).
 - Image 2: KOC Face Reference (keep exact facial identity).
 ${extraImgs.length > 0 ? `- Next ${extraImgs.length} image(s): KOC side-angle / profile reference photos (use these to preserve exact side facial geometry & hair in 3/4 or angled shots).\n` : ""}- Product image: Original Product Reference (keep 100% exact garment pattern, stitching, buttons, cut, and color).${bgImage ? `\n- FINAL IMAGE: Locked Background Reference (${params.backgroundLabel || "KOC Room / Location"}) — keep the EXACT same room/location & lighting from Image 1 and this background photo.` : ""}
 
-SCENE DIRECTION (Scene ${params.scene.sceneNumber} — ${params.scene.shotType}):
+MANDATORY POSE & FRAMING CHANGE (CRITICAL — DO NOT DUPLICATE MASTER TRY-ON):
+- This keyframe MUST show a CLEARLY DIFFERENT body pose, camera distance/framing, angle, and facial expression compared to Image 1 (Master Try-on).
+- Target Shot Type & Framing: ${params.scene.shotType}
+- Camera Angle / Movement Intent: ${params.scene.cameraMovement}
+- Scene Action & Starting Pose: ${params.scene.actionDescription}${expressionStr}${microActionsStr}
+
+SCENE VISUAL DIRECTION (Scene ${params.scene.sceneNumber} — ${params.scene.title}):
 ${params.scene.imagePrompt}
 
-STRICT LOCKS:
+BACKGROUND LOCK (CRITICAL — 100% ENVIRONMENT CONTINUITY):
+- ${
+    bgImage
+      ? `LOCK 100% of the exact room/location architecture from Image 1 (Master Try-on) and the FINAL Background Reference Image (${params.backgroundLabel || scenarioMeta.label}): preserve the EXACT wall color/texture, flooring material, furniture/props/decor, doorway/window layout, and natural light direction. Only shift the camera perspective/depth-of-field naturally for "${params.scene.shotType}". NEVER invent a different room, swap walls/flooring, or change the lighting mood.`
+      : `LOCK 100% of the exact location, wall color, flooring, furniture/props, and natural lighting direction shown in Image 1 (Master Try-on) (${scenarioMeta.label}: ${scenarioMeta.englishEnvironmentLock}). Only shift camera perspective/depth-of-field naturally for "${params.scene.shotType}". NEVER invent a different background or alter lighting.`
+  }
+
+STRICT IDENTITY & GARMENT LOCKS:
 - KOC Identity: ${params.characterDna}
-- Product Lock: ${params.productAnalysis.englishProductLockPrompt}${focusStr}
-- Environment & Lighting Lock (${params.backgroundLabel || scenarioMeta.label}): ${bgImage ? "Maintain the EXACT room/location, walls, furniture, and natural lighting shown in the Background Reference Image and Master Try-on photo." : scenarioMeta.englishEnvironmentLock}
+- Hero Product Lock: ${params.productAnalysis.englishProductLockPrompt}${focusStr}${stylingLockStr}
 - Never simplify, blur, or hallucinate any pattern or seam. Photorealistic 9:16 vertical shot.`;
 
   const response = await ai.models.generateContent({

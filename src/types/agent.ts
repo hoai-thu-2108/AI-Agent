@@ -317,8 +317,24 @@ export interface VideoBriefScene {
   productFocus?: string[]; // Key product attributes highlighted in this scene
   onScreenText: string; // Optional short text overlay suggestion
   transitionHint?: SceneTransitionHint; // Recommended edit transition for Auto-Edit Studio
+  recommendedClipSec?: 4 | 8; // Recommended Veo 3 clip duration (4s or 8s)
+  beatSyncCue?: string; // Concise Vietnamese beat choreography cue for UI
   imagePrompt: string; // English prompt for generating this scene's angle image from Master Try-on
   veoVideoPrompt: string; // English prompt for Veo 3 Image-to-Video (locked KOC + garment fidelity)
+}
+
+export interface QaCriterionDetail {
+  score: number;
+  reason: string; // Lý do tiếng Việt nếu < 100%, "" nếu 100%
+  fixPrompt: string; // Đoạn English prompt sửa lỗi nếu < 100%, "" nếu 100%
+}
+
+export interface TryOnQaCriteriaDetails {
+  kocIdentity?: QaCriterionDetail;
+  patternAndPrint?: QaCriterionDetail;
+  silhouetteAndCut?: QaCriterionDetail;
+  colorAccuracy?: QaCriterionDetail;
+  stylingAndAccessories?: QaCriterionDetail;
 }
 
 export interface TryOnQaReport {
@@ -328,6 +344,8 @@ export interface TryOnQaReport {
   patternAndPrintMatch: number; // 0-100
   silhouetteAndCutMatch: number; // 0-100
   colorAccuracy: number; // 0-100
+  stylingAndAccessoriesMatch?: number; // 0-100
+  criteriaDetails?: TryOnQaCriteriaDetails;
   issues: string[];
   verdict: string;
 }
@@ -370,6 +388,28 @@ export interface AudioBeatMap {
   trackTitle?: string | null;
 }
 
+export type AutoEditTextPreset =
+  | "tiktok_pill"
+  | "viral_yellow"
+  | "minimal_editorial"
+  | "glass_blur"
+  | "fashion_serif"
+  | "pastel_sticker"
+  | "bold_pop";
+export type AutoEditTextPosition = "top" | "center" | "bottom";
+export type AutoEditTransitionMode =
+  | "cut"
+  | "dissolve"
+  | "flash_white"
+  | "warm_flash"
+  | "slide_left"
+  | "zoom_in";
+export type AutoEditSpeedProfile =
+  | "normal"
+  | "slow_mo"
+  | "fast"
+  | "ramp_editorial";
+
 export type AutoEditTextTimingMode = "hook_3_5s" | "full_scene" | "hidden";
 export type AutoEditSfxMode = "none" | "shutter" | "whoosh" | "ting" | "pop";
 export type AutoEditColorPreset =
@@ -377,6 +417,53 @@ export type AutoEditColorPreset =
   | "clean_seoul"
   | "warm_cafe"
   | "crisp_fabric";
+
+export interface AutoEditSavedSceneConfig {
+  sceneNumber: number;
+  overlayText: string;
+  trimStartSec: string;
+  trimDurationSec: string;
+  speed: number;
+  speedProfile: AutoEditSpeedProfile;
+}
+
+export interface AutoEditSavedConfig {
+  audio?: {
+    bgmTrackUrl?: string | null;
+    bgmTrackTitle?: string | null;
+    bgmVolumePct?: number;
+    audioBeatMap?: AudioBeatMap | null;
+    keepNativeAudio?: boolean;
+    autoSfxMode?: AutoEditSfxMode;
+    enableDynamicDucking?: boolean;
+    trimLeadingSilence?: boolean;
+    voiceModel?: string;
+    voiceRate?: string;
+    chorusStartSec?: string;
+  };
+  visual?: {
+    orderedScenes?: AutoEditSavedSceneConfig[];
+    textTimingMode?: AutoEditTextTimingMode;
+    enableTextFadeIn?: boolean;
+    textPreset?: AutoEditTextPreset;
+    textPosition?: AutoEditTextPosition;
+    enableWatermark?: boolean;
+    watermarkText?: string;
+    enableLookBadge?: boolean;
+    enableAutoCaption?: boolean;
+    transitionMode?: AutoEditTransitionMode;
+    exportQuality?: "720p" | "1080p";
+    colorPreset?: AutoEditColorPreset;
+    enableSplitScreen?: boolean;
+    splitLeftIdx?: number;
+    splitRightIdx?: number;
+    splitLeftLabel?: string;
+    splitRightLabel?: string;
+    enablePip?: boolean;
+    pipBadgeText?: string;
+  };
+  updatedAt?: string;
+}
 
 export interface BgmTrackItem {
   id: number;

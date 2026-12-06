@@ -51,10 +51,18 @@ export interface AudioDirectorStudioProps {
   briefId?: number;
   defaultVoiceModel?: string | null;
   defaultVoiceRate?: string | null;
+  initialVoiceModel?: string | null;
+  initialVoiceRate?: string | null;
+  initialChorusStartSec?: string | null;
   initialVoiceoverScript?: string | null;
   recommendedBgmGenre?: string;
   audioConfig: AudioMasterConfig;
   onAudioConfigChange: (next: AudioMasterConfig) => void;
+  onExtraAudioMetaChange?: (meta: {
+    voiceModel: string;
+    voiceRate: string;
+    chorusStartSec: string;
+  }) => void;
   onAssetUpdated?: (asset: VideoAsset) => void;
   onVoiceDurationChange?: (sec: number | null) => void;
 }
@@ -73,18 +81,24 @@ export function AudioDirectorStudio({
   briefId,
   defaultVoiceModel,
   defaultVoiceRate,
+  initialVoiceModel,
+  initialVoiceRate,
+  initialChorusStartSec,
   initialVoiceoverScript,
   recommendedBgmGenre,
   audioConfig,
   onAudioConfigChange,
+  onExtraAudioMetaChange,
   onAssetUpdated,
   onVoiceDurationChange,
 }: AudioDirectorStudioProps) {
   const [voiceScript, setVoiceScript] = useState(initialVoiceoverScript || "");
   const [voiceModel, setVoiceModel] = useState(
-    defaultVoiceModel || "vi-VN-HoaiMyNeural"
+    initialVoiceModel || defaultVoiceModel || "vi-VN-HoaiMyNeural"
   );
-  const [voiceRate, setVoiceRate] = useState(defaultVoiceRate || "+5%");
+  const [voiceRate, setVoiceRate] = useState(
+    initialVoiceRate || defaultVoiceRate || "+5%"
+  );
   const [generatingVoice, setGeneratingVoice] = useState(false);
   const [uploadingVoice, setUploadingVoice] = useState(false);
   const [voiceDurationSec, setVoiceDurationSec] = useState<number | null>(null);
@@ -100,7 +114,9 @@ export function AudioDirectorStudio({
 
   // Mục 8: 8s/15s Chorus Trimmer
   const [showChorusTool, setShowChorusTool] = useState(false);
-  const [chorusStartSec, setChorusStartSec] = useState("0");
+  const [chorusStartSec, setChorusStartSec] = useState(
+    initialChorusStartSec || "0"
+  );
   const [cuttingChorus, setCuttingChorus] = useState(false);
 
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -808,7 +824,15 @@ export function AudioDirectorStudio({
               <div className="flex flex-wrap items-center gap-2">
                 <select
                   value={voiceModel}
-                  onChange={(e) => setVoiceModel(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setVoiceModel(next);
+                    onExtraAudioMetaChange?.({
+                      voiceModel: next,
+                      voiceRate,
+                      chorusStartSec,
+                    });
+                  }}
                   className="rounded-lg border border-white/15 bg-[#1b1633] px-2 py-1 text-[11px] text-purple-100"
                 >
                   <option value="vi-VN-HoaiMyNeural">Nữ VN · Hoài My (Tự nhiên)</option>
@@ -816,7 +840,15 @@ export function AudioDirectorStudio({
                 </select>
                 <select
                   value={voiceRate}
-                  onChange={(e) => setVoiceRate(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setVoiceRate(next);
+                    onExtraAudioMetaChange?.({
+                      voiceModel,
+                      voiceRate: next,
+                      chorusStartSec,
+                    });
+                  }}
                   className="rounded-lg border border-white/15 bg-[#1b1633] px-2 py-1 text-[11px] text-purple-100"
                 >
                   <option value="-5%">Chậm (-5%)</option>
@@ -916,7 +948,15 @@ export function AudioDirectorStudio({
                     min="0"
                     step="0.5"
                     value={chorusStartSec}
-                    onChange={(e) => setChorusStartSec(e.target.value)}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setChorusStartSec(next);
+                      onExtraAudioMetaChange?.({
+                        voiceModel,
+                        voiceRate,
+                        chorusStartSec: next,
+                      });
+                    }}
                     className="w-16 rounded border border-white/20 bg-black/30 px-1.5 py-0.5 text-white"
                   />
                 </label>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -10,6 +10,7 @@ import {
   Download,
   Film,
   Image as ImageIcon,
+  LayoutGrid,
   Loader2,
   Lock,
   Megaphone,
@@ -33,6 +34,7 @@ import {
   triggerDownload,
   uploadFileToServer,
 } from "@/lib/utils";
+import { renderOutfitBoard } from "@/lib/video/outfit-board";
 import {
   CREATIVE_STYLES,
   VIDEO_SCENARIOS,
@@ -231,6 +233,10 @@ export function StudioClient({ productId }: { productId: number }) {
   const [customNotes, setCustomNotes] = useState("");
   const [generatingBrief, setGeneratingBrief] = useState(false);
   const [savingBrief, setSavingBrief] = useState(false);
+  const [recompilingSceneNum, setRecompilingSceneNum] = useState<number | null>(
+    null
+  );
+  const hydratedBriefIdRef = useRef<number | null>(null);
 
   const [editBrief, setEditBrief] = useState<{
     aestheticStyle: string;
@@ -247,6 +253,10 @@ export function StudioClient({ productId }: { productId: number }) {
   // Stage 03 & 04: Image Studio & Video Studio
   const [tryOnLoading, setTryOnLoading] = useState(false);
   const [tryOnFeedbackNote, setTryOnFeedbackNote] = useState("");
+  const [outfitBoardLoading, setOutfitBoardLoading] = useState(false);
+  const [outfitBoardPreviewUrl, setOutfitBoardPreviewUrl] = useState<
+    string | null
+  >(null);
   const [angleLoadingScene, setAngleLoadingScene] = useState<number | null>(null);
   const [veoStartingScene, setVeoStartingScene] = useState<number | null>(null);
   const [uploadingScene, setUploadingScene] = useState<number | null>(null);
@@ -292,6 +302,8 @@ export function StudioClient({ productId }: { productId: number }) {
   const activeAsset =
     data?.videoAssets.find((a) => a.briefId === activeBrief?.id) ?? null;
 
+  const hasSavedBriefs = (data?.briefs?.length ?? 0) > 0;
+
   useEffect(() => {
     if (data?.product) {
       setEditSourceUrl(data.product.sourceUrl || "");
@@ -320,13 +332,13 @@ export function StudioClient({ productId }: { productId: number }) {
       );
       setEditEnglishLock(data.product.analysis.englishProductLockPrompt);
       const topRec = data.product.analysis.recommendedConcepts?.[0];
-      if (topRec) {
+      if (topRec && !hasSavedBriefs) {
         setFormat(topRec.format);
         setScenario(topRec.scenario);
         setCreativeStyleId(topRec.creativeStyle);
       }
     }
-  }, [data?.product]);
+  }, [data?.product, hasSavedBriefs]);
 
   useEffect(() => {
     if (activeBrief) {
@@ -341,7 +353,36 @@ export function StudioClient({ productId }: { productId: number }) {
         voiceoverScript: activeBrief.voiceoverScript || "",
         scenes: activeBrief.scenes,
       });
+
+      if (activeBrief.id !== hydratedBriefIdRef.current) {
+        hydratedBriefIdRef.current = activeBrief.id;
+        setFormat(activeBrief.format);
+        setScenario(activeBrief.scenario);
+        setCreativeStyleId(
+          getCreativeStyleMeta(activeBrief.aestheticStyle).id
+        );
+        setPlaybookId((activeBrief.playbookId as ViralPlaybookId) || null);
+        setSceneCount(
+          activeBrief.sceneCount ?? (activeBrief.scenes?.length || null)
+        );
+        setCustomNotes(activeBrief.customNotes || "");
+        setMakeupPresetId(activeBrief.makeupPresetId || "daily_clean");
+        setHairPresetId(activeBrief.hairPresetId || "straight_wispy");
+        setDeliveryMode(activeBrief.deliveryMode || "voiceover_broll");
+        setAsmrPreset(activeBrief.asmrPreset || "none");
+        setBackgroundImageUrl(activeBrief.backgroundImageUrl || null);
+        setBackgroundLabel(activeBrief.backgroundLabel || null);
+        setStep2AudioConfig((prev) => ({
+          ...prev,
+          bgmTrackUrl: activeBrief.bgmTrackUrl || null,
+          bgmTrackTitle:
+            activeBrief.audioBeatMap?.trackTitle ||
+            (activeBrief.bgmTrackUrl ? "Nhạc đã lưu trong Brief" : null),
+          audioBeatMap: activeBrief.audioBeatMap || null,
+        }));
+      }
     } else {
+      hydratedBriefIdRef.current = null;
       setEditBrief(null);
     }
   }, [activeBrief]);
@@ -804,6 +845,112 @@ export function StudioClient({ productId }: { productId: number }) {
     }
     setEditBrief({ ...editBrief, voiceoverScript: joined });
     showToast("Đã đồng bộ lời thoại từ các phân cảnh vào Voiceover tổng!");
+  }
+
+  async function handleRecompileScene(idx: number) {
+    if (!activeBrief || !editBrief) return;
+    const rawScene = editBrief.scenes[idx];
+    if (!rawScene) return;
+    const cleanedScene: VideoBriefScene = {
+      ...rawScene,
+      microActions: (rawScene.microActions ?? [])
+        .map((s) => s.trim())
+        .filter(Boolean),
+      productFocus: (rawScene.productFocus ?? [])
+        .map((s) => s.trim())
+        .filter(Boolean),
+    };
+    setError(null);
+    setRecompilingSceneNum(cleanedScene.sceneNumber);
+    try {
+      const res = await fetch(
+        `/api/products/${productId}/brief/scene-recompile`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            briefId: activeBrief.id,
+            sceneNumber: cleanedScene.sceneNumber,
+            sceneIndex: idx,
+            scene: cleanedScene,
+          }),
+        }
+      );
+      const json = (await res.json()) as {
+        brief?: VideoBrief;
+        scene?: VideoBriefScene;
+        error?: string;
+      };
+      if (!res.ok || (!json.brief && !json.scene)) {
+        throw new Error(json.error || "Tạo lại Prompt cảnh thất bại.");
+      }
+      if (json.brief) {
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                briefs: prev.briefs.map((b) =>
+                  b.id === json.brief!.id ? json.brief! : b
+                ),
+              }
+            : prev
+        );
+      }
+      if (json.scene) {
+        setEditBrief((prev) => {
+          if (!prev) return prev;
+          const nextScenes = [...prev.scenes];
+          nextScenes[idx] = json.scene!;
+          return { ...prev, scenes: nextScenes };
+        });
+      }
+      showToast(
+        `Đã tạo lại Prompt Ảnh & Veo 3 cho Cảnh SC-0${cleanedScene.sceneNumber} và tự lưu DB!`
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Lỗi tạo lại Prompt cảnh.");
+    } finally {
+      setRecompilingSceneNum(null);
+    }
+  }
+
+  function appendTryOnFeedback(snippet: string) {
+    const clean = snippet.trim();
+    if (!clean) return;
+    setTryOnFeedbackNote((prev) => {
+      const trimmed = prev.trim();
+      if (!trimmed) return clean;
+      if (trimmed.includes(clean)) return trimmed;
+      return `${trimmed}; ${clean}`;
+    });
+  }
+
+  async function handleGenerateAndDownloadOutfitBoard(
+    items: StylingAccessoryItem[]
+  ) {
+    setError(null);
+    setOutfitBoardLoading(true);
+    try {
+      const result = await renderOutfitBoard(items);
+      setOutfitBoardPreviewUrl(result.dataUrl);
+      const blobUrl = URL.createObjectURL(result.blob);
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = `outfit-board-campaign-${productId}.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
+      showToast(
+        `Đã tạo & tải Outfit Board (${result.includedCount} món) — đính kèm 1 ảnh này sang Google Flow!`
+      );
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Không thể ghép ảnh Outfit Board."
+      );
+    } finally {
+      setOutfitBoardLoading(false);
+    }
   }
 
   // --- Stage 03: Image Studio ---
@@ -2857,7 +3004,16 @@ export function StudioClient({ productId }: { productId: number }) {
                   5–6–7. Storyboard từng phân cảnh ({editBrief.scenes.length} cảnh)
                 </div>
 
-                {editBrief.scenes.map((scene, idx) => (
+                {editBrief.scenes.map((scene, idx) => {
+                  const updateScene = (patch: Partial<VideoBriefScene>) => {
+                    const next = [...editBrief.scenes];
+                    next[idx] = { ...scene, ...patch };
+                    setEditBrief({ ...editBrief, scenes: next });
+                  };
+                  const activeClipSec: 4 | 8 =
+                    scene.recommendedClipSec ?? (scene.durationSec <= 5 ? 4 : 8);
+
+                  return (
                   <div
                     key={scene.sceneNumber}
                     className="space-y-3 rounded-xl border border-stone-200 bg-stone-50/70 p-4"
@@ -2868,8 +3024,31 @@ export function StudioClient({ productId }: { productId: number }) {
                           SC-0{scene.sceneNumber}
                         </span>
                         <span className="text-sm font-bold text-zinc-900">
-                          {scene.title} ({scene.durationSec}s)
+                          {scene.title}
                         </span>
+                        {/* Editable Duration 4s / 8s */}
+                        <div className="inline-flex items-center overflow-hidden rounded-md border border-stone-300 bg-white text-[10px] font-bold">
+                          {([4, 8] as const).map((sec) => (
+                            <button
+                              key={sec}
+                              type="button"
+                              onClick={() =>
+                                updateScene({
+                                  durationSec: sec,
+                                  recommendedClipSec: sec,
+                                })
+                              }
+                              className={cn(
+                                "px-2 py-0.5 transition-colors",
+                                activeClipSec === sec
+                                  ? "bg-zinc-900 text-white"
+                                  : "text-stone-600 hover:bg-stone-100"
+                              )}
+                            >
+                              {sec}s
+                            </button>
+                          ))}
+                        </div>
                         {scene.purpose && (
                           <span className="rounded-md bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
                             {scene.purpose}
@@ -2897,66 +3076,165 @@ export function StudioClient({ productId }: { productId: number }) {
                             ASMR: {ASMR_PRESETS.find((a) => a.id === scene.asmrPreset)?.label || scene.asmrPreset}
                           </span>
                         )}
+                        {scene.beatSyncCue && (
+                          <span className="rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                            Beat: {scene.beatSyncCue}
+                          </span>
+                        )}
                       </div>
-                      <div className="flex flex-wrap gap-1.5 text-[11px]">
-                        <span className="rounded-md border border-stone-200 bg-white px-2 py-0.5 text-zinc-700">
-                          Góc: {scene.shotType}
+
+                      <button
+                        type="button"
+                        disabled={recompilingSceneNum === scene.sceneNumber}
+                        onClick={() => handleRecompileScene(idx)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-violet-300 bg-violet-600 px-3 py-1.5 text-[11px] font-semibold text-white shadow-xs hover:bg-violet-700 disabled:opacity-50"
+                      >
+                        {recompilingSceneNum === scene.sceneNumber ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-3 w-3" />
+                        )}
+                        <span>
+                          {recompilingSceneNum === scene.sceneNumber
+                            ? "Đang tạo lại Prompt..."
+                            : "Tạo lại Prompt Ảnh & Veo 3"}
                         </span>
-                        <span className="rounded-md border border-stone-200 bg-white px-2 py-0.5 text-zinc-700">
-                          Camera: {scene.cameraMovement}
-                        </span>
+                      </button>
+                    </div>
+
+                    {/* Editable Shot Type & Camera Movement */}
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-0.5 block text-[11px] font-semibold text-stone-600">
+                          Góc quay / Cỡ cảnh (Shot Type)
+                        </label>
+                        <input
+                          type="text"
+                          value={scene.shotType}
+                          onChange={(e) =>
+                            updateScene({ shotType: e.target.value })
+                          }
+                          placeholder="VD: Full-body front / Medium close-up chest-up..."
+                          className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-zinc-800 focus:border-violet-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-0.5 block text-[11px] font-semibold text-stone-600">
+                          Chuyển động máy (Camera Movement)
+                        </label>
+                        <input
+                          type="text"
+                          value={scene.cameraMovement}
+                          onChange={(e) =>
+                            updateScene({ cameraMovement: e.target.value })
+                          }
+                          placeholder="VD: Slow push-in / Static locked tripod..."
+                          className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-zinc-800 focus:border-violet-500 focus:outline-none"
+                        />
                       </div>
                     </div>
 
-                    <p className="text-xs text-zinc-700">
-                      <strong>Hành động KOC:</strong> {scene.actionDescription}{" "}
-                      {scene.onScreenText && (
-                        <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-900">
-                          Text: &ldquo;{scene.onScreenText}&rdquo;
-                        </span>
-                      )}
-                    </p>
-
-                    {(scene.expressionAndGaze ||
-                      (scene.microActions && scene.microActions.length > 0)) && (
-                      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-stone-200/80 bg-white/80 px-3 py-2 text-[11px] text-zinc-700">
-                        {scene.expressionAndGaze && (
-                          <span>
-                            <strong>Biểu cảm &amp; Ánh mắt:</strong>{" "}
-                            {scene.expressionAndGaze}
-                          </span>
-                        )}
-                        {scene.microActions && scene.microActions.length > 0 && (
-                          <span className="flex flex-wrap items-center gap-1">
-                            <strong>Micro-actions:</strong>
-                            {scene.microActions.map((ma, mIdx) => (
-                              <span
-                                key={mIdx}
-                                className="rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-700"
-                              >
-                                {ma}
-                              </span>
-                            ))}
-                          </span>
-                        )}
+                    {/* Editable Action Description & On-Screen Text */}
+                    <div className="grid gap-2.5 lg:grid-cols-3">
+                      <div className="lg:col-span-2">
+                        <label className="mb-0.5 block text-[11px] font-semibold text-stone-600">
+                          Hành động KOC (Action Description)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={scene.actionDescription}
+                          onChange={(e) =>
+                            updateScene({ actionDescription: e.target.value })
+                          }
+                          placeholder="Mô tả tư thế, thao tác tay và chuyển động cụ thể của KOC..."
+                          className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs leading-relaxed text-zinc-800 focus:border-violet-500 focus:outline-none"
+                        />
                       </div>
-                    )}
-
-                    {scene.productFocus && scene.productFocus.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                        <span className="font-semibold text-stone-500">
-                          Điểm sản phẩm nhấn mạnh:
-                        </span>
-                        {scene.productFocus.map((pf, pIdx) => (
-                          <span
-                            key={pIdx}
-                            className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 font-medium text-amber-900"
-                          >
-                            {pf}
-                          </span>
-                        ))}
+                      <div>
+                        <label className="mb-0.5 block text-[11px] font-semibold text-amber-800">
+                          Text trên màn hình (On-Screen Text)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={scene.onScreenText || ""}
+                          onChange={(e) =>
+                            updateScene({ onScreenText: e.target.value })
+                          }
+                          placeholder="Câu hook / chữ ngắn hiển thị ở cảnh này..."
+                          className="w-full rounded-lg border border-amber-200 bg-amber-50/40 px-2.5 py-1.5 text-xs text-amber-950 focus:border-amber-500 focus:bg-white focus:outline-none"
+                        />
                       </div>
-                    )}
+                    </div>
+
+                    {/* Editable Expression & Gaze, Micro-Actions, Product Focus */}
+                    <div className="grid gap-2.5 sm:grid-cols-3">
+                      <div>
+                        <label className="mb-0.5 block text-[11px] font-semibold text-stone-600">
+                          Biểu cảm &amp; Ánh mắt (Expression &amp; Gaze)
+                        </label>
+                        <input
+                          type="text"
+                          value={scene.expressionAndGaze || ""}
+                          onChange={(e) =>
+                            updateScene({ expressionAndGaze: e.target.value })
+                          }
+                          placeholder="VD: Nhìn nghiêng cửa sổ rồi liếc camera cười nhẹ..."
+                          className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-zinc-800 focus:border-violet-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-0.5 block text-[11px] font-semibold text-stone-600">
+                          Micro-actions (phân tách dấu phẩy)
+                        </label>
+                        <input
+                          type="text"
+                          value={(scene.microActions ?? []).join(", ")}
+                          onChange={(e) =>
+                            updateScene({
+                              microActions: e.target.value
+                                .split(",")
+                                .map((s) => s.replace(/^\s+/, "")),
+                            })
+                          }
+                          onBlur={(e) =>
+                            updateScene({
+                              microActions: e.target.value
+                                .split(",")
+                                .map((s) => s.trim())
+                                .filter(Boolean),
+                            })
+                          }
+                          placeholder="VD: vuốt tóc, chạm nhẹ ve áo, nâng ly cafe"
+                          className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-zinc-800 focus:border-violet-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-0.5 block text-[11px] font-semibold text-stone-600">
+                          Điểm sản phẩm nhấn mạnh (dấu phẩy)
+                        </label>
+                        <input
+                          type="text"
+                          value={(scene.productFocus ?? []).join(", ")}
+                          onChange={(e) =>
+                            updateScene({
+                              productFocus: e.target.value
+                                .split(",")
+                                .map((s) => s.replace(/^\s+/, "")),
+                            })
+                          }
+                          onBlur={(e) =>
+                            updateScene({
+                              productFocus: e.target.value
+                                .split(",")
+                                .map((s) => s.trim())
+                                .filter(Boolean),
+                            })
+                          }
+                          placeholder="VD: form eo gọn, chất vải rủ, cúc gỗ"
+                          className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-zinc-800 focus:border-violet-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
 
                     <div>
                       <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
@@ -3029,11 +3307,9 @@ export function StudioClient({ productId }: { productId: number }) {
                         <textarea
                           rows={3}
                           value={scene.imagePrompt}
-                          onChange={(e) => {
-                            const next = [...editBrief.scenes];
-                            next[idx] = { ...scene, imagePrompt: e.target.value };
-                            setEditBrief({ ...editBrief, scenes: next });
-                          }}
+                          onChange={(e) =>
+                            updateScene({ imagePrompt: e.target.value })
+                          }
                           className="w-full rounded-lg border border-stone-200 bg-white p-2 font-mono text-[11px] leading-relaxed"
                         />
                       </div>
@@ -3044,20 +3320,16 @@ export function StudioClient({ productId }: { productId: number }) {
                         <textarea
                           rows={3}
                           value={scene.veoVideoPrompt}
-                          onChange={(e) => {
-                            const next = [...editBrief.scenes];
-                            next[idx] = {
-                              ...scene,
-                              veoVideoPrompt: e.target.value,
-                            };
-                            setEditBrief({ ...editBrief, scenes: next });
-                          }}
+                          onChange={(e) =>
+                            updateScene({ veoVideoPrompt: e.target.value })
+                          }
                           className="w-full rounded-lg border border-stone-200 bg-white p-2 font-mono text-[11px] leading-relaxed"
                         />
                       </div>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -3162,7 +3434,7 @@ export function StudioClient({ productId }: { productId: number }) {
                         let refIdx = 4;
                         if (stylingRefPhotos.length > 0) {
                           refChecklist.push(
-                            `${refIdx++}. Paired Styling Ref Photos: ${stylingRefPhotos.map((s) => s.name).join(", ")}`
+                            `${refIdx++}. Single Outfit Styling Board Collage PNG (${stylingRefPhotos.length} paired items: ${stylingRefPhotos.map((s) => s.name).join(", ")}) — attach THIS 1 combined Outfit Board image instead of separate accessory photos`
                           );
                         }
                         if (activeBrief.backgroundImageUrl) {
@@ -3196,10 +3468,14 @@ export function StudioClient({ productId }: { productId: number }) {
                             : null,
                           ``,
                           stylingList.length > 0
-                            ? `=== PAIRED STYLING OUTFIT & ACCESSORIES LOCK (DO NOT CHANGE) ===\n${stylingList
+                            ? `=== PAIRED STYLING OUTFIT & ACCESSORIES LOCK (100% MATCH FROM OUTFIT BOARD — DO NOT CHANGE) ===\n${
+                                stylingRefPhotos.length > 0
+                                  ? `Reference the single attached "OUTFIT STYLING BOARD" collage PNG and reproduce EVERY paired item below with 100% identical color, material, silhouette, and hardware (ZERO color swaps or missing items):\n`
+                                  : ""
+                              }${stylingList
                                 .map(
-                                  (s) =>
-                                    `- ${s.name}: ${s.englishVisualLock || s.name}`
+                                  (s, sIdx) =>
+                                    `${sIdx + 1}. ${s.name}: ${s.englishVisualLock || s.name}`
                                 )
                                 .join("\n")}`
                             : null,
@@ -3223,6 +3499,28 @@ export function StudioClient({ productId }: { productId: number }) {
                       <ClipboardCopy className="h-3.5 w-3.5" />
                       <span>Copy Prompt Try-on 4K (Flow)</span>
                     </button>
+
+                    {(product.stylingItems ?? []).some((s) => s.imageUrl) && (
+                      <button
+                        type="button"
+                        disabled={outfitBoardLoading}
+                        onClick={() =>
+                          handleGenerateAndDownloadOutfitBoard(
+                            product.stylingItems ?? []
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                      >
+                        {outfitBoardLoading ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <LayoutGrid className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          Tạo &amp; Tải Outfit Board (1 ảnh ghép cho Flow)
+                        </span>
+                      </button>
+                    )}
 
                     <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-medium text-purple-100 hover:bg-white/10">
                       <Upload className="h-3.5 w-3.5" />
@@ -3260,29 +3558,61 @@ export function StudioClient({ productId }: { productId: number }) {
                       : "Ảnh Face KOC (chính diện)",
                     `Ảnh sản phẩm gốc${product.selectedColor ? ` (${product.selectedColor})` : ""}`,
                     ...(stylingRefPhotos.length > 0
-                      ? [`Ảnh đồ phối (${stylingRefPhotos.map((s) => s.name).join(", ")})`]
+                      ? [
+                          `1 ảnh Outfit Board Collage (${stylingRefPhotos.length} món: ${stylingRefPhotos.map((s) => s.name).join(", ")})`,
+                        ]
                       : []),
                     ...(activeBrief.backgroundImageUrl
                       ? [`Ảnh nền "${activeBrief.backgroundLabel || "phòng cố định"}"`]
                       : []),
                   ];
                   return (
-                    <p className="rounded-xl border border-violet-400/20 bg-violet-500/[0.07] px-3.5 py-2 text-[11px] leading-relaxed text-purple-100/80">
-                      <span className="font-semibold text-violet-200">
-                        Hướng dẫn tạo thủ công (Gemini / Flow):
-                      </span>{" "}
-                      Copy prompt trên và đính kèm ảnh tham chiếu:{" "}
-                      <span className="font-medium text-white">
-                        {masterRefs.join(" / ")}
-                      </span>
-                      {!activeBrief.backgroundImageUrl && (
-                        <span className="text-purple-200/65">
-                          {" "}
-                          (không cần ảnh nền — AI tự dựng theo concept &ldquo;{getScenarioMeta(activeBrief.scenario).label}&rdquo;)
+                    <div className="space-y-2.5">
+                      <p className="rounded-xl border border-violet-400/20 bg-violet-500/[0.07] px-3.5 py-2 text-[11px] leading-relaxed text-purple-100/80">
+                        <span className="font-semibold text-violet-200">
+                          Hướng dẫn tạo thủ công (Gemini / Flow):
+                        </span>{" "}
+                        Copy prompt trên và đính kèm ảnh tham chiếu:{" "}
+                        <span className="font-medium text-white">
+                          {masterRefs.join(" / ")}
                         </span>
+                        {!activeBrief.backgroundImageUrl && (
+                          <span className="text-purple-200/65">
+                            {" "}
+                            (không cần ảnh nền — AI tự dựng theo concept &ldquo;{getScenarioMeta(activeBrief.scenario).label}&rdquo;)
+                          </span>
+                        )}
+                        .
+                      </p>
+
+                      {outfitBoardPreviewUrl && (
+                        <div className="studio-dark-subcard flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+                          <div className="flex items-center gap-3">
+                            <img
+                              src={outfitBoardPreviewUrl}
+                              alt="Outfit Board Preview"
+                              className="h-16 w-16 rounded-lg border border-white/15 bg-white object-contain p-0.5"
+                            />
+                            <div className="text-xs">
+                              <div className="font-semibold text-amber-200">
+                                Outfit Board Collage đã sẵn sàng ({stylingRefPhotos.length} món)
+                              </div>
+                              <div className="text-[11px] text-purple-200/70">
+                                Đính kèm đúng 1 ảnh ghép này sang Google Flow thay cho ảnh lẻ từng phụ kiện.
+                              </div>
+                            </div>
+                          </div>
+                          <a
+                            href={outfitBoardPreviewUrl}
+                            download={`outfit-board-campaign-${product.id}.png`}
+                            className="inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                          >
+                            <Download className="h-3 w-3" />
+                            <span>Tải lại PNG</span>
+                          </a>
+                        </div>
                       )}
-                      .
-                    </p>
+                    </div>
                   );
                 })()}
 
@@ -3449,60 +3779,152 @@ export function StudioClient({ productId }: { productId: number }) {
                         )}
                       </div>
 
-                      {activeAsset?.qaReport ? (
-                        <div className="space-y-2">
-                          <ScoreRing
-                            score={activeAsset.qaReport.kocIdentityMatch}
-                            label="Core KOC Identity"
-                            sub="Khuôn mặt, tóc, vóc dáng"
-                            color="#a855f7"
-                          />
-                          <ScoreRing
-                            score={activeAsset.qaReport.patternAndPrintMatch}
-                            label="Pattern & Print Lock"
-                            sub="Họa tiết, đường may, logo"
-                            color="#ec4899"
-                          />
-                          <ScoreRing
-                            score={activeAsset.qaReport.silhouetteAndCutMatch}
-                            label="Silhouette & Fit"
-                            sub="Phom dáng, cổ & chiều dài"
-                            color="#f59e0b"
-                          />
-                          <ScoreRing
-                            score={activeAsset.qaReport.colorAccuracy}
-                            label="Color Accuracy"
-                            sub="Độ chuẩn màu sắc thật"
-                            color="#10b981"
-                          />
+                      {activeAsset?.qaReport ? (() => {
+                        const qa = activeAsset.qaReport;
+                        const details = qa.criteriaDetails;
+                        const showStylingRing =
+                          qa.stylingAndAccessoriesMatch !== undefined ||
+                          (product.stylingItems?.length ?? 0) > 0;
+                        const criteriaRows = [
+                          {
+                            key: "kocIdentity" as const,
+                            score: qa.kocIdentityMatch,
+                            label: "Core KOC Identity",
+                            sub: "Khuôn mặt, tóc, vóc dáng",
+                            color: "#a855f7",
+                            detail: details?.kocIdentity,
+                          },
+                          {
+                            key: "patternAndPrint" as const,
+                            score: qa.patternAndPrintMatch,
+                            label: "Pattern & Print Lock",
+                            sub: "Họa tiết, đường may, logo",
+                            color: "#ec4899",
+                            detail: details?.patternAndPrint,
+                          },
+                          {
+                            key: "silhouetteAndCut" as const,
+                            score: qa.silhouetteAndCutMatch,
+                            label: "Silhouette & Fit",
+                            sub: "Phom dáng, cổ & chiều dài",
+                            color: "#f59e0b",
+                            detail: details?.silhouetteAndCut,
+                          },
+                          {
+                            key: "colorAccuracy" as const,
+                            score: qa.colorAccuracy,
+                            label: "Color Accuracy",
+                            sub: "Độ chuẩn màu sắc thật",
+                            color: "#10b981",
+                            detail: details?.colorAccuracy,
+                          },
+                          ...(showStylingRing
+                            ? [
+                                {
+                                  key: "stylingAndAccessories" as const,
+                                  score: qa.stylingAndAccessoriesMatch ?? 100,
+                                  label: "Đồ phối & Phụ kiện",
+                                  sub: "Áo trong, quần/váy, giày, túi, kính",
+                                  color: "#38bdf8",
+                                  detail: details?.stylingAndAccessories,
+                                },
+                              ]
+                            : []),
+                        ];
 
-                          <div
-                            className={cn(
-                              "rounded-xl border p-3 text-xs",
-                              activeAsset.qaReport.passed
-                                ? "border-emerald-400/30 bg-emerald-500/10 text-emerald-200"
-                                : "border-amber-400/30 bg-amber-500/10 text-amber-200"
-                            )}
-                          >
-                            <div className="font-bold">
-                              Tổng điểm: {activeAsset.qaReport.overallScore}/100 ·{" "}
-                              {activeAsset.qaReport.passed
-                                ? "Đạt chuẩn duyệt"
-                                : "Cần kiểm tra lại"}
+                        const collectedFixPrompts = criteriaRows
+                          .filter((r) => r.score < 100)
+                          .map((r) => r.detail?.fixPrompt?.trim() || "")
+                          .filter(Boolean);
+                        const allFixesToAppend =
+                          collectedFixPrompts.length > 0
+                            ? collectedFixPrompts
+                            : qa.issues;
+
+                        return (
+                          <div className="space-y-2">
+                            {criteriaRows.map((row) => (
+                              <div key={row.key} className="space-y-1">
+                                <ScoreRing
+                                  score={row.score}
+                                  label={row.label}
+                                  sub={row.sub}
+                                  color={row.color}
+                                />
+                                {row.score < 100 &&
+                                  (row.detail?.reason || row.detail?.fixPrompt) && (
+                                    <div className="flex items-start justify-between gap-2 rounded-lg border border-amber-400/25 bg-amber-500/10 px-2.5 py-1.5 text-[10px] leading-snug text-amber-200">
+                                      <span className="flex-1">
+                                        {row.detail.reason || row.detail.fixPrompt}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          appendTryOnFeedback(
+                                            row.detail?.fixPrompt ||
+                                              row.detail?.reason ||
+                                              ""
+                                          );
+                                          showToast(
+                                            `Đã ghép fix "${row.label}" vào Ghi chú tạo lại!`
+                                          );
+                                        }}
+                                        className="shrink-0 rounded bg-amber-400/20 px-1.5 py-0.5 font-bold text-amber-100 hover:bg-amber-400/35"
+                                      >
+                                        + Ghép fix
+                                      </button>
+                                    </div>
+                                  )}
+                              </div>
+                            ))}
+
+                            <div
+                              className={cn(
+                                "rounded-xl border p-3 text-xs",
+                                qa.passed
+                                  ? "border-emerald-400/30 bg-emerald-500/10 text-emerald-200"
+                                  : "border-amber-400/30 bg-amber-500/10 text-amber-200"
+                              )}
+                            >
+                              <div className="font-bold">
+                                Tổng điểm: {qa.overallScore}/100 ·{" "}
+                                {qa.passed
+                                  ? "Đạt chuẩn duyệt"
+                                  : "Cần kiểm tra lại"}
+                              </div>
+                              <p className="mt-1 text-[11px] opacity-90">
+                                {qa.verdict}
+                              </p>
+                              {qa.issues.length > 0 && (
+                                <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[10px] text-amber-200/90">
+                                  {qa.issues.map((iss, i) => (
+                                    <li key={i}>{iss}</li>
+                                  ))}
+                                </ul>
+                              )}
+                              {allFixesToAppend.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    appendTryOnFeedback(
+                                      allFixesToAppend.join("; ")
+                                    );
+                                    showToast(
+                                      `Đã ghép ${allFixesToAppend.length} lỗi QA vào Ghi chú tạo lại!`
+                                    );
+                                  }}
+                                  className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-300/40 bg-amber-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                  <span>
+                                    Ghép tất cả lỗi vào Ghi chú tạo lại
+                                  </span>
+                                </button>
+                              )}
                             </div>
-                            <p className="mt-1 text-[11px] opacity-90">
-                              {activeAsset.qaReport.verdict}
-                            </p>
-                            {activeAsset.qaReport.issues.length > 0 && (
-                              <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[10px] text-amber-200/90">
-                                {activeAsset.qaReport.issues.map((iss, i) => (
-                                  <li key={i}>{iss}</li>
-                                ))}
-                              </ul>
-                            )}
                           </div>
-                        </div>
-                      ) : (
+                        );
+                      })() : (
                         <div className="flex aspect-[3/4] items-center justify-center rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-center text-xs text-purple-200/60">
                           Chỉ số Consistency Score sẽ tự động chấm ngay khi có ảnh Master Try-on.
                         </div>
@@ -3650,19 +4072,54 @@ export function StudioClient({ productId }: { productId: number }) {
                           <button
                             type="button"
                             onClick={async () => {
+                              const stylingLockLines = (
+                                product.stylingItems ?? []
+                              )
+                                .filter(
+                                  (s) =>
+                                    s.name?.trim() ||
+                                    s.englishVisualLock?.trim()
+                                )
+                                .map(
+                                  (s) =>
+                                    `- ${s.name}: ${s.englishVisualLock || s.name}`
+                                );
                               const anglePrompt = [
-                                `Using the attached Master Try-on photo as the exact reference for the KOC, outfit, and room lighting, generate a new 9:16 vertical camera angle for Scene ${scene.sceneNumber} (${scene.shotType}):`,
+                                `Using the attached Master Try-on photo as the exact reference for the KOC, outfit, and environment, generate a NEW 9:16 vertical camera angle & pose keyframe for Scene ${scene.sceneNumber} (${scene.title}):`,
                                 ``,
-                                `SCENE DIRECTION:`,
+                                `=== MANDATORY POSE & FRAMING CHANGE (CRITICAL) ===`,
+                                `- DO NOT repeat the exact standing pose, framing, or camera distance of the Master Try-on photo. Clearly change KOC's pose, body angle, camera framing, and facial expression to match this scene:`,
+                                `- Shot Type / Framing: ${scene.shotType}`,
+                                `- Camera Movement Context: ${scene.cameraMovement}`,
+                                `- Action & Pose: ${scene.actionDescription}`,
+                                scene.expressionAndGaze
+                                  ? `- Expression & Eye Gaze: ${scene.expressionAndGaze}`
+                                  : null,
+                                scene.microActions?.length
+                                  ? `- Micro-actions: ${scene.microActions.join("; ")}`
+                                  : null,
+                                ``,
+                                `=== SCENE DIRECTION ===`,
                                 scene.imagePrompt,
                                 ``,
-                                `STRICT LOCKS:`,
-                                `- Keep 100% identical KOC face, hair, body, and exact product details (${product.analysis?.englishProductLockPrompt || product.name}).`,
-                                `- Keep identical room background and natural daylight. Photorealistic 9:16 vertical photo, no text/watermark.`,
-                              ].join("\n");
+                                `=== BACKGROUND LOCK (CRITICAL) ===`,
+                                activeBrief.backgroundImageUrl
+                                  ? `- Preserve 100% IDENTICAL walls, flooring, furniture, architectural layout, decor, and directional daylight from the attached Master Try-on AND the Locked Background photo ("${activeBrief.backgroundLabel || "Locked background"}"). ZERO room redesign or lighting shift.`
+                                  : `- Preserve 100% IDENTICAL walls, flooring, furniture/props, background architecture, and directional daylight from the attached Master Try-on photo (${getScenarioMeta(activeBrief.scenario).englishEnvironmentLock}). ZERO background drift or lighting shift.`,
+                                ``,
+                                `=== STRICT IDENTITY & MAIN PRODUCT LOCK ===`,
+                                `- Keep 100% identical KOC face, hair, slender body proportions (${koc?.heightCm || 167}cm / ${koc?.weightKg || 48}kg), and exact main product details (${product.analysis?.englishProductLockPrompt || product.name}${product.selectedColor ? `, colorway: ${product.selectedColor}` : ""}).`,
+                                stylingLockLines.length > 0
+                                  ? `\n=== PAIRED STYLING LOCK (100% MATCH — ZERO COLOR SWAP) ===\n${stylingLockLines.join("\n")}`
+                                  : null,
+                                ``,
+                                `Photorealistic 9:16 vertical 4K fashion photograph, natural fabric creases, real skin texture, ZERO text or watermark.`,
+                              ]
+                                .filter((line) => line !== null)
+                                .join("\n");
                               await copyToClipboard(anglePrompt);
                               showToast(
-                                `Đã copy Prompt góc quay Cảnh ${scene.sceneNumber}! Dán vào Gemini Web kèm ảnh Master Try-on rồi upload lên.`
+                                `Đã copy Prompt góc quay Cảnh ${scene.sceneNumber} (đổi tư thế + khóa nền 100%) sang Google Flow!`
                               );
                             }}
                             title="Copy Prompt tạo ảnh góc quay miễn phí (Gemini Web / Pro)"
@@ -3704,76 +4161,19 @@ export function StudioClient({ productId }: { productId: number }) {
                           )}
                         </div>
 
-                        {(() => {
-                          const text = `${scene.shotType} ${scene.title} ${scene.imagePrompt}`.toLowerCase();
-                          const availableMakeups = koc?.makeupPresets?.length
-                            ? koc.makeupPresets
-                            : DEFAULT_MAKEUP_PRESETS;
-                          const activeMakeup =
-                            availableMakeups.find(
-                              (m) =>
-                                m.id === (activeBrief.makeupPresetId || makeupPresetId)
-                            ) ?? availableMakeups[0];
-                          const faceLabel = activeMakeup?.imageUrl
-                            ? `Ảnh Makeup "${activeMakeup.name}"`
-                            : "Ảnh Face KOC";
-                          const isDetailOnly =
-                            /(shoe|footwear|heel|foot|feet|ankle|step|sole|macro|fabric|texture|stitch|button|zipper|collar|sleeve|hem|cận chất|chi tiết|giày|cận chân|bàn chân|đường may|họa tiết)/.test(
-                              text
-                            ) &&
-                            !/(full-body|full body|toàn thân|face|portrait|nửa người|trung cảnh)/.test(
-                              text
-                            );
-                          const isSideAngle =
-                            /(side|profile|3\/4|three-quarter|turn|back|over-shoulder|over the shoulder|nghiêng|xoay|góc 3\/4|sau lưng)/.test(
-                              text
-                            );
-                          const isCloseOrMedium =
-                            /(face|close-up|closeup|portrait|medium|waist|chest|mirror|smile|talk|cận mặt|trung cảnh|nửa người|gương)/.test(
-                              text
-                            );
-                          const stylingRefPhotos = (product.stylingItems ?? []).filter(
-                            (s) => s.imageUrl && (s.name?.trim() || s.englishVisualLock?.trim())
-                          );
-
-                          const sceneRefs: string[] = ["Ảnh Master Try-on"];
-                          if (isDetailOnly) {
-                            sceneRefs.push("Ảnh sản phẩm gốc");
-                          } else {
-                            sceneRefs.push(faceLabel);
-                            if (isSideAngle && (koc?.extraImageUrls?.length ?? 0) > 0) {
-                              sceneRefs.push("Ảnh góc nghiêng 3/4 KOC");
-                            }
-                            sceneRefs.push("Ảnh sản phẩm gốc");
-                            if (!isCloseOrMedium && stylingRefPhotos.length > 0) {
-                              sceneRefs.push("Ảnh đồ phối");
-                            }
-                            if (!isCloseOrMedium && activeBrief.backgroundImageUrl) {
-                              sceneRefs.push(
-                                `Ảnh nền "${activeBrief.backgroundLabel || "phòng cố định"}"`
-                              );
-                            }
-                          }
-
-                          return (
-                            <p className="text-[11px] leading-snug text-stone-500">
-                              <span className="font-semibold text-violet-700">
-                                Tạo thủ công:
-                              </span>{" "}
-                              Copy prompt &amp; thêm ảnh tham chiếu:{" "}
-                              <span className="font-medium text-zinc-700">
-                                {sceneRefs.join(" / ")}
-                              </span>
-                              {isDetailOnly && (
-                                <span className="text-stone-400">
-                                  {" "}
-                                  (không cần ảnh mặt)
-                                </span>
-                              )}
-                              .
-                            </p>
-                          );
-                        })()}
+                        <p className="rounded-lg border border-violet-100 bg-violet-50/50 px-2.5 py-1.5 text-[11px] leading-snug text-stone-600">
+                          <span className="font-semibold text-violet-800">
+                            Flow Keyframe:
+                          </span>{" "}
+                          Đính kèm:{" "}
+                          <span className="font-semibold text-zinc-800">
+                            Master Try-on
+                            {activeBrief.backgroundImageUrl
+                              ? ` + Ảnh nền khóa "${activeBrief.backgroundLabel || "phòng cố định"}"`
+                              : ""}
+                          </span>
+                          .
+                        </p>
                       </div>
                     );
                   })}
@@ -3871,6 +4271,9 @@ export function StudioClient({ productId }: { productId: number }) {
 
                     const effectiveImage =
                       sa.angleImageUrl || activeAsset?.masterTryOnImageUrl || null;
+                    const recommendedSec: 4 | 8 =
+                      scene.recommendedClipSec ??
+                      (scene.durationSec <= 5 ? 4 : 8);
 
                     return (
                       <div
@@ -3878,17 +4281,27 @@ export function StudioClient({ productId }: { productId: number }) {
                         className="studio-card flex flex-col space-y-3 p-4"
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div>
+                          <div className="space-y-1">
                             <div className="text-sm font-bold text-zinc-900">
                               SC-0{scene.sceneNumber}: {scene.title}
                             </div>
-                            <div className="text-[11px] text-stone-500">
-                              {scene.cameraMovement} · {scene.durationSec}s
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500">
+                              <span>
+                                {scene.cameraMovement} · {scene.durationSec}s
+                              </span>
+                              <span className="rounded-md bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800">
+                                Gợi ý Veo 3: {recommendedSec}s
+                              </span>
                             </div>
+                            {scene.beatSyncCue && (
+                              <div className="inline-block rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-900">
+                                Beat: {scene.beatSyncCue}
+                              </div>
+                            )}
                           </div>
                           <span
                             className={cn(
-                              "rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                              "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold",
                               sa.status === "done"
                                 ? "bg-emerald-100 text-emerald-800"
                                 : sa.status === "rendering_video"
@@ -4003,6 +4416,16 @@ export function StudioClient({ productId }: { productId: number }) {
                             </label>
                           </div>
 
+                          <div className="rounded-lg border border-indigo-100 bg-indigo-50/60 px-2.5 py-2 text-[11px] leading-snug text-indigo-950">
+                            <strong>Google Flow (Veo 3):</strong> Chọn{" "}
+                            <strong>
+                              Frames to Video → First Frame = Ảnh Keyframe Cảnh SC-0
+                              {scene.sceneNumber}
+                            </strong>{" "}
+                            (không cần đính kèm lại ảnh KOC/SP gốc) · Thời lượng gợi ý:{" "}
+                            <strong>{recommendedSec}s</strong>.
+                          </div>
+
                           {sa.videoUrl && (
                             <button
                               type="button"
@@ -4024,6 +4447,7 @@ export function StudioClient({ productId }: { productId: number }) {
 
               {/* Voiceover KOC + FFmpeg.wasm 720p/1080p Stitcher */}
               <VideoStitcher
+                key={activeBrief.id}
                 briefId={activeBrief.id}
                 productName={product.name}
                 productThumbnailUrl={product.imageUrls?.[0] || null}
@@ -4040,6 +4464,12 @@ export function StudioClient({ productId }: { productId: number }) {
                 savedVoiceoverAudioUrl={activeAsset?.voiceoverAudioUrl}
                 scenes={readyStitchScenes}
                 savedFinalMp4Url={activeAsset?.finalMp4Url}
+                savedAutoEditConfig={activeAsset?.autoEditConfig ?? null}
+                onAutoEditConfigSaved={(cfg) => {
+                  if (activeAsset) {
+                    upsertAssetInState({ ...activeAsset, autoEditConfig: cfg });
+                  }
+                }}
                 onAssetUpdated={upsertAssetInState}
                 onFinalSaved={(url) => {
                   if (activeAsset) {

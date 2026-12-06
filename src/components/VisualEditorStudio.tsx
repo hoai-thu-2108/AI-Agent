@@ -31,6 +31,7 @@ import type {
 import type {
   AudioMasterConfig,
   AutoEditColorPreset,
+  AutoEditSavedConfig,
   AutoEditTextTimingMode,
   DeliveryMode,
   SceneSpeakingMode,
@@ -55,6 +56,11 @@ export interface VisualEditorStudioProps {
   audioConfig: AudioMasterConfig;
   voiceDurationSec: number | null;
   savedFinalMp4Url?: string | null;
+  savedVisualConfig?: AutoEditSavedConfig["visual"] | null;
+  onVisualConfigChange?: (
+    visual: NonNullable<AutoEditSavedConfig["visual"]>
+  ) => void;
+  onBeforeExport?: () => Promise<void>;
   onApplySmartAudioPreset: () => void;
   onFinalSaved: (finalMp4Url: string | null) => void;
 }
@@ -87,11 +93,54 @@ export function VisualEditorStudio({
   audioConfig,
   voiceDurationSec,
   savedFinalMp4Url,
+  savedVisualConfig,
+  onVisualConfigChange,
+  onBeforeExport,
   onApplySmartAudioPreset,
   onFinalSaved,
 }: VisualEditorStudioProps) {
-  const [ordered, setOrdered] = useState<PipelineSceneInput[]>(() =>
-    scenes.map((s) => ({
+  const [ordered, setOrdered] = useState<PipelineSceneInput[]>(() => {
+    const savedList = savedVisualConfig?.orderedScenes;
+    if (savedList && savedList.length > 0) {
+      const sceneMap = new Map(scenes.map((s) => [s.sceneNumber, s]));
+      const result: PipelineSceneInput[] = [];
+      const used = new Set<number>();
+      for (const saved of savedList) {
+        const fresh = sceneMap.get(saved.sceneNumber);
+        if (!fresh) continue;
+        used.add(saved.sceneNumber);
+        result.push({
+          sceneNumber: fresh.sceneNumber,
+          title: fresh.title,
+          videoUrl: fresh.videoUrl,
+          overlayText: saved.overlayText ?? fresh.defaultText ?? "",
+          voiceText: fresh.voiceText || "",
+          speakingMode: fresh.speakingMode,
+          trimStartSec: saved.trimStartSec ?? "",
+          trimDurationSec: saved.trimDurationSec ?? "",
+          speed: saved.speed ?? 1,
+          speedProfile: (saved.speedProfile ?? "normal") as AutoEditSpeedProfile,
+        });
+      }
+      for (const s of scenes) {
+        if (used.has(s.sceneNumber)) continue;
+        result.push({
+          sceneNumber: s.sceneNumber,
+          title: s.title,
+          videoUrl: s.videoUrl,
+          overlayText: s.defaultText || "",
+          voiceText: s.voiceText || "",
+          speakingMode: s.speakingMode,
+          trimStartSec: "",
+          trimDurationSec: "",
+          speed: 1,
+          speedProfile: "normal",
+        });
+      }
+      return result;
+    }
+
+    return scenes.map((s) => ({
       sceneNumber: s.sceneNumber,
       title: s.title,
       videoUrl: s.videoUrl,
@@ -102,47 +151,67 @@ export function VisualEditorStudio({
       trimDurationSec: "",
       speed: 1,
       speedProfile: "normal",
-    }))
-  );
+    }));
+  });
 
-  // Text Timing, Layer 2 & Auto-Caption state (initialized from Skill 06 v3)
+  // Text Timing, Layer 2 & Auto-Caption state (hydrated from savedVisualConfig or Skill 06 v3)
   const [textTimingMode, setTextTimingMode] = useState<AutoEditTextTimingMode>(
-    smartPreset.textTimingMode
+    savedVisualConfig?.textTimingMode ?? smartPreset.textTimingMode
   );
-  const [enableTextFadeIn, setEnableTextFadeIn] = useState(true);
+  const [enableTextFadeIn, setEnableTextFadeIn] = useState(
+    savedVisualConfig?.enableTextFadeIn ?? true
+  );
   const [textPreset, setTextPreset] = useState<AutoEditTextPreset>(
-    smartPreset.textPreset
+    savedVisualConfig?.textPreset ?? smartPreset.textPreset
   );
   const [textPosition, setTextPosition] = useState<AutoEditTextPosition>(
-    smartPreset.textPosition
+    savedVisualConfig?.textPosition ?? smartPreset.textPosition
   );
   const [enableWatermark, setEnableWatermark] = useState(
-    smartPreset.enableWatermark
+    savedVisualConfig?.enableWatermark ?? smartPreset.enableWatermark
   );
-  const [watermarkText, setWatermarkText] = useState("Xu 1m67 Phối Đồ ↓");
+  const [watermarkText, setWatermarkText] = useState(
+    savedVisualConfig?.watermarkText ?? "Xu 1m67 Phối Đồ ↓"
+  );
   const [enableLookBadge, setEnableLookBadge] = useState(
-    smartPreset.enableLookBadge
+    savedVisualConfig?.enableLookBadge ?? smartPreset.enableLookBadge
   );
   const [enableAutoCaption, setEnableAutoCaption] = useState(
-    smartPreset.enableAutoCaption
+    savedVisualConfig?.enableAutoCaption ?? smartPreset.enableAutoCaption
   );
   const [transitionMode, setTransitionMode] = useState<AutoEditTransitionMode>(
-    smartPreset.transitionMode
+    savedVisualConfig?.transitionMode ?? smartPreset.transitionMode
   );
-  const [exportQuality, setExportQuality] = useState<"720p" | "1080p">("1080p");
+  const [exportQuality, setExportQuality] = useState<"720p" | "1080p">(
+    savedVisualConfig?.exportQuality ?? "720p"
+  );
 
   // Collapsible Advanced Panel (Đợt 2: Color Matching, Split-Screen 50/50, PiP)
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [colorPreset, setColorPreset] = useState<AutoEditColorPreset>(
-    smartPreset.colorPreset
+    savedVisualConfig?.colorPreset ?? smartPreset.colorPreset
   );
-  const [enableSplitScreen, setEnableSplitScreen] = useState(false);
-  const [splitLeftIdx, setSplitLeftIdx] = useState(0);
-  const [splitRightIdx, setSplitRightIdx] = useState(1);
-  const [splitLeftLabel, setSplitLeftLabel] = useState("ĐI HỌC");
-  const [splitRightLabel, setSplitRightLabel] = useState("ĐI CHƠI");
-  const [enablePip, setEnablePip] = useState(false);
-  const [pipBadgeText, setPipBadgeText] = useState("9,25/10 · Gọn eo");
+  const [enableSplitScreen, setEnableSplitScreen] = useState(
+    savedVisualConfig?.enableSplitScreen ?? false
+  );
+  const [splitLeftIdx, setSplitLeftIdx] = useState(
+    savedVisualConfig?.splitLeftIdx ?? 0
+  );
+  const [splitRightIdx, setSplitRightIdx] = useState(
+    savedVisualConfig?.splitRightIdx ?? 1
+  );
+  const [splitLeftLabel, setSplitLeftLabel] = useState(
+    savedVisualConfig?.splitLeftLabel ?? "ĐI HỌC"
+  );
+  const [splitRightLabel, setSplitRightLabel] = useState(
+    savedVisualConfig?.splitRightLabel ?? "ĐI CHƠI"
+  );
+  const [enablePip, setEnablePip] = useState(
+    savedVisualConfig?.enablePip ?? false
+  );
+  const [pipBadgeText, setPipBadgeText] = useState(
+    savedVisualConfig?.pipBadgeText ?? "9,25/10 · Gọn eo"
+  );
 
   // Render & Upload state
   const [stitching, setStitching] = useState(false);
@@ -155,34 +224,100 @@ export function VisualEditorStudio({
 
   useEffect(() => {
     setOrdered((prev) => {
-      const existingMap = new Map(prev.map((p) => [p.sceneNumber, p]));
-      return scenes.map((s) => {
-        const old = existingMap.get(s.sceneNumber);
-        return (
-          old
-            ? {
-                ...old,
-                videoUrl: s.videoUrl,
-                title: s.title,
-                voiceText: s.voiceText ?? old.voiceText,
-                speakingMode: s.speakingMode ?? old.speakingMode,
-              }
-            : {
-                sceneNumber: s.sceneNumber,
-                title: s.title,
-                videoUrl: s.videoUrl,
-                overlayText: s.defaultText || "",
-                voiceText: s.voiceText || "",
-                speakingMode: s.speakingMode,
-                trimStartSec: "",
-                trimDurationSec: "",
-                speed: 1,
-                speedProfile: "normal" as AutoEditSpeedProfile,
-              }
-        );
-      });
+      const nextSceneMap = new Map(scenes.map((s) => [s.sceneNumber, s]));
+      const kept: PipelineSceneInput[] = [];
+      const seen = new Set<number>();
+
+      // Preserve existing order in `prev` for all scenes that still exist
+      for (const old of prev) {
+        const fresh = nextSceneMap.get(old.sceneNumber);
+        if (!fresh) continue;
+        seen.add(old.sceneNumber);
+        kept.push({
+          ...old,
+          videoUrl: fresh.videoUrl,
+          title: fresh.title,
+          voiceText: fresh.voiceText ?? old.voiceText,
+          speakingMode: fresh.speakingMode ?? old.speakingMode,
+        });
+      }
+
+      // Append any newly added scenes at the end (hydrating from savedVisualConfig if present)
+      const savedMap = new Map(
+        (savedVisualConfig?.orderedScenes ?? []).map((sc) => [sc.sceneNumber, sc])
+      );
+      for (const s of scenes) {
+        if (seen.has(s.sceneNumber)) continue;
+        const saved = savedMap.get(s.sceneNumber);
+        kept.push({
+          sceneNumber: s.sceneNumber,
+          title: s.title,
+          videoUrl: s.videoUrl,
+          overlayText: saved?.overlayText ?? s.defaultText ?? "",
+          voiceText: s.voiceText || "",
+          speakingMode: s.speakingMode,
+          trimStartSec: saved?.trimStartSec ?? "",
+          trimDurationSec: saved?.trimDurationSec ?? "",
+          speed: saved?.speed ?? 1,
+          speedProfile: (saved?.speedProfile ?? "normal") as AutoEditSpeedProfile,
+        });
+      }
+
+      return kept;
     });
-  }, [scenes]);
+  }, [scenes, savedVisualConfig]);
+
+  useEffect(() => {
+    onVisualConfigChange?.({
+      orderedScenes: ordered.map((s) => ({
+        sceneNumber: s.sceneNumber,
+        overlayText: s.overlayText,
+        trimStartSec: s.trimStartSec,
+        trimDurationSec: s.trimDurationSec,
+        speed: s.speed,
+        speedProfile: s.speedProfile,
+      })),
+      textTimingMode,
+      enableTextFadeIn,
+      textPreset,
+      textPosition,
+      enableWatermark,
+      watermarkText,
+      enableLookBadge,
+      enableAutoCaption,
+      transitionMode,
+      exportQuality,
+      colorPreset,
+      enableSplitScreen,
+      splitLeftIdx,
+      splitRightIdx,
+      splitLeftLabel,
+      splitRightLabel,
+      enablePip,
+      pipBadgeText,
+    });
+  }, [
+    ordered,
+    textTimingMode,
+    enableTextFadeIn,
+    textPreset,
+    textPosition,
+    enableWatermark,
+    watermarkText,
+    enableLookBadge,
+    enableAutoCaption,
+    transitionMode,
+    exportQuality,
+    colorPreset,
+    enableSplitScreen,
+    splitLeftIdx,
+    splitRightIdx,
+    splitLeftLabel,
+    splitRightLabel,
+    enablePip,
+    pipBadgeText,
+    onVisualConfigChange,
+  ]);
 
   function handleApplySmartPresetAll() {
     onApplySmartAudioPreset();
@@ -264,6 +399,7 @@ export function VisualEditorStudio({
     setStitching(true);
     setProgressText("Đang khởi tạo Agent 06B (FFmpeg.wasm)...");
     try {
+      await onBeforeExport?.();
       const blob = await renderAutoEditMp4({
         scenes: ordered,
         exportQuality,
@@ -507,11 +643,11 @@ export function VisualEditorStudio({
                 >
                   <option value="top">
                     {enableAutoCaption
-                      ? "Vị trí Hook: Khóa Phía trên (Tránh đè Caption)"
-                      : "Vị trí chữ: Phía trên (~16%)"}
+                      ? "Vị trí Hook: Khóa Trên (An toàn 8.5% · Tránh Caption)"
+                      : "Vị trí chữ: Trên (An toàn 8.5%)"}
                   </option>
-                  <option value="center">Vị trí chữ: Giữa khung hình</option>
-                  <option value="bottom">Vị trí chữ: Phía dưới (~76%)</option>
+                  <option value="center">Vị trí chữ: Giữa</option>
+                  <option value="bottom">Vị trí chữ: Dưới (An toàn 70%)</option>
                 </select>
               </div>
             )}
@@ -831,18 +967,6 @@ export function VisualEditorStudio({
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => setExportQuality("1080p")}
-              className={`rounded-xl border px-3 py-2 text-left text-xs ${
-                exportQuality === "1080p"
-                  ? "border-violet-400 bg-violet-600/30 text-white"
-                  : "border-white/15 bg-white/5 text-purple-200"
-              }`}
-            >
-              <div className="font-semibold">1080p HD (9:16)</div>
-              <div className="text-[10px] opacity-70">Chuẩn đăng TikTok/Reels</div>
-            </button>
-            <button
-              type="button"
               onClick={() => setExportQuality("720p")}
               className={`rounded-xl border px-3 py-2 text-left text-xs ${
                 exportQuality === "720p"
@@ -850,8 +974,20 @@ export function VisualEditorStudio({
                   : "border-white/15 bg-white/5 text-purple-200"
               }`}
             >
-              <div className="font-semibold">720p (Xuất nhanh)</div>
-              <div className="text-[10px] opacity-70">Nhẹ RAM cho 5–6 cảnh xfade</div>
+              <div className="font-semibold">720p Nhanh (Khuyên dùng)</div>
+              <div className="text-[10px] opacity-70">24fps · Nhanh 2–3× &amp; nhẹ RAM</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setExportQuality("1080p")}
+              className={`rounded-xl border px-3 py-2 text-left text-xs ${
+                exportQuality === "1080p"
+                  ? "border-violet-400 bg-violet-600/30 text-white"
+                  : "border-white/15 bg-white/5 text-purple-200"
+              }`}
+            >
+              <div className="font-semibold">1080p Full HD</div>
+              <div className="text-[10px] opacity-70">30fps · Chuẩn nét cao TikTok/Reels</div>
             </button>
           </div>
 

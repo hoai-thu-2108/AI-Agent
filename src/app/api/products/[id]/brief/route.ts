@@ -154,6 +154,9 @@ export async function POST(
         productId,
         format,
         scenario,
+        playbookId: body.playbookId || null,
+        sceneCount: validSceneCount ?? generated.scenes.length,
+        customNotes: body.customNotes?.trim() || null,
         backgroundImageUrl: body.backgroundImageUrl || null,
         backgroundLabel: body.backgroundLabel?.trim() || null,
         makeupPresetId: selectedMakeup?.id || null,
@@ -203,6 +206,9 @@ export async function PATCH(request: Request) {
   try {
     const body = (await request.json()) as {
       briefId?: number;
+      playbookId?: string | null;
+      sceneCount?: number | null;
+      customNotes?: string | null;
       aestheticStyle?: string;
       targetAudience?: string;
       conceptSummary?: string;
@@ -226,10 +232,44 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: "Thiếu briefId." }, { status: 400 });
     }
 
+    const syncedTotalDurationSec =
+      body.scenes !== undefined && Array.isArray(body.scenes) && body.scenes.length > 0
+        ? Math.max(
+            4,
+            Math.min(
+              48,
+              Math.round(
+                body.scenes.reduce((sum, s) => sum + (Number(s.durationSec) || 8), 0)
+              )
+            )
+          )
+        : typeof body.totalDurationSec === "number" && Number.isFinite(body.totalDurationSec)
+          ? Math.max(4, Math.min(48, Math.round(body.totalDurationSec)))
+          : undefined;
+
+    const normalizedSceneCount =
+      body.sceneCount === null
+        ? null
+        : typeof body.sceneCount === "number" &&
+            Number.isFinite(body.sceneCount) &&
+            body.sceneCount >= 1 &&
+            body.sceneCount <= 6
+          ? Math.round(body.sceneCount)
+          : undefined;
+
     const db = getDb();
     const [updated] = await db
       .update(videoBriefs)
       .set({
+        ...(body.playbookId !== undefined
+          ? { playbookId: body.playbookId || null }
+          : {}),
+        ...(normalizedSceneCount !== undefined
+          ? { sceneCount: normalizedSceneCount }
+          : {}),
+        ...(body.customNotes !== undefined
+          ? { customNotes: body.customNotes?.trim() || null }
+          : {}),
         ...(body.aestheticStyle !== undefined
           ? { aestheticStyle: body.aestheticStyle }
           : {}),
@@ -258,9 +298,8 @@ export async function PATCH(request: Request) {
         ...(body.audioBeatMap !== undefined
           ? { audioBeatMap: body.audioBeatMap }
           : {}),
-        ...(typeof body.totalDurationSec === "number" &&
-        Number.isFinite(body.totalDurationSec)
-          ? { totalDurationSec: Math.max(8, Math.min(48, Math.round(body.totalDurationSec))) }
+        ...(syncedTotalDurationSec !== undefined
+          ? { totalDurationSec: syncedTotalDurationSec }
           : {}),
         ...(body.backgroundImageUrl !== undefined
           ? { backgroundImageUrl: body.backgroundImageUrl }
