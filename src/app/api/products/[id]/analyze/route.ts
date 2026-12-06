@@ -3,16 +3,26 @@ import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { products } from "@/db/schema";
 import { analyzeProductWithVision } from "@/lib/ai/product-analyst";
+import {
+  detectMarketplacePlatform,
+  type StylingAccessoryItem,
+} from "@/types/agent";
 
 export const maxDuration = 60;
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
     const { id } = await context.params;
     const productId = Number(id);
+    const body = (await request.json().catch(() => ({}))) as {
+      sourceSpecText?: string;
+      specImageUrls?: string[];
+      sourceUrl?: string;
+      notes?: string;
+    };
     const db = getDb();
 
     const [product] = await db
@@ -25,17 +35,63 @@ export async function POST(
       return NextResponse.json({ error: "Không tìm thấy sản phẩm." }, { status: 404 });
     }
 
+    const nextSourceUrl =
+      typeof body.sourceUrl === "string" ? body.sourceUrl.trim() || null : product.sourceUrl;
+    const nextPlatform = detectMarketplacePlatform(nextSourceUrl);
+    const nextSourceSpecText =
+      typeof body.sourceSpecText === "string"
+        ? body.sourceSpecText.trim() || null
+        : product.sourceSpecText;
+    const nextSpecImages = Array.isArray(body.specImageUrls)
+      ? body.specImageUrls.filter(Boolean).slice(0, 2)
+      : product.specImageUrls ?? [];
+    const nextNotes =
+      typeof body.notes === "string" ? body.notes.trim() || null : product.notes;
+
     const analysis = await analyzeProductWithVision({
       name: product.name,
       category: product.category,
       price: product.price,
-      notes: product.notes,
+      notes: nextNotes,
+      sourceSpecText: nextSourceSpecText,
+      specImageUrls: nextSpecImages,
       imageUrls: product.imageUrls,
     });
 
+    const nextColor =
+      product.selectedColor &&
+      (analysis.availableColors ?? []).includes(product.selectedColor)
+        ? product.selectedColor
+        : analysis.availableColors?.[0] || analysis.colorPalette?.[0] || null;
+
+    const nextStyling: StylingAccessoryItem[] =
+      (product.stylingItems ?? []).length > 0
+        ? product.stylingItems
+        : (analysis.recommendedStyling ?? []).map((item, idx) => ({
+            id: `style-${Date.now()}-${idx}`,
+            slot: item.slot,
+            name: item.name,
+            englishVisualLock: item.englishVisualLock,
+            searchKeyword: item.searchKeyword,
+            platform: nextPlatform,
+            affiliateUrl: null,
+            imageUrl: null,
+            priceNote: null,
+          }));
+
     const [updated] = await db
       .update(products)
-      .set({ analysis, specApproved: false })
+      .set({
+        sourceUrl: nextSourceUrl,
+        platform: nextPlatform,
+        sourceSpecText: nextSourceSpecText,
+        specImageUrls: nextSpecImages,
+        notes: nextNotes,
+        selectedColor: nextColor,
+        stylingItems: nextStyling,
+        analysis,
+        specApproved: false,
+      })
       .where(eq(products.id, productId))
       .returning();
 
@@ -55,6 +111,15 @@ export async function PATCH(
     const { id } = await context.params;
     const productId = Number(id);
     const body = (await request.json()) as {
+      sourceUrl?: string;
+      sourceSpecText?: string;
+      specImageUrls?: string[];
+      selectedColor?: string | null;
+      stylingItems?: StylingAccessoryItem[];
+      garmentType?: string;
+      silhouetteAndFit?: string;
+      exactDimensions?: string;
+      availableColors?: string[];
       patternAndDesignLock?: string[];
       englishProductLockPrompt?: string;
       specApproved?: boolean;
@@ -76,6 +141,22 @@ export async function PATCH(
 
     const updatedAnalysis = {
       ...product.analysis,
+      ...(typeof body.garmentType === "string" && body.garmentType.trim()
+        ? { garmentType: body.garmentType.trim() }
+        : {}),
+      ...(typeof body.silhouetteAndFit === "string" && body.silhouetteAndFit.trim()
+        ? { silhouetteAndFit: body.silhouetteAndFit.trim() }
+        : {}),
+      ...(typeof body.exactDimensions === "string"
+        ? { exactDimensions: body.exactDimensions.trim() }
+        : {}),
+      ...(Array.isArray(body.availableColors)
+        ? {
+            availableColors: body.availableColors
+              .map((s) => s.trim())
+              .filter(Boolean),
+          }
+        : {}),
       ...(Array.isArray(body.patternAndDesignLock)
         ? {
             patternAndDesignLock: body.patternAndDesignLock
@@ -88,10 +169,33 @@ export async function PATCH(
         : {}),
     };
 
+    const nextSourceUrl =
+      typeof body.sourceUrl === "string"
+        ? body.sourceUrl.trim() || null
+        : product.sourceUrl;
+
     const [updated] = await db
       .update(products)
       .set({
         analysis: updatedAnalysis,
+        ...(typeof body.sourceUrl === "string"
+          ? {
+              sourceUrl: nextSourceUrl,
+              platform: detectMarketplacePlatform(nextSourceUrl),
+            }
+          : {}),
+        ...(typeof body.sourceSpecText === "string"
+          ? { sourceSpecText: body.sourceSpecText.trim() || null }
+          : {}),
+        ...(Array.isArray(body.specImageUrls)
+          ? { specImageUrls: body.specImageUrls.filter(Boolean).slice(0, 2) }
+          : {}),
+        ...(body.selectedColor !== undefined
+          ? { selectedColor: body.selectedColor?.trim() || null }
+          : {}),
+        ...(Array.isArray(body.stylingItems)
+          ? { stylingItems: body.stylingItems.slice(0, 8) }
+          : {}),
         ...(typeof body.specApproved === "boolean"
           ? { specApproved: body.specApproved }
           : {}),

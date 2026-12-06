@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { products, socialPosts, videoBriefs } from "@/db/schema";
+import { kocProfiles, products, socialPosts, videoBriefs } from "@/db/schema";
 import { generateSocialContent } from "@/lib/ai/social-writer";
 
 export const maxDuration = 60;
@@ -39,10 +39,16 @@ export async function POST(
       brief = rows[0] ?? null;
     }
 
+    const [koc] = await db.select().from(kocProfiles).limit(1);
+
     const generated = await generateSocialContent({
       productName: product.name,
       price: product.price,
       sourceUrl: product.sourceUrl,
+      selectedColor: product.selectedColor,
+      stylingItems: product.stylingItems ?? [],
+      kocHeightCm: koc?.heightCm ?? 167,
+      kocWeightKg: koc?.weightKg ?? 48,
       analysis: product.analysis,
       aestheticStyle: brief?.aestheticStyle || product.analysis.recommendedAesthetics[0] || "Minimalist",
       hook3s: brief?.hook3s || product.analysis.usp[0] || product.name,

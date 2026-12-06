@@ -33,17 +33,18 @@
 
 ## 3. System Architecture Map
 
-### Database (`src/db/schema.ts` — 5 Tables)
+### Database (`src/db/schema.ts` — 6 Tables)
 1. `koc_profiles`: Fixed KOC profile (Full-body, Face lock, Side angles up to 2, 1–4 fixed `home_backgrounds`, `character_dna`, `voice_style`, default Edge TTS voice/rate).
 2. `products`: Uploaded products (`category`: `"clothing" | "dress" | "footwear"`, `image_urls`, `analysis` JSON, `spec_approved`).
-3. `video_briefs`: Structured 8-part video briefs (`format`, `scenario`, `background_image_url`, `background_label`, `voiceover_script`, `status`: `draft | approved`, `scenes[]`).
+3. `video_briefs`: Structured 8-part video briefs (`format`, `scenario`, `background_image_url`, `background_label`, `delivery_mode`, `asmr_preset`, `bgm_track_url`, `audio_beat_map`, `voiceover_script`, `status`: `draft | approved`, `scenes[]` — linh hoạt 1–6 cảnh).
 4. `video_assets`: `master_try_on_image_url`, `try_on_history` (max 5, auto-cleans evicted files from R2), `qa_report`, `images_approved`, `scene_assets[]`, `voiceover_audio_url`, `final_mp4_url`.
 5. `social_posts`: TikTok (hook, caption, hashtags, CTA) & Facebook (post, first comment for affiliate link).
+6. `bgm_tracks`: Personal Trending BGM Library on Cloudflare R2 (`title`, `audio_url`, `mood_tag`, `bpm`, `beat_map_json`), managed via `/api/bgm`.
 
 ### 5 AI Agents (`src/lib/ai/`) — On-Demand Only (Never Background Loops)
 - **Agent 01 — KOC DNA Extractor** (`src/lib/ai/koc-dna.ts`): Extracts permanent `characterDna` from fixed KOC photos (`maxRetries: 1`, `AbortSignal.timeout(45_000)`; `/api/koc/extract-dna` returns clean JSON HTTP 504 on timeout and `KocSetupClient.tsx` parses responses via `parseJsonSafely`).
 - **Agent 02 — Product Analyst** (`src/lib/ai/product-analyst.ts`): Vision analysis -> `patternAndDesignLock`, `englishProductLockPrompt`, and Top 3 Concept Combos.
-- **Agent 03 — Creative Director** (`src/lib/ai/creative-director.ts`): Combines Product Spec + Character DNA + 3-Axis Concept (`Format × Scenario × Style`) or 1 of 6 **Viral Playbooks** (`src/lib/concept-library.ts`) -> full storyboard + Veo 3 prompts.
+- **Agent 03 — Creative Director** (`src/lib/ai/creative-director.ts`): Combines Product Spec + Character DNA + 3-Axis Concept (`Format × Scenario × Style`) or 1 of 8 **Viral Playbooks** (`src/lib/concept-library.ts`) + 3 **Delivery Modes** (`veo_talking_head`, `voiceover_broll`, `visual_music_only`) + flexible 1–6 scenes + Optional ASMR -> full Multimodal Storyboard + Veo 3 prompts (`perModelTimeoutMs: 28_000` for 5–6 scenes).
 - **Agent 04 — Visual & Video Producer** (`src/lib/ai/video-producer.ts`):
   - `04a` Master Try-on + Feedback Loop (auto-injects `previousQaIssues` & user `regenerationNotes`).
   - `04b` AI Vision QA (split into an independent API call `/api/producer/tryon` `action: "qa"` to avoid 60s Vercel Hobby timeout).
@@ -51,17 +52,19 @@
   - `04d` Veo 3 Async/Poll Render (`/api/producer/veo`, locked behind `imagesApproved`).
 - **Agent 05 — Social Copywriter** (`src/lib/ai/social-writer.ts`): Generates TikTok & Facebook affiliate copy.
 
-### Modular 6-Skill System (`src/lib/ai/skills/`) — Selective Context Injection
+### Modular 7-Skill System (`src/lib/ai/skills/`) — Selective Context Injection
 1. `fashion-spec.skill.ts` (Agent 02): Sub-type detection for **Dresses** (party/evening, casual/beach, office), **Clothing** (tops/blazers, bottoms, pijama/sets), and **Footwear** (heels/Mary Jane, sneakers/loafers/boots).
-2. `viral-hook-pacing.skill.ts` (Agent 03): 5 high-retention 3s hooks + Vietnamese voiceover word-count pacing (~3.0 words/sec).
-3. `veo-prompt-craft.skill.ts` (Agent 03 & 04): 4-layer Veo 3 9:16 Image-to-Video craft + category-specific safe micro-motion + strict no-lip-movement rule.
+2. `viral-hook-pacing.skill.ts` (Agent 03 · v3): Distilled from 36 KOC refs — 8 viral 3s hooks, Hanoi *anti-hype* lexicon for Xu, selective branch injection for 3 Delivery Modes (`veo_talking_head` 18–24 pure-VN words, `voiceover_broll` ~3 words/sec, `visual_music_only` 0% speech + 2-role Text Hook).
+3. `veo-prompt-craft.skill.ts` (Agent 03 & 04 · v3): Selective Veo 3 Lip-Sync (`[VOICE DNA LOCK — XU]` + Vietnamese facial articulation + chest-up framing lock) vs Closed-Lip B-roll, 5 Optional ASMR Foley presets, Show-Don't-Tell Visual Proof, Eye Gaze & Anti-AI rules.
 4. `qa-defect-rubric.skill.ts` (Agent 04b): Strict category-specific defect scoring feeding into regeneration Feedback Loop.
 5. `social-policy-cro.skill.ts` (Agent 05): TikTok Shop & Facebook VN banned-word filter + platform-specific CRO CTA rules.
-6. `auto-edit-pacing.skill.ts` (Auto-Edit Studio — **0 tokens**): Deterministic 1-click edit preset (`Cut/Fade`, `Speed`, text preset/position) matched to the active Brief.
+6. `auto-edit-pacing.skill.ts` (Auto-Edit Studio · v3 — **0 tokens**): Deterministic 1-click Smart Preset syncing Agent 06A & Agent 06B (`cut` default for `veo_talking_head`, `warm_flash`, Text Timing 3.5s, Watermark, Look Badge, Auto-Caption, Auto SFX, Dynamic Ducking, Color Preset & BGM mapping from 36 refs).
+7. `script-critic.skill.ts` (Creative Studio Live Quality Gate — **0 tokens**): Deterministic validator enforcing 4 Hard Constraints (1m67/48kg stats lock, anti-AI cliché filter, 14–26 word pure-VN lip-sync & chest-up check, Flow safety) with 0–100 live score.
 
-### 2 Zero-Token Automation Tools
+### 2-Agent Zero-Token Post-Production Studio (`src/lib/video/` + `public/sfx/`)
 1. **Edge TTS Voiceover Studio** (`src/app/api/producer/voice/route.ts`): Free Vietnamese KOC voice (`vi-VN-HoaiMyNeural` / `vi-VN-NamMinhNeural`).
-2. **Auto-Edit Video Studio** (`src/components/VideoStitcher.tsx`): Client-side HTML5 Canvas Vietnamese Unicode Text Hook overlay (3 presets: `tiktok_pill`, `viral_yellow`, `minimal_editorial`) + FFmpeg.wasm (`@ffmpeg/core@0.12.6` single-threaded UMD) for Trim, Speed, Cut/Fade, Voiceover + BGM (18%) mix, 720p/1080p export, automatic virtual RAM cleanup (`finally { deleteFile }`), and Voiceover-vs-Video duration warning.
+2. **Agent 06A — `AudioDirectorStudio.tsx` (0 tokens):** Manages R2 Trending BGM Library (`/api/bgm`), MP4→MP3 audio extraction, Web Audio Beat-Drop Analyzer + interactive waveform scrubber (`audioBeatMap` embedded in Step 02 *Music-First* & Step 04), Native Veo 3 audio vs Edge TTS, 4 acoustic SFX (`public/sfx/shutter|whoosh|ting|pop.mp3`), Dynamic Audio Ducking, smart leading-silence trim, and 8s/15s chorus cutter.
+3. **Agent 06B — `VisualEditorStudio.tsx` (0 tokens):** Manages 1-Click Smart Preset, Beat-Drop auto-trim, Text Timing (`3.5s` / `full` / `hidden`) + `-loop 1 -t` 0.25s fade-in, Layer 2 Cart-Pointer Watermark (`Xu 1m67 Phối Đồ ↓`) + `OOTD LOOK N` badge, CapCut-style 3-chunk Auto-Caption (locked bottom 76%), `warm_flash` Warm Light Leak transition, 4 Color Matching presets, Split-Screen 50/50 (`hstack`), Top-Left PiP card, and 720p/1080p MP4 export via shared singleton FFmpeg.wasm (`src/lib/video/ffmpeg-pipeline.ts` with `exitCode !== 0`, `anullsrc` fallback, `amix normalize=0`, `volume` expression ducking, and `finally { deleteFile }`). Bridged by thin `VideoStitcher.tsx`.
 
 ### UI & Routes
 - `/` — Lavender-Indigo Dashboard (`DashboardClient.tsx`) with R2 storage bar & product stage status.

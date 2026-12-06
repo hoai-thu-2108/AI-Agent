@@ -3,7 +3,11 @@ import { desc } from "drizzle-orm";
 import { getDb } from "@/db";
 import { products, videoBriefs, videoAssets } from "@/db/schema";
 import { analyzeProductWithVision } from "@/lib/ai/product-analyst";
-import type { ProductCategory } from "@/types/agent";
+import {
+  detectMarketplacePlatform,
+  type ProductCategory,
+  type StylingAccessoryItem,
+} from "@/types/agent";
 
 export const maxDuration = 60;
 
@@ -74,6 +78,8 @@ export async function POST(request: Request) {
       category?: ProductCategory;
       price?: string;
       sourceUrl?: string;
+      sourceSpecText?: string;
+      specImageUrls?: string[];
       notes?: string;
       imageUrls?: string[];
       autoAnalyze?: boolean;
@@ -91,6 +97,11 @@ export async function POST(request: Request) {
         ? body.category
         : "clothing";
 
+    const platform = detectMarketplacePlatform(body.sourceUrl);
+    const cleanSpecImages = Array.isArray(body.specImageUrls)
+      ? body.specImageUrls.filter(Boolean).slice(0, 2)
+      : [];
+
     let analysis = null;
     if (body.autoAnalyze !== false) {
       analysis = await analyzeProductWithVision({
@@ -98,9 +109,27 @@ export async function POST(request: Request) {
         category,
         price: body.price?.trim() || null,
         notes: body.notes?.trim() || null,
+        sourceSpecText: body.sourceSpecText?.trim() || null,
+        specImageUrls: cleanSpecImages,
         imageUrls: body.imageUrls,
       });
     }
+
+    const initialColor =
+      analysis?.availableColors?.[0] || analysis?.colorPalette?.[0] || null;
+    const initialStyling: StylingAccessoryItem[] = (
+      analysis?.recommendedStyling ?? []
+    ).map((item, idx) => ({
+      id: `style-${Date.now()}-${idx}`,
+      slot: item.slot,
+      name: item.name,
+      englishVisualLock: item.englishVisualLock,
+      searchKeyword: item.searchKeyword,
+      platform,
+      affiliateUrl: null,
+      imageUrl: null,
+      priceNote: null,
+    }));
 
     const db = getDb();
     const [created] = await db
@@ -110,6 +139,11 @@ export async function POST(request: Request) {
         category,
         price: body.price?.trim() || null,
         sourceUrl: body.sourceUrl?.trim() || null,
+        platform,
+        sourceSpecText: body.sourceSpecText?.trim() || null,
+        specImageUrls: cleanSpecImages,
+        selectedColor: initialColor,
+        stylingItems: initialStyling,
         notes: body.notes?.trim() || null,
         imageUrls: body.imageUrls,
         analysis,

@@ -9,7 +9,18 @@ import {
   type VideoScenario,
   type ViralPlaybookId,
 } from "@/lib/concept-library";
-import type { SceneAsset, VideoBriefScene, VideoFormat } from "@/types/agent";
+import {
+  ASMR_PRESETS,
+  DEFAULT_MAKEUP_PRESETS,
+  DELIVERY_MODES,
+  KOC_HAIR_PRESETS,
+  type AsmrPreset,
+  type AudioBeatMap,
+  type DeliveryMode,
+  type SceneAsset,
+  type VideoBriefScene,
+  type VideoFormat,
+} from "@/types/agent";
 
 export const maxDuration = 60;
 
@@ -25,8 +36,15 @@ export async function POST(
       scenario?: VideoScenario;
       backgroundImageUrl?: string | null;
       backgroundLabel?: string | null;
+      makeupPresetId?: string | null;
+      hairPresetId?: string | null;
       creativeStyleId?: CreativeStyleId;
       playbookId?: ViralPlaybookId | null;
+      deliveryMode?: DeliveryMode | null;
+      sceneCount?: number | null;
+      asmrPreset?: AsmrPreset | null;
+      bgmTrackUrl?: string | null;
+      audioBeatMap?: AudioBeatMap | null;
       preferredAesthetic?: string;
       customNotes?: string;
     };
@@ -72,19 +90,60 @@ export async function POST(
       ? (body.scenario as VideoScenario)
       : "koc_home";
 
+    const availableMakeups =
+      koc.makeupPresets && koc.makeupPresets.length > 0
+        ? koc.makeupPresets
+        : DEFAULT_MAKEUP_PRESETS;
+    const selectedMakeup =
+      availableMakeups.find((m) => m.id === body.makeupPresetId) ??
+      availableMakeups[0];
+    const selectedHair =
+      KOC_HAIR_PRESETS.find((h) => h.id === body.hairPresetId) ??
+      KOC_HAIR_PRESETS[0];
+
+    const validDeliveryMode: DeliveryMode | null = DELIVERY_MODES.some(
+      (d) => d.id === body.deliveryMode
+    )
+      ? (body.deliveryMode as DeliveryMode)
+      : null;
+
+    const validAsmrPreset: AsmrPreset = ASMR_PRESETS.some(
+      (a) => a.id === body.asmrPreset
+    )
+      ? (body.asmrPreset as AsmrPreset)
+      : "none";
+
+    const validSceneCount =
+      typeof body.sceneCount === "number" &&
+      Number.isFinite(body.sceneCount) &&
+      body.sceneCount >= 1 &&
+      body.sceneCount <= 6
+        ? Math.round(body.sceneCount)
+        : null;
+
     const generated = await generateStructuredVideoBrief({
       productName: product.name,
       category: product.category,
       price: product.price,
+      selectedColor: product.selectedColor,
+      stylingItems: product.stylingItems ?? [],
       analysis: product.analysis,
       kocName: koc.name,
+      kocHeightCm: koc.heightCm,
+      kocWeightKg: koc.weightKg,
       characterDna: koc.characterDna,
       voiceStyle: koc.voiceStyle,
+      makeupDirective: selectedMakeup?.englishDirective || null,
+      hairDirective: selectedHair?.englishDirective || null,
       format,
       scenario,
       backgroundLabel: body.backgroundLabel || null,
       creativeStyleId: body.creativeStyleId,
       playbookId: body.playbookId || null,
+      deliveryMode: validDeliveryMode,
+      sceneCount: validSceneCount,
+      asmrPreset: validAsmrPreset,
+      audioBeatMap: body.audioBeatMap || null,
       preferredAesthetic: body.preferredAesthetic,
       customNotes: body.customNotes,
     });
@@ -97,12 +156,18 @@ export async function POST(
         scenario,
         backgroundImageUrl: body.backgroundImageUrl || null,
         backgroundLabel: body.backgroundLabel?.trim() || null,
+        makeupPresetId: selectedMakeup?.id || null,
+        hairPresetId: selectedHair?.id || null,
         aestheticStyle: generated.aestheticStyle,
         targetAudience: generated.targetAudience,
         conceptSummary: generated.conceptSummary,
         hook3s: generated.hook3s,
         cta: generated.cta,
         voiceoverScript: generated.voiceoverScript,
+        deliveryMode: generated.deliveryMode,
+        asmrPreset: validAsmrPreset,
+        bgmTrackUrl: body.bgmTrackUrl || null,
+        audioBeatMap: body.audioBeatMap || null,
         totalDurationSec: generated.totalDurationSec,
         scenes: generated.scenes,
       })
@@ -144,8 +209,15 @@ export async function PATCH(request: Request) {
       hook3s?: string;
       cta?: string;
       voiceoverScript?: string;
+      deliveryMode?: DeliveryMode;
+      asmrPreset?: AsmrPreset;
+      bgmTrackUrl?: string | null;
+      audioBeatMap?: AudioBeatMap | null;
+      totalDurationSec?: number;
       backgroundImageUrl?: string | null;
       backgroundLabel?: string | null;
+      makeupPresetId?: string | null;
+      hairPresetId?: string | null;
       status?: "draft" | "approved";
       scenes?: VideoBriefScene[];
     };
@@ -172,11 +244,35 @@ export async function PATCH(request: Request) {
         ...(body.voiceoverScript !== undefined
           ? { voiceoverScript: body.voiceoverScript }
           : {}),
+        ...(body.deliveryMode !== undefined &&
+        DELIVERY_MODES.some((d) => d.id === body.deliveryMode)
+          ? { deliveryMode: body.deliveryMode }
+          : {}),
+        ...(body.asmrPreset !== undefined &&
+        ASMR_PRESETS.some((a) => a.id === body.asmrPreset)
+          ? { asmrPreset: body.asmrPreset }
+          : {}),
+        ...(body.bgmTrackUrl !== undefined
+          ? { bgmTrackUrl: body.bgmTrackUrl }
+          : {}),
+        ...(body.audioBeatMap !== undefined
+          ? { audioBeatMap: body.audioBeatMap }
+          : {}),
+        ...(typeof body.totalDurationSec === "number" &&
+        Number.isFinite(body.totalDurationSec)
+          ? { totalDurationSec: Math.max(8, Math.min(48, Math.round(body.totalDurationSec))) }
+          : {}),
         ...(body.backgroundImageUrl !== undefined
           ? { backgroundImageUrl: body.backgroundImageUrl }
           : {}),
         ...(body.backgroundLabel !== undefined
           ? { backgroundLabel: body.backgroundLabel }
+          : {}),
+        ...(body.makeupPresetId !== undefined
+          ? { makeupPresetId: body.makeupPresetId }
+          : {}),
+        ...(body.hairPresetId !== undefined
+          ? { hairPresetId: body.hairPresetId }
           : {}),
         ...(body.status === "draft" || body.status === "approved"
           ? { status: body.status }

@@ -1,18 +1,31 @@
 export { getFashionSpecSkill } from "./fashion-spec.skill";
-export { getViralHookPacingSkill } from "./viral-hook-pacing.skill";
 export {
+  getViralHookPacingSkill,
+  type ViralHookPacingOptions,
+} from "./viral-hook-pacing.skill";
+export {
+  ASMR_FOLEY_PROMPTS,
+  VIETNAMESE_LIP_SYNC_DIRECTIVE,
+  XU_VOICE_DNA_LOCK,
   getTryOnPromptCraftSkill,
   getVeoPromptCraftSkill,
+  type VeoPromptCraftOptions,
 } from "./veo-prompt-craft.skill";
 export { getQaDefectRubricSkill } from "./qa-defect-rubric.skill";
 export { getSocialPolicyCroSkill } from "./social-policy-cro.skill";
 export {
   getAutoEditPresetForBrief,
   type AutoEditPacingPreset,
+  type AutoEditSpeedProfile,
   type AutoEditTextPosition,
   type AutoEditTextPreset,
   type AutoEditTransitionMode,
 } from "./auto-edit-pacing.skill";
+export {
+  countVietnameseWords,
+  evaluateBriefQuality,
+  type BriefQualityEvaluation,
+} from "./script-critic.skill";
 
 export interface AgentSkillMeta {
   id: string;
@@ -33,19 +46,19 @@ export const AGENT_SKILL_REGISTRY: AgentSkillMeta[] = [
   },
   {
     id: "viral-hook-pacing",
-    name: "Viral Hook & Voice Pacing Skill",
+    name: "Viral Hook, Anti-Hype & Voice Pacing Skill (v3)",
     targetAgent: "Agent 03 · Creative Director",
     tokenCost: "low",
     description:
-      "5 công thức Hook 3s giữ chân & định lượng độ dài Voiceover (~3 chữ/giây) khớp thời lượng video.",
+      "8 công thức Hook từ 36 refs, khẩu ngữ giọng Bắc Hà Nội anti-hype cho Xu và định lượng thoại chọn lọc theo 3 Chế độ Thể hiện.",
   },
   {
     id: "veo-prompt-craft",
-    name: "Try-on & Veo 3 Prompt Craft Skill",
+    name: "Veo 3 Lip-Sync, Human Realism & ASMR Skill (v3)",
     targetAgent: "Agent 03 & Agent 04",
     tokenCost: "low",
     description:
-      "Cấu trúc prompt 4 lớp cho Veo 3 9:16 và chuyển động an toàn theo từng danh mục sản phẩm.",
+      "Khóa Voice DNA Hà Nội + khẩu hình tiếng Việt chuẩn (chest-up), 5 nhóm ASMR nền (optional), Visual Proof & bộ lọc Anti-AI.",
   },
   {
     id: "qa-defect-rubric",
@@ -65,11 +78,18 @@ export const AGENT_SKILL_REGISTRY: AgentSkillMeta[] = [
   },
   {
     id: "auto-edit-pacing",
-    name: "Auto-Edit Pacing Preset Skill",
+    name: "Auto-Edit Pacing, Native Audio & BGM Skill (v2)",
     targetAgent: "Auto-Edit Video Studio",
     tokenCost: "zero",
     description:
-      "Tự động chọn preset dựng video (Cut/Fade, Speed, kiểu chữ) tối ưu theo Format & Phong cách — 0 token.",
+      "Tự động chọn preset dựng (Cut/Fade, giữ âm thanh gốc Veo 3, gợi ý dòng BGM chuẩn Concept & âm lượng) — 0 token.",
+  },
+  {
+    id: "script-critic",
+    name: "Script Critic & Quality Gate Skill",
+    targetAgent: "Agent 03 · Creative Studio (Live)",
+    tokenCost: "zero",
+    description:
+      "Kiểm duyệt xác định 4 Hard Constraints (1m67/48kg, chống mùi AI, chuẩn 18–26 từ lip-sync Veo 3, khung hình chest-up) — 0 token.",
   },
 ];
-

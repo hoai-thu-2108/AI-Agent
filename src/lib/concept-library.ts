@@ -1,3 +1,5 @@
+import type { AsmrPreset, DeliveryMode } from "@/types/agent";
+
 export type VideoScenario =
   | "koc_home"
   | "cafe"
@@ -16,9 +18,11 @@ export type CreativeStyleId =
   | "streetwear_y2k";
 
 export type ViralPlaybookId =
+  | "talking_head_stress_test"
   | "pijama_transform"
   | "multi_ootd"
   | "voice_review_detail"
+  | "anti_hype_scoring"
   | "street_visual_vibe"
   | "shoe_unbox_onfeet"
   | "shoe_cafe_pov";
@@ -28,7 +32,11 @@ export interface ViralPlaybookMeta {
   label: string;
   targetTag: string;
   durationSec: number;
-  audioType: "music_text" | "voiceover" | "pure_visual";
+  audioType: "music_text" | "voiceover" | "pure_visual" | "veo_talking";
+  defaultDeliveryMode: DeliveryMode;
+  defaultSceneCount: number;
+  defaultAsmrPreset: AsmrPreset;
+  recommendedBgmNote: string;
   summary: string;
   defaultFormat: "fashion_try_on" | "product_review" | "outfit_transformation" | "product_showcase";
   defaultScenario: VideoScenario;
@@ -164,110 +172,179 @@ export const CREATIVE_STYLES: CreativeStyleMeta[] = [
 
 export const VIRAL_PLAYBOOKS: ViralPlaybookMeta[] = [
   {
+    id: "talking_head_stress_test",
+    label: "Talking-Head Hà Nội + Test Form & B-roll",
+    targetTag: "Váy tiệc · Áo · Đồ thiết kế",
+    durationSec: 24,
+    audioType: "veo_talking",
+    defaultDeliveryMode: "veo_talking_head",
+    defaultSceneCount: 3,
+    defaultAsmrPreset: "fabric_room",
+    recommendedBgmNote: "0% BGM âm thanh mộc (ref-37) hoặc Lo-fi ≤ 12% (ref-30, 36)",
+    summary:
+      "Xu nói trực tiếp khớp miệng trên Veo 3 (góc trung-cận chest-up) giọng Hà Nội anti-hype xen kẽ cảnh toàn thân/cận vải im môi cực thật.",
+    defaultFormat: "product_review",
+    defaultScenario: "koc_home",
+    defaultStyle: "natural_ugc",
+    hookFormula:
+      'Hook đánh thẳng nỗi lo + giọng Hà Nội thật: "Mấy bà cao 1m67 hay sợ mặc dáng này bị cộc hay hở vai thì nhìn form em này nha..."',
+    directorBlueprint: `VIRAL PLAYBOOK: HANOI TALKING-HEAD & VISUAL PROOF B-ROLL (from ref-05, ref-30, ref-36, ref-37):
+- Scene 1 (8s · Chest-up Talking-Head Hook · veo_lip_sync): Medium close-up (chest-up, eye-level). Xu speaks naturally in Hanoi Vietnamese (18-24 words) addressing the #1 buyer worry (fit/fabric/stay-in-place) while one hand rests near waist and the other lightly touches the neckline/fabric detail.
+- Scene 2 (8s · Full-Body / Macro Visual Proof · silent_broll): Closed-lip relaxed smile (NO speech). Full-body to self-zoom step forward showing silhouette, 35-degree turn for fabric drape, or close-up smoothing fabric/hem to prove thickness and tailoring.
+- Scene 3 (8s · Chest-up Anti-Hype Closing & Soft CTA · veo_lip_sync): Medium close-up (chest-up). Xu speaks naturally (18-24 words) giving an honest anti-hype takeaway and soft question/CTA ("mấy bà thấy dáng này sao thì bình luận cho mình biết nha"), ending with a warm 0.8s closed-lip smile.`,
+  },
+  {
     id: "pijama_transform",
     label: "Pijama Biến hình → Lên đồ & Cận chất",
     targetTag: "Váy tiệc · Đầm · Set đồ",
-    durationSec: 18,
+    durationSec: 24,
     audioType: "music_text",
+    defaultDeliveryMode: "visual_music_only",
+    defaultSceneCount: 3,
+    defaultAsmrPreset: "fabric_room",
+    recommendedBgmNote: "Ballad / Epic có beat-drop cao trào (ref-03, 12)",
     summary:
-      "Mở đầu mặc pijama cầm váy + Text Hook nghịch lý → Beat drop lên full đồ + cận ren/chất vải tại phòng ngủ cố định.",
+      "Mở đầu mặc pijama cầm váy + Text Hook nghịch lý → Beat drop lên full đồ + cận ren/chất vải tại phòng cố định.",
     defaultFormat: "outfit_transformation",
     defaultScenario: "koc_home",
     defaultStyle: "cute_girly",
     hookFormula:
       'Text Hook nghịch lý kiểu: "Đừng chọn mẫu này nếu... bạn không muốn trở thành tâm điểm của bữa tiệc"',
-    directorBlueprint: `VIRAL PLAYBOOK: PIJAMA BEFORE/AFTER TRANSFORMATION (3 scenes, fixed bedroom tripod):
-- Scene 1 (4-5s · Hook Before): KOC in casual silk home pajamas standing in her fixed bedroom, holding the real product in front of her body with relaxed bare-face vibe. On-screen paradox text hook ("Đừng chọn [sản phẩm] này nếu..."). Static tripod camera.
-- Scene 2 (6s · Beat-Drop After): Same exact fixed bedroom & tripod framing! KOC now fully dressed in the exact product with polished makeup & matching shoes, gentle slow sway and light hand touch on the skirt/hem to show silhouette and drape.
-- Scene 3 (6s · Close-up Detail & Subtle Turn): Medium close-up stepping slightly closer to camera showing exact fabric texture, embroidery/pattern/neckline, then a gentle 30-45 degree side-angle pose and warm closed-lip smile.`,
+    directorBlueprint: `VIRAL PLAYBOOK: PIJAMA BEFORE/AFTER TRANSFORMATION (from ref-03, ref-15, ref-35):
+- Scene 1 (8s · Hook Before · silent_broll): KOC in relaxed casual homewear standing in her fixed apartment corner, holding the real product in front of her body, subtle sway and playful shrug. On-screen paradox text hook ("Đừng chọn [sản phẩm] này nếu..."). Static tripod camera.
+- Scene 2 (8s · Beat-Drop After · silent_broll): Same exact locked room & tripod framing! KOC fully dressed in the exact product with polished makeup & shoes, smooth step forward + 45-degree turn letting fabric/skirt sway naturally (high-fashion confidence).
+- Scene 3 (8s · Self-Zoom Close-up Detail · silent_broll): KOC steps closer to camera (medium close-up) lightly brushing neckline/embroidery/pleats with fingertips, glancing briefly down at the fabric then back to camera with a warm closed-lip smile.`,
   },
   {
     id: "multi_ootd",
     label: "1 Item Phối Nhiều OOTD",
     targetTag: "Áo khoác · Quần · Chân váy",
-    durationSec: 15,
+    durationSec: 24,
     audioType: "music_text",
+    defaultDeliveryMode: "visual_music_only",
+    defaultSceneCount: 4,
+    defaultAsmrPreset: "none",
+    recommendedBgmNote: "Synth-bass / K-pop / V-pop remix có beat-drop rõ (ref-02, 09, 14, 17)",
     summary:
-      "Mở đầu đồ ở nhà + Text liệt kê nhu cầu (Đi học / Đi làm / Thu Đông) → Cắt nhịp phối 2–3 Look OOTD trên cùng 1 góc gương.",
+      "Mở đầu đồ ở nhà + Text hội thoại 2 vai (🗣️ / 👧🏻) → Biến hình 3–4 Look OOTD trên cùng trục tripod (thêm phụ kiện thẻ ID/túi).",
     defaultFormat: "fashion_try_on",
     defaultScenario: "koc_home",
     defaultStyle: "korean_minimalist",
     hookFormula:
-      'Text Hook liệt kê nhu cầu: "Dừng lại vài giây nếu bạn đang tìm 1 chiếc [sản phẩm] để • Đi học • Đi làm • Dạo phố"',
-    directorBlueprint: `VIRAL PLAYBOOK: 1 ITEM MULTI-OOTD LOOKBOOK (3 scenes, fixed wall/mirror tripod):
-- Scene 1 (5s · Hook Checklist): Fixed mirror/wall corner in KOC's room. KOC wearing casual homewear with the main product layered on top, gently pointing/counting with fingers to match bullet-point on-screen text ("Đi học / Đi làm / Đi chơi").
-- Scene 2 (5s · OOTD Look 1): Same fixed tripod & room. Polished hair/makeup, wearing the EXACT same main product styled with clean light-colored trousers/skirt (OOTD Look 1), gentle confident pose.
-- Scene 3 (5s · OOTD Look 2): Same fixed tripod & room. Wearing the EXACT same main product styled with dark jeans/midi skirt (OOTD Look 2), subtle 30-degree turn showing versatility and fit.`,
+      'Text Hook 2 vai: "🗣️: Định bỏ qua em này vì sợ khó phối? / 👧🏻: 1 món cân từ đi học, đi làm đến đi cafe"',
+    directorBlueprint: `VIRAL PLAYBOOK: 1 ITEM MULTI-OOTD LOOKBOOK (from ref-02, ref-11, ref-14, ref-17):
+- Scene 1 (Hook Checklist · silent_broll): Fixed apartment wall corner. KOC in casual outfit with the main product layered on top, relaxed weight shift and friendly finger point toward upper-left text area ("Đi học / Đi làm / Đi chơi").
+- Scene 2 (OOTD Look 1 · silent_broll): Same fixed tripod & room. Polished hair/makeup wearing the EXACT same main product (open/casual styling + context prop like shoulder bag/ID lanyard), effortless contrapposto pose.
+- Scene 3 (OOTD Look 2 · silent_broll): Same fixed tripod & room. Wearing the EXACT same main product styled buttoned/tucked cleanly for office/cafe vibe, subtle 35-degree turn showing versatility and fit.
+- Optional Scene 4 (Detail / Look 3 · silent_broll): Closer medium shot smoothing sleeve/collar texture and smiling warmly at camera.`,
   },
   {
     id: "voice_review_detail",
-    label: "Review Có Thoại & Cận Chất Vải",
+    label: "Voiceover Nền & Cận Chất Vải (Edge TTS)",
     targetTag: "Áo · Sơ mi · Váy công sở",
-    durationSec: 22,
+    durationSec: 24,
     audioType: "voiceover",
+    defaultDeliveryMode: "voiceover_broll",
+    defaultSceneCount: 3,
+    defaultAsmrPreset: "fabric_room",
+    recommendedBgmNote: "Lo-fi / Pop nhẹ 15-18% dưới giọng đọc (ref-05, 30, 36)",
     summary:
-      "Voiceover KOC chân thật (Edge TTS): Hook câu hỏi → Review phom dáng → Đưa tay kéo cận gân vải → Chốt mặc đơn vẫn xinh.",
+      "Voiceover KOC giọng Hà Nội (Edge TTS) đọc nền xuyên suốt 3 cảnh B-roll im môi: Toàn thân → Kéo/vuốt cận chất vải → Phối đi làm.",
     defaultFormat: "product_review",
     defaultScenario: "koc_home",
     defaultStyle: "natural_ugc",
     hookFormula:
-      'Hook câu hỏi thực tế: "Mặc gì để vừa gọn dáng, êm vải mà đi làm đi học đều xinh?"',
-    directorBlueprint: `VIRAL PLAYBOOK: VOICEOVER REVIEW & FABRIC CLOSE-UP (3 scenes, cozy KOC hallway/doorway, designed for Vietnamese Edge TTS voiceover):
-- Scene 1 (6s · Question Hook & Silhouette): KOC standing by her home doorway in medium-full shot wearing the exact product, gentle natural posture showing overall fit around shoulders and waist. Remember: NO lip movement in Veo 3 (voiceover is overlaid via Edge TTS).
-- Scene 2 (8s · Tactile Fabric Close-up): Close-up shot focusing on the garment fabric/collar/sleeves as KOC gently stretches or smooths the fabric with her hand to reveal texture, weave, and thickness.
-- Scene 3 (7s · Everyday Styling & Closing): KOC styled cleanly with glasses/tote bag in the same doorway lighting, gentle 30-degree turn and warm relaxed smile for CTA.`,
+      'Hook câu hỏi thực tế anti-hype: "Mấy bà cao 1m67 tìm áo mặc đi làm vừa êm vải vừa không bị cộc tay thì xem form con này nè..."',
+    directorBlueprint: `VIRAL PLAYBOOK: VOICEOVER B-ROLL & FABRIC CLOSE-UP (from ref-05, ref-36):
+- Scene 1 (8s · Question Hook & Silhouette · silent_broll): KOC standing by her home doorway in medium-full shot wearing the exact product, relaxed asymmetric stance showing shoulder and waist fit. Strictly closed lips (voiceover overlaid via Edge TTS).
+- Scene 2 (8s · Tactile Fabric Close-up · silent_broll): Medium close-up focusing on garment fabric/collar/sleeves as KOC gently stretches or smooths the fabric with fingertips to prove weave, softness, and opacity.
+- Scene 3 (8s · Everyday Styling & Closing · silent_broll): KOC styled cleanly with glasses/tote bag in the same doorway lighting, gentle 35-degree turn, tucking hair behind ear and warm relaxed closed-lip smile for CTA.`,
+  },
+  {
+    id: "anti_hype_scoring",
+    label: "Chấm Điểm Anti-Hype & Khoe Dáng Thật",
+    targetTag: "Váy công chúa · Maxi · Đồ tôn dáng",
+    durationSec: 24,
+    audioType: "music_text",
+    defaultDeliveryMode: "visual_music_only",
+    defaultSceneCount: 3,
+    defaultAsmrPreset: "fabric_room",
+    recommendedBgmNote: "Nhạc Pháp giao hưởng / Piano Indie chill (ref-28, 34)",
+    summary:
+      "Review bằng text chấm điểm lẻ thang 10 cực trung thực (VD: 9,25/10 tôn eo, sáng da — lưu ý nhỏ), đánh mạnh vào sự uy tín tự nhiên.",
+    defaultFormat: "product_review",
+    defaultScenario: "koc_home",
+    defaultStyle: "luxury_editorial",
+    hookFormula:
+      'Text chấm điểm công tâm: "Chấm điểm thật em váy này (1m67–48kg): 9,25/10 — sáng da, gọn eo, lưu ý nhỏ..."',
+    directorBlueprint: `VIRAL PLAYBOOK: ANTI-HYPE SCORING SHOWCASE (from ref-28, ref-34, ref-35):
+- Scene 1 (8s · Full-Body Front Verdict · silent_broll): Full-body shot showing exact fit on 1m67-48kg frame. KOC steps smoothly forward, gently holds both sides of the skirt/hem to demonstrate structure. On-screen text displays honest decimal score ("9,25/10 · Gọn eo, sáng da").
+- Scene 2 (8s · 3/4 Back & Waistline Proof · silent_broll): Smooth 120-degree turn showing side/back drape and waistline tailoring, avoiding standing too close to large mirrors. On-screen text highlights a real honest tip (e.g. underwear/bra pairing or fabric weight).
+- Scene 3 (8s · Close-Up Material & Warm Closing · silent_broll): Medium close-up smoothing neckline/fabric weave with fingertips, relaxed eye gaze shifting from garment to camera with a warm genuine smile.`,
   },
   {
     id: "street_visual_vibe",
-    label: "Visual Lookbook Ngoài Trời (11s)",
-    targetTag: "Váy ren · Streetwear · Dạo phố",
-    durationSec: 12,
+    label: "Visual Lookbook Cafe / Dạo Phố (Candid)",
+    targetTag: "Váy ren · Streetwear · Đi cafe",
+    durationSec: 16,
     audioType: "pure_visual",
+    defaultDeliveryMode: "visual_music_only",
+    defaultSceneCount: 2,
+    defaultAsmrPreset: "cafe_lifestyle",
+    recommendedBgmNote: "US-UK Pop-R&B mượt hoặc Lo-fi chill (ref-04, 22, 23, 24)",
     summary:
-      "Thuần hình ảnh điện ảnh không cần thoại: 1 góc phố sạch đẹp + phụ kiện (kính/túi) + vuốt tóc, xoay 3/4 nhìn qua vai.",
+      "Thuần hình ảnh candid cực đời (0% thoại, tối giản text): tránh nhìn cam liên tục, chỉnh kính/vén tóc/tương tác cafe, ngoái cười chốt.",
     defaultFormat: "product_showcase",
     defaultScenario: "street",
     defaultStyle: "cinematic_fashion",
     hookFormula:
-      "Thuần Visual Aesthetic + nhạc R&B chill (on-screen text cực tối giản hoặc không cần text)",
-    directorBlueprint: `VIRAL PLAYBOOK: 11-SECOND PURE VISUAL STREET LOOKBOOK (2 scenes, clean European-style architectural sidewalk, zero dialogue):
-- Scene 1 (6s · Effortless Front Vibe): Medium-full shot on a clean uncluttered architectural sidewalk. KOC wearing the exact product styled with chic sunglasses & small shoulder bag, gently tucking hair behind her ear and adjusting sunglasses while looking calmly toward camera.
-- Scene 2 (6s · Over-Shoulder 3/4 & Wave): Subtle 3/4 side turn looking back over her shoulder with a soft natural smile showing garment silhouette and movement, finishing with a light natural wave toward camera.`,
+      "Thuần Visual Candid Aesthetic + nhạc R&B chill (0% text hoặc 1 dòng nhẹ góc trên kiểu 'góc cafe chill...')",
+    directorBlueprint: `VIRAL PLAYBOOK: CANDID STREET / CAFE VISUAL LOOKBOOK (from ref-04, ref-23, ref-24):
+- Scene 1 (8s · Effortless Candid Vibe · silent_broll): Medium-full shot on a clean uncluttered boutique sidewalk or sunlit cafe corner. KOC styled with sunglasses/shoulder bag looks casually off-camera (candid gaze, NOT staring stiffly at lens), gently tucking hair behind ear and adjusting sunglasses/bag strap.
+- Scene 2 (8s · Self-Zoom & Over-Shoulder Killing Smile · silent_broll): KOC walks 2 relaxed steps closer, executes a gentle 3/4 turn looking back over her shoulder directly into the lens for the first time with a warm natural smile and light closing wave.`,
   },
   {
     id: "shoe_unbox_onfeet",
     label: "Giày: Unbox & On-Feet Hack Dáng",
     targetTag: "Sneaker · Loafer · Boots",
-    durationSec: 15,
+    durationSec: 24,
     audioType: "music_text",
+    defaultDeliveryMode: "visual_music_only",
+    defaultSceneCount: 3,
+    defaultAsmrPreset: "unboxing_paper",
+    recommendedBgmNote: "US-UK R&B bắt tai + ASMR mở hộp/bước giày (ref-07)",
     summary:
-      "Tại phòng khách sàn gỗ KOC: Mở hộp giơ giày khoe đế/form → Mang lên chân với tất trắng + nhấc nhẹ chân khoe góc nghiêng đế.",
+      "Tại phòng khách sàn gỗ KOC: Mở hộp giơ giày khoe đế/form → Mang lên chân với tất trắng cổ nhún + co nhẹ chân khoe góc nghiêng đế.",
     defaultFormat: "fashion_try_on",
     defaultScenario: "koc_home",
     defaultStyle: "streetwear_y2k",
     hookFormula:
-      'Text thông số nổi bật: "UNBOX · [Tên giày] đế độn hack dáng siêu đỉnh, form đứng cực êm"',
-    directorBlueprint: `VIRAL PLAYBOOK: FOOTWEAR UNBOX & ON-FEET HACK DANG (3 scenes, KOC's wooden-floor living room, fixed tripod):
-- Scene 1 (5s · Unbox & Showcase in Hand): Medium shot of KOC in casual neutral outfit holding both exact shoes up near chest/shoulder height, turning one shoe gently to show side sole height and design details.
-- Scene 2 (6s · Full-Body On-Feet & Lifted Heel): Full-body shot from head to toe on wooden floor. KOC wearing the exact shoes with clean white crew socks and simple shorts/skirt to highlight the footwear, lifting one foot slightly to showcase the side silhouette and platform sole.
-- Scene 3 (4s · Close-up Pair Lock): Low-angle close-up on feet taking one slow confident step forward, keeping exact shoe logo, buckles/laces, and sole shape 100% sharp.`,
+      'Text thông số 5 chặng: "UNBOX · [Tên giày] đế độn hack dáng siêu đỉnh, form đứng cực êm"',
+    directorBlueprint: `VIRAL PLAYBOOK: FOOTWEAR UNBOX & ON-FEET HACK DANG (from ref-07):
+- Scene 1 (8s · Unbox & Showcase in Hand · silent_broll): Medium shot of KOC in casual neutral outfit holding both exact shoes up near chest height, turning one shoe gently to show side sole thickness and specular leather sheen.
+- Scene 2 (8s · Full-Body On-Feet & Lifted Heel · silent_broll): Full-body shot from head to toe on dark walnut wooden floor. KOC wearing the exact shoes with clean white crew socks to contrast ankles, lifting one foot subtly behind to showcase side silhouette and chunky sole.
+- Scene 3 (8s · Low-Angle Step Lock · silent_broll): Low-angle close-up on feet taking two grounded steps forward on the wooden floor with crisp contact shadows, preserving exact buckles/laces/sole 100%.`,
   },
   {
     id: "shoe_cafe_pov",
     label: "Giày: POV Quán Cafe & Cận Tay",
     targetTag: "Giày búp bê · Mary Jane · Cao gót",
-    durationSec: 14,
+    durationSec: 16,
     audioType: "music_text",
+    defaultDeliveryMode: "visual_music_only",
+    defaultSceneCount: 2,
+    defaultAsmrPreset: "footwear_floor",
+    recommendedBgmNote: "Pop Hàn / Lo-fi nhẹ + ASMR gót giày (ref-06, 08)",
     summary:
-      "Góc POV ngồi quán cafe vắt chân khoe dáng giày + Cảnh cầm tay cận chi tiết nơ/quai/hoa nổi (giữ 99% chi tiết giày!).",
+      "2 cảnh tối giản 99% chi tiết giày: Góc POV ngồi quán cafe vắt chân xoay cổ chân + Cảnh cầm tay cận xoay 360° nơ/quai/hoa nổi.",
     defaultFormat: "product_showcase",
     defaultScenario: "cafe",
     defaultStyle: "korean_minimalist",
     hookFormula:
-      'Text tôn chân: "Thiết kế lên chân siêu tôn dáng, mix đồ đi học hay đi cafe đều xinh"',
-    directorBlueprint: `VIRAL PLAYBOOK: CAFE POV FOOTWEAR & HAND-HELD MACRO (2 scenes, warm wood/tile cafe floor — maximum 99% shoe detail fidelity):
-- Scene 1 (7s · Seated Cafe POV / Crossed-Leg Angle): Aesthetic downward POV or seated side-angle shot of KOC sitting on a wooden cafe chair wearing the exact shoes (with white ruffle socks or bare ankle matching the style), gently flexing/tilting her ankles to showcase the straps, bow, and flattering toe shape against the warm cafe floor.
-- Scene 2 (7s · Hand-Held Close-up Detail): Close-up shot of KOC's hand holding a single shoe against the blurred warm cafe interior, slowly tilting the shoe 20-30 degrees so every bow, texture, stitch, and insole detail is razor-sharp.`,
+      'Text tôn chân: "Thiết kế lên chân siêu tôn dáng, mix đồ đi học hay đi cafe đều xinh 🎀"',
+    directorBlueprint: `VIRAL PLAYBOOK: CAFE POV FOOTWEAR & HAND-HELD MACRO (from ref-06, ref-08 — 2 scenes, maximum 99% shoe detail fidelity):
+- Scene 1 (8s · Seated Cafe POV / Crossed-Leg Angle · silent_broll): Aesthetic downward POV or seated side-angle shot of KOC sitting on a wooden cafe chair wearing the exact shoes (with white ruffle socks or bare ankle), gently flexing and tilting her ankles to showcase straps, bow, and flattering toe shape against warm wood/stone cafe floor.
+- Scene 2 (8s · Hand-Held Close-up Detail · silent_broll): Close-up shot of KOC's hand holding a single shoe against blurred warm cafe interior, slowly rotating the shoe 30-40 degrees so every strap, stitch, bow, and insole detail stays razor-sharp.`,
   },
 ];
 

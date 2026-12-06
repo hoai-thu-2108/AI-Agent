@@ -22,6 +22,10 @@ import {
   Upload,
   AlertTriangle,
   Wand2,
+  ExternalLink,
+  Plus,
+  Search,
+  ShoppingBag,
 } from "lucide-react";
 import {
   cn,
@@ -41,12 +45,28 @@ import {
   type ViralPlaybookMeta,
 } from "@/lib/concept-library";
 import {
+  ASMR_PRESETS,
+  DEFAULT_MAKEUP_PRESETS,
+  DELIVERY_MODES,
+  KOC_HAIR_PRESETS,
   VIDEO_FORMATS,
+  buildPlatformSearchUrl,
+  detectMarketplacePlatform,
+  type AsmrPreset,
+  type AudioMasterConfig,
+  type DeliveryMode,
   type RecommendedConcept,
   type SceneAsset,
+  type SceneSpeakingMode,
+  type StylingAccessoryItem,
+  type StylingSlot,
   type VideoBriefScene,
   type VideoFormat,
 } from "@/types/agent";
+import {
+  countVietnameseWords,
+  evaluateBriefQuality,
+} from "@/lib/ai/skills/script-critic.skill";
 import type {
   KocProfile,
   Product,
@@ -54,6 +74,7 @@ import type {
   VideoAsset,
   VideoBrief,
 } from "@/db/schema";
+import { AudioDirectorStudio } from "./AudioDirectorStudio";
 import { VideoStitcher } from "./VideoStitcher";
 
 interface StudioPayload {
@@ -65,6 +86,30 @@ interface StudioPayload {
 }
 
 type StudioTab = "analyst" | "director" | "images" | "video" | "social";
+
+function syncDialogueIntoVeoPrompt(
+  veoPrompt: string,
+  prevVoice: string,
+  nextVoice: string,
+  isLipSync: boolean
+): string {
+  const trimmedNext = nextVoice.trim();
+  const trimmedPrev = prevVoice.trim();
+  if (!isLipSync && !/Dialogue(?:\s*\([^)]*\))?\s*:/i.test(veoPrompt)) {
+    return veoPrompt;
+  }
+  const dialogueRegex = /(Dialogue(?:\s*\([^)]*\))?\s*:\s*)(["“])([^"”]*)(["”])/i;
+  if (dialogueRegex.test(veoPrompt)) {
+    return veoPrompt.replace(dialogueRegex, `$1"${trimmedNext}"`);
+  }
+  if (trimmedPrev && veoPrompt.includes(trimmedPrev)) {
+    return veoPrompt.replace(trimmedPrev, trimmedNext);
+  }
+  if (isLipSync && trimmedNext) {
+    return `${veoPrompt.trimEnd()}\nDialogue (Vietnamese): "${trimmedNext}"`;
+  }
+  return veoPrompt;
+}
 
 function ScoreRing({
   score,
@@ -125,9 +170,32 @@ export function StudioClient({ productId }: { productId: number }) {
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Stage 01: Product Spec
+  // Stage 01: Product Spec (Source of Truth, TikTok Color Picker & Stylist Cart)
   const [analyzing, setAnalyzing] = useState(false);
   const [savingSpec, setSavingSpec] = useState(false);
+  const [editSourceUrl, setEditSourceUrl] = useState("");
+  const [editSourceSpecText, setEditSourceSpecText] = useState("");
+  const [editSpecImages, setEditSpecImages] = useState<string[]>([]);
+  const [uploadingSpecImg, setUploadingSpecImg] = useState(false);
+  const [editGarmentType, setEditGarmentType] = useState("");
+  const [editExactDimensions, setEditExactDimensions] = useState("");
+  const [editSilhouetteAndFit, setEditSilhouetteAndFit] = useState("");
+  const [editAvailableColors, setEditAvailableColors] = useState<string[]>([]);
+  const [selectedColor, setSelectedColor] = useState<string | null>(null);
+  const [newColorInput, setNewColorInput] = useState("");
+  const [editStylingItems, setEditStylingItems] = useState<StylingAccessoryItem[]>([]);
+  const [searchingStylingId, setSearchingStylingId] = useState<string | null>(null);
+  const [stylingSearchResults, setStylingSearchResults] = useState<
+    Record<
+      string,
+      {
+        directSearchUrl: string;
+        platformLabel: string;
+        candidates: Array<{ title: string; url: string }>;
+      }
+    >
+  >({});
+  const [uploadingStylingId, setUploadingStylingId] = useState<string | null>(null);
   const [editPatternLock, setEditPatternLock] = useState("");
   const [editEnglishLock, setEditEnglishLock] = useState("");
 
@@ -142,6 +210,24 @@ export function StudioClient({ productId }: { productId: number }) {
   const [creativeStyleId, setCreativeStyleId] =
     useState<CreativeStyleId>("korean_minimalist");
   const [playbookId, setPlaybookId] = useState<ViralPlaybookId | null>(null);
+  const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>("veo_talking_head");
+  const [sceneCount, setSceneCount] = useState<number | null>(null);
+  const [asmrPreset, setAsmrPreset] = useState<AsmrPreset>("none");
+  const [step2AudioConfig, setStep2AudioConfig] = useState<AudioMasterConfig>({
+    musicFile: null,
+    bgmTrackUrl: null,
+    bgmTrackTitle: null,
+    bgmVolumePct: 80,
+    audioBeatMap: null,
+    keepNativeAudio: false,
+    voiceoverAudioUrl: null,
+    autoSfxMode: "none",
+    enableDynamicDucking: false,
+    trimLeadingSilence: true,
+  });
+  const [makeupPresetId, setMakeupPresetId] = useState<string>("daily_clean");
+  const [hairPresetId, setHairPresetId] = useState<string>("straight_wispy");
+  const [showAdvancedAxes, setShowAdvancedAxes] = useState(false);
   const [customNotes, setCustomNotes] = useState("");
   const [generatingBrief, setGeneratingBrief] = useState(false);
   const [savingBrief, setSavingBrief] = useState(false);
@@ -150,6 +236,8 @@ export function StudioClient({ productId }: { productId: number }) {
     aestheticStyle: string;
     targetAudience: string;
     conceptSummary: string;
+    deliveryMode: DeliveryMode;
+    asmrPreset: AsmrPreset;
     hook3s: string;
     cta: string;
     voiceoverScript: string;
@@ -205,7 +293,28 @@ export function StudioClient({ productId }: { productId: number }) {
     data?.videoAssets.find((a) => a.briefId === activeBrief?.id) ?? null;
 
   useEffect(() => {
+    if (data?.product) {
+      setEditSourceUrl(data.product.sourceUrl || "");
+      setEditSourceSpecText(data.product.sourceSpecText || "");
+      setEditSpecImages(data.product.specImageUrls ?? []);
+      setSelectedColor(data.product.selectedColor ?? null);
+      setEditStylingItems(data.product.stylingItems ?? []);
+    }
     if (data?.product.analysis) {
+      setEditGarmentType(data.product.analysis.garmentType || "");
+      setEditExactDimensions(
+        data.product.analysis.exactDimensions || "Chưa có thông số đo cụ thể từ sàn"
+      );
+      setEditSilhouetteAndFit(data.product.analysis.silhouetteAndFit || "");
+      const colors =
+        data.product.analysis.availableColors &&
+        data.product.analysis.availableColors.length > 0
+          ? data.product.analysis.availableColors
+          : data.product.analysis.colorPalette ?? [];
+      setEditAvailableColors(colors);
+      if (!data.product.selectedColor && colors.length > 0) {
+        setSelectedColor(colors[0]);
+      }
       setEditPatternLock(
         data.product.analysis.patternAndDesignLock.join("\n")
       );
@@ -217,7 +326,7 @@ export function StudioClient({ productId }: { productId: number }) {
         setCreativeStyleId(topRec.creativeStyle);
       }
     }
-  }, [data?.product.analysis]);
+  }, [data?.product]);
 
   useEffect(() => {
     if (activeBrief) {
@@ -225,6 +334,8 @@ export function StudioClient({ productId }: { productId: number }) {
         aestheticStyle: activeBrief.aestheticStyle,
         targetAudience: activeBrief.targetAudience,
         conceptSummary: activeBrief.conceptSummary,
+        deliveryMode: activeBrief.deliveryMode || "voiceover_broll",
+        asmrPreset: activeBrief.asmrPreset || "none",
         hook3s: activeBrief.hook3s,
         cta: activeBrief.cta,
         voiceoverScript: activeBrief.voiceoverScript || "",
@@ -295,17 +406,94 @@ export function StudioClient({ productId }: { productId: number }) {
     try {
       const res = await fetch(`/api/products/${productId}/analyze`, {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sourceUrl: editSourceUrl,
+          sourceSpecText: editSourceSpecText,
+          specImageUrls: editSpecImages,
+        }),
       });
       const json = (await res.json()) as { product?: Product; error?: string };
       if (!res.ok || !json.product) {
         throw new Error(json.error || "Phân tích thất bại.");
       }
       setData((prev) => (prev ? { ...prev, product: json.product! } : prev));
-      showToast("Đã phân tích lại sản phẩm!");
+      showToast("Đã phân tích lại sản phẩm bám sát Source of Truth!");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi Agent 02.");
     } finally {
       setAnalyzing(false);
+    }
+  }
+
+  async function handleUploadSpecImage(files: FileList) {
+    setError(null);
+    setUploadingSpecImg(true);
+    try {
+      const remaining = Math.max(0, 2 - editSpecImages.length);
+      const selected = Array.from(files).slice(0, remaining);
+      const uploaded = await Promise.all(
+        selected.map((f) => uploadFileToServer(f, "products"))
+      );
+      setEditSpecImages((prev) => [...prev, ...uploaded].slice(0, 2));
+      showToast("Đã tải ảnh bảng size / bảng màu lên!");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Upload ảnh bảng size thất bại.");
+    } finally {
+      setUploadingSpecImg(false);
+    }
+  }
+
+  async function handleSearchStylingItem(item: StylingAccessoryItem) {
+    setError(null);
+    setSearchingStylingId(item.id);
+    try {
+      const platform = detectMarketplacePlatform(editSourceUrl);
+      const res = await fetch(`/api/products/${productId}/styling-search`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          keyword: item.searchKeyword || item.name,
+          platform,
+        }),
+      });
+      const json = (await res.json()) as {
+        directSearchUrl?: string;
+        platformLabel?: string;
+        candidates?: Array<{ title: string; url: string }>;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(json.error || "Tìm kiếm đồ phối thất bại.");
+      setStylingSearchResults((prev) => ({
+        ...prev,
+        [item.id]: {
+          directSearchUrl:
+            json.directSearchUrl ||
+            buildPlatformSearchUrl(platform, item.searchKeyword || item.name),
+          platformLabel: json.platformLabel || "Sàn TMĐT",
+          candidates: json.candidates ?? [],
+        },
+      }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Lỗi tìm gợi ý đồ phối.");
+    } finally {
+      setSearchingStylingId(null);
+    }
+  }
+
+  async function handleUploadStylingImage(file: File, itemId: string) {
+    setError(null);
+    setUploadingStylingId(itemId);
+    try {
+      const url = await uploadFileToServer(file, "products");
+      setEditStylingItems((prev) =>
+        prev.map((it) => (it.id === itemId ? { ...it, imageUrl: url } : it))
+      );
+      showToast("Đã gắn ảnh mẫu món đồ phối!");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Upload ảnh đồ phối thất bại.");
+    } finally {
+      setUploadingStylingId(null);
     }
   }
 
@@ -321,6 +509,15 @@ export function StudioClient({ productId }: { productId: number }) {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          sourceUrl: editSourceUrl,
+          sourceSpecText: editSourceSpecText,
+          specImageUrls: editSpecImages,
+          selectedColor,
+          availableColors: editAvailableColors,
+          garmentType: editGarmentType,
+          exactDimensions: editExactDimensions,
+          silhouetteAndFit: editSilhouetteAndFit,
+          stylingItems: editStylingItems,
           patternAndDesignLock,
           englishProductLockPrompt: editEnglishLock,
           ...(typeof approveSpec === "boolean"
@@ -335,8 +532,8 @@ export function StudioClient({ productId }: { productId: number }) {
       setData((prev) => (prev ? { ...prev, product: json.product! } : prev));
       showToast(
         approveSpec
-          ? "Đã xác nhận Product Spec! Chuyển sang Creative Studio được rồi."
-          : "Đã lưu chỉnh sửa Product Spec!"
+          ? "Đã xác nhận Product Spec, Màu sắc & Đồ phối! Sang Creative Studio được rồi."
+          : "Đã lưu chỉnh sửa Product Spec & Đồ phối!"
       );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi lưu Product Spec.");
@@ -346,19 +543,36 @@ export function StudioClient({ productId }: { productId: number }) {
   }
 
   // --- Stage 02: Creative Studio ---
+  function pickSuggestedMakeupForScenario(sc: VideoScenario): string {
+    if (sc === "cafe") return "korean_cafe";
+    if (sc === "date_night") return "soft_glam";
+    if (sc === "street" || sc === "travel") return "chic_street";
+    return "daily_clean";
+  }
+
   function applyRecommendedConcept(rec: RecommendedConcept) {
     setFormat(rec.format);
     setScenario(rec.scenario);
     setCreativeStyleId(rec.creativeStyle);
+    setMakeupPresetId(pickSuggestedMakeupForScenario(rec.scenario));
+    // Auto-match best Viral Playbook structure without overwriting scenario
+    const matchedPb =
+      VIRAL_PLAYBOOKS.find((pb) => pb.defaultFormat === rec.format) ??
+      VIRAL_PLAYBOOKS[0];
+    setPlaybookId(matchedPb.id);
+    setDeliveryMode(matchedPb.defaultDeliveryMode);
+    setAsmrPreset(matchedPb.defaultAsmrPreset);
+    setSceneCount(null);
     if (rec.scenario === "koc_home" && data?.koc?.homeBackgrounds?.length) {
       setBackgroundImageUrl(data.koc.homeBackgrounds[0].imageUrl);
       setBackgroundLabel(data.koc.homeBackgrounds[0].name);
     } else if (rec.scenario !== "koc_home") {
-      // Clear home room photo when switching to outdoor/cafe scenario unless user uploads a custom one
       setBackgroundImageUrl(null);
       setBackgroundLabel(null);
     }
-    showToast(`Đã áp dụng Concept: ${rec.title}`);
+    showToast(
+      `Đã đồng bộ trọn bộ Concept + Playbook (${matchedPb.label}) & Makeup phù hợp!`
+    );
   }
 
   async function handleCustomBackgroundUpload(
@@ -427,27 +641,37 @@ export function StudioClient({ productId }: { productId: number }) {
   function applyViralPlaybook(pb: ViralPlaybookMeta) {
     if (playbookId === pb.id) {
       setPlaybookId(null);
-      showToast("Đã bỏ chọn Viral Playbook (tự do theo 3 trục).");
+      showToast("Đã bỏ chọn cấu trúc Playbook (tự do theo 3 trục).");
       return;
     }
+    // Only apply script structure, delivery mode & ASMR default — NEVER overwrite user's chosen Scenario / Background!
     setPlaybookId(pb.id);
     setFormat(pb.defaultFormat);
-    setScenario(pb.defaultScenario);
-    setCreativeStyleId(pb.defaultStyle);
-    if (pb.defaultScenario === "koc_home" && data?.koc?.homeBackgrounds?.length) {
-      setBackgroundImageUrl(data.koc.homeBackgrounds[0].imageUrl);
-      setBackgroundLabel(data.koc.homeBackgrounds[0].name);
-    } else if (pb.defaultScenario !== "koc_home") {
-      setBackgroundImageUrl(null);
-      setBackgroundLabel(null);
-    }
-    showToast(`Đã áp dụng Playbook: ${pb.label}`);
+    setDeliveryMode(pb.defaultDeliveryMode);
+    setAsmrPreset(pb.defaultAsmrPreset);
+    setSceneCount(null);
+    showToast(
+      `Đã chọn cấu trúc kịch bản: ${pb.label} (giữ nguyên bối cảnh "${getScenarioMeta(scenario).label}")`
+    );
   }
 
   async function handleGenerateBrief() {
     setError(null);
     setGeneratingBrief(true);
     try {
+      // Ensure Music-First track is persisted to R2 before creating brief so reload NEVER loses it!
+      let persistedBgmUrl = step2AudioConfig.bgmTrackUrl;
+      if (!persistedBgmUrl && step2AudioConfig.musicFile) {
+        persistedBgmUrl = await uploadFileToServer(
+          step2AudioConfig.musicFile,
+          "videos"
+        );
+        setStep2AudioConfig((prev) => ({
+          ...prev,
+          bgmTrackUrl: persistedBgmUrl,
+        }));
+      }
+
       const res = await fetch(`/api/products/${productId}/brief`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -456,8 +680,15 @@ export function StudioClient({ productId }: { productId: number }) {
           scenario,
           backgroundImageUrl,
           backgroundLabel,
+          makeupPresetId,
+          hairPresetId,
           creativeStyleId,
           playbookId,
+          deliveryMode,
+          sceneCount,
+          asmrPreset,
+          bgmTrackUrl: persistedBgmUrl || null,
+          audioBeatMap: step2AudioConfig.audioBeatMap || null,
           customNotes,
         }),
       });
@@ -822,6 +1053,8 @@ export function StudioClient({ productId }: { productId: number }) {
               defaultText:
                 scene.onScreenText ||
                 (idx === 0 ? activeBrief.hook3s : ""),
+              voiceText: scene.voice || "",
+              speakingMode: scene.speakingMode,
             };
           })
           .filter(
@@ -832,9 +1065,24 @@ export function StudioClient({ productId }: { productId: number }) {
               title: string;
               videoUrl: string;
               defaultText: string;
+              voiceText: string;
+              speakingMode: SceneSpeakingMode | undefined;
             } => Boolean(x)
           )
       : [];
+
+  const liveBriefQuality = editBrief
+    ? evaluateBriefQuality({
+        hook3s: editBrief.hook3s,
+        cta: editBrief.cta,
+        voiceoverScript: editBrief.voiceoverScript,
+        scenes: editBrief.scenes,
+        deliveryMode: editBrief.deliveryMode,
+        asmrPreset: editBrief.asmrPreset,
+        kocHeightCm: koc?.heightCm,
+        kocWeightKg: koc?.weightKg,
+      })
+    : null;
 
   return (
     <div className="space-y-6">
@@ -1042,8 +1290,90 @@ export function StudioClient({ productId }: { productId: number }) {
                 ) : (
                   <RefreshCw className="h-3.5 w-3.5" />
                 )}
-                <span>Phân tích lại bằng Gemini Vision</span>
+                <span>Phân tích lại từ Source of Truth</span>
               </button>
+            </div>
+
+            {/* Source of Truth Panel (Marketplace Specs & Size/Color Screenshots) */}
+            <div className="studio-card space-y-3 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase tracking-wide text-violet-900">
+                  Thông số gốc từ sàn (Source of Truth)
+                </span>
+                <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-bold text-violet-800">
+                  {detectMarketplacePlatform(editSourceUrl) === "tiktok_shop"
+                    ? "TikTok Shop"
+                    : detectMarketplacePlatform(editSourceUrl) === "shopee"
+                      ? "Shopee"
+                      : "Sàn khác"}
+                </span>
+              </div>
+              <input
+                type="url"
+                value={editSourceUrl}
+                onChange={(e) => setEditSourceUrl(e.target.value)}
+                placeholder="Dán link TikTok Shop / Shopee sản phẩm chính..."
+                className="w-full rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs focus:border-violet-500 focus:bg-white focus:outline-none"
+              />
+              <textarea
+                rows={4}
+                value={editSourceSpecText}
+                onChange={(e) => setEditSourceSpecText(e.target.value)}
+                placeholder="Dán mô tả sản phẩm, chiều dài/ngực/vai, danh sách phân loại màu từ sàn để cấm AI suy diễn sai..."
+                className="w-full rounded-lg border border-stone-200 bg-stone-50 p-2 text-xs leading-relaxed focus:border-violet-500 focus:bg-white focus:outline-none"
+              />
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold text-stone-600">
+                  Ảnh bảng size / bảng màu ({editSpecImages.length}/2)
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {editSpecImages.map((url, idx) => (
+                    <div
+                      key={url}
+                      className="relative h-16 w-16 overflow-hidden rounded-lg border border-stone-200"
+                    >
+                      <img
+                        src={url}
+                        alt={`Spec ${idx + 1}`}
+                        className="h-full w-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditSpecImages((prev) =>
+                            prev.filter((_, i) => i !== idx)
+                          )
+                        }
+                        className="absolute top-0.5 right-0.5 rounded-full bg-zinc-900/80 px-1 text-[10px] font-bold text-white hover:bg-red-600"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                  {editSpecImages.length < 2 && (
+                    <label className="flex h-16 w-24 cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-stone-300 bg-stone-50 text-[10px] font-medium text-stone-600 hover:bg-white">
+                      {uploadingSpecImg ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <>
+                          <Upload className="mb-0.5 h-3.5 w-3.5" />
+                          <span>+ Bảng size/màu</span>
+                        </>
+                      )}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        className="hidden"
+                        onChange={(e) => {
+                          if (e.target.files?.length)
+                            handleUploadSpecImage(e.target.files);
+                        }}
+                      />
+                    </label>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1075,32 +1405,128 @@ export function StudioClient({ productId }: { productId: number }) {
                     {product.analysis.summary}
                   </p>
 
-                  <div className="grid gap-4 pt-2 sm:grid-cols-2">
-                    <div className="rounded-xl bg-stone-50 p-3.5">
-                      <div className="text-[11px] font-semibold uppercase text-stone-500">
-                        Chất liệu &amp; Phom dáng
+                  {/* TikTok-style Color Variant Selector */}
+                  <div className="space-y-2.5 rounded-xl border border-rose-200/80 bg-rose-50/40 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-bold text-rose-950">
+                        Chọn phân loại Màu sắc quay video (Kiểu TikTok Shop)
                       </div>
-                      <p className="mt-1 text-xs text-zinc-800">
-                        <strong>Chất liệu:</strong> {product.analysis.materialEstimate}
-                      </p>
-                      <p className="mt-1 text-xs text-zinc-800">
-                        <strong>Phom dáng:</strong> {product.analysis.silhouetteAndFit}
-                      </p>
-                      {product.analysis.colorPalette.length > 0 && (
-                        <p className="mt-1 text-xs text-zinc-800">
-                          <strong>Bảng màu:</strong>{" "}
-                          {product.analysis.colorPalette.join(", ")}
-                        </p>
+                      {selectedColor && (
+                        <span className="rounded-full bg-rose-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+                          Đang khóa màu: {selectedColor}
+                        </span>
                       )}
                     </div>
-                    <div className="rounded-xl bg-stone-50 p-3.5">
-                      <div className="text-[11px] font-semibold uppercase text-stone-500">
-                        Phân khúc giá &amp; Khách hàng
+                    <div className="flex flex-wrap items-center gap-2">
+                      {editAvailableColors.map((color) => {
+                        const active = selectedColor === color;
+                        return (
+                          <button
+                            key={color}
+                            type="button"
+                            onClick={() => setSelectedColor(color)}
+                            className={cn(
+                              "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-all",
+                              active
+                                ? "border-rose-600 bg-rose-600 text-white shadow-xs"
+                                : "border-stone-300 bg-white text-zinc-800 hover:border-rose-400"
+                            )}
+                          >
+                            {active && <Check className="h-3 w-3" />}
+                            <span>{color}</span>
+                          </button>
+                        );
+                      })}
+                      <div className="inline-flex items-center gap-1">
+                        <input
+                          type="text"
+                          value={newColorInput}
+                          onChange={(e) => setNewColorInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && newColorInput.trim()) {
+                              e.preventDefault();
+                              const c = newColorInput.trim();
+                              if (!editAvailableColors.includes(c)) {
+                                setEditAvailableColors((prev) => [...prev, c]);
+                              }
+                              setSelectedColor(c);
+                              setNewColorInput("");
+                            }
+                          }}
+                          placeholder="+ Thêm màu..."
+                          className="w-28 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs focus:border-rose-500 focus:outline-none"
+                        />
+                        {newColorInput.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const c = newColorInput.trim();
+                              if (!editAvailableColors.includes(c)) {
+                                setEditAvailableColors((prev) => [...prev, c]);
+                              }
+                              setSelectedColor(c);
+                              setNewColorInput("");
+                            }}
+                            className="rounded-lg bg-zinc-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800"
+                          >
+                            Thêm
+                          </button>
+                        )}
                       </div>
-                      <p className="mt-1 text-xs text-zinc-800">
+                    </div>
+                  </div>
+
+                  {/* Editable Exact Specs (Anti-Hallucination Lock) */}
+                  <div className="grid gap-3 pt-1 sm:grid-cols-2">
+                    <div className="space-y-2 rounded-xl bg-stone-50 p-3.5">
+                      <div className="text-[11px] font-semibold uppercase text-stone-500">
+                        Loại sản phẩm &amp; Số đo thật (Có thể sửa tay)
+                      </div>
+                      <div>
+                        <label className="text-[11px] font-medium text-stone-600">
+                          Tên loại sản phẩm chính xác:
+                        </label>
+                        <input
+                          type="text"
+                          value={editGarmentType}
+                          onChange={(e) => setEditGarmentType(e.target.value)}
+                          className="mt-0.5 w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] font-medium text-stone-600">
+                          Kích thước / Chiều dài / Size gốc:
+                        </label>
+                        <input
+                          type="text"
+                          value={editExactDimensions}
+                          onChange={(e) => setEditExactDimensions(e.target.value)}
+                          className="mt-0.5 w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-zinc-800 focus:border-zinc-900 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] font-medium text-stone-600">
+                          Phom dáng (Cấm tự gán croptop nếu không có):
+                        </label>
+                        <input
+                          type="text"
+                          value={editSilhouetteAndFit}
+                          onChange={(e) => setEditSilhouetteAndFit(e.target.value)}
+                          className="mt-0.5 w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-zinc-800 focus:border-zinc-900 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                    <div className="space-y-1.5 rounded-xl bg-stone-50 p-3.5">
+                      <div className="text-[11px] font-semibold uppercase text-stone-500">
+                        Chất liệu, Phân khúc &amp; Khách hàng
+                      </div>
+                      <p className="text-xs text-zinc-800">
+                        <strong>Chất liệu:</strong> {product.analysis.materialEstimate}
+                      </p>
+                      <p className="text-xs text-zinc-800">
                         <strong>Giá:</strong> {product.analysis.priceSegment}
                       </p>
-                      <p className="mt-1 text-xs text-zinc-800">
+                      <p className="text-xs text-zinc-800">
                         <strong>Tệp khách:</strong> {product.analysis.targetAudience}
                       </p>
                     </div>
@@ -1169,6 +1595,268 @@ export function StudioClient({ productId }: { productId: number }) {
                       onChange={(e) => setEditEnglishLock(e.target.value)}
                       className="w-full rounded-lg border border-stone-200 bg-white p-2 font-mono text-xs leading-relaxed text-zinc-700"
                     />
+                  </div>
+
+                  {/* AI Stylist: Outfit Pairing & Affiliate Cart Items (Same Platform) */}
+                  <div className="space-y-3 rounded-xl border border-violet-200 bg-violet-50/40 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-violet-950">
+                          <ShoppingBag className="h-4 w-4 text-violet-600" />
+                          <span>
+                            Phối đồ &amp; Giỏ hàng Affiliate đi kèm (Cùng sàn:{" "}
+                            {detectMarketplacePlatform(editSourceUrl) === "tiktok_shop"
+                              ? "TikTok Shop"
+                              : detectMarketplacePlatform(editSourceUrl) === "shopee"
+                                ? "Shopee"
+                                : "Sàn TMĐT"}
+                            )
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-violet-800/80">
+                          Khóa set đồ phối thời trang vào ảnh Try-on 4K và lưu link Affiliate để gắn thêm vào giỏ hàng tăng hoa hồng.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditStylingItems((prev) => [
+                            ...prev,
+                            {
+                              id: `style-${Date.now()}`,
+                              slot: "accessory" as StylingSlot,
+                              name: "",
+                              englishVisualLock: "",
+                              searchKeyword: "",
+                              platform: detectMarketplacePlatform(editSourceUrl),
+                              affiliateUrl: "",
+                              imageUrl: null,
+                            },
+                          ])
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-violet-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-violet-900 hover:bg-violet-50"
+                      >
+                        <Plus className="h-3 w-3" />
+                        <span>Thêm món phối</span>
+                      </button>
+                    </div>
+
+                    {editStylingItems.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-violet-200 bg-white/70 p-3 text-center text-xs text-stone-500">
+                        Chưa có món đồ phối kèm. Bấm &ldquo;Phân tích lại từ Source of Truth&rdquo; để AI Stylist tự gợi ý hoặc bấm &ldquo;+ Thêm món phối&rdquo;.
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {editStylingItems.map((item, idx) => {
+                          const platform = detectMarketplacePlatform(editSourceUrl);
+                          const searchResult = stylingSearchResults[item.id];
+                          const slotLabels: Record<StylingSlot, string> = {
+                            inner_top: "Áo trong",
+                            bottom: "Quần / Váy",
+                            shoes: "Giày dép",
+                            bag: "Túi xách",
+                            accessory: "Phụ kiện",
+                            other: "Khác",
+                          };
+                          return (
+                            <div
+                              key={item.id}
+                              className="space-y-2 rounded-xl border border-violet-200/80 bg-white p-3"
+                            >
+                              <div className="flex flex-wrap items-center gap-2">
+                                <select
+                                  value={item.slot}
+                                  onChange={(e) => {
+                                    const next = [...editStylingItems];
+                                    next[idx] = {
+                                      ...item,
+                                      slot: e.target.value as StylingSlot,
+                                    };
+                                    setEditStylingItems(next);
+                                  }}
+                                  className="rounded-md border border-stone-200 bg-stone-50 px-2 py-1 text-[11px] font-semibold text-zinc-700"
+                                >
+                                  {Object.entries(slotLabels).map(([k, lbl]) => (
+                                    <option key={k} value={k}>
+                                      {lbl}
+                                    </option>
+                                  ))}
+                                </select>
+                                <input
+                                  type="text"
+                                  value={item.name}
+                                  onChange={(e) => {
+                                    const next = [...editStylingItems];
+                                    next[idx] = {
+                                      ...item,
+                                      name: e.target.value,
+                                      searchKeyword:
+                                        item.searchKeyword || e.target.value,
+                                    };
+                                    setEditStylingItems(next);
+                                  }}
+                                  placeholder="Tên món phối (VD: Chân váy chữ A kaki be...)"
+                                  className="min-w-[180px] flex-1 rounded-md border border-stone-200 px-2.5 py-1 text-xs font-semibold text-zinc-900 focus:border-violet-500 focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={searchingStylingId === item.id}
+                                  onClick={() => handleSearchStylingItem(item)}
+                                  className="inline-flex items-center gap-1 rounded-md bg-violet-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
+                                >
+                                  {searchingStylingId === item.id ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <Search className="h-3 w-3" />
+                                  )}
+                                  <span>AI tìm đúng sàn</span>
+                                </button>
+                                <a
+                                  href={buildPlatformSearchUrl(
+                                    platform,
+                                    item.searchKeyword || item.name
+                                  )}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-md border border-stone-200 px-2 py-1 text-[11px] font-medium text-zinc-700 hover:bg-stone-50"
+                                >
+                                  <ExternalLink className="h-3 w-3" />
+                                  <span>Mở sàn</span>
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditStylingItems((prev) =>
+                                      prev.filter((it) => it.id !== item.id)
+                                    )
+                                  }
+                                  className="rounded-md p-1 text-stone-400 hover:bg-red-50 hover:text-red-600"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+
+                              <div className="grid gap-2 sm:grid-cols-12">
+                                <div className="sm:col-span-6">
+                                  <input
+                                    type="url"
+                                    value={item.affiliateUrl || ""}
+                                    onChange={(e) => {
+                                      const next = [...editStylingItems];
+                                      next[idx] = {
+                                        ...item,
+                                        affiliateUrl: e.target.value,
+                                      };
+                                      setEditStylingItems(next);
+                                    }}
+                                    placeholder="Dán Link Affiliate để gắn thêm giỏ hàng..."
+                                    className="w-full rounded-md border border-stone-200 bg-stone-50 px-2.5 py-1 text-[11px] text-zinc-800 focus:border-violet-500 focus:bg-white focus:outline-none"
+                                  />
+                                </div>
+                                <div className="sm:col-span-4">
+                                  <input
+                                    type="text"
+                                    value={item.englishVisualLock}
+                                    onChange={(e) => {
+                                      const next = [...editStylingItems];
+                                      next[idx] = {
+                                        ...item,
+                                        englishVisualLock: e.target.value,
+                                      };
+                                      setEditStylingItems(next);
+                                    }}
+                                    placeholder="English prompt lock (cho Try-on 4K)..."
+                                    className="w-full rounded-md border border-stone-200 bg-stone-50 px-2 py-1 font-mono text-[10px] text-zinc-600 focus:border-violet-500 focus:bg-white focus:outline-none"
+                                  />
+                                </div>
+                                <div className="flex items-center justify-end gap-1.5 sm:col-span-2">
+                                  {item.imageUrl && (
+                                    <img
+                                      src={item.imageUrl}
+                                      alt={item.name}
+                                      className="h-7 w-7 rounded border border-stone-200 object-cover"
+                                    />
+                                  )}
+                                  <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-stone-200 bg-white px-2 py-1 text-[10px] font-medium text-zinc-700 hover:bg-stone-50">
+                                    {uploadingStylingId === item.id ? (
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                    ) : (
+                                      <Upload className="h-3 w-3" />
+                                    )}
+                                    <span>{item.imageUrl ? "Đổi ảnh" : "Ảnh ref"}</span>
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      className="hidden"
+                                      onChange={(e) => {
+                                        const f = e.target.files?.[0];
+                                        if (f) handleUploadStylingImage(f, item.id);
+                                      }}
+                                    />
+                                  </label>
+                                </div>
+                              </div>
+
+                              {searchResult && (
+                                <div className="rounded-lg border border-violet-100 bg-violet-50/50 p-2 text-[11px] space-y-1">
+                                  <div className="flex items-center justify-between font-semibold text-violet-900">
+                                    <span>
+                                      Gợi ý tìm thấy trên {searchResult.platformLabel}:
+                                    </span>
+                                    <a
+                                      href={searchResult.directSearchUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="underline"
+                                    >
+                                      Xem thêm trên sàn ↗
+                                    </a>
+                                  </div>
+                                  {searchResult.candidates.length > 0 ? (
+                                    <div className="space-y-1">
+                                      {searchResult.candidates.map((cand) => (
+                                        <div
+                                          key={cand.url}
+                                          className="flex items-center justify-between gap-2 rounded bg-white px-2 py-1"
+                                        >
+                                          <a
+                                            href={cand.url}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="truncate text-violet-700 hover:underline"
+                                          >
+                                            {cand.title}
+                                          </a>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              const next = [...editStylingItems];
+                                              next[idx] = {
+                                                ...item,
+                                                affiliateUrl: cand.url,
+                                              };
+                                              setEditStylingItems(next);
+                                              showToast("Đã điền link sản phẩm phối!");
+                                            }}
+                                            className="shrink-0 rounded bg-violet-100 px-2 py-0.5 text-[10px] font-bold text-violet-800 hover:bg-violet-200"
+                                          >
+                                            Chọn link
+                                          </button>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <div className="text-stone-600">
+                                      Sàn đang chặn index công khai — hãy bấm &ldquo;Xem thêm trên sàn&rdquo; hoặc gọi Browser Agent trên Antigravity để tìm trực tiếp trong kho Affiliate đã đăng nhập.
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
 
                   {/* Approval Gate 1 */}
@@ -1316,15 +2004,15 @@ export function StudioClient({ productId }: { productId: number }) {
             )}
           </div>
 
-          {/* ZONE 1B: 6 Battle-Tested Viral Playbook Templates */}
+          {/* ZONE 1B: Viral Playbook as Script Structure (Does NOT overwrite Scenario/Background) */}
           <div className="studio-card space-y-4 p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-bold text-zinc-900">
-                  Khuôn mẫu Viral Playbook (6 công thức thực chiến từ video mẫu)
+                  Cấu trúc Kịch bản (Viral Playbook · Không ghi đè Bối cảnh)
                 </h2>
                 <p className="mt-0.5 text-xs text-stone-500">
-                  Chọn 1 công thức để Agent 03 bám sát đúng cấu trúc Hook, nhịp cắt cảnh và góc máy từ bộ video viral của bạn (bấm lại để bỏ chọn).
+                  Chọn cấu trúc Hook &amp; nhịp cắt cảnh mong muốn. Bối cảnh bạn chọn ở Khu vực 1 luôn được giữ nguyên (tự động đồng bộ khi bấm AI đề xuất).
                 </p>
               </div>
               {playbookId && (
@@ -1361,18 +2049,22 @@ export function StudioClient({ productId }: { productId: number }) {
                         <span
                           className={cn(
                             "rounded-md px-2 py-0.5 text-[10px] font-semibold",
-                            pb.audioType === "voiceover"
-                              ? "bg-violet-100 text-violet-800"
-                              : pb.audioType === "pure_visual"
-                                ? "bg-emerald-100 text-emerald-800"
-                                : "bg-amber-100 text-amber-800"
+                            pb.audioType === "veo_talking"
+                              ? "bg-rose-100 text-rose-800"
+                              : pb.audioType === "voiceover"
+                                ? "bg-violet-100 text-violet-800"
+                                : pb.audioType === "pure_visual"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-amber-100 text-amber-800"
                           )}
                         >
-                          {pb.audioType === "voiceover"
-                            ? `Voiceover · ${pb.durationSec}s`
-                            : pb.audioType === "pure_visual"
-                              ? `Thuần Visual · ${pb.durationSec}s`
-                              : `Nhạc + Text · ${pb.durationSec}s`}
+                          {pb.audioType === "veo_talking"
+                            ? `Veo 3 Nói · ${pb.defaultSceneCount} cảnh`
+                            : pb.audioType === "voiceover"
+                              ? `Voiceover · ${pb.defaultSceneCount} cảnh`
+                              : pb.audioType === "pure_visual"
+                                ? `Thuần Visual · ${pb.defaultSceneCount} cảnh`
+                                : `Nhạc + Text · ${pb.defaultSceneCount} cảnh`}
                         </span>
                       </div>
                       <div className="text-sm font-bold text-zinc-900">
@@ -1388,17 +2080,237 @@ export function StudioClient({ productId }: { productId: number }) {
             </div>
           </div>
 
-          {/* ZONE 2: Composable 3-Axis Selector (Format x Scenario x Creative Style) */}
+          {/* ZONE 2: Live Synced Summary Bar + Makeup/Hair M×N + Collapsible 3-Axis Tuning */}
           <div className="studio-card space-y-5 p-6">
-            <div>
-              <h2 className="text-base font-bold text-zinc-900">
-                Khu vực 2 — Tự cấu hình 3 trục độc lập (Format × Bối cảnh × Phong cách)
-              </h2>
-              <p className="mt-0.5 text-xs text-stone-500">
-                Bối cảnh bạn chọn sẽ được khóa cứng ánh sáng &amp; phông nền nhất quán cho cả ảnh Master Try-on, góc quay và Veo 3 (tránh lệch màu sản phẩm).
-              </p>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-zinc-900">
+                  Khu vực 2 — Tóm tắt Cấu hình đã đồng bộ &amp; Makeup / Kiểu tóc (M×N)
+                </h2>
+                <p className="mt-0.5 text-xs text-stone-500">
+                  Mọi lựa chọn từ Khu vực 1 đã tự động điền sẵn bên dưới. Bạn chỉ cần chọn Makeup &amp; Kiểu tóc (hoặc mở rộng nếu muốn tự chỉnh lại 3 trục).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAdvancedAxes((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-800 hover:bg-stone-50"
+              >
+                <span>
+                  {showAdvancedAxes
+                    ? "Thu gọn bảng 3 trục"
+                    : "Tinh chỉnh 3 trục & Ảnh nền"}
+                </span>
+              </button>
             </div>
 
+            {/* Live Synced Pills Summary */}
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-violet-200 bg-violet-50/50 px-3.5 py-2.5 text-xs">
+              <span className="font-bold text-violet-950">Đang khóa:</span>
+              <span className="rounded-md bg-white px-2.5 py-1 font-semibold text-zinc-800 border border-stone-200">
+                Format: {VIDEO_FORMATS.find((f) => f.id === format)?.label || format}
+              </span>
+              <span className="rounded-md bg-amber-50 px-2.5 py-1 font-semibold text-amber-900 border border-amber-200">
+                Bối cảnh: {getScenarioMeta(scenario).label}
+                {backgroundLabel ? ` (${backgroundLabel})` : ""}
+              </span>
+              <span className="rounded-md bg-violet-100 px-2.5 py-1 font-semibold text-violet-900 border border-violet-200">
+                Phong cách: {getCreativeStyleMeta(creativeStyleId).label}
+              </span>
+              {playbookId && (
+                <span className="rounded-md bg-rose-100 px-2.5 py-1 font-semibold text-rose-800 border border-rose-200">
+                  Playbook:{" "}
+                  {VIRAL_PLAYBOOKS.find((p) => p.id === playbookId)?.label}
+                </span>
+              )}
+              {selectedColor && (
+                <span className="rounded-md bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800 border border-emerald-200">
+                  Màu SP: {selectedColor}
+                </span>
+              )}
+              <span className="rounded-md bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-800 border border-indigo-200">
+                Thể hiện: {DELIVERY_MODES.find((d) => d.id === deliveryMode)?.shortLabel}
+              </span>
+              <span className="rounded-md bg-zinc-100 px-2.5 py-1 font-semibold text-zinc-800 border border-zinc-200">
+                {sceneCount ? `${sceneCount} cảnh (~${sceneCount * 8}s)` : "Số cảnh: Tự động"}
+              </span>
+              {asmrPreset !== "none" && (
+                <span className="rounded-md bg-teal-50 px-2.5 py-1 font-semibold text-teal-800 border border-teal-200">
+                  ASMR: {ASMR_PRESETS.find((a) => a.id === asmrPreset)?.label}
+                </span>
+              )}
+            </div>
+
+            {/* Delivery Mode + Flexible Scene Count + Optional ASMR Controls */}
+            <div className="space-y-4 rounded-xl border border-indigo-200/70 bg-indigo-50/30 p-4">
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-zinc-900">
+                  Chế độ Thể hiện Âm thanh / Khẩu hình (Delivery Mode)
+                </div>
+                <div className="grid gap-2.5 md:grid-cols-3">
+                  {DELIVERY_MODES.map((dm) => {
+                    const active = deliveryMode === dm.id;
+                    return (
+                      <button
+                        key={dm.id}
+                        type="button"
+                        onClick={() => setDeliveryMode(dm.id)}
+                        className={cn(
+                          "rounded-xl border p-3 text-left transition-all",
+                          active
+                            ? "border-indigo-600 bg-indigo-600 text-white shadow-xs"
+                            : "border-stone-200 bg-white text-zinc-800 hover:border-indigo-300"
+                        )}
+                      >
+                        <div className="text-xs font-bold">{dm.label}</div>
+                        <p
+                          className={cn(
+                            "mt-1 text-[11px] leading-relaxed",
+                            active ? "text-indigo-100" : "text-stone-500"
+                          )}
+                        >
+                          {dm.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="space-y-2">
+                  <div className="text-xs font-bold text-zinc-800">
+                    Số phân cảnh linh hoạt (1–6 cảnh · ~8s/cảnh)
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {([null, 1, 2, 3, 4, 5, 6] as Array<number | null>).map((cnt) => {
+                      const active = sceneCount === cnt;
+                      return (
+                        <button
+                          key={cnt === null ? "auto" : String(cnt)}
+                          type="button"
+                          onClick={() => setSceneCount(cnt)}
+                          className={cn(
+                            "rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-all",
+                            active
+                              ? "border-zinc-900 bg-zinc-900 text-white"
+                              : "border-stone-300 bg-white text-zinc-700 hover:border-zinc-500"
+                          )}
+                        >
+                          {cnt === null ? "Auto (theo Concept)" : `${cnt} cảnh (~${cnt * 8}s)`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="text-xs font-bold text-zinc-800">
+                    Âm thanh ASMR nền cho Veo 3 (Optional · Tắt/Bật tự do)
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {ASMR_PRESETS.map((ap) => {
+                      const active = asmrPreset === ap.id;
+                      return (
+                        <button
+                          key={ap.id}
+                          type="button"
+                          title={ap.description}
+                          onClick={() => setAsmrPreset(ap.id)}
+                          className={cn(
+                            "rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-all",
+                            active
+                              ? "border-teal-600 bg-teal-600 text-white"
+                              : "border-stone-300 bg-white text-zinc-700 hover:border-teal-400"
+                          )}
+                        >
+                          {ap.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Music-First Compact Agent 06A: Pick R2 BGM or Drop MP3/MP4 -> Audio Beat Map -> Agent 03 & Step 04 */}
+              <AudioDirectorStudio
+                mode="music_first"
+                recommendedBgmGenre={
+                  VIRAL_PLAYBOOKS.find((p) => p.id === playbookId)
+                    ?.recommendedBgmNote
+                }
+                audioConfig={step2AudioConfig}
+                onAudioConfigChange={setStep2AudioConfig}
+              />
+            </div>
+
+            {/* Makeup (Reference Face) × Hair Style (Text Preset) M×N Picker */}
+            <div className="grid gap-4 rounded-xl border border-stone-200 bg-stone-50/60 p-4 md:grid-cols-2">
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-zinc-800">
+                  Tone Makeup (Ảnh Mặt Master từ /koc)
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {(koc?.makeupPresets?.length
+                    ? koc.makeupPresets
+                    : DEFAULT_MAKEUP_PRESETS
+                  ).map((m) => {
+                    const active = makeupPresetId === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setMakeupPresetId(m.id)}
+                        className={cn(
+                          "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-all",
+                          active
+                            ? "border-violet-600 bg-violet-600 text-white"
+                            : "border-stone-300 bg-white text-zinc-700 hover:border-violet-400"
+                        )}
+                      >
+                        {m.imageUrl && (
+                          <img
+                            src={m.imageUrl}
+                            alt={m.name}
+                            className="h-4 w-4 rounded-full object-cover"
+                          />
+                        )}
+                        <span>{m.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-zinc-800">
+                  Kiểu tóc (Phối tự do · Không cần ảnh ref riêng)
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {KOC_HAIR_PRESETS.map((h) => {
+                    const active = hairPresetId === h.id;
+                    return (
+                      <button
+                        key={h.id}
+                        type="button"
+                        onClick={() => setHairPresetId(h.id)}
+                        className={cn(
+                          "rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-all",
+                          active
+                            ? "border-zinc-900 bg-zinc-900 text-white"
+                            : "border-stone-300 bg-white text-zinc-700 hover:border-zinc-500"
+                        )}
+                      >
+                        {h.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {showAdvancedAxes && (
+            <div className="space-y-5 border-t border-stone-200 pt-4">
             {/* Axis A: Content Format */}
             <div className="space-y-2">
               <div className="text-xs font-bold uppercase tracking-wide text-stone-500">
@@ -1615,6 +2527,8 @@ export function StudioClient({ productId }: { productId: number }) {
                 ))}
               </div>
             </div>
+            </div>
+            )}
 
             <div>
               <label className="mb-1.5 block text-xs font-medium text-zinc-700">
@@ -1732,6 +2646,69 @@ export function StudioClient({ productId }: { productId: number }) {
                   </button>
                 </div>
               </div>
+
+              {/* Live Quality Gate (Skill 07 · 0 token) */}
+              {liveBriefQuality && (
+                <div
+                  className={cn(
+                    "space-y-2 rounded-xl border p-3.5 text-xs",
+                    liveBriefQuality.grade === "pass"
+                      ? "border-emerald-200 bg-emerald-50/70 text-emerald-950"
+                      : liveBriefQuality.grade === "revise"
+                        ? "border-amber-200 bg-amber-50/70 text-amber-950"
+                        : "border-rose-200 bg-rose-50/70 text-rose-950"
+                  )}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold">
+                        Quality Gate (Skill 07 · 0 token): {liveBriefQuality.score}/100
+                      </span>
+                      <span
+                        className={cn(
+                          "rounded-full px-2 py-0.5 text-[10px] font-bold uppercase",
+                          liveBriefQuality.grade === "pass"
+                            ? "bg-emerald-600 text-white"
+                            : liveBriefQuality.grade === "revise"
+                              ? "bg-amber-600 text-white"
+                              : "bg-rose-600 text-white"
+                        )}
+                      >
+                        {liveBriefQuality.grade === "pass"
+                          ? "Đạt chuẩn"
+                          : liveBriefQuality.grade === "revise"
+                            ? "Nên tinh chỉnh nhẹ"
+                            : "Cần sửa Hard Constraint"}
+                      </span>
+                    </div>
+                    <span className="text-[11px] opacity-80">
+                      {liveBriefQuality.stats.sceneCount} cảnh ·{" "}
+                      {editBrief.deliveryMode === "veo_talking_head"
+                        ? `${liveBriefQuality.stats.speakingSceneCount} cảnh nói Veo 3`
+                        : editBrief.deliveryMode === "visual_music_only"
+                          ? "0% thoại (Visual + Nhạc)"
+                          : `${liveBriefQuality.stats.totalVoiceWords} chữ Voiceover`}
+                      {editBrief.asmrPreset !== "none"
+                        ? ` · ASMR: ${ASMR_PRESETS.find((a) => a.id === editBrief.asmrPreset)?.label}`
+                        : ""}
+                    </span>
+                  </div>
+                  {liveBriefQuality.hardFailures.length > 0 && (
+                    <ul className="list-disc space-y-0.5 pl-4 text-[11px] font-medium text-rose-800">
+                      {liveBriefQuality.hardFailures.map((err, i) => (
+                        <li key={i}>{err}</li>
+                      ))}
+                    </ul>
+                  )}
+                  {liveBriefQuality.suggestions.length > 0 && (
+                    <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-amber-800">
+                      {liveBriefQuality.suggestions.map((sug, i) => (
+                        <li key={i}>{sug}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
@@ -1866,6 +2843,28 @@ export function StudioClient({ productId }: { productId: number }) {
                             {scene.purpose}
                           </span>
                         )}
+                        <span
+                          className={cn(
+                            "rounded-md px-2 py-0.5 text-[11px] font-semibold",
+                            scene.speakingMode === "veo_lip_sync"
+                              ? "bg-indigo-100 text-indigo-800"
+                              : "bg-stone-200 text-stone-700"
+                          )}
+                        >
+                          {scene.speakingMode === "veo_lip_sync"
+                            ? "Veo 3 Nói khớp miệng (Chest-up)"
+                            : "Im môi B-roll"}
+                        </span>
+                        {scene.transitionHint && (
+                          <span className="rounded-md bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-700">
+                            Chuyển cảnh: {scene.transitionHint}
+                          </span>
+                        )}
+                        {scene.asmrPreset && scene.asmrPreset !== "none" && (
+                          <span className="rounded-md bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-700">
+                            ASMR: {ASMR_PRESETS.find((a) => a.id === scene.asmrPreset)?.label || scene.asmrPreset}
+                          </span>
+                        )}
                       </div>
                       <div className="flex flex-wrap gap-1.5 text-[11px]">
                         <span className="rounded-md border border-stone-200 bg-white px-2 py-0.5 text-zinc-700">
@@ -1886,6 +2885,31 @@ export function StudioClient({ productId }: { productId: number }) {
                       )}
                     </p>
 
+                    {(scene.expressionAndGaze ||
+                      (scene.microActions && scene.microActions.length > 0)) && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-stone-200/80 bg-white/80 px-3 py-2 text-[11px] text-zinc-700">
+                        {scene.expressionAndGaze && (
+                          <span>
+                            <strong>Biểu cảm &amp; Ánh mắt:</strong>{" "}
+                            {scene.expressionAndGaze}
+                          </span>
+                        )}
+                        {scene.microActions && scene.microActions.length > 0 && (
+                          <span className="flex flex-wrap items-center gap-1">
+                            <strong>Micro-actions:</strong>
+                            {scene.microActions.map((ma, mIdx) => (
+                              <span
+                                key={mIdx}
+                                className="rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-700"
+                              >
+                                {ma}
+                              </span>
+                            ))}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
                     {scene.productFocus && scene.productFocus.length > 0 && (
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                         <span className="font-semibold text-stone-500">
@@ -1903,18 +2927,64 @@ export function StudioClient({ productId }: { productId: number }) {
                     )}
 
                     <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-violet-700">
-                        Lời thoại riêng cảnh SC-0{scene.sceneNumber}
-                      </label>
+                      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                        <label className="text-[11px] font-semibold text-violet-700">
+                          Lời thoại riêng cảnh SC-0{scene.sceneNumber}
+                          {scene.speakingMode === "veo_lip_sync"
+                            ? " (Tự đồng bộ vào Dialogue của Veo 3 · Chuẩn 18–24 từ)"
+                            : ""}
+                        </label>
+                        <span
+                          className={cn(
+                            "text-[10px] font-semibold",
+                            scene.speakingMode === "veo_lip_sync" &&
+                              countVietnameseWords(scene.voice) > 26
+                              ? "text-rose-600"
+                              : "text-stone-500"
+                          )}
+                        >
+                          {countVietnameseWords(scene.voice)} từ
+                        </span>
+                      </div>
                       <input
                         type="text"
                         value={scene.voice || ""}
                         onChange={(e) => {
+                          const nextVoice = e.target.value;
                           const next = [...editBrief.scenes];
-                          next[idx] = { ...scene, voice: e.target.value };
-                          setEditBrief({ ...editBrief, scenes: next });
+                          const nextVeoPrompt = syncDialogueIntoVeoPrompt(
+                            scene.veoVideoPrompt,
+                            scene.voice || "",
+                            nextVoice,
+                            scene.speakingMode === "veo_lip_sync"
+                          );
+                          next[idx] = {
+                            ...scene,
+                            voice: nextVoice,
+                            veoVideoPrompt: nextVeoPrompt,
+                          };
+                          const syncedScript =
+                            editBrief.deliveryMode === "veo_talking_head"
+                              ? next
+                                  .filter(
+                                    (s) =>
+                                      s.speakingMode === "veo_lip_sync" &&
+                                      s.voice?.trim()
+                                  )
+                                  .map((s) => s.voice!.trim())
+                                  .join(" ")
+                              : editBrief.voiceoverScript;
+                          setEditBrief({
+                            ...editBrief,
+                            voiceoverScript: syncedScript,
+                            scenes: next,
+                          });
                         }}
-                        placeholder="Lời thoại ngắn khớp riêng với phân cảnh này..."
+                        placeholder={
+                          scene.speakingMode === "veo_lip_sync"
+                            ? "18–24 từ tiếng Việt có dấu chuẩn, không viết tắt..."
+                            : "Lời thoại nền (hoặc để trống nếu là B-roll im môi / 0% thoại)..."
+                        }
                         className="w-full rounded-lg border border-violet-200 bg-white px-2.5 py-1.5 text-xs"
                       />
                     </div>
@@ -2018,49 +3088,108 @@ export function StudioClient({ productId }: { productId: number }) {
                     <button
                       type="button"
                       onClick={async () => {
+                        const availableMakeups =
+                          koc?.makeupPresets?.length
+                            ? koc.makeupPresets
+                            : DEFAULT_MAKEUP_PRESETS;
+                        const activeMakeup =
+                          availableMakeups.find(
+                            (m) =>
+                              m.id === (activeBrief.makeupPresetId || makeupPresetId)
+                          ) ?? availableMakeups[0];
+                        const activeHair =
+                          KOC_HAIR_PRESETS.find(
+                            (h) =>
+                              h.id === (activeBrief.hairPresetId || hairPresetId)
+                          ) ?? KOC_HAIR_PRESETS[0];
+                        const heightCm = koc?.heightCm || 167;
+                        const weightKg = koc?.weightKg || 48;
+                        const stylingList = (product.stylingItems ?? []).filter(
+                          (s) => s.name?.trim() || s.englishVisualLock?.trim()
+                        );
+                        const stylingRefPhotos = stylingList.filter(
+                          (s) => s.imageUrl
+                        );
                         const scenarioLock = activeBrief.backgroundImageUrl
-                          ? `Use the EXACT room/background from the attached locked background photo (${activeBrief.backgroundLabel || "KOC fixed room"}) — keep identical walls, floor, furniture, and natural daylight.`
-                          : getScenarioMeta(activeBrief.scenario).englishEnvironmentLock;
+                          ? `STRICT UNIFIED BACKGROUND LOCK: Place the KOC inside the EXACT room/location from the attached locked background photo (${activeBrief.backgroundLabel || "Locked background"}) — preserve 100% identical walls, floor, props, depth, and directional daylight.`
+                          : `STRICT UNIFIED ENVIRONMENT LOCK: ${getScenarioMeta(activeBrief.scenario).englishEnvironmentLock}`;
                         const qaIssues = activeAsset?.qaReport?.issues?.length
-                          ? `\nFIX THESE PREVIOUS ISSUES:\n- ${activeAsset.qaReport.issues.join("\n- ")}`
+                          ? `\nCRITICAL FIXES FROM PREVIOUS QA:\n- ${activeAsset.qaReport.issues.join("\n- ")}`
                           : "";
                         const customFix = tryOnFeedbackNote.trim()
                           ? `\nUSER ADJUSTMENT NOTE: ${tryOnFeedbackNote.trim()}`
                           : "";
+
+                        const refChecklist: string[] = [
+                          `1. KOC Full-Body 4K reference (${koc?.name || "Xu"} — ${heightCm}cm / ${weightKg}kg)`,
+                          activeMakeup?.imageUrl
+                            ? `2. KOC Master Makeup Face reference ("${activeMakeup.name}") — attach THIS face photo instead of bare face`
+                            : `2. KOC Face Front 4K reference (${koc?.name || "Xu"})`,
+                          `3. Main Product photo: ${product.name}${product.selectedColor ? ` (EXACT Colorway: ${product.selectedColor})` : ""}`,
+                        ];
+                        let refIdx = 4;
+                        if (stylingRefPhotos.length > 0) {
+                          refChecklist.push(
+                            `${refIdx++}. Paired Styling Ref Photos: ${stylingRefPhotos.map((s) => s.name).join(", ")}`
+                          );
+                        }
+                        if (activeBrief.backgroundImageUrl) {
+                          refChecklist.push(
+                            `${refIdx++}. Locked Background Photo: ${activeBrief.backgroundLabel || "Custom Background"}`
+                          );
+                        }
+
                         const prompt = [
-                          `Create a hyper-realistic 9:16 vertical fashion try-on photograph.`,
+                          `Ultra-high-resolution 4K candid vertical 9:16 fashion editorial photograph of the exact 21-year-old Vietnamese woman from the attached reference images (100% identical facial identity, eyes, nose, lips, and face shape).`,
                           ``,
-                          `ATTACHED REFERENCES (attach in Gemini Web / Google AI Pro):`,
-                          `1. KOC face + full-body reference photos (${koc?.name || "KOC"})`,
-                          `2. Product photo: ${product.name}`,
-                          activeBrief.backgroundImageUrl
-                            ? `3. Locked background photo: ${activeBrief.backgroundLabel || "KOC room"}`
+                          `=== GOOGLE FLOW ATTACHED REFERENCE CHECKLIST ===`,
+                          ...refChecklist,
+                          ``,
+                          `=== BODY PROPORTIONS & REAL SKIN LOCK (${heightCm}cm / ${weightKg}kg) ===`,
+                          koc?.characterDna ||
+                            `Tall slender Vietnamese female (${heightCm}cm / ${weightKg}kg), gracefully tapered natural slender thighs and lean legs (zero boxy/straight cylindrical legs), completely uniform fair-rosy skin tone and authentic skin micro-texture across face, neck, arms, hands, and legs.`,
+                          ``,
+                          `=== MAKEUP & HAIR LOCK ===`,
+                          `- Makeup (${activeMakeup?.name || "Natural"}): ${activeMakeup?.englishDirective || "Fresh natural luminous makeup with real skin texture"}`,
+                          `- Hairstyle (${activeHair?.name || "Straight"}): ${activeHair?.englishDirective || "Long straight jet-black hair with wispy see-through bangs"}`,
+                          ``,
+                          `=== MAIN PRODUCT LOCK (100% FIDELITY — ZERO ALTERATION) ===`,
+                          `- Selected Colorway: ${product.selectedColor || "Exact colorway shown in reference photo"}`,
+                          `- Exact Spec: ${product.analysis?.englishProductLockPrompt || product.name}`,
+                          product.analysis?.exactDimensions
+                            ? `- True Dimensions/Fit: ${product.analysis.exactDimensions} (${product.analysis.silhouetteAndFit})`
                             : null,
-                          ``,
-                          `CHARACTER LOCK (100% IDENTICAL KOC):`,
-                          koc?.characterDna || "Keep the exact face, hair, skin tone, and body proportions of the attached KOC.",
-                          ``,
-                          `PRODUCT LOCK (100% EXACT DESIGN & COLOR):`,
-                          product.analysis?.englishProductLockPrompt || product.name,
                           product.analysis?.patternAndDesignLock?.length
-                            ? `Mandatory details to preserve: ${product.analysis.patternAndDesignLock.join("; ")}.`
+                            ? `- Mandatory Details to Preserve 100%: ${product.analysis.patternAndDesignLock.join("; ")}.`
                             : null,
                           ``,
-                          `SETTING & LIGHTING:`,
-                          `${scenarioLock}`,
-                          `Aesthetic style: ${activeBrief.aestheticStyle}. Natural camera photography (iPhone/DSLR look), realistic fabric folds and texture, natural skin texture, NO extra text or watermark, full-body 9:16 portrait framing.${qaIssues}${customFix}`,
+                          stylingList.length > 0
+                            ? `=== PAIRED STYLING OUTFIT & ACCESSORIES LOCK (DO NOT CHANGE) ===\n${stylingList
+                                .map(
+                                  (s) =>
+                                    `- ${s.name}: ${s.englishVisualLock || s.name}`
+                                )
+                                .join("\n")}`
+                            : null,
+                          ``,
+                          `=== CHIC NATURAL POSE & EXPRESSION (ZERO STIFF AI LOOK) ===`,
+                          `Effortless candid fashion pose with genuine personality—relaxed contrapposto weight shift, one hand casually touching collar/pocket or holding her bag, natural subtle head tilt with warm confident eyes looking toward camera. STRICTLY AVOID stiff passport front standing or repetitive robotic smiles.`,
+                          ``,
+                          `=== SETTING, LIGHTING & 4K CAMERA QUALITY ===`,
+                          scenarioLock,
+                          `Aesthetic: ${activeBrief.aestheticStyle}. Shot on Sony A7R V, 50mm f/2.0 lens, crisp 4K sharp focus, true-to-life garment color science, authentic fabric creases and natural body shadows, real photographic grain, ZERO plastic/waxy AI sheen, ZERO text or watermark.${qaIssues}${customFix}`,
                         ]
                           .filter((line) => line !== null)
                           .join("\n");
                         await copyToClipboard(prompt);
                         showToast(
-                          "Đã copy Prompt Master Try-on! Dán vào Gemini Web / Google AI Pro kèm ảnh KOC + Sản phẩm + Phòng rồi upload kết quả lại đây."
+                          `Đã copy Prompt Master Try-on 4K chuẩn chuyên gia + Checklist ${refChecklist.length} ảnh ref sang Google Flow!`
                         );
                       }}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-violet-400/35 bg-violet-500/15 px-3.5 py-2 text-xs font-semibold text-violet-200 hover:bg-violet-500/25"
                     >
                       <ClipboardCopy className="h-3.5 w-3.5" />
-                      <span>Copy Prompt Try-on</span>
+                      <span>Copy Prompt Try-on 4K (Flow)</span>
                     </button>
 
                     <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-medium text-purple-100 hover:bg-white/10">
@@ -2078,6 +3207,52 @@ export function StudioClient({ productId }: { productId: number }) {
                     </label>
                   </div>
                 </div>
+
+                {/* Compact manual reference-image guide for Master Try-on */}
+                {(() => {
+                  const availableMakeups = koc?.makeupPresets?.length
+                    ? koc.makeupPresets
+                    : DEFAULT_MAKEUP_PRESETS;
+                  const activeMakeup =
+                    availableMakeups.find(
+                      (m) =>
+                        m.id === (activeBrief.makeupPresetId || makeupPresetId)
+                    ) ?? availableMakeups[0];
+                  const stylingRefPhotos = (product.stylingItems ?? []).filter(
+                    (s) => s.imageUrl && (s.name?.trim() || s.englishVisualLock?.trim())
+                  );
+                  const masterRefs: string[] = [
+                    "Ảnh KOC toàn thân",
+                    activeMakeup?.imageUrl
+                      ? `Ảnh Face Makeup "${activeMakeup.name}"`
+                      : "Ảnh Face KOC (chính diện)",
+                    `Ảnh sản phẩm gốc${product.selectedColor ? ` (${product.selectedColor})` : ""}`,
+                    ...(stylingRefPhotos.length > 0
+                      ? [`Ảnh đồ phối (${stylingRefPhotos.map((s) => s.name).join(", ")})`]
+                      : []),
+                    ...(activeBrief.backgroundImageUrl
+                      ? [`Ảnh nền "${activeBrief.backgroundLabel || "phòng cố định"}"`]
+                      : []),
+                  ];
+                  return (
+                    <p className="rounded-xl border border-violet-400/20 bg-violet-500/[0.07] px-3.5 py-2 text-[11px] leading-relaxed text-purple-100/80">
+                      <span className="font-semibold text-violet-200">
+                        Hướng dẫn tạo thủ công (Gemini / Flow):
+                      </span>{" "}
+                      Copy prompt trên và đính kèm ảnh tham chiếu:{" "}
+                      <span className="font-medium text-white">
+                        {masterRefs.join(" / ")}
+                      </span>
+                      {!activeBrief.backgroundImageUrl && (
+                        <span className="text-purple-200/65">
+                          {" "}
+                          (không cần ảnh nền — AI tự dựng theo concept &ldquo;{getScenarioMeta(activeBrief.scenario).label}&rdquo;)
+                        </span>
+                      )}
+                      .
+                    </p>
+                  );
+                })()}
 
                 {/* Quick Regeneration Feedback Note (auto-combines with previous QA issues) */}
                 {activeAsset?.masterTryOnImageUrl && (
@@ -2496,6 +3671,77 @@ export function StudioClient({ productId }: { productId: number }) {
                             </button>
                           )}
                         </div>
+
+                        {(() => {
+                          const text = `${scene.shotType} ${scene.title} ${scene.imagePrompt}`.toLowerCase();
+                          const availableMakeups = koc?.makeupPresets?.length
+                            ? koc.makeupPresets
+                            : DEFAULT_MAKEUP_PRESETS;
+                          const activeMakeup =
+                            availableMakeups.find(
+                              (m) =>
+                                m.id === (activeBrief.makeupPresetId || makeupPresetId)
+                            ) ?? availableMakeups[0];
+                          const faceLabel = activeMakeup?.imageUrl
+                            ? `Ảnh Makeup "${activeMakeup.name}"`
+                            : "Ảnh Face KOC";
+                          const isDetailOnly =
+                            /(shoe|footwear|heel|foot|feet|ankle|step|sole|macro|fabric|texture|stitch|button|zipper|collar|sleeve|hem|cận chất|chi tiết|giày|cận chân|bàn chân|đường may|họa tiết)/.test(
+                              text
+                            ) &&
+                            !/(full-body|full body|toàn thân|face|portrait|nửa người|trung cảnh)/.test(
+                              text
+                            );
+                          const isSideAngle =
+                            /(side|profile|3\/4|three-quarter|turn|back|over-shoulder|over the shoulder|nghiêng|xoay|góc 3\/4|sau lưng)/.test(
+                              text
+                            );
+                          const isCloseOrMedium =
+                            /(face|close-up|closeup|portrait|medium|waist|chest|mirror|smile|talk|cận mặt|trung cảnh|nửa người|gương)/.test(
+                              text
+                            );
+                          const stylingRefPhotos = (product.stylingItems ?? []).filter(
+                            (s) => s.imageUrl && (s.name?.trim() || s.englishVisualLock?.trim())
+                          );
+
+                          const sceneRefs: string[] = ["Ảnh Master Try-on"];
+                          if (isDetailOnly) {
+                            sceneRefs.push("Ảnh sản phẩm gốc");
+                          } else {
+                            sceneRefs.push(faceLabel);
+                            if (isSideAngle && (koc?.extraImageUrls?.length ?? 0) > 0) {
+                              sceneRefs.push("Ảnh góc nghiêng 3/4 KOC");
+                            }
+                            sceneRefs.push("Ảnh sản phẩm gốc");
+                            if (!isCloseOrMedium && stylingRefPhotos.length > 0) {
+                              sceneRefs.push("Ảnh đồ phối");
+                            }
+                            if (!isCloseOrMedium && activeBrief.backgroundImageUrl) {
+                              sceneRefs.push(
+                                `Ảnh nền "${activeBrief.backgroundLabel || "phòng cố định"}"`
+                              );
+                            }
+                          }
+
+                          return (
+                            <p className="text-[11px] leading-snug text-stone-500">
+                              <span className="font-semibold text-violet-700">
+                                Tạo thủ công:
+                              </span>{" "}
+                              Copy prompt &amp; thêm ảnh tham chiếu:{" "}
+                              <span className="font-medium text-zinc-700">
+                                {sceneRefs.join(" / ")}
+                              </span>
+                              {isDetailOnly && (
+                                <span className="text-stone-400">
+                                  {" "}
+                                  (không cần ảnh mặt)
+                                </span>
+                              )}
+                              .
+                            </p>
+                          );
+                        })()}
                       </div>
                     );
                   })}
@@ -2651,6 +3897,14 @@ export function StudioClient({ productId }: { productId: number }) {
                           )}
                         </div>
 
+                        {scene.speakingMode === "veo_lip_sync" &&
+                          !sa.angleImageUrl &&
+                          activeAsset?.masterTryOnImageUrl && (
+                            <div className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-snug text-amber-900">
+                              <strong>Gợi ý sắc nét môi:</strong> Cảnh nói khớp miệng này đang dùng tạm ảnh Master Toàn thân. Bạn nên tạo hoặc tải ảnh góc <strong>Trung-cận (Chest-up)</strong> ở Bước 03 để Veo 3 nhép môi chuẩn nhất.
+                            </div>
+                          )}
+
                         {sa.errorMessage && (
                           <div className="rounded-lg bg-rose-50 p-2 text-[11px] text-rose-700">
                             {sa.errorMessage}
@@ -2740,9 +3994,14 @@ export function StudioClient({ productId }: { productId: number }) {
               <VideoStitcher
                 briefId={activeBrief.id}
                 productName={product.name}
+                productThumbnailUrl={product.imageUrls?.[0] || null}
                 briefFormat={activeBrief.format}
                 briefScenario={activeBrief.scenario}
                 briefAestheticStyle={activeBrief.aestheticStyle}
+                briefDeliveryMode={activeBrief.deliveryMode}
+                briefAsmrPreset={activeBrief.asmrPreset}
+                initialBgmTrackUrl={activeBrief.bgmTrackUrl}
+                initialAudioBeatMap={activeBrief.audioBeatMap}
                 defaultVoiceModel={koc?.defaultTtsVoice}
                 defaultVoiceRate={koc?.defaultTtsRate}
                 initialVoiceoverScript={activeBrief.voiceoverScript}

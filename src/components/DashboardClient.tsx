@@ -58,9 +58,12 @@ export function DashboardClient() {
   const [category, setCategory] = useState<ProductCategory>("dress");
   const [price, setPrice] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
+  const [sourceSpecText, setSourceSpecText] = useState("");
+  const [specImageUrls, setSpecImageUrls] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
   const [imageUrls, setImageUrls] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [uploadingSpec, setUploadingSpec] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
@@ -120,6 +123,25 @@ export function DashboardClient() {
     }
   }
 
+  async function handleSpecImages(files: FileList) {
+    setError(null);
+    setUploadingSpec(true);
+    try {
+      const remaining = Math.max(0, 2 - specImageUrls.length);
+      const selected = Array.from(files).slice(0, remaining);
+      const uploaded = await Promise.all(
+        selected.map((f) => uploadFileToServer(f, "products"))
+      );
+      setSpecImageUrls((prev) => [...prev, ...uploaded]);
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Upload ảnh bảng size/màu thất bại."
+      );
+    } finally {
+      setUploadingSpec(false);
+    }
+  }
+
   async function handleCreateProduct(e: React.FormEvent) {
     e.preventDefault();
     if (!name.trim() || imageUrls.length === 0) {
@@ -137,6 +159,8 @@ export function DashboardClient() {
           category,
           price,
           sourceUrl,
+          sourceSpecText,
+          specImageUrls,
           notes,
           imageUrls,
           autoAnalyze: true,
@@ -440,15 +464,86 @@ export function DashboardClient() {
             </div>
           </div>
 
+          <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-4 space-y-3">
+            <div>
+              <label className="mb-1 block text-sm font-semibold text-violet-950">
+                Thông số &amp; Mô tả gốc từ sàn (Source of Truth — Cấm AI suy diễn)
+              </label>
+              <p className="mb-2 text-xs text-violet-800/80">
+                Dán mô tả sản phẩm / số đo chiều dài–ngực–vai / danh sách phân loại màu từ TikTok Shop hoặc Shopee (và/hoặc upload ảnh chụp bảng size/bảng màu bên dưới).
+              </p>
+              <textarea
+                rows={3}
+                value={sourceSpecText}
+                onChange={(e) => setSourceSpecText(e.target.value)}
+                placeholder="VD: Màu: Nâu, Be Sáng, Đen, Vàng Bơ | Dài áo 58cm, Ngực 104cm, Kaki 2 lớp có lót, dáng regular vừa người (không phải croptop)..."
+                className="w-full rounded-lg border border-violet-200 bg-white px-3 py-2 text-sm focus:border-violet-600 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <div className="mb-1.5 text-xs font-semibold text-violet-900">
+                Ảnh chụp bảng size / bảng phân loại màu từ sàn (tùy chọn, tối đa 2 ảnh)
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                {specImageUrls.map((url, idx) => (
+                  <div
+                    key={url}
+                    className="relative h-20 w-20 overflow-hidden rounded-lg border border-violet-200 bg-white"
+                  >
+                    <img
+                      src={url}
+                      alt={`Spec ${idx + 1}`}
+                      className="h-full w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSpecImageUrls((prev) =>
+                          prev.filter((_, i) => i !== idx)
+                        )
+                      }
+                      className="absolute top-1 right-1 rounded-full bg-zinc-900/75 p-0.5 text-white hover:bg-red-600"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  </div>
+                ))}
+                {specImageUrls.length < 2 && (
+                  <label className="flex h-20 w-36 cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-violet-300 bg-white/80 text-[11px] font-medium text-violet-700 hover:bg-white">
+                    {uploadingSpec ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <>
+                        <Upload className="mb-1 h-4 w-4" />
+                        <span>Upload ảnh bảng size/màu</span>
+                      </>
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      className="hidden"
+                      onChange={(e) => {
+                        if (e.target.files?.length)
+                          handleSpecImages(e.target.files);
+                      }}
+                    />
+                  </label>
+                )}
+              </div>
+            </div>
+          </div>
+
           <div>
             <label className="mb-1.5 block text-sm font-medium text-zinc-700">
-              Ghi chú chất liệu / điểm nổi bật (tùy chọn)
+              Ghi chú riêng cho chiến dịch (tùy chọn)
             </label>
             <textarea
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="VD: Vải voan lụa 2 lớp có lót, khóa kéo sau lưng, tôn eo..."
+              placeholder="VD: Nhấn mạnh phần lót trong mềm, phối style đi cafe mùa thu..."
               className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
             />
           </div>

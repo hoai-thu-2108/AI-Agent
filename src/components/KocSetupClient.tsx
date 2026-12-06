@@ -10,24 +10,34 @@ import {
   Loader2,
   UserCheck,
   Home,
+  Palette,
+  Plus,
 } from "lucide-react";
 import { uploadFileToServer } from "@/lib/utils";
 import type { KocBackgroundItem, KocProfile } from "@/db/schema";
+import {
+  DEFAULT_MAKEUP_PRESETS,
+  KOC_HAIR_PRESETS,
+  type KocMakeupPreset,
+} from "@/types/agent";
 
 export function KocSetupClient() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [extracting, setExtracting] = useState(false);
-  const [uploadingField, setUploadingField] = useState<
-    "body" | "face" | "extra" | "bg" | null
-  >(null);
+  const [uploadingField, setUploadingField] = useState<string | null>(null);
 
   const [name, setName] = useState("KOC Chính");
+  const [heightCm, setHeightCm] = useState<number>(167);
+  const [weightKg, setWeightKg] = useState<number>(48);
   const [fullBodyImageUrl, setFullBodyImageUrl] = useState("");
   const [faceImageUrl, setFaceImageUrl] = useState("");
   const [extraImageUrls, setExtraImageUrls] = useState<string[]>([]);
   const [homeBackgrounds, setHomeBackgrounds] = useState<KocBackgroundItem[]>(
     []
+  );
+  const [makeupPresets, setMakeupPresets] = useState<KocMakeupPreset[]>(
+    DEFAULT_MAKEUP_PRESETS
   );
   const [characterDna, setCharacterDna] = useState("");
   const [styleNotes, setStyleNotes] = useState("");
@@ -49,10 +59,17 @@ export function KocSetupClient() {
         }
         if (data.koc) {
           setName(data.koc.name);
+          setHeightCm(data.koc.heightCm ?? 167);
+          setWeightKg(data.koc.weightKg ?? 48);
           setFullBodyImageUrl(data.koc.fullBodyImageUrl);
           setFaceImageUrl(data.koc.faceImageUrl);
           setExtraImageUrls(data.koc.extraImageUrls ?? []);
           setHomeBackgrounds(data.koc.homeBackgrounds ?? []);
+          setMakeupPresets(
+            data.koc.makeupPresets && data.koc.makeupPresets.length > 0
+              ? data.koc.makeupPresets
+              : DEFAULT_MAKEUP_PRESETS
+          );
           setCharacterDna(data.koc.characterDna);
           setStyleNotes(data.koc.styleNotes || "");
           setVoiceStyle(
@@ -98,6 +115,22 @@ export function KocSetupClient() {
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Upload ảnh thất bại.");
+    } finally {
+      setUploadingField(null);
+    }
+  }
+
+  async function handleMakeupPhotoUpload(file: File, presetId: string) {
+    setError(null);
+    setSavedNotice(null);
+    setUploadingField(`makeup-${presetId}`);
+    try {
+      const url = await uploadFileToServer(file, "koc");
+      setMakeupPresets((prev) =>
+        prev.map((m) => (m.id === presetId ? { ...m, imageUrl: url } : m))
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Upload ảnh makeup thất bại.");
     } finally {
       setUploadingField(null);
     }
@@ -161,10 +194,13 @@ export function KocSetupClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name,
+          heightCm,
+          weightKg,
           fullBodyImageUrl,
           faceImageUrl,
           extraImageUrls,
           homeBackgrounds,
+          makeupPresets,
           characterDna,
           styleNotes,
           voiceStyle,
@@ -481,11 +517,134 @@ export function KocSetupClient() {
           </div>
         </div>
 
+        {/* 3. Master Face Makeup Presets (M Makeup x N Hair Hybrid) */}
+        <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs space-y-4">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="flex items-center gap-2 text-base font-semibold text-zinc-900">
+                <Palette className="h-4 w-4 text-violet-600" />
+                <span>3. Thư viện Master Mặt đã Makeup (Phối tự do M×N với Kiểu tóc)</span>
+              </h2>
+              <p className="mt-1 text-xs text-zinc-500">
+                Upload ảnh mặt KOC đã makeup 4K cho từng tone chủ đạo (dùng bộ prompt trong{" "}
+                <code className="rounded bg-zinc-100 px-1 py-0.5 text-[11px]">
+                  docs/KOC_4K_Master_Prompts.md
+                </code>
+                ). Kiểu tóc ({KOC_HAIR_PRESETS.map((h) => h.name).join(" · ")}) sẽ chọn độc lập ở Bước 02/03 để chỉ cần đính kèm 1 ảnh mặt sang Google Flow.
+              </p>
+            </div>
+            {makeupPresets.length < 6 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setMakeupPresets((prev) => [
+                    ...prev,
+                    {
+                      id: `makeup-${Date.now()}`,
+                      name: `Tone Makeup #${prev.length + 1}`,
+                      englishDirective:
+                        "Natural luminous Korean makeup matching exact KOC facial identity",
+                      imageUrl: null,
+                    },
+                  ])
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Thêm Makeup Preset</span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {makeupPresets.map((preset, idx) => (
+              <div
+                key={preset.id}
+                className="flex flex-col space-y-2 rounded-xl border border-zinc-200 bg-zinc-50/70 p-2.5"
+              >
+                <div className="relative aspect-[3/4] overflow-hidden rounded-lg border border-zinc-200 bg-white">
+                  {preset.imageUrl ? (
+                    <>
+                      <img
+                        src={preset.imageUrl}
+                        alt={preset.name}
+                        className="h-full w-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMakeupPresets((prev) =>
+                            prev.map((m) =>
+                              m.id === preset.id ? { ...m, imageUrl: null } : m
+                            )
+                          )
+                        }
+                        className="absolute top-1.5 right-1.5 rounded-full bg-zinc-900/80 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-red-600"
+                      >
+                        Xóa ảnh
+                      </button>
+                    </>
+                  ) : (
+                    <div className="flex h-full flex-col items-center justify-center p-3 text-center text-[11px] text-zinc-400">
+                      <Palette className="mb-1.5 h-5 w-5 text-zinc-300" />
+                      <span>Chưa có ảnh mẫu</span>
+                      <span className="mt-0.5 text-[10px]">
+                        (Vẫn chạy tốt bằng Prompt Lock)
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <label className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50">
+                  {uploadingField === `makeup-${preset.id}` ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Upload className="h-3 w-3" />
+                  )}
+                  <span>{preset.imageUrl ? "Đổi ảnh mặt 4K" : "Upload ảnh mặt 4K"}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleMakeupPhotoUpload(f, preset.id);
+                    }}
+                  />
+                </label>
+
+                <input
+                  type="text"
+                  value={preset.name}
+                  onChange={(e) => {
+                    const next = [...makeupPresets];
+                    next[idx] = { ...preset, name: e.target.value };
+                    setMakeupPresets(next);
+                  }}
+                  placeholder="Tên tone makeup..."
+                  className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-800 focus:border-zinc-900 focus:outline-none"
+                />
+                <textarea
+                  rows={2}
+                  value={preset.englishDirective}
+                  onChange={(e) => {
+                    const next = [...makeupPresets];
+                    next[idx] = { ...preset, englishDirective: e.target.value };
+                    setMakeupPresets(next);
+                  }}
+                  placeholder="English makeup directive..."
+                  className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] text-zinc-600 focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+
         <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs space-y-4">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="text-base font-semibold text-zinc-900">
-                3. Thông tin, Giọng đọc mặc định &amp; Character DNA (Khóa Prompt)
+                4. Thông tin, Chỉ số khóa cứng, Giọng đọc &amp; Character DNA
               </h2>
               <p className="text-xs text-zinc-500">
                 Đoạn Character DNA bằng tiếng Anh sẽ được tự động chèn cứng vào mọi prompt ảnh &amp; Veo 3.
@@ -506,8 +665,8 @@ export function KocSetupClient() {
             </button>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
+          <div className="grid gap-4 sm:grid-cols-4">
+            <div className="sm:col-span-2">
               <label className="mb-1.5 block text-sm font-medium text-zinc-700">
                 Tên KOC
               </label>
@@ -515,22 +674,49 @@ export function KocSetupClient() {
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="VD: Linh Đan KOC"
+                placeholder="VD: Xu"
                 className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
               />
             </div>
             <div>
               <label className="mb-1.5 block text-sm font-medium text-zinc-700">
-                Ghi chú phong cách riêng (tùy chọn)
+                Chiều cao khóa cứng (cm) *
               </label>
               <input
-                type="text"
-                value={styleNotes}
-                onChange={(e) => setStyleNotes(e.target.value)}
-                placeholder="VD: Nữ 1m62, vibe nhẹ nhàng Hàn Quốc, makeup trong trẻo"
-                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                type="number"
+                min={130}
+                max={210}
+                value={heightCm}
+                onChange={(e) => setHeightCm(Number(e.target.value) || 167)}
+                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm font-semibold text-zinc-900 focus:border-zinc-900 focus:outline-none"
               />
             </div>
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-zinc-700">
+                Cân nặng khóa cứng (kg) *
+              </label>
+              <input
+                type="number"
+                min={30}
+                max={150}
+                value={weightKg}
+                onChange={(e) => setWeightKg(Number(e.target.value) || 48)}
+                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm font-semibold text-zinc-900 focus:border-zinc-900 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-zinc-700">
+              Ghi chú phong cách riêng (tùy chọn)
+            </label>
+            <input
+              type="text"
+              value={styleNotes}
+              onChange={(e) => setStyleNotes(e.target.value)}
+              placeholder="VD: Nữ 21 tuổi, 1m67 - 48kg, vibe nhẹ nhàng Hàn Quốc, makeup trong trẻo"
+              className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+            />
           </div>
 
           <div className="grid gap-4 sm:grid-cols-3">

@@ -9,9 +9,15 @@ import {
 } from "drizzle-orm/pg-core";
 import type { VideoScenario } from "@/lib/concept-library";
 import type {
+  AsmrPreset,
+  AudioBeatMap,
+  DeliveryMode,
+  KocMakeupPreset,
+  MarketplacePlatform,
   ProductAnalysis,
   ProductCategory,
   SceneAsset,
+  StylingAccessoryItem,
   TryOnQaReport,
   VideoBriefScene,
   VideoFormat,
@@ -39,6 +45,12 @@ export const kocProfiles = pgTable("koc_profiles", {
     .$type<KocBackgroundItem[]>()
     .notNull()
     .default([]),
+  heightCm: integer("height_cm").notNull().default(167),
+  weightKg: integer("weight_kg").notNull().default(48),
+  makeupPresets: jsonb("makeup_presets")
+    .$type<KocMakeupPreset[]>()
+    .notNull()
+    .default([]),
   characterDna: text("character_dna").notNull(),
   styleNotes: text("style_notes"),
   voiceStyle: text("voice_style"),
@@ -53,6 +65,17 @@ export const products = pgTable("products", {
   category: text("category").$type<ProductCategory>().notNull().default("clothing"),
   price: text("price"),
   sourceUrl: text("source_url"),
+  platform: text("platform")
+    .$type<MarketplacePlatform>()
+    .notNull()
+    .default("tiktok_shop"),
+  sourceSpecText: text("source_spec_text"),
+  specImageUrls: jsonb("spec_image_urls").$type<string[]>().notNull().default([]),
+  selectedColor: text("selected_color"),
+  stylingItems: jsonb("styling_items")
+    .$type<StylingAccessoryItem[]>()
+    .notNull()
+    .default([]),
   notes: text("notes"),
   imageUrls: jsonb("image_urls").$type<string[]>().notNull().default([]),
   analysis: jsonb("analysis").$type<ProductAnalysis | null>(),
@@ -69,12 +92,24 @@ export const videoBriefs = pgTable("video_briefs", {
   scenario: text("scenario").$type<VideoScenario>().notNull().default("koc_home"),
   backgroundImageUrl: text("background_image_url"),
   backgroundLabel: text("background_label"),
+  makeupPresetId: text("makeup_preset_id"),
+  hairPresetId: text("hair_preset_id"),
   aestheticStyle: text("aesthetic_style").notNull(),
   targetAudience: text("target_audience").notNull(),
   conceptSummary: text("concept_summary").notNull(),
   hook3s: text("hook_3s").notNull(),
   cta: text("cta").notNull(),
   voiceoverScript: text("voiceover_script"),
+  deliveryMode: text("delivery_mode")
+    .$type<DeliveryMode>()
+    .notNull()
+    .default("voiceover_broll"),
+  asmrPreset: text("asmr_preset")
+    .$type<AsmrPreset>()
+    .notNull()
+    .default("none"),
+  bgmTrackUrl: text("bgm_track_url"),
+  audioBeatMap: jsonb("audio_beat_map").$type<AudioBeatMap | null>(),
   status: text("status").$type<"draft" | "approved">().notNull().default("draft"),
   totalDurationSec: integer("total_duration_sec").notNull().default(20),
   scenes: jsonb("scenes").$type<VideoBriefScene[]>().notNull().default([]),
@@ -117,8 +152,19 @@ export const socialPosts = pgTable("social_posts", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
+export const bgmTracks = pgTable("bgm_tracks", {
+  id: serial("id").primaryKey(),
+  title: text("title").notNull(),
+  audioUrl: text("audio_url").notNull(),
+  moodTag: text("mood_tag").notNull().default("Beat-Drop OOTD"),
+  bpm: integer("bpm"),
+  beatMapJson: jsonb("beat_map_json").$type<AudioBeatMap | null>(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
 export type KocProfile = typeof kocProfiles.$inferSelect;
 export type Product = typeof products.$inferSelect;
 export type VideoBrief = typeof videoBriefs.$inferSelect;
 export type VideoAsset = typeof videoAssets.$inferSelect;
 export type SocialPost = typeof socialPosts.$inferSelect;
+export type BgmTrack = typeof bgmTracks.$inferSelect;

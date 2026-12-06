@@ -2,7 +2,11 @@ import { generateObject } from "ai";
 import { z } from "zod";
 import { AI_MODELS, getGoogleProvider, runWithModelFallback } from "./clients";
 import { getSocialPolicyCroSkill } from "./skills";
-import type { ProductAnalysis, SocialPostData } from "@/types/agent";
+import type {
+  ProductAnalysis,
+  SocialPostData,
+  StylingAccessoryItem,
+} from "@/types/agent";
 
 const SocialPostSchema = z.object({
   tiktokHook: z.string().describe("Câu hook cực ngắn, cuốn hút cho dòng đầu caption TikTok"),
@@ -31,6 +35,10 @@ export async function generateSocialContent(params: {
   productName: string;
   price?: string | null;
   sourceUrl?: string | null;
+  selectedColor?: string | null;
+  stylingItems?: StylingAccessoryItem[];
+  kocHeightCm?: number | null;
+  kocWeightKg?: number | null;
   analysis: ProductAnalysis;
   aestheticStyle: string;
   hook3s: string;
@@ -38,6 +46,16 @@ export async function generateSocialContent(params: {
   conceptSummary: string;
 }): Promise<SocialPostData> {
   const google = getGoogleProvider();
+  const heightCm = params.kocHeightCm || 167;
+  const weightKg = params.kocWeightKg || 48;
+  const heightText = `${Math.floor(heightCm / 100)}m${String(heightCm % 100).padStart(2, "0")}`;
+  const stylingCartLines = (params.stylingItems ?? [])
+    .filter((s) => s.name?.trim())
+    .map(
+      (s) =>
+        `- ${s.name}: ${s.affiliateUrl?.trim() || "[DÁN LINK PHỤ KIỆN TẠI ĐÂY]"}`
+    )
+    .join("\n");
 
   const { object } = await runWithModelFallback(
     AI_MODELS.text,
@@ -50,15 +68,17 @@ export async function generateSocialContent(params: {
         prompt: `Bạn là Agent 05 — Chuyên gia viết Content bán hàng Thời trang trên TikTok & Facebook Việt Nam.
 Dựa trên thông tin sản phẩm và kịch bản video dưới đây, hãy viết bộ content tự nhiên, gần gũi như KOC review thật (tránh văn phong quảng cáo cứng nhắc).
 
-- Tên sản phẩm: ${params.productName}
+- Chỉ số KOC thật (KHÓA CỨNG, CẤM viết sai thành 1m52/nấm lùn): cao ${heightText} – ${weightKg}kg
+- Tên sản phẩm chính: ${params.productName}${params.selectedColor ? ` (Màu: ${params.selectedColor})` : ""}
 - Giá tham khảo: ${params.price || "Chưa nêu"}
-- Link gốc (nếu có): ${params.sourceUrl || "[DÁN LINK TẠI ĐÂY]"}
+- Link gốc sản phẩm chính: ${params.sourceUrl || "[DÁN LINK TẠI ĐÂY]"}
+${stylingCartLines ? `- Danh sách đồ phối kèm gắn thêm giỏ hàng (đưa gọn vào facebookFirstComment):\n${stylingCartLines}` : ""}
 - Phong cách video: ${params.aestheticStyle}
 - Concept video: ${params.conceptSummary}
 - Hook 3s trong video: ${params.hook3s}
 - CTA định hướng: ${params.cta}
 - USP nổi bật: ${params.analysis.usp.join("; ")}
-- Chất liệu & form dáng: ${params.analysis.materialEstimate} | ${params.analysis.silhouetteAndFit}
+- Chất liệu & form dáng thật (không bịa): ${params.analysis.materialEstimate} | ${params.analysis.silhouetteAndFit}
 - Tệp khách hàng: ${params.analysis.targetAudience}
 
 ${getSocialPolicyCroSkill()}`,
