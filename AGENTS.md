@@ -92,4 +92,13 @@
 4. **Deployment Cadence:** Prefer verifying with `npx.cmd tsc --noEmit` + `npm.cmd run build` and committing locally first; push to `origin/main` (triggering Vercel deploy) when the user asks or a batch of features is complete.
 5. **Neon Drizzle Migrations:** If `drizzle-kit push` fails on Postgres 17 with `error 42P16 (column "id" is in a primary key)`, apply schema additions using idempotent `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` via `@neondatabase/serverless`.
 6. **Language:** Communicate concisely in Vietnamese with clickable `file://` links.
+7. **FFmpeg.wasm (`@ffmpeg/core@0.12.6` UMD) Quirks:**
+   - Always inspect `const code = await ffmpeg.exec(...)` and handle `code !== 0` (FFmpeg.wasm returns non-zero exit codes without throwing).
+   - Static PNG fade-in requires `-loop 1 -t <dur> -i overlay.png` before `fade=t=in:st=0:d=0.25:alpha=1`.
+   - `xfade` has NO `fadeorange` preset — implement warm flash via `fadewhite` + warm gradient PNG overlay.
+   - Every multi-input `amix` (BGM/SFX + voice) MUST include `normalize=0` (otherwise voice volume drops by `1/N`); use `volume='if(between(t,...))':eval=frame` for Dynamic Audio Ducking instead of heavy `sidechaincompress`; cap `xfade` at `≤ 4` scenes on 1080p to prevent WASM OOM.
+8. **Veo 3 Native Vietnamese Lip-Sync & Selective Skill Injection:**
+   - Restrict `veo_lip_sync` speaking scenes to **chest-up medium close-up** (`imagePrompt` locked chest-up), **18–24 pure Vietnamese words** (hard cap 26, zero abbreviations/English tokens like `2xx`, `ko`, `OOTD`, `freesize`), always embed `[VOICE DNA LOCK — XU]`, and lock `1.0x` speed + `cut` transition in Auto-Edit.
+   - Always use **selective branch injection** in `src/lib/ai/skills/` (inject only the active `deliveryMode` and `asmrPreset` branch).
+9. **Creative Knowledge Base (Local Refs):** Single source of truth for KOC hooks, Hanoi anti-hype lexicon, lip-sync & ASMR is `docs/refs/KOC_24_Refs_Creative_Knowledge_Base.md` (36 refs in `docs/refs/batches/`); keep `docs/refs/*.mp4` and `*.mp3` strictly untracked.
 

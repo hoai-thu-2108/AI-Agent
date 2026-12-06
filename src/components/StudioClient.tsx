@@ -550,15 +550,48 @@ export function StudioClient({ productId }: { productId: number }) {
     return "daily_clean";
   }
 
+  function pickMatchingPlaybook(rec: RecommendedConcept): ViralPlaybookMeta {
+    const isFootwear = data?.product?.category === "footwear";
+    if (isFootwear) {
+      const shoeId = rec.scenario === "cafe" ? "shoe_cafe_pov" : "shoe_unbox_onfeet";
+      return VIRAL_PLAYBOOKS.find((pb) => pb.id === shoeId) ?? VIRAL_PLAYBOOKS[0];
+    }
+    if (
+      (rec.scenario === "cafe" ||
+        rec.scenario === "street" ||
+        rec.scenario === "travel") &&
+      rec.format !== "product_review"
+    ) {
+      return (
+        VIRAL_PLAYBOOKS.find((pb) => pb.id === "street_visual_vibe") ??
+        VIRAL_PLAYBOOKS[0]
+      );
+    }
+    if (rec.format === "outfit_transformation") {
+      return (
+        VIRAL_PLAYBOOKS.find((pb) => pb.id === "pijama_transform") ??
+        VIRAL_PLAYBOOKS[0]
+      );
+    }
+    if (rec.format === "product_review") {
+      return (
+        VIRAL_PLAYBOOKS.find((pb) => pb.id === "talking_head_stress_test") ??
+        VIRAL_PLAYBOOKS[0]
+      );
+    }
+    return (
+      VIRAL_PLAYBOOKS.find((pb) => pb.defaultFormat === rec.format) ??
+      VIRAL_PLAYBOOKS[0]
+    );
+  }
+
   function applyRecommendedConcept(rec: RecommendedConcept) {
     setFormat(rec.format);
     setScenario(rec.scenario);
     setCreativeStyleId(rec.creativeStyle);
     setMakeupPresetId(pickSuggestedMakeupForScenario(rec.scenario));
-    // Auto-match best Viral Playbook structure without overwriting scenario
-    const matchedPb =
-      VIRAL_PLAYBOOKS.find((pb) => pb.defaultFormat === rec.format) ??
-      VIRAL_PLAYBOOKS[0];
+    // Auto-match best Viral Playbook structure by category + scenario + format without overwriting scenario
+    const matchedPb = pickMatchingPlaybook(rec);
     setPlaybookId(matchedPb.id);
     setDeliveryMode(matchedPb.defaultDeliveryMode);
     setAsmrPreset(matchedPb.defaultAsmrPreset);
@@ -644,9 +677,8 @@ export function StudioClient({ productId }: { productId: number }) {
       showToast("Đã bỏ chọn cấu trúc Playbook (tự do theo 3 trục).");
       return;
     }
-    // Only apply script structure, delivery mode & ASMR default — NEVER overwrite user's chosen Scenario / Background!
+    // Only apply script structure, delivery mode & ASMR default — NEVER overwrite user's chosen Concept (Format / Scenario / Style)!
     setPlaybookId(pb.id);
-    setFormat(pb.defaultFormat);
     setDeliveryMode(pb.defaultDeliveryMode);
     setAsmrPreset(pb.defaultAsmrPreset);
     setSceneCount(null);
