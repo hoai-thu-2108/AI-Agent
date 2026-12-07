@@ -13,7 +13,7 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
-import { copyToClipboard } from "@/lib/utils";
+import { buildMediaDownloadUrl, copyToClipboard } from "@/lib/utils";
 import type { SocialPost } from "@/db/schema";
 
 interface LibraryItem {
@@ -219,8 +219,10 @@ export function LibraryClient() {
                   {item.finalMp4Url ? (
                     <>
                       <a
-                        href={item.finalMp4Url}
-                        download={`${item.productName.slice(0, 30)}-9x16.mp4`}
+                        href={buildMediaDownloadUrl(
+                          item.finalMp4Url,
+                          `${item.productName.slice(0, 30)}-9x16.mp4`
+                        )}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
                       >
                         <Download className="h-3.5 w-3.5" />

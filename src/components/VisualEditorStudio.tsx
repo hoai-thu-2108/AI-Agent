@@ -16,7 +16,11 @@ import {
   Type,
   Wand2,
 } from "lucide-react";
-import { uploadFileToServer } from "@/lib/utils";
+import {
+  buildMediaDownloadUrl,
+  shareOrDownloadVideoBlob,
+  uploadFileToServer,
+} from "@/lib/utils";
 import {
   renderAutoEditMp4,
   type PipelineSceneInput,
@@ -1044,14 +1048,33 @@ export function VisualEditorStudio({
 
           {previewUrl && (
             <div className="space-y-2">
-              <a
-                href={previewUrl}
-                download={`${productName.slice(0, 30)}-9x16.mp4`}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-500"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>Tải MP4 về máy</span>
-              </a>
+              {localOutputBlob ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void shareOrDownloadVideoBlob(
+                      localOutputBlob,
+                      `${productName.slice(0, 30)}-9x16.mp4`,
+                      savedFinalMp4Url
+                    )
+                  }
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-500"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Tải / Lưu MP4 về máy</span>
+                </button>
+              ) : (
+                <a
+                  href={buildMediaDownloadUrl(
+                    previewUrl,
+                    `${productName.slice(0, 30)}-9x16.mp4`
+                  )}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-500"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Tải MP4 về máy</span>
+                </a>
+              )}
 
               {localOutputBlob && (
                 <button

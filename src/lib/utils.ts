@@ -147,11 +147,81 @@ export function copyToClipboard(text: string): Promise<void> {
   return navigator.clipboard.writeText(text);
 }
 
+export function sanitizeDownloadFilename(raw: string, fallbackExt = ".mp4"): string {
+  const ascii = (raw || `video${fallbackExt}`)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+  if (!ascii) return `video${fallbackExt}`;
+  return ascii.includes(".") ? ascii : `${ascii}${fallbackExt}`;
+}
+
+/**
+ * Wraps remote R2/Blob/local media URLs with `/api/media/download` so iOS Safari
+ * receives `Content-Disposition: attachment` and downloads the file instead of
+ * opening the native inline video player.
+ */
+export function buildMediaDownloadUrl(url: string, filename: string): string {
+  if (!url || url.startsWith("blob:") || url.startsWith("data:")) {
+    return url;
+  }
+  const safeName = sanitizeDownloadFilename(filename);
+  return `/api/media/download?url=${encodeURIComponent(url)}&filename=${encodeURIComponent(safeName)}`;
+}
+
+/**
+ * On iPhone/iPad (iOS Safari), triggers the native Share Sheet ("Lưu video" -> Photos)
+ * when a local MP4 Blob is available; falls back to direct attachment download.
+ */
+export async function shareOrDownloadVideoBlob(
+  blob: Blob,
+  filename: string,
+  fallbackRemoteUrl?: string | null
+): Promise<void> {
+  const safeName = sanitizeDownloadFilename(filename, ".mp4");
+  const isTouchMobile =
+    typeof navigator !== "undefined" &&
+    (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+
+  if (isTouchMobile && typeof navigator !== "undefined" && typeof navigator.share === "function") {
+    try {
+      const file = new File([blob], safeName, { type: blob.type || "video/mp4" });
+      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: safeName });
+        return;
+      }
+    } catch (err) {
+      // User dismissed share sheet -> do not force extra download
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+    }
+  }
+
+  if (fallbackRemoteUrl) {
+    window.location.assign(buildMediaDownloadUrl(fallbackRemoteUrl, safeName));
+    return;
+  }
+
+  const blobUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = blobUrl;
+  a.download = safeName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 10_000);
+}
+
 export function triggerDownload(url: string, filename: string) {
   const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.target = "_blank";
+  a.href = buildMediaDownloadUrl(url, filename);
+  a.download = sanitizeDownloadFilename(filename);
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

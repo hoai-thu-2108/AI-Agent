@@ -1,6 +1,7 @@
 import { put, del } from "@vercel/blob";
 import {
   DeleteObjectCommand,
+  GetObjectCommand,
   ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
@@ -231,6 +232,53 @@ export async function createR2PresignedUpload(params: {
   invalidateUsageCache();
 
   return { uploadUrl, publicUrl, key };
+}
+
+function sanitizeHeaderFilename(raw: string): string {
+  const ascii = (raw || "video-9x16.mp4")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+  return ascii || "video-9x16.mp4";
+}
+
+/**
+ * Generates a Cloudflare R2 Presigned GET URL with `Content-Disposition: attachment`
+ * so iOS Safari downloads the MP4 file instead of opening the inline video player,
+ * while streaming directly from Cloudflare R2 edge (0 Vercel bandwidth / size limit).
+ */
+export async function createR2PresignedDownload(
+  publicUrl: string,
+  filename: string
+): Promise<string | null> {
+  const cfg = getR2Config();
+  if (!cfg || !publicUrl.startsWith(`${cfg.publicUrl}/`)) {
+    return null;
+  }
+
+  const key = decodeURIComponent(publicUrl.slice(cfg.publicUrl.length + 1).split("?")[0]);
+  if (!key) return null;
+
+  const safeName = sanitizeHeaderFilename(filename);
+  const contentType = safeName.toLowerCase().endsWith(".mp4")
+    ? "video/mp4"
+    : safeName.toLowerCase().endsWith(".mp3")
+      ? "audio/mpeg"
+      : "application/octet-stream";
+
+  const client = getR2Client(cfg);
+  const command = new GetObjectCommand({
+    Bucket: cfg.bucketName,
+    Key: key,
+    ResponseContentDisposition: `attachment; filename="${safeName}"`,
+    ResponseContentType: contentType,
+  });
+
+  return getSignedUrl(client, command, { expiresIn: 600 });
 }
 
 /**
