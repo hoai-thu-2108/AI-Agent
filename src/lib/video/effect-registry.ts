@@ -1,6 +1,7 @@
 import { FFMPEG_WASM_CAPABILITY_MANIFEST } from "./capability-manifest";
 import type {
   CameraAnchorPreset,
+  CameraKenBurnsConfig,
   CameraPanConfig,
   CameraPunchInConfig,
   CameraSmoothZoomConfig,
@@ -92,6 +93,18 @@ export const EFFECT_REGISTRY: Record<string, RegisteredEffectDef> = {
     veoLipSyncPolicy: "restricted",
     resourceClass: "medium",
     notes: "Cảnh thoại Veo: giới hạn oversample ≤ 1.15x và khóa hành trình dọc trong 55% vùng trên để không cắt mặt.",
+  },
+  CAM05: {
+    id: "CAM05",
+    label: "Ken Burns ảnh tĩnh",
+    group: "camera",
+    phase: "P1",
+    defaultEnabled: false,
+    uiEnabled: true,
+    requiredFilters: ["scale", "crop"],
+    veoLipSyncPolicy: "blocked",
+    resourceClass: "medium",
+    notes: "Biến ảnh tĩnh (dọc hoặc ngang) thành clip 9:16 có pan/zoom nhẹ; khóa trên cảnh thoại Veo.",
   },
   TIME01: {
     id: "TIME01",
@@ -394,5 +407,66 @@ export function buildCameraZoomFilterExpr(params: {
   }
 
   return { filter: "", appliedEffectId: null };
+}
+
+/**
+ * Whitelisted compiler for CAM05 (Ken Burns on static portrait or landscape images).
+ * Cover-scales to target 9:16 (or oversampled) canvas with zero black borders,
+ * then applies bounded zoom or pan/tilt strictly inside image edges.
+ */
+export function buildKenBurnsFilterExpr(params: {
+  targetW: number;
+  targetH: number;
+  config: CameraKenBurnsConfig;
+}): { filter: string; durationSec: number; appliedEffectId: "CAM05" } {
+  const w = Math.max(2, Math.round(params.targetW));
+  const h = Math.max(2, Math.round(params.targetH));
+  const rawDur = Number.isFinite(params.config.durationSec)
+    ? params.config.durationSec
+    : 4.0;
+  const durationSec = Number(Math.max(1.5, Math.min(12.0, rawDur)).toFixed(2));
+  const rawScale = Number.isFinite(params.config.scale)
+    ? params.config.scale
+    : 1.12;
+  const scale = Number(Math.max(1.05, Math.min(1.25, rawScale)).toFixed(3));
+  const delta = Number((scale - 1).toFixed(4));
+  const durFixed = durationSec.toFixed(2);
+  const preset = params.config.preset ?? "zoom_in_center";
+
+  if (preset === "zoom_in_center" || preset === "zoom_out_center") {
+    const zExpr =
+      preset === "zoom_out_center"
+        ? `(${scale}-${delta}*clip(t/${durFixed},0,1))`
+        : `(1+${delta}*clip(t/${durFixed},0,1))`;
+    const filter = `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},scale=w='trunc(${w}*${zExpr}/2)*2':h='trunc(${h}*${zExpr}/2)*2':eval=frame,crop=${w}:${h}:x='(iw-${w})*0.5':y='(ih-${h})*0.38'`;
+    return { filter, durationSec, appliedEffectId: "CAM05" };
+  }
+
+  const osW = Math.max(w + 2, Math.floor((w * scale) / 2) * 2);
+  const osH = Math.max(h + 2, Math.floor((h * scale) / 2) * 2);
+  const p = `clip(t/${durFixed},0,1)`;
+
+  let xExpr: string;
+  let yExpr: string;
+  switch (preset) {
+    case "pan_right_to_left":
+      xExpr = `clip((iw-${w})*(1-${p}),0,iw-${w})`;
+      yExpr = `clip((ih-${h})*0.42,0,ih-${h})`;
+      break;
+    case "tilt_top_to_bottom": {
+      const ease = `(pow(${p},2)*(3-2*${p}))`;
+      xExpr = `(iw-${w})*0.5`;
+      yExpr = `clip((ih-${h})*${ease},0,ih-${h})`;
+      break;
+    }
+    case "pan_left_to_right":
+    default:
+      xExpr = `clip((iw-${w})*${p},0,iw-${w})`;
+      yExpr = `clip((ih-${h})*0.42,0,ih-${h})`;
+      break;
+  }
+
+  const filter = `scale=${osW}:${osH}:force_original_aspect_ratio=increase,crop=${osW}:${osH},crop=${w}:${h}:x='${xExpr}':y='${yExpr}'`;
+  return { filter, durationSec, appliedEffectId: "CAM05" };
 }
 

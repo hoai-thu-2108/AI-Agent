@@ -68,11 +68,12 @@ export async function PATCH(request: Request) {
     // Preserve existing `v2` branch if a v1 client / rolled-back UI sends a payload without `v2`.
     // When a v2 client explicitly sends `v2` (e.g. `{ sceneEffects: [] }` when disabling the last effect),
     // merge with existing `v2` fields so other v2 keys are preserved while `sceneEffects: []` is persisted.
+    // Defense-in-depth: strip any ephemeral `blob:` URLs from Ken Burns before writing to DB.
     const incomingHasV2Key = Object.prototype.hasOwnProperty.call(
       body.autoEditConfig,
       "v2"
     );
-    const preservedV2 = body.resetV2
+    const mergedV2 = body.resetV2
       ? undefined
       : incomingHasV2Key
         ? body.autoEditConfig.v2
@@ -82,6 +83,24 @@ export async function PATCH(request: Request) {
             }
           : existing.autoEditConfig?.v2
         : existing.autoEditConfig?.v2;
+
+    const preservedV2 = mergedV2?.sceneEffects
+      ? {
+          ...mergedV2,
+          sceneEffects: mergedV2.sceneEffects.map((se) =>
+            se.kenBurns?.imageUrl?.trim().toLowerCase().startsWith("blob:")
+              ? {
+                  ...se,
+                  kenBurns: {
+                    ...se.kenBurns,
+                    imageUrl: "",
+                    localSessionOnly: true,
+                  },
+                }
+              : se
+          ),
+        }
+      : mergedV2;
 
     const nextRevision = expectedRevision + 1;
     const configToSave: AutoEditSavedConfig = {

@@ -470,12 +470,39 @@ export interface CameraTiltConfig {
   oversampleScale: number;
 }
 
+export type CameraKenBurnsPreset =
+  | "zoom_in_center"
+  | "zoom_out_center"
+  | "pan_left_to_right"
+  | "pan_right_to_left"
+  | "tilt_top_to_bottom";
+
+export interface CameraKenBurnsConfig {
+  enabled: boolean;
+  /** Source static image URL (persistent project/remote URL; session-only blob: URLs are never persisted to DB) */
+  imageUrl: string;
+  imageLabel?: string;
+  /** True when user picked a local file (session-only, never auto-uploaded to R2; requires re-pick after reload) */
+  localSessionOnly?: boolean;
+  preset: CameraKenBurnsPreset;
+  /** Output clip duration in seconds (default 4.0s, clamped 1.5..12.0s) */
+  durationSec: number;
+  /** Subtle zoom/oversample intensity (default 1.12, clamped 1.05..1.25) */
+  scale: number;
+}
+
+export interface AvailableStaticImageOption {
+  label: string;
+  url: string;
+}
+
 export interface AutoEditV2SceneEffectConfig {
   sceneNumber: number;
   punchIn?: CameraPunchInConfig;
   smoothZoom?: CameraSmoothZoomConfig;
   pan?: CameraPanConfig;
   tilt?: CameraTiltConfig;
+  kenBurns?: CameraKenBurnsConfig;
   reverse?: { enabled: boolean; startSec?: number; durationSec?: number };
   boomerang?: { enabled: boolean; startSec?: number; durationSec?: number };
   freezeFrame?: { enabled: boolean; atSec: number; holdSec: number };

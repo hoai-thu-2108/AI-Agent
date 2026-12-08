@@ -12,6 +12,7 @@ import type {
   AudioMasterConfig,
   AutoEditSavedConfig,
   AutoEditV2Config,
+  AvailableStaticImageOption,
   DeliveryMode,
   VideoFormat,
 } from "@/types/agent";
@@ -22,6 +23,7 @@ interface VideoStitcherProps {
   briefId: number;
   productName: string;
   productThumbnailUrl?: string | null;
+  availableStaticImages?: AvailableStaticImageOption[];
   briefFormat?: VideoFormat | null;
   briefScenario?: string | null;
   briefAestheticStyle?: string | null;
@@ -41,14 +43,38 @@ interface VideoStitcherProps {
   onFinalSaved: (finalMp4Url: string | null) => void;
 }
 
+function sanitizeV2ForPersistence(
+  v2Config?: AutoEditV2Config
+): AutoEditV2Config | undefined {
+  if (!v2Config) return undefined;
+  if (!v2Config.sceneEffects) return v2Config;
+  return {
+    ...v2Config,
+    sceneEffects: v2Config.sceneEffects.map((se) => {
+      if (se.kenBurns?.imageUrl?.trim().toLowerCase().startsWith("blob:")) {
+        return {
+          ...se,
+          kenBurns: {
+            ...se.kenBurns,
+            imageUrl: "",
+            localSessionOnly: true,
+          },
+        };
+      }
+      return se;
+    }),
+  };
+}
+
 function buildNormalizedPayload(
   audioConfig: AudioMasterConfig,
   extraMeta: { voiceModel: string; voiceRate: string; chorusStartSec: string },
   visualConfig: NonNullable<AutoEditSavedConfig["visual"]> | null,
   v2Config?: AutoEditV2Config
 ): AutoEditSavedConfig {
+  const safeV2 = sanitizeV2ForPersistence(v2Config);
   return {
-    schemaVersion: v2Config !== undefined ? 2 : 1,
+    schemaVersion: safeV2 !== undefined ? 2 : 1,
     audio: {
       bgmTrackUrl: audioConfig.bgmTrackUrl ?? null,
       bgmTrackTitle: audioConfig.bgmTrackTitle ?? null,
@@ -63,7 +89,7 @@ function buildNormalizedPayload(
       chorusStartSec: extraMeta.chorusStartSec,
     },
     ...(visualConfig ? { visual: visualConfig } : {}),
-    ...(v2Config !== undefined ? { v2: v2Config } : {}),
+    ...(safeV2 !== undefined ? { v2: safeV2 } : {}),
   };
 }
 
@@ -77,6 +103,7 @@ export function VideoStitcher({
   briefId,
   productName,
   productThumbnailUrl,
+  availableStaticImages,
   briefFormat,
   briefScenario,
   briefAestheticStyle,
@@ -520,6 +547,7 @@ export function VideoStitcher({
         briefId={briefId}
         productName={productName}
         productThumbnailUrl={productThumbnailUrl}
+        availableStaticImages={availableStaticImages}
         briefDeliveryMode={briefDeliveryMode}
         smartPreset={smartPreset}
         scenes={scenes}

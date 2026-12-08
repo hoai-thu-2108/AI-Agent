@@ -4451,6 +4451,23 @@ export function StudioClient({ productId }: { productId: number }) {
                 briefId={activeBrief.id}
                 productName={product.name}
                 productThumbnailUrl={product.imageUrls?.[0] || null}
+                availableStaticImages={(() => {
+                  const seen = new Set<string>();
+                  const opts: Array<{ label: string; url: string }> = [];
+                  const pushOpt = (label: string, url?: string | null) => {
+                    if (!url || seen.has(url)) return;
+                    seen.add(url);
+                    opts.push({ label, url });
+                  };
+                  pushOpt("Ảnh Master Try-on KOC", activeAsset?.masterTryOnImageUrl);
+                  for (const sa of activeAsset?.sceneAssets ?? []) {
+                    pushOpt(`Ảnh góc cảnh SC-0${sa.sceneNumber}`, sa.angleImageUrl);
+                  }
+                  (product.imageUrls ?? []).forEach((u, idx) => {
+                    pushOpt(`Ảnh sản phẩm #${idx + 1}`, u);
+                  });
+                  return opts;
+                })()}
                 briefFormat={activeBrief.format}
                 briefScenario={activeBrief.scenario}
                 briefAestheticStyle={activeBrief.aestheticStyle}

@@ -43,7 +43,9 @@ import type {
   AutoEditTextTimingMode,
   AutoEditV2Config,
   AutoEditV2SceneEffectConfig,
+  AvailableStaticImageOption,
   CameraAnchorPreset,
+  CameraKenBurnsPreset,
   CameraPanDirection,
   CameraTiltDirection,
   DeliveryMode,
@@ -63,6 +65,7 @@ export interface VisualEditorStudioProps {
   briefId: number;
   productName: string;
   productThumbnailUrl?: string | null;
+  availableStaticImages?: AvailableStaticImageOption[];
   briefDeliveryMode?: DeliveryMode | null;
   smartPreset: AutoEditPacingPreset;
   scenes: VisualSceneInput[];
@@ -102,6 +105,7 @@ export function VisualEditorStudio({
   briefId,
   productName,
   productThumbnailUrl,
+  availableStaticImages = [],
   briefDeliveryMode,
   smartPreset,
   scenes,
@@ -230,10 +234,23 @@ export function VisualEditorStudio({
     savedVisualConfig?.pipBadgeText ?? "9,25/10 · Gọn eo"
   );
 
-  // V2 P1.1: Camera Motion (CAM01 Punch-in / CAM02 Smooth Zoom / CAM03 Pan / CAM04 Tilt 2D) — OFF by default
+  // V2 P1.1: Camera Motion (CAM01..CAM05 — Punch-in / Smooth Zoom / Pan / Tilt 2D / Ken Burns) — OFF by default
   const [sceneEffectsV2, setSceneEffectsV2] = useState<
     AutoEditV2SceneEffectConfig[]
   >(() => savedV2Config?.sceneEffects ?? []);
+  const [kbImageErrors, setKbImageErrors] = useState<Record<number, boolean>>(
+    {}
+  );
+  const kbObjectUrlsRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    const urls = kbObjectUrlsRef.current;
+    return () => {
+      for (const u of urls) {
+        URL.revokeObjectURL(u);
+      }
+    };
+  }, []);
 
   // Sync external V2 reload (e.g. after 409 "Tải bản mới nhất")
   useEffect(() => {
@@ -262,6 +279,7 @@ export function VisualEditorStudio({
         it.smoothZoom?.enabled ||
         it.pan?.enabled ||
         it.tilt?.enabled ||
+        it.kenBurns?.enabled ||
         it.reverse?.enabled ||
         it.boomerang?.enabled ||
         it.freezeFrame?.enabled ||
@@ -455,6 +473,11 @@ export function VisualEditorStudio({
   }
 
   const estimatedVideoDurationSec = ordered.reduce((sum, s) => {
+    const se = getSceneV2(s.sceneNumber);
+    if (se?.kenBurns?.enabled) {
+      const kbDur = Number(se.kenBurns.durationSec);
+      return sum + (Number.isFinite(kbDur) && kbDur > 0 ? kbDur : 4.0);
+    }
     const rawDur = Number(s.trimDurationSec);
     const clipDur = Number.isFinite(rawDur) && rawDur > 0.5 ? rawDur : 8;
     const spd = s.speed && s.speed > 0 ? s.speed : 1;
@@ -463,6 +486,17 @@ export function VisualEditorStudio({
 
   async function handleExport() {
     if (ordered.length === 0 || stitching) return;
+    for (const clip of ordered) {
+      const se = getSceneV2(clip.sceneNumber);
+      if (se?.kenBurns?.enabled) {
+        if (!se.kenBurns.imageUrl?.trim() || kbImageErrors[clip.sceneNumber]) {
+          setError(
+            `Cảnh SC-0${clip.sceneNumber} (Ken Burns): Thiếu ảnh nguồn hoặc không tải được ảnh! Hãy chọn ảnh khác trước khi xuất MP4.`
+          );
+          return;
+        }
+      }
+    }
     setError(null);
     setStitching(true);
     setCancelling(false);
@@ -917,11 +951,11 @@ export function VisualEditorStudio({
                   )}
                 </div>
 
-                {/* V2 P1.1: Camera Motion per scene (CAM01..CAM04 — OFF by default) */}
+                {/* V2 P1.1: Camera Motion per scene (CAM01..CAM05 — OFF by default) */}
                 <div className="space-y-2 rounded-lg border border-cyan-400/25 bg-cyan-950/20 p-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-1">
                     <span className="font-semibold text-cyan-100">
-                      Camera V2 (P1.1): Punch-in · Smooth Zoom · Pan · Tilt 2D (Mặc định tắt)
+                      Camera V2 (P1.1): Punch-in · Smooth Zoom · Pan · Tilt 2D · Ken Burns (Mặc định tắt)
                     </span>
                     <span className="text-[10px] text-cyan-200/75">
                       Gom cùng 1 pass normalize · 0 token
@@ -942,7 +976,8 @@ export function VisualEditorStudio({
                         | "zoom_in"
                         | "zoom_out"
                         | "pan"
-                        | "tilt" = se?.punchIn?.enabled
+                        | "tilt"
+                        | "ken_burns" = se?.punchIn?.enabled
                         ? "punch_in"
                         : se?.smoothZoom?.enabled
                           ? se.smoothZoom.direction === "out"
@@ -952,7 +987,9 @@ export function VisualEditorStudio({
                             ? "pan"
                             : se?.tilt?.enabled
                               ? "tilt"
-                              : "none";
+                              : se?.kenBurns?.enabled
+                                ? "ken_burns"
+                                : "none";
 
                       return (
                         <div
@@ -973,6 +1010,12 @@ export function VisualEditorStudio({
                               value={mode}
                               onChange={(e) => {
                                 const val = e.target.value as typeof mode;
+                                if (val === "ken_burns") {
+                                  setKbImageErrors((p) => ({
+                                    ...p,
+                                    [clip.sceneNumber]: false,
+                                  }));
+                                }
                                 updateSceneV2(clip.sceneNumber, (prev) => {
                                   if (val === "none") {
                                     return {
@@ -981,6 +1024,7 @@ export function VisualEditorStudio({
                                       smoothZoom: undefined,
                                       pan: undefined,
                                       tilt: undefined,
+                                      kenBurns: undefined,
                                     };
                                   }
                                   if (val === "punch_in") {
@@ -996,6 +1040,7 @@ export function VisualEditorStudio({
                                       smoothZoom: undefined,
                                       pan: undefined,
                                       tilt: undefined,
+                                      kenBurns: undefined,
                                     };
                                   }
                                   if (val === "pan") {
@@ -1004,6 +1049,7 @@ export function VisualEditorStudio({
                                       punchIn: undefined,
                                       smoothZoom: undefined,
                                       tilt: undefined,
+                                      kenBurns: undefined,
                                       pan: {
                                         enabled: true,
                                         direction: "left_to_right",
@@ -1020,6 +1066,7 @@ export function VisualEditorStudio({
                                       punchIn: undefined,
                                       smoothZoom: undefined,
                                       pan: undefined,
+                                      kenBurns: undefined,
                                       tilt: {
                                         enabled: true,
                                         direction: "top_to_bottom",
@@ -1030,11 +1077,36 @@ export function VisualEditorStudio({
                                       },
                                     };
                                   }
+                                  if (val === "ken_burns") {
+                                    return {
+                                      ...prev,
+                                      punchIn: undefined,
+                                      smoothZoom: undefined,
+                                      pan: undefined,
+                                      tilt: undefined,
+                                      kenBurns: {
+                                        enabled: true,
+                                        imageUrl:
+                                          prev.kenBurns?.imageUrl ||
+                                          availableStaticImages[0]?.url ||
+                                          productThumbnailUrl ||
+                                          "",
+                                        imageLabel:
+                                          prev.kenBurns?.imageLabel ||
+                                          availableStaticImages[0]?.label ||
+                                          "",
+                                        preset: prev.kenBurns?.preset ?? "zoom_in_center",
+                                        durationSec: prev.kenBurns?.durationSec ?? 4.0,
+                                        scale: prev.kenBurns?.scale ?? 1.12,
+                                      },
+                                    };
+                                  }
                                   return {
                                     ...prev,
                                     punchIn: undefined,
                                     pan: undefined,
                                     tilt: undefined,
+                                    kenBurns: undefined,
                                     smoothZoom: {
                                       enabled: true,
                                       direction: val === "zoom_out" ? "out" : "in",
@@ -1052,6 +1124,10 @@ export function VisualEditorStudio({
                               <option value="zoom_out">CAM02: Smooth Zoom Out</option>
                               <option value="pan">CAM03: Pan ngang/dọc</option>
                               <option value="tilt">CAM04: Tilt 2D (giả lập)</option>
+                              <option value="ken_burns" disabled={isVeo}>
+                                CAM05: Ken Burns (Ảnh tĩnh)
+                                {isVeo ? " — khóa trên cảnh thoại Veo" : ""}
+                              </option>
                             </select>
                           </div>
 
@@ -1342,6 +1418,253 @@ export function VisualEditorStudio({
                               </p>
                             </div>
                           )}
+
+                          {mode === "ken_burns" && se?.kenBurns && (() => {
+                            const kb = se.kenBurns;
+                            const matchedOpt = availableStaticImages.find(
+                              (opt) => opt.url === kb.imageUrl
+                            );
+                            const sourceSelectValue = matchedOpt
+                              ? matchedOpt.url
+                              : "__custom__";
+                            const isLocalBlobActive = kb.imageUrl
+                              .trim()
+                              .toLowerCase()
+                              .startsWith("blob:");
+                            const needsLocalRePick =
+                              !kb.imageUrl.trim() && Boolean(kb.localSessionOnly);
+                            const hasKbError =
+                              !kb.imageUrl.trim() ||
+                              Boolean(kbImageErrors[clip.sceneNumber]);
+
+                            return (
+                              <div className="space-y-1.5">
+                                <div className="flex items-start gap-2">
+                                  {kb.imageUrl.trim() ? (
+                                    <img
+                                      src={kb.imageUrl}
+                                      alt={kb.imageLabel || `SC-0${clip.sceneNumber}`}
+                                      onLoad={() =>
+                                        setKbImageErrors((p) => ({
+                                          ...p,
+                                          [clip.sceneNumber]: false,
+                                        }))
+                                      }
+                                      onError={() =>
+                                        setKbImageErrors((p) => ({
+                                          ...p,
+                                          [clip.sceneNumber]: true,
+                                        }))
+                                      }
+                                      className="h-12 w-9 shrink-0 rounded border border-white/20 bg-black/40 object-cover"
+                                    />
+                                  ) : (
+                                    <div className="flex h-12 w-9 shrink-0 items-center justify-center rounded border border-rose-400/40 bg-rose-950/30 text-[9px] text-rose-200">
+                                      Trống
+                                    </div>
+                                  )}
+
+                                  <div className="min-w-0 flex-1 space-y-1">
+                                    <label className="block text-[10px] text-purple-200/75">
+                                      Nguồn ảnh tĩnh
+                                      <select
+                                        aria-label={`Nguồn ảnh Ken Burns SC-0${clip.sceneNumber}`}
+                                        value={sourceSelectValue}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setKbImageErrors((p) => ({
+                                            ...p,
+                                            [clip.sceneNumber]: false,
+                                          }));
+                                          if (val === "__custom__") {
+                                            updateSceneV2(clip.sceneNumber, (prev) => ({
+                                              ...prev,
+                                              kenBurns: {
+                                                ...(prev.kenBurns ?? kb),
+                                                imageUrl: "",
+                                                imageLabel: "",
+                                                localSessionOnly: false,
+                                              },
+                                            }));
+                                          } else {
+                                            const chosen = availableStaticImages.find(
+                                              (opt) => opt.url === val
+                                            );
+                                            updateSceneV2(clip.sceneNumber, (prev) => ({
+                                              ...prev,
+                                              kenBurns: {
+                                                ...(prev.kenBurns ?? kb),
+                                                imageUrl: val,
+                                                imageLabel: chosen?.label ?? "",
+                                                localSessionOnly: false,
+                                              },
+                                            }));
+                                          }
+                                        }}
+                                        className="mt-0.5 w-full rounded border border-white/15 bg-[#1b1633] px-1.5 py-0.5 text-[11px] text-white"
+                                      >
+                                        {availableStaticImages.map((opt) => (
+                                          <option key={opt.url} value={opt.url}>
+                                            {opt.label}
+                                          </option>
+                                        ))}
+                                        <option value="__custom__">
+                                          Ảnh từ máy / URL tùy chỉnh
+                                        </option>
+                                      </select>
+                                    </label>
+
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <label className="inline-flex cursor-pointer items-center rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] text-cyan-200 hover:bg-white/10">
+                                        <span>Chọn ảnh máy (local)</span>
+                                        <input
+                                          type="file"
+                                          accept="image/*"
+                                          className="hidden"
+                                          onChange={(e) => {
+                                            const file = e.target.files?.[0];
+                                            if (!file) return;
+                                            const objUrl = URL.createObjectURL(file);
+                                            kbObjectUrlsRef.current.push(objUrl);
+                                            setKbImageErrors((p) => ({
+                                              ...p,
+                                              [clip.sceneNumber]: false,
+                                            }));
+                                              updateSceneV2(clip.sceneNumber, (prev) => ({
+                                                ...prev,
+                                                kenBurns: {
+                                                  ...(prev.kenBurns ?? kb),
+                                                  imageUrl: objUrl,
+                                                  imageLabel: file.name,
+                                                  localSessionOnly: true,
+                                                },
+                                              }));
+                                              e.target.value = "";
+                                            }}
+                                          />
+                                        </label>
+                                        <input
+                                          type="text"
+                                          aria-label={`URL ảnh Ken Burns SC-0${clip.sceneNumber}`}
+                                          value={isLocalBlobActive ? "" : kb.imageUrl}
+                                          onChange={(e) => {
+                                            const nextUrl = e.target.value;
+                                            setKbImageErrors((p) => ({
+                                              ...p,
+                                              [clip.sceneNumber]: false,
+                                            }));
+                                            updateSceneV2(clip.sceneNumber, (prev) => ({
+                                              ...prev,
+                                              kenBurns: {
+                                                ...(prev.kenBurns ?? kb),
+                                                imageUrl: nextUrl,
+                                                imageLabel: nextUrl ? "URL tùy chỉnh" : "",
+                                                localSessionOnly: false,
+                                              },
+                                            }));
+                                          }}
+                                          placeholder={
+                                            isLocalBlobActive
+                                              ? `Ảnh local trong phiên: ${kb.imageLabel || "local"}`
+                                              : "Hoặc dán URL ảnh..."
+                                          }
+                                          className="min-w-0 flex-1 rounded border border-white/15 bg-black/40 px-1.5 py-0.5 text-[10px] text-white"
+                                        />
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  {isLocalBlobActive && !hasKbError && (
+                                    <div className="rounded border border-amber-400/35 bg-amber-500/15 px-2 py-1 text-[10px] text-amber-100">
+                                      Ảnh chọn từ máy ({kb.imageLabel || "local"}) chỉ dùng trong phiên hiện tại (0 upload R2). Sau khi tải lại trang, cần chọn lại ảnh cho Cảnh SC-0{clip.sceneNumber}.
+                                    </div>
+                                  )}
+
+                                  {hasKbError && (
+                                    <div
+                                      role="alert"
+                                      className="rounded border border-rose-400/40 bg-rose-500/15 px-2 py-1 text-[10px] font-medium text-rose-200"
+                                    >
+                                      {needsLocalRePick
+                                        ? `Cảnh SC-0${clip.sceneNumber}: Ảnh từ máy ở phiên trước chỉ dùng trong phiên đó — vui lòng chọn lại ảnh nguồn trước khi xuất MP4.`
+                                        : `Cảnh SC-0${clip.sceneNumber}: Thiếu ảnh nguồn hoặc không tải được ảnh! Hãy chọn ảnh khác trước khi xuất MP4.`}
+                                    </div>
+                                  )}
+
+                                <div className="grid grid-cols-3 gap-1.5">
+                                  <label className="text-[10px] text-purple-200/75">
+                                    Chuyển động
+                                    <select
+                                      aria-label={`Preset Ken Burns SC-0${clip.sceneNumber}`}
+                                      value={kb.preset}
+                                      onChange={(e) =>
+                                        updateSceneV2(clip.sceneNumber, (prev) => ({
+                                          ...prev,
+                                          kenBurns: {
+                                            ...(prev.kenBurns ?? kb),
+                                            preset: e.target.value as CameraKenBurnsPreset,
+                                          },
+                                        }))
+                                      }
+                                      className="mt-0.5 w-full rounded border border-white/15 bg-[#1b1633] px-1.5 py-0.5 text-[11px] text-white"
+                                    >
+                                      <option value="zoom_in_center">Zoom In nhẹ</option>
+                                      <option value="zoom_out_center">Zoom Out nhẹ</option>
+                                      <option value="pan_left_to_right">Pan Trái → Phải</option>
+                                      <option value="pan_right_to_left">Pan Phải → Trái</option>
+                                      <option value="tilt_top_to_bottom">Tilt Trên → Dưới</option>
+                                    </select>
+                                  </label>
+                                  <label className="text-[10px] text-purple-200/75">
+                                    Thời lượng (1.5–12s)
+                                    <input
+                                      type="number"
+                                      min={1.5}
+                                      max={12.0}
+                                      step={0.5}
+                                      value={kb.durationSec}
+                                      onChange={(e) =>
+                                        updateSceneV2(clip.sceneNumber, (prev) => ({
+                                          ...prev,
+                                          kenBurns: {
+                                            ...(prev.kenBurns ?? kb),
+                                            durationSec: Math.max(
+                                              1.5,
+                                              Math.min(12.0, Number(e.target.value) || 4.0)
+                                            ),
+                                          },
+                                        }))
+                                      }
+                                      className="mt-0.5 w-full rounded border border-white/15 bg-black/40 px-1.5 py-0.5 text-[11px] text-white"
+                                    />
+                                  </label>
+                                  <label className="text-[10px] text-purple-200/75">
+                                    Tỉ lệ (1.05–1.25x)
+                                    <input
+                                      type="number"
+                                      min={1.05}
+                                      max={1.25}
+                                      step={0.02}
+                                      value={kb.scale}
+                                      onChange={(e) =>
+                                        updateSceneV2(clip.sceneNumber, (prev) => ({
+                                          ...prev,
+                                          kenBurns: {
+                                            ...(prev.kenBurns ?? kb),
+                                            scale: Math.max(
+                                              1.05,
+                                              Math.min(1.25, Number(e.target.value) || 1.12)
+                                            ),
+                                          },
+                                        }))
+                                      }
+                                      className="mt-0.5 w-full rounded border border-white/15 bg-black/40 px-1.5 py-0.5 text-[11px] text-white"
+                                    />
+                                  </label>
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </div>
                       );
                     })}

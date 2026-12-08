@@ -28,7 +28,10 @@ import {
   type RenderStageProgress,
 } from "./ffmpeg-queue";
 import { runRenderPreflight } from "./capability-manifest";
-import { buildCameraZoomFilterExpr } from "./effect-registry";
+import {
+  buildCameraZoomFilterExpr,
+  buildKenBurnsFilterExpr,
+} from "./effect-registry";
 import { buildProjectTimelineMap } from "./timeline-mapper";
 
 export { FFmpegJobCancelledError, type RenderStageProgress };
@@ -235,95 +238,141 @@ async function executeAutoEditRender(
         i,
         `Chuẩn hóa SC-0${scene.sceneNumber}`
       );
-      const rawName = sc(`raw_${i}.mp4`);
       const normName = sc(`norm_${i}.mp4`);
-
-      const rawDuration = await probeVideoDurationSec(scene.videoUrl);
-      ctx.throwIfCancelled();
-      await ffmpeg.writeFile(rawName, await fetchFile(scene.videoUrl));
-      ctx.throwIfCancelled();
-
-      const manualStart = Number(scene.trimStartSec);
-      const manualDur = Number(scene.trimDurationSec);
-      let safeStart =
-        Number.isFinite(manualStart) && manualStart > 0 ? manualStart : 0;
-
-      // Smart Web Audio leading-silence trim (max 0.40s, leaves 0.12s before first syllable, NEVER trims final 0.8s)
-      if (safeStart === 0 && audioConfig.trimLeadingSilence && rawDuration > 2.0) {
-        const detectedSilence = await detectLeadingSilenceSec(scene.videoUrl);
-        if (detectedSilence > 0.05) {
-          safeStart = detectedSilence;
-        }
-      }
-
-      const effectiveRawDur =
-        Number.isFinite(manualDur) && manualDur > 0.5
-          ? Math.min(manualDur, Math.max(1, rawDuration - safeStart))
-          : Math.max(1, rawDuration - safeStart);
-
-      const inputArgs: string[] = [];
-      if (safeStart > 0) inputArgs.push("-ss", String(safeStart));
-      inputArgs.push("-i", rawName);
-      if (Number.isFinite(manualDur) && manualDur > 0.5) {
-        inputArgs.push("-t", String(manualDur));
-      }
-
+      const sceneV2 = params.v2Config?.sceneEffects?.find(
+        (se) => se.sceneNumber === scene.sceneNumber
+      );
       const isTalkingClip =
         keepNativeAudio &&
         (scene.speakingMode === "veo_lip_sync" ||
           params.briefDeliveryMode === "veo_talking_head");
-      const useRamp =
-        !isTalkingClip &&
-        !keepNativeAudio &&
-        scene.speedProfile === "ramp_editorial" &&
-        effectiveRawDur >= 3;
-      const speedFactor = useRamp
-        ? 1
-        : isTalkingClip
-          ? 1
-          : scene.speed && scene.speed !== 1
-            ? Number(scene.speed)
-            : 1;
-
-      let outDur = effectiveRawDur / speedFactor;
-      const scaleCrop = `scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH}`;
-      const sceneV2 = params.v2Config?.sceneEffects?.find(
-        (se) => se.sceneNumber === scene.sceneNumber
-      );
-      const cameraZoom = buildCameraZoomFilterExpr({
-        targetW,
-        targetH,
-        clipDurationSec: outDur,
-        isVeoLipSync: isTalkingClip,
-        punchIn: sceneV2?.punchIn,
-        smoothZoom: sceneV2?.smoothZoom,
-        pan: sceneV2?.pan,
-        tilt: sceneV2?.tilt,
-      });
+      const useKenBurns = Boolean(sceneV2?.kenBurns?.enabled && !isTalkingClip);
       const colorFilter = getColorFilterExpr(params.colorPreset);
 
+      let rawName: string | null = null;
+      let kbImgName: string | null = null;
+      let inputArgs: string[] = [];
+      let speedFactor = 1;
+      let outDur = 4;
       let videoChain = "";
-      if (useRamp) {
-        const t1 = Number((effectiveRawDur * 0.22).toFixed(2));
-        const t2 = Number((effectiveRawDur * 0.78).toFixed(2));
-        const d1 = t1 / 1.35;
-        const d2 = (t2 - t1) / 0.85;
-        const d3 = Math.max(0.4, effectiveRawDur - t2) / 1.3;
-        outDur = d1 + d2 + d3;
-        const colorSuffix = colorFilter ? `,${colorFilter}` : "";
-        const camSuffix = cameraZoom.filter ? `,${cameraZoom.filter}` : "";
-        videoChain = `[0:v]${scaleCrop}${colorSuffix},fps=${targetFps},split=3[s1][s2][s3];[s1]trim=0:${t1},setpts=(PTS-STARTPTS)/1.35[v1];[s2]trim=${t1}:${t2},setpts=(PTS-STARTPTS)/0.85[v2];[s3]trim=${t2},setpts=(PTS-STARTPTS)/1.30[v3];[v1][v2][v3]concat=n=3:v=1:a=0${camSuffix},fps=${targetFps}[bg0]`;
+
+      if (useKenBurns) {
+        const imgUrl = sceneV2!.kenBurns!.imageUrl?.trim();
+        if (!imgUrl) {
+          throw new Error(
+            `Cảnh SC-0${scene.sceneNumber} (Ken Burns): Chưa chọn ảnh nguồn.`
+          );
+        }
+        let imgBytes: Uint8Array;
+        try {
+          imgBytes = await fetchFile(imgUrl);
+        } catch {
+          throw new Error(
+            `Cảnh SC-0${scene.sceneNumber} (Ken Burns): Không tải được ảnh nguồn. Vui lòng chọn ảnh khác hoặc kiểm tra đường dẫn.`
+          );
+        }
+        ctx.throwIfCancelled();
+        kbImgName = sc(`kb_${i}.img`);
+        await ffmpeg.writeFile(kbImgName, imgBytes);
+        ctx.throwIfCancelled();
+
+        const kb = buildKenBurnsFilterExpr({
+          targetW,
+          targetH,
+          config: sceneV2!.kenBurns!,
+        });
+        outDur = kb.durationSec;
+        inputArgs = [
+          "-loop",
+          "1",
+          "-framerate",
+          String(targetFps),
+          "-t",
+          String(outDur),
+          "-i",
+          kbImgName,
+        ];
+        videoChain = `[0:v]${kb.filter}${colorFilter ? `,${colorFilter}` : ""},fps=${targetFps}[bg0]`;
       } else {
-        const baseFilters: string[] = [scaleCrop];
-        if (speedFactor !== 1) {
-          baseFilters.push(`setpts=PTS/${speedFactor.toFixed(2)}`);
+        rawName = sc(`raw_${i}.mp4`);
+
+        const rawDuration = await probeVideoDurationSec(scene.videoUrl);
+        ctx.throwIfCancelled();
+        await ffmpeg.writeFile(rawName, await fetchFile(scene.videoUrl));
+        ctx.throwIfCancelled();
+
+        const manualStart = Number(scene.trimStartSec);
+        const manualDur = Number(scene.trimDurationSec);
+        let safeStart =
+          Number.isFinite(manualStart) && manualStart > 0 ? manualStart : 0;
+
+        // Smart Web Audio leading-silence trim (max 0.40s, leaves 0.12s before first syllable, NEVER trims final 0.8s)
+        if (safeStart === 0 && audioConfig.trimLeadingSilence && rawDuration > 2.0) {
+          const detectedSilence = await detectLeadingSilenceSec(scene.videoUrl);
+          if (detectedSilence > 0.05) {
+            safeStart = detectedSilence;
+          }
         }
-        if (cameraZoom.filter) {
-          baseFilters.push(cameraZoom.filter);
+
+        const effectiveRawDur =
+          Number.isFinite(manualDur) && manualDur > 0.5
+            ? Math.min(manualDur, Math.max(1, rawDuration - safeStart))
+            : Math.max(1, rawDuration - safeStart);
+
+        if (safeStart > 0) inputArgs.push("-ss", String(safeStart));
+        inputArgs.push("-i", rawName);
+        if (Number.isFinite(manualDur) && manualDur > 0.5) {
+          inputArgs.push("-t", String(manualDur));
         }
-        if (colorFilter) baseFilters.push(colorFilter);
-        baseFilters.push(`fps=${targetFps}`);
-        videoChain = `[0:v]${baseFilters.join(",")}[bg0]`;
+
+        const useRamp =
+          !isTalkingClip &&
+          !keepNativeAudio &&
+          scene.speedProfile === "ramp_editorial" &&
+          effectiveRawDur >= 3;
+        speedFactor = useRamp
+          ? 1
+          : isTalkingClip
+            ? 1
+            : scene.speed && scene.speed !== 1
+              ? Number(scene.speed)
+              : 1;
+
+        outDur = effectiveRawDur / speedFactor;
+        const scaleCrop = `scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH}`;
+        const cameraZoom = buildCameraZoomFilterExpr({
+          targetW,
+          targetH,
+          clipDurationSec: outDur,
+          isVeoLipSync: isTalkingClip,
+          punchIn: sceneV2?.punchIn,
+          smoothZoom: sceneV2?.smoothZoom,
+          pan: sceneV2?.pan,
+          tilt: sceneV2?.tilt,
+        });
+
+        if (useRamp) {
+          const t1 = Number((effectiveRawDur * 0.22).toFixed(2));
+          const t2 = Number((effectiveRawDur * 0.78).toFixed(2));
+          const d1 = t1 / 1.35;
+          const d2 = (t2 - t1) / 0.85;
+          const d3 = Math.max(0.4, effectiveRawDur - t2) / 1.3;
+          outDur = d1 + d2 + d3;
+          const colorSuffix = colorFilter ? `,${colorFilter}` : "";
+          const camSuffix = cameraZoom.filter ? `,${cameraZoom.filter}` : "";
+          videoChain = `[0:v]${scaleCrop}${colorSuffix},fps=${targetFps},split=3[s1][s2][s3];[s1]trim=0:${t1},setpts=(PTS-STARTPTS)/1.35[v1];[s2]trim=${t1}:${t2},setpts=(PTS-STARTPTS)/0.85[v2];[s3]trim=${t2},setpts=(PTS-STARTPTS)/1.30[v3];[v1][v2][v3]concat=n=3:v=1:a=0${camSuffix},fps=${targetFps}[bg0]`;
+        } else {
+          const baseFilters: string[] = [scaleCrop];
+          if (speedFactor !== 1) {
+            baseFilters.push(`setpts=PTS/${speedFactor.toFixed(2)}`);
+          }
+          if (cameraZoom.filter) {
+            baseFilters.push(cameraZoom.filter);
+          }
+          if (colorFilter) baseFilters.push(colorFilter);
+          baseFilters.push(`fps=${targetFps}`);
+          videoChain = `[0:v]${baseFilters.join(",")}[bg0]`;
+        }
       }
 
       // Prepare overlay inputs & chains cleanly
@@ -461,38 +510,10 @@ async function executeAutoEditRender(
       ];
 
       if (keepNativeAudio) {
-        const tempoFilter =
-          speedFactor !== 1 && speedFactor >= 0.5 && speedFactor <= 2.0
-            ? `atempo=${speedFactor.toFixed(2)},`
-            : "";
-        const audioGraph = `[0:a]${tempoFilter}aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[aout]`;
-
-        const normCode = await ffmpeg.exec([
-          ...inputArgs,
-          ...extraInputArgs,
-          "-filter_complex",
-          `${fullVideoGraph};${audioGraph}`,
-          "-map",
-          "[vout]",
-          "-map",
-          "[aout]",
-          ...videoEncodeArgs,
-          "-c:a",
-          "aac",
-          "-ar",
-          "44100",
-          "-ac",
-          "2",
-          "-b:a",
-          "128k",
-          "-shortest",
-          normName,
-        ]);
-
-        // Always inspect exitCode !== 0: if raw clip has no audio stream, synthesize silent AAC via anullsrc
-        if (normCode !== 0) {
+        if (useKenBurns) {
+          // Static image has no audio stream: synthesize silent AAC via anullsrc directly
           const nullIdx = nextInputIdx;
-          const fallbackCode = await ffmpeg.exec([
+          const kbAudioCode = await ffmpeg.exec([
             ...inputArgs,
             ...extraInputArgs,
             "-f",
@@ -519,10 +540,75 @@ async function executeAutoEditRender(
             "-shortest",
             normName,
           ]);
-          if (fallbackCode !== 0) {
+          if (kbAudioCode !== 0) {
             throw new Error(
-              `Chuẩn hóa cảnh SC-0${scene.sceneNumber} thất bại (mã FFmpeg ${fallbackCode}).`
+              `Chuẩn hóa cảnh SC-0${scene.sceneNumber} (Ken Burns) thất bại (mã FFmpeg ${kbAudioCode}).`
             );
+          }
+        } else {
+          const tempoFilter =
+            speedFactor !== 1 && speedFactor >= 0.5 && speedFactor <= 2.0
+              ? `atempo=${speedFactor.toFixed(2)},`
+              : "";
+          const audioGraph = `[0:a]${tempoFilter}aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[aout]`;
+
+          const normCode = await ffmpeg.exec([
+            ...inputArgs,
+            ...extraInputArgs,
+            "-filter_complex",
+            `${fullVideoGraph};${audioGraph}`,
+            "-map",
+            "[vout]",
+            "-map",
+            "[aout]",
+            ...videoEncodeArgs,
+            "-c:a",
+            "aac",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-b:a",
+            "128k",
+            "-shortest",
+            normName,
+          ]);
+
+          // Always inspect exitCode !== 0: if raw clip has no audio stream, synthesize silent AAC via anullsrc
+          if (normCode !== 0) {
+            const nullIdx = nextInputIdx;
+            const fallbackCode = await ffmpeg.exec([
+              ...inputArgs,
+              ...extraInputArgs,
+              "-f",
+              "lavfi",
+              "-t",
+              Math.max(1, outDur).toFixed(2),
+              "-i",
+              "anullsrc=channel_layout=stereo:sample_rate=44100",
+              "-filter_complex",
+              fullVideoGraph,
+              "-map",
+              "[vout]",
+              "-map",
+              `${nullIdx}:a:0`,
+              ...videoEncodeArgs,
+              "-c:a",
+              "aac",
+              "-ar",
+              "44100",
+              "-ac",
+              "2",
+              "-b:a",
+              "128k",
+              "-shortest",
+              normName,
+            ]);
+            if (fallbackCode !== 0) {
+              throw new Error(
+                `Chuẩn hóa cảnh SC-0${scene.sceneNumber} thất bại (mã FFmpeg ${fallbackCode}).`
+              );
+            }
           }
         }
       } else {
@@ -544,8 +630,13 @@ async function executeAutoEditRender(
         }
       }
 
-      // Immediately release raw clip & temporary PNGs from WASM RAM
-      await ffmpeg.deleteFile(rawName).catch(() => {});
+      // Immediately release raw clip / Ken Burns source image & temporary PNGs from WASM RAM
+      if (rawName) {
+        await ffmpeg.deleteFile(rawName).catch(() => {});
+      }
+      if (kbImgName) {
+        await ffmpeg.deleteFile(kbImgName).catch(() => {});
+      }
       for (const p of sceneTempPngs) {
         await ffmpeg.deleteFile(p).catch(() => {});
       }
