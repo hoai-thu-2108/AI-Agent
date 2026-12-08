@@ -65,7 +65,9 @@ export async function PATCH(request: Request) {
       );
     }
 
-    // Preserve existing `v2` branch if a v1 client / rolled-back UI sends a payload without `v2`
+    // Preserve existing `v2` branch if a v1 client / rolled-back UI sends a payload without `v2`.
+    // When a v2 client explicitly sends `v2` (e.g. `{ sceneEffects: [] }` when disabling the last effect),
+    // merge with existing `v2` fields so other v2 keys are preserved while `sceneEffects: []` is persisted.
     const incomingHasV2Key = Object.prototype.hasOwnProperty.call(
       body.autoEditConfig,
       "v2"
@@ -74,6 +76,11 @@ export async function PATCH(request: Request) {
       ? undefined
       : incomingHasV2Key
         ? body.autoEditConfig.v2
+          ? {
+              ...(existing.autoEditConfig?.v2 ?? {}),
+              ...body.autoEditConfig.v2,
+            }
+          : existing.autoEditConfig?.v2
         : existing.autoEditConfig?.v2;
 
     const nextRevision = expectedRevision + 1;

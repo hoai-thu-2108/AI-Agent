@@ -2,6 +2,7 @@ import type {
   AudioMasterConfig,
   AutoEditColorPreset,
   AutoEditTextTimingMode,
+  AutoEditV2Config,
   DeliveryMode,
   SceneSpeakingMode,
 } from "@/types/agent";
@@ -27,6 +28,7 @@ import {
   type RenderStageProgress,
 } from "./ffmpeg-queue";
 import { runRenderPreflight } from "./capability-manifest";
+import { buildCameraZoomFilterExpr } from "./effect-registry";
 import { buildProjectTimelineMap } from "./timeline-mapper";
 
 export { FFmpegJobCancelledError, type RenderStageProgress };
@@ -102,6 +104,7 @@ export interface RenderAutoEditParams {
     badgeText?: string | null;
   };
   audioConfig: AudioMasterConfig;
+  v2Config?: AutoEditV2Config;
   onProgress?: (msg: string) => void;
   onStageProgress?: (progress: RenderStageProgress) => void;
 }
@@ -284,6 +287,17 @@ async function executeAutoEditRender(
 
       let outDur = effectiveRawDur / speedFactor;
       const scaleCrop = `scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH}`;
+      const sceneV2 = params.v2Config?.sceneEffects?.find(
+        (se) => se.sceneNumber === scene.sceneNumber
+      );
+      const cameraZoom = buildCameraZoomFilterExpr({
+        targetW,
+        targetH,
+        clipDurationSec: outDur,
+        isVeoLipSync: isTalkingClip,
+        punchIn: sceneV2?.punchIn,
+        smoothZoom: sceneV2?.smoothZoom,
+      });
       const colorFilter = getColorFilterExpr(params.colorPreset);
 
       let videoChain = "";
@@ -295,13 +309,17 @@ async function executeAutoEditRender(
         const d3 = Math.max(0.4, effectiveRawDur - t2) / 1.3;
         outDur = d1 + d2 + d3;
         const colorSuffix = colorFilter ? `,${colorFilter}` : "";
-        videoChain = `[0:v]${scaleCrop}${colorSuffix},fps=${targetFps},split=3[s1][s2][s3];[s1]trim=0:${t1},setpts=(PTS-STARTPTS)/1.35[v1];[s2]trim=${t1}:${t2},setpts=(PTS-STARTPTS)/0.85[v2];[s3]trim=${t2},setpts=(PTS-STARTPTS)/1.30[v3];[v1][v2][v3]concat=n=3:v=1:a=0,fps=${targetFps}[bg0]`;
+        const camSuffix = cameraZoom.filter ? `,${cameraZoom.filter}` : "";
+        videoChain = `[0:v]${scaleCrop}${colorSuffix},fps=${targetFps},split=3[s1][s2][s3];[s1]trim=0:${t1},setpts=(PTS-STARTPTS)/1.35[v1];[s2]trim=${t1}:${t2},setpts=(PTS-STARTPTS)/0.85[v2];[s3]trim=${t2},setpts=(PTS-STARTPTS)/1.30[v3];[v1][v2][v3]concat=n=3:v=1:a=0${camSuffix},fps=${targetFps}[bg0]`;
       } else {
         const baseFilters: string[] = [scaleCrop];
-        if (colorFilter) baseFilters.push(colorFilter);
         if (speedFactor !== 1) {
           baseFilters.push(`setpts=PTS/${speedFactor.toFixed(2)}`);
         }
+        if (cameraZoom.filter) {
+          baseFilters.push(cameraZoom.filter);
+        }
+        if (colorFilter) baseFilters.push(colorFilter);
         baseFilters.push(`fps=${targetFps}`);
         videoChain = `[0:v]${baseFilters.join(",")}[bg0]`;
       }

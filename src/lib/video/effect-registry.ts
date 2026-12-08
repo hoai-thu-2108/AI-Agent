@@ -1,4 +1,9 @@
 import { FFMPEG_WASM_CAPABILITY_MANIFEST } from "./capability-manifest";
+import type {
+  CameraAnchorPreset,
+  CameraPunchInConfig,
+  CameraSmoothZoomConfig,
+} from "@/types/agent";
 
 export type EffectVeoPolicy = "allowed" | "restricted" | "blocked";
 export type EffectResourceClass = "low" | "medium" | "high";
@@ -44,10 +49,11 @@ export const EFFECT_REGISTRY: Record<string, RegisteredEffectDef> = {
     group: "camera",
     phase: "P1",
     defaultEnabled: false,
-    uiEnabled: false,
+    uiEnabled: true,
     requiredFilters: ["scale", "crop"],
     veoLipSyncPolicy: "restricted",
     resourceClass: "medium",
+    notes: "Cảnh thoại Veo: giới hạn zoom ≤ 1.20x và khóa neo khuôn mặt an toàn.",
   },
   CAM02: {
     id: "CAM02",
@@ -55,10 +61,11 @@ export const EFFECT_REGISTRY: Record<string, RegisteredEffectDef> = {
     group: "camera",
     phase: "P1",
     defaultEnabled: false,
-    uiEnabled: false,
+    uiEnabled: true,
     requiredFilters: ["scale", "crop"],
     veoLipSyncPolicy: "restricted",
     resourceClass: "medium",
+    notes: "Cảnh thoại Veo: giới hạn zoom ≤ 1.20x và khóa neo khuôn mặt an toàn.",
   },
   TIME01: {
     id: "TIME01",
@@ -199,5 +206,89 @@ export function validateEffectAllowed(params: {
     }
   }
   return { ok: true };
+}
+
+function getAnchorRatios(
+  anchor: CameraAnchorPreset | undefined,
+  isVeoLipSync: boolean
+): { ax: number; ay: number } {
+  // On Veo talking-head scenes, keep vertical anchor in upper-face safe zone so face is never cropped
+  if (isVeoLipSync) {
+    return anchor === "center" ? { ax: 0.5, ay: 0.42 } : { ax: 0.5, ay: 0.30 };
+  }
+  switch (anchor) {
+    case "face_upper":
+      return { ax: 0.5, ay: 0.30 };
+    case "product_lower":
+      return { ax: 0.5, ay: 0.68 };
+    default:
+      return { ax: 0.5, ay: 0.5 };
+  }
+}
+
+/**
+ * Whitelisted compiler for CAM01 (Punch-in) & CAM02 (Smooth Zoom In/Out).
+ * Runs inside the single per-scene normalize pass via `scale(eval=frame) + static crop`
+ * to preserve exact PTS/FPS with zero extra encode passes.
+ * Returns empty string when disabled (0 overhead).
+ */
+export function buildCameraZoomFilterExpr(params: {
+  targetW: number;
+  targetH: number;
+  clipDurationSec: number;
+  isVeoLipSync: boolean;
+  punchIn?: CameraPunchInConfig;
+  smoothZoom?: CameraSmoothZoomConfig;
+}): { filter: string; appliedEffectId: "CAM01" | "CAM02" | null; warning?: string } {
+  const safeDur = Math.max(0.8, Number.isFinite(params.clipDurationSec) ? params.clipDurationSec : 8);
+  const w = Math.max(2, Math.round(params.targetW));
+  const h = Math.max(2, Math.round(params.targetH));
+
+  if (params.punchIn?.enabled) {
+    const maxScaleAllowed = params.isVeoLipSync ? 1.2 : 1.35;
+    const rawScale = Number.isFinite(params.punchIn.scale) ? params.punchIn.scale : 1.15;
+    const scale = Number(Math.max(1.04, Math.min(maxScaleAllowed, rawScale)).toFixed(3));
+    const startSec = Number(
+      Math.max(0, Math.min(safeDur - 0.25, Number.isFinite(params.punchIn.startSec) ? params.punchIn.startSec : 1.2)).toFixed(2)
+    );
+    const durSec = Number(
+      Math.max(0.15, Math.min(1.5, Number.isFinite(params.punchIn.durationSec) ? params.punchIn.durationSec : 0.4)).toFixed(2)
+    );
+    const delta = Number((scale - 1).toFixed(4));
+    const { ax, ay } = getAnchorRatios(params.punchIn.anchor, params.isVeoLipSync);
+
+    // Smoothstep ease-in-out: u = clip((t-start)/dur, 0, 1); z(t) = 1 + delta * u^2 * (3 - 2*u)
+    const u = `clip((t-${startSec})/${durSec},0,1)`;
+    const zExpr = `(1+${delta}*pow(${u},2)*(3-2*${u}))`;
+    const filter = `scale=w='trunc(${w}*${zExpr}/2)*2':h='trunc(${h}*${zExpr}/2)*2':eval=frame,crop=${w}:${h}:x='(iw-${w})*${ax}':y='(ih-${h})*${ay}'`;
+    const warning =
+      params.isVeoLipSync && rawScale > maxScaleAllowed
+        ? `CAM01 Punch-in trên cảnh thoại Veo đã giới hạn về ${maxScaleAllowed}x để bảo toàn khung khuôn mặt.`
+        : undefined;
+    return { filter, appliedEffectId: "CAM01", warning };
+  }
+
+  if (params.smoothZoom?.enabled) {
+    const maxScaleAllowed = params.isVeoLipSync ? 1.2 : 1.3;
+    const rawScale = Number.isFinite(params.smoothZoom.scale) ? params.smoothZoom.scale : 1.12;
+    const scale = Number(Math.max(1.04, Math.min(maxScaleAllowed, rawScale)).toFixed(3));
+    const delta = Number((scale - 1).toFixed(4));
+    const dir = params.smoothZoom.direction === "out" ? "out" : "in";
+    const { ax, ay } = getAnchorRatios(params.smoothZoom.anchor, params.isVeoLipSync);
+    const durFixed = Number(safeDur.toFixed(2));
+
+    const zExpr =
+      dir === "out"
+        ? `(${scale}-${delta}*clip(t/${durFixed},0,1))`
+        : `(1+${delta}*clip(t/${durFixed},0,1))`;
+    const filter = `scale=w='trunc(${w}*${zExpr}/2)*2':h='trunc(${h}*${zExpr}/2)*2':eval=frame,crop=${w}:${h}:x='(iw-${w})*${ax}':y='(ih-${h})*${ay}'`;
+    const warning =
+      params.isVeoLipSync && rawScale > maxScaleAllowed
+        ? `CAM02 Smooth Zoom trên cảnh thoại Veo đã giới hạn về ${maxScaleAllowed}x để bảo toàn khung khuôn mặt.`
+        : undefined;
+    return { filter, appliedEffectId: "CAM02", warning };
+  }
+
+  return { filter: "", appliedEffectId: null };
 }
 

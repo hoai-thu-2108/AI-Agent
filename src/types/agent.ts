@@ -427,8 +427,31 @@ export interface AutoEditSavedSceneConfig {
   speedProfile: AutoEditSpeedProfile;
 }
 
+export type CameraAnchorPreset = "face_upper" | "center" | "product_lower";
+
+export interface CameraPunchInConfig {
+  enabled: boolean;
+  /** Seconds from start of scene output where punch-in begins (default 1.2s) */
+  startSec: number;
+  /** Transition duration in seconds (default 0.4s, clamped 0.15..1.5s) */
+  durationSec: number;
+  /** Target zoom scale (default 1.15, clamped 1.05..1.35; <= 1.20 on veo_lip_sync) */
+  scale: number;
+  anchor?: CameraAnchorPreset;
+}
+
+export interface CameraSmoothZoomConfig {
+  enabled: boolean;
+  direction: "in" | "out";
+  /** Peak zoom scale (default 1.12, clamped 1.04..1.30; <= 1.20 on veo_lip_sync) */
+  scale: number;
+  anchor?: CameraAnchorPreset;
+}
+
 export interface AutoEditV2SceneEffectConfig {
   sceneNumber: number;
+  punchIn?: CameraPunchInConfig;
+  smoothZoom?: CameraSmoothZoomConfig;
   reverse?: { enabled: boolean; startSec?: number; durationSec?: number };
   boomerang?: { enabled: boolean; startSec?: number; durationSec?: number };
   freezeFrame?: { enabled: boolean; atSec: number; holdSec: number };

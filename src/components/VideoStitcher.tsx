@@ -527,7 +527,9 @@ export function VideoStitcher({
         voiceDurationSec={voiceDurationSec}
         savedFinalMp4Url={savedFinalMp4Url}
         savedVisualConfig={savedAutoEditConfig?.visual ?? null}
+        savedV2Config={v2Config}
         onVisualConfigChange={handleVisualConfigChange}
+        onV2ConfigChange={setV2Config}
         onBeforeExport={saveConfigNow}
         onApplySmartAudioPreset={handleApplySmartAudioPreset}
         onFinalSaved={onFinalSaved}

@@ -41,6 +41,9 @@ import type {
   AutoEditColorPreset,
   AutoEditSavedConfig,
   AutoEditTextTimingMode,
+  AutoEditV2Config,
+  AutoEditV2SceneEffectConfig,
+  CameraAnchorPreset,
   DeliveryMode,
   SceneSpeakingMode,
 } from "@/types/agent";
@@ -65,9 +68,11 @@ export interface VisualEditorStudioProps {
   voiceDurationSec: number | null;
   savedFinalMp4Url?: string | null;
   savedVisualConfig?: AutoEditSavedConfig["visual"] | null;
+  savedV2Config?: AutoEditV2Config;
   onVisualConfigChange?: (
     visual: NonNullable<AutoEditSavedConfig["visual"]>
   ) => void;
+  onV2ConfigChange?: (v2: AutoEditV2Config | undefined) => void;
   onBeforeExport?: () => Promise<void>;
   onApplySmartAudioPreset: () => void;
   onFinalSaved: (finalMp4Url: string | null) => void;
@@ -102,7 +107,9 @@ export function VisualEditorStudio({
   voiceDurationSec,
   savedFinalMp4Url,
   savedVisualConfig,
+  savedV2Config,
   onVisualConfigChange,
+  onV2ConfigChange,
   onBeforeExport,
   onApplySmartAudioPreset,
   onFinalSaved,
@@ -220,6 +227,50 @@ export function VisualEditorStudio({
   const [pipBadgeText, setPipBadgeText] = useState(
     savedVisualConfig?.pipBadgeText ?? "9,25/10 · Gọn eo"
   );
+
+  // V2 P1.1: Camera Motion (CAM01 Punch-in / CAM02 Smooth Zoom) — OFF by default
+  const [sceneEffectsV2, setSceneEffectsV2] = useState<
+    AutoEditV2SceneEffectConfig[]
+  >(() => savedV2Config?.sceneEffects ?? []);
+
+  // Sync external V2 reload (e.g. after 409 "Tải bản mới nhất")
+  useEffect(() => {
+    setSceneEffectsV2(savedV2Config?.sceneEffects ?? []);
+  }, [savedV2Config?.sceneEffects]);
+
+  function getSceneV2(sceneNumber: number): AutoEditV2SceneEffectConfig | undefined {
+    return sceneEffectsV2.find((se) => se.sceneNumber === sceneNumber);
+  }
+
+  function updateSceneV2(
+    sceneNumber: number,
+    updater: (prev: AutoEditV2SceneEffectConfig) => AutoEditV2SceneEffectConfig
+  ) {
+    const idx = sceneEffectsV2.findIndex((se) => se.sceneNumber === sceneNumber);
+    const base: AutoEditV2SceneEffectConfig =
+      idx >= 0 ? sceneEffectsV2[idx] : { sceneNumber };
+    const nextItem = updater(base);
+    const nextList =
+      idx >= 0
+        ? sceneEffectsV2.map((it, i) => (i === idx ? nextItem : it))
+        : [...sceneEffectsV2, nextItem];
+    const cleaned = nextList.filter(
+      (it) =>
+        it.punchIn?.enabled ||
+        it.smoothZoom?.enabled ||
+        it.reverse?.enabled ||
+        it.boomerang?.enabled ||
+        it.freezeFrame?.enabled ||
+        (it.jCutLeadSec ?? 0) > 0 ||
+        (it.lCutTailSec ?? 0) > 0
+    );
+    const nextV2: AutoEditV2Config = {
+      ...(savedV2Config ?? {}),
+      sceneEffects: cleaned,
+    };
+    setSceneEffectsV2(cleaned);
+    onV2ConfigChange?.(nextV2);
+  }
 
   // Render & Upload state
   const [stitching, setStitching] = useState(false);
@@ -446,6 +497,10 @@ export function VisualEditorStudio({
             }
           : undefined,
         audioConfig,
+        v2Config:
+          sceneEffectsV2.length > 0
+            ? { ...(savedV2Config ?? {}), sceneEffects: sceneEffectsV2 }
+            : savedV2Config,
         onProgress: setProgressText,
         onStageProgress: setStageProgress,
       });
@@ -856,6 +911,265 @@ export function VisualEditorStudio({
                       className="w-full rounded border border-white/15 bg-black/30 px-2 py-1 text-[11px] text-white"
                     />
                   )}
+                </div>
+
+                {/* V2 P1.1: Camera Motion per scene (CAM01 Punch-in / CAM02 Smooth Zoom — OFF by default) */}
+                <div className="space-y-2 rounded-lg border border-cyan-400/25 bg-cyan-950/20 p-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <span className="font-semibold text-cyan-100">
+                      Camera V2 (P1.1): Punch-in &amp; Smooth Zoom (Mặc định tắt)
+                    </span>
+                    <span className="text-[10px] text-cyan-200/75">
+                      Gom cùng 1 pass normalize · 0 token
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    {ordered.map((clip) => {
+                      const se = getSceneV2(clip.sceneNumber);
+                      const isVeo =
+                        clip.speakingMode === "veo_lip_sync" ||
+                        briefDeliveryMode === "veo_talking_head";
+                      const maxZoom = isVeo ? 1.2 : 1.3;
+                      const mode: "none" | "punch_in" | "zoom_in" | "zoom_out" =
+                        se?.punchIn?.enabled
+                          ? "punch_in"
+                          : se?.smoothZoom?.enabled
+                            ? se.smoothZoom.direction === "out"
+                              ? "zoom_out"
+                              : "zoom_in"
+                            : "none";
+
+                      return (
+                        <div
+                          key={clip.sceneNumber}
+                          className="space-y-1.5 rounded-lg border border-white/10 bg-black/25 p-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-white">
+                              SC-0{clip.sceneNumber}: {clip.title}
+                              {isVeo && (
+                                <span className="ml-1.5 rounded bg-indigo-500/30 px-1 py-0.5 text-[9px] text-indigo-200">
+                                  Veo ≤1.20x
+                                </span>
+                              )}
+                            </span>
+                            <select
+                              aria-label={`Camera V2 SC-0${clip.sceneNumber}`}
+                              value={mode}
+                              onChange={(e) => {
+                                const val = e.target.value as typeof mode;
+                                updateSceneV2(clip.sceneNumber, (prev) => {
+                                  if (val === "none") {
+                                    return {
+                                      ...prev,
+                                      punchIn: undefined,
+                                      smoothZoom: undefined,
+                                    };
+                                  }
+                                  if (val === "punch_in") {
+                                    return {
+                                      ...prev,
+                                      punchIn: {
+                                        enabled: true,
+                                        startSec: prev.punchIn?.startSec ?? 1.2,
+                                        durationSec: prev.punchIn?.durationSec ?? 0.4,
+                                        scale: Math.min(maxZoom, prev.punchIn?.scale ?? 1.15),
+                                        anchor: prev.punchIn?.anchor ?? "face_upper",
+                                      },
+                                      smoothZoom: undefined,
+                                    };
+                                  }
+                                  return {
+                                    ...prev,
+                                    punchIn: undefined,
+                                    smoothZoom: {
+                                      enabled: true,
+                                      direction: val === "zoom_out" ? "out" : "in",
+                                      scale: Math.min(maxZoom, prev.smoothZoom?.scale ?? 1.12),
+                                      anchor: prev.smoothZoom?.anchor ?? "face_upper",
+                                    },
+                                  };
+                                });
+                              }}
+                              className="rounded border border-white/15 bg-[#1b1633] px-2 py-1 text-[11px] text-white"
+                            >
+                              <option value="none">Tắt (Mặc định)</option>
+                              <option value="punch_in">CAM01: Punch-in (Nhấn câu)</option>
+                              <option value="zoom_in">CAM02: Smooth Zoom In</option>
+                              <option value="zoom_out">CAM02: Smooth Zoom Out</option>
+                            </select>
+                          </div>
+
+                          {mode === "punch_in" && se?.punchIn && (
+                            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                              <label className="text-[10px] text-purple-200/75">
+                                Mốc (giây)
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={15}
+                                  step={0.1}
+                                  value={se.punchIn.startSec}
+                                  onChange={(e) =>
+                                    updateSceneV2(clip.sceneNumber, (prev) => ({
+                                      ...prev,
+                                      punchIn: {
+                                        ...(prev.punchIn ?? {
+                                          enabled: true,
+                                          startSec: 1.2,
+                                          durationSec: 0.4,
+                                          scale: 1.15,
+                                        }),
+                                        startSec: Math.max(0, Number(e.target.value) || 0),
+                                      },
+                                    }))
+                                  }
+                                  className="mt-0.5 w-full rounded border border-white/15 bg-black/40 px-1.5 py-0.5 text-[11px] text-white"
+                                />
+                              </label>
+                              <label className="text-[10px] text-purple-200/75">
+                                Thời lượng (s)
+                                <input
+                                  type="number"
+                                  min={0.15}
+                                  max={1.5}
+                                  step={0.05}
+                                  value={se.punchIn.durationSec}
+                                  onChange={(e) =>
+                                    updateSceneV2(clip.sceneNumber, (prev) => ({
+                                      ...prev,
+                                      punchIn: {
+                                        ...(prev.punchIn ?? {
+                                          enabled: true,
+                                          startSec: 1.2,
+                                          durationSec: 0.4,
+                                          scale: 1.15,
+                                        }),
+                                        durationSec: Math.max(
+                                          0.15,
+                                          Math.min(1.5, Number(e.target.value) || 0.4)
+                                        ),
+                                      },
+                                    }))
+                                  }
+                                  className="mt-0.5 w-full rounded border border-white/15 bg-black/40 px-1.5 py-0.5 text-[11px] text-white"
+                                />
+                              </label>
+                              <label className="text-[10px] text-purple-200/75">
+                                Zoom (1.05–{maxZoom}x)
+                                <input
+                                  type="number"
+                                  min={1.05}
+                                  max={maxZoom}
+                                  step={0.02}
+                                  value={se.punchIn.scale}
+                                  onChange={(e) =>
+                                    updateSceneV2(clip.sceneNumber, (prev) => ({
+                                      ...prev,
+                                      punchIn: {
+                                        ...(prev.punchIn ?? {
+                                          enabled: true,
+                                          startSec: 1.2,
+                                          durationSec: 0.4,
+                                          scale: 1.15,
+                                        }),
+                                        scale: Math.max(
+                                          1.05,
+                                          Math.min(maxZoom, Number(e.target.value) || 1.15)
+                                        ),
+                                      },
+                                    }))
+                                  }
+                                  className="mt-0.5 w-full rounded border border-white/15 bg-black/40 px-1.5 py-0.5 text-[11px] text-white"
+                                />
+                              </label>
+                              <label className="text-[10px] text-purple-200/75">
+                                Neo khung
+                                <select
+                                  value={se.punchIn.anchor ?? "face_upper"}
+                                  onChange={(e) =>
+                                    updateSceneV2(clip.sceneNumber, (prev) => ({
+                                      ...prev,
+                                      punchIn: {
+                                        ...(prev.punchIn ?? {
+                                          enabled: true,
+                                          startSec: 1.2,
+                                          durationSec: 0.4,
+                                          scale: 1.15,
+                                        }),
+                                        anchor: e.target.value as CameraAnchorPreset,
+                                      },
+                                    }))
+                                  }
+                                  className="mt-0.5 w-full rounded border border-white/15 bg-[#1b1633] px-1.5 py-0.5 text-[11px] text-white"
+                                >
+                                  <option value="face_upper">Khuôn mặt</option>
+                                  <option value="center">Chính giữa</option>
+                                  {!isVeo && <option value="product_lower">Sản phẩm</option>}
+                                </select>
+                              </label>
+                            </div>
+                          )}
+
+                          {(mode === "zoom_in" || mode === "zoom_out") && se?.smoothZoom && (
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <label className="text-[10px] text-purple-200/75">
+                                Mức Zoom (1.04–{maxZoom}x)
+                                <input
+                                  type="number"
+                                  min={1.04}
+                                  max={maxZoom}
+                                  step={0.02}
+                                  value={se.smoothZoom.scale}
+                                  onChange={(e) =>
+                                    updateSceneV2(clip.sceneNumber, (prev) => ({
+                                      ...prev,
+                                      smoothZoom: {
+                                        ...(prev.smoothZoom ?? {
+                                          enabled: true,
+                                          direction: mode === "zoom_out" ? "out" : "in",
+                                          scale: 1.12,
+                                        }),
+                                        scale: Math.max(
+                                          1.04,
+                                          Math.min(maxZoom, Number(e.target.value) || 1.12)
+                                        ),
+                                      },
+                                    }))
+                                  }
+                                  className="mt-0.5 w-full rounded border border-white/15 bg-black/40 px-1.5 py-0.5 text-[11px] text-white"
+                                />
+                              </label>
+                              <label className="text-[10px] text-purple-200/75">
+                                Neo khung
+                                <select
+                                  value={se.smoothZoom.anchor ?? "face_upper"}
+                                  onChange={(e) =>
+                                    updateSceneV2(clip.sceneNumber, (prev) => ({
+                                      ...prev,
+                                      smoothZoom: {
+                                        ...(prev.smoothZoom ?? {
+                                          enabled: true,
+                                          direction: mode === "zoom_out" ? "out" : "in",
+                                          scale: 1.12,
+                                        }),
+                                        anchor: e.target.value as CameraAnchorPreset,
+                                      },
+                                    }))
+                                  }
+                                  className="mt-0.5 w-full rounded border border-white/15 bg-[#1b1633] px-1.5 py-0.5 text-[11px] text-white"
+                                >
+                                  <option value="face_upper">Khuôn mặt</option>
+                                  <option value="center">Chính giữa</option>
+                                  {!isVeo && <option value="product_lower">Sản phẩm</option>}
+                                </select>
+                              </label>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             )}
