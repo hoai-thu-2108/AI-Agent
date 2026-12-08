@@ -1,0 +1,274 @@
+import type {
+  AutoEditSpeedProfile,
+  AutoEditTransitionMode,
+  DeliveryMode,
+  SceneSpeakingMode,
+} from "@/types/agent";
+
+export interface SilenceInterval {
+  startSec: number;
+  endSec: number;
+}
+
+export interface TimelineSceneSpec {
+  sceneNumber: number;
+  rawDurationSec: number;
+  trimStartSec: number;
+  trimDurationSec?: number | null;
+  speed: number;
+  speedProfile: AutoEditSpeedProfile;
+  speakingMode?: SceneSpeakingMode;
+  hasAudioStream?: boolean;
+  /** Optional Freeze Frame (TIME01) */
+  freezeFrame?: {
+    enabled: boolean;
+    atSec: number;
+    holdSec: number;
+  };
+  /** Verified silence intervals from AUD12 (used to validate Freeze Frame on Veo scenes) */
+  verifiedSilenceIntervals?: SilenceInterval[];
+  /** Optional J/L-cut requests (CUT03/CUT04) */
+  jCutLeadSec?: number;
+  lCutTailSec?: number;
+}
+
+export interface ComputedSceneTimeline {
+  sceneNumber: number;
+  isVeoLipSync: boolean;
+  sourceStartSec: number;
+  sourceEndSec: number;
+  sourceEffectiveDurSec: number;
+  effectiveSpeed: number;
+  effectiveSpeedProfile: AutoEditSpeedProfile;
+  freezeAppliedSec: number;
+  sceneOutputDurSec: number;
+  projectStartSec: number;
+  projectEndSec: number;
+  /** Real available handles before trimStartSec and after sourceEndSec */
+  availableHeadHandleSec: number;
+  availableTailHandleSec: number;
+  /** Clamped J/L-cut values (never exceed available audio handle) */
+  effectiveJCutLeadSec: number;
+  effectiveLCutTailSec: number;
+  warnings: string[];
+}
+
+export interface ComputedTransitionSync {
+  betweenScenes: [number, number];
+  videoOverlapSec: number;
+  requestedAudioFadeSec: number;
+  effectiveAudioFadeSec: number;
+  /** Audio start offset in project timeline anchored to videoOverlapSec */
+  audioNextStartProjectSec: number;
+  warning?: string;
+}
+
+export interface ProjectTimelineMap {
+  scenes: ComputedSceneTimeline[];
+  transitions: ComputedTransitionSync[];
+  effectiveTransitionMode: AutoEditTransitionMode;
+  totalProjectDurationSec: number;
+  warnings: string[];
+}
+
+/**
+ * Single source of truth for mapping sourceTime <-> sceneOutputTime <-> projectOutputTime.
+ * Enforces compiler-level constraints:
+ * 1. Veo lip-sync scenes MUST lock 1.0x speed and `cut` transition.
+ * 2. Freeze Frame on Veo lip-sync scenes is ONLY allowed after speech ends
+ *    or strictly inside a verified silence interval (never mutes mid-sentence).
+ * 3. J/L-cut lead/tail are clamped to real available audio handles (never fabricates audio).
+ * 4. Audio crossfade duration is anchored to videoOverlapSec to prevent A/V drift.
+ */
+export function buildProjectTimelineMap(params: {
+  scenes: TimelineSceneSpec[];
+  briefDeliveryMode?: DeliveryMode | null;
+  transitionMode: AutoEditTransitionMode;
+  perCutOverlapSec?: number[];
+  perCutAudioFadeSec?: number[];
+}): ProjectTimelineMap {
+  const globalWarnings: string[] = [];
+  const hasAnyVeoLipSync =
+    params.briefDeliveryMode === "veo_talking_head" ||
+    params.scenes.some((s) => s.speakingMode === "veo_lip_sync");
+
+  let effectiveTransitionMode = params.transitionMode;
+  if (hasAnyVeoLipSync && effectiveTransitionMode !== "cut") {
+    effectiveTransitionMode = "cut";
+    globalWarnings.push(
+      "Ràng buộc compiler Veo Lip-Sync: khóa chuyển cảnh Cut để bảo toàn khẩu hình."
+    );
+  }
+
+  const computedScenes: ComputedSceneTimeline[] = [];
+  const computedTransitions: ComputedTransitionSync[] = [];
+  let cursor = 0;
+
+  for (let i = 0; i < params.scenes.length; i++) {
+    const s = params.scenes[i];
+    const warnings: string[] = [];
+    const isVeoLipSync =
+      s.speakingMode === "veo_lip_sync" ||
+      params.briefDeliveryMode === "veo_talking_head";
+
+    const rawDur = Math.max(0.5, Number.isFinite(s.rawDurationSec) ? s.rawDurationSec : 8);
+    const sourceStartSec = Math.max(0, Math.min(rawDur - 0.5, s.trimStartSec || 0));
+    const requestedDur =
+      typeof s.trimDurationSec === "number" &&
+      Number.isFinite(s.trimDurationSec) &&
+      s.trimDurationSec > 0.5
+        ? s.trimDurationSec
+        : rawDur - sourceStartSec;
+    const sourceEffectiveDurSec = Math.max(
+      0.5,
+      Math.min(requestedDur, rawDur - sourceStartSec)
+    );
+    const sourceEndSec = Number((sourceStartSec + sourceEffectiveDurSec).toFixed(3));
+
+    // Compiler-level 1.0x lock for Veo lip-sync
+    let effectiveSpeed = Number.isFinite(s.speed) && s.speed > 0 ? s.speed : 1.0;
+    let effectiveSpeedProfile: AutoEditSpeedProfile = s.speedProfile || "normal";
+    if (isVeoLipSync && (effectiveSpeed !== 1.0 || effectiveSpeedProfile !== "normal")) {
+      effectiveSpeed = 1.0;
+      effectiveSpeedProfile = "normal";
+      warnings.push(
+        `Cảnh SC-0${s.sceneNumber} là cảnh thoại Veo 3: compiler khóa tốc độ 1.0x (normal).`
+      );
+    }
+
+    // Compute base output duration after speed/ramp
+    let baseOutDur = sourceEffectiveDurSec / effectiveSpeed;
+    if (effectiveSpeedProfile === "ramp_editorial" && sourceEffectiveDurSec >= 3) {
+      const t1 = Number((sourceEffectiveDurSec * 0.22).toFixed(2));
+      const t2 = Number((sourceEffectiveDurSec * 0.78).toFixed(2));
+      const d1 = t1 / 1.35;
+      const d2 = (t2 - t1) / 0.85;
+      const d3 = Math.max(0.4, sourceEffectiveDurSec - t2) / 1.3;
+      baseOutDur = d1 + d2 + d3;
+    }
+
+    // Freeze Frame (TIME01) validation on Veo Lip-Sync scenes
+    let freezeAppliedSec = 0;
+    if (s.freezeFrame?.enabled && s.freezeFrame.holdSec > 0) {
+      const atSec = Math.max(0, Math.min(baseOutDur, s.freezeFrame.atSec));
+      const holdSec = Math.min(3.0, Math.max(0.2, s.freezeFrame.holdSec));
+      if (isVeoLipSync) {
+        const isAtEnd = atSec >= baseOutDur - 0.15;
+        const inVerifiedSilence = (s.verifiedSilenceIntervals ?? []).some(
+          (iv) => atSec >= iv.startSec + 0.05 && atSec <= iv.endSec - 0.05
+        );
+        if (isAtEnd || inVerifiedSilence) {
+          freezeAppliedSec = holdSec;
+        } else {
+          warnings.push(
+            `Cảnh thoại Veo SC-0${s.sceneNumber}: từ chối Freeze Frame tại ${atSec.toFixed(2)}s vì nằm giữa câu thoại (chỉ cho phép sau khi nói xong hoặc trong khoảng im lặng đã xác minh).`
+          );
+        }
+      } else {
+        freezeAppliedSec = holdSec;
+      }
+    }
+
+    const sceneOutputDurSec = Number((baseOutDur + freezeAppliedSec).toFixed(3));
+
+    // Real audio handles for J/L-cut clamp
+    const hasAudio = s.hasAudioStream !== false;
+    const availableHeadHandleSec = hasAudio ? Number(sourceStartSec.toFixed(3)) : 0;
+    const availableTailHandleSec = hasAudio
+      ? Number(Math.max(0, rawDur - sourceEndSec).toFixed(3))
+      : 0;
+
+    let effectiveJCutLeadSec = 0;
+    if (s.jCutLeadSec && s.jCutLeadSec > 0) {
+      if (!hasAudio) {
+        warnings.push(`Cảnh SC-0${s.sceneNumber} không có audio nguồn — bỏ qua J-Cut.`);
+      } else if (availableHeadHandleSec < s.jCutLeadSec) {
+        effectiveJCutLeadSec = availableHeadHandleSec;
+        warnings.push(
+          `Cảnh SC-0${s.sceneNumber} thiếu đoạn dư đầu clip: J-Cut được giới hạn về ${effectiveJCutLeadSec.toFixed(2)}s.`
+        );
+      } else {
+        effectiveJCutLeadSec = s.jCutLeadSec;
+      }
+    }
+
+    let effectiveLCutTailSec = 0;
+    if (s.lCutTailSec && s.lCutTailSec > 0) {
+      if (!hasAudio) {
+        warnings.push(`Cảnh SC-0${s.sceneNumber} không có audio nguồn — bỏ qua L-Cut.`);
+      } else if (availableTailHandleSec < s.lCutTailSec) {
+        effectiveLCutTailSec = availableTailHandleSec;
+        warnings.push(
+          `Cảnh SC-0${s.sceneNumber} thiếu đoạn dư cuối clip: L-Cut được giới hạn về ${effectiveLCutTailSec.toFixed(2)}s.`
+        );
+      } else {
+        effectiveLCutTailSec = s.lCutTailSec;
+      }
+    }
+
+    // Overlap with previous scene
+    let overlapFromPrev = 0;
+    if (i > 0 && effectiveTransitionMode !== "cut") {
+      const defaultOverlap = effectiveTransitionMode === "warm_flash" ? 0.3 : 0.35;
+      const requestedOverlap = params.perCutOverlapSec?.[i - 1] ?? defaultOverlap;
+      const prevDur = computedScenes[i - 1].sceneOutputDurSec;
+      overlapFromPrev = Number(
+        Math.max(0.1, Math.min(requestedOverlap, prevDur * 0.4, sceneOutputDurSec * 0.4)).toFixed(3)
+      );
+
+      const requestedAudioFade =
+        params.perCutAudioFadeSec?.[i - 1] ?? overlapFromPrev;
+      let effectiveAudioFade = requestedAudioFade;
+      let syncWarning: string | undefined;
+      if (effectiveAudioFade > overlapFromPrev) {
+        effectiveAudioFade = overlapFromPrev;
+        syncWarning = `Audio crossfade giữa SC-0${computedScenes[i - 1].sceneNumber} và SC-0${s.sceneNumber} được giới hạn bằng video overlap (${overlapFromPrev.toFixed(2)}s) để tránh trôi A/V sync.`;
+        globalWarnings.push(syncWarning);
+      }
+
+      const nextProjectStart = Math.max(0, Number((cursor - overlapFromPrev).toFixed(3)));
+      computedTransitions.push({
+        betweenScenes: [computedScenes[i - 1].sceneNumber, s.sceneNumber],
+        videoOverlapSec: overlapFromPrev,
+        requestedAudioFadeSec: requestedAudioFade,
+        effectiveAudioFadeSec: effectiveAudioFade,
+        audioNextStartProjectSec: nextProjectStart,
+        warning: syncWarning,
+      });
+      cursor = nextProjectStart;
+    }
+
+    const projectStartSec = Number(cursor.toFixed(3));
+    const projectEndSec = Number((projectStartSec + sceneOutputDurSec).toFixed(3));
+    cursor = projectEndSec;
+
+    computedScenes.push({
+      sceneNumber: s.sceneNumber,
+      isVeoLipSync,
+      sourceStartSec,
+      sourceEndSec,
+      sourceEffectiveDurSec,
+      effectiveSpeed,
+      effectiveSpeedProfile,
+      freezeAppliedSec,
+      sceneOutputDurSec,
+      projectStartSec,
+      projectEndSec,
+      availableHeadHandleSec,
+      availableTailHandleSec,
+      effectiveJCutLeadSec,
+      effectiveLCutTailSec,
+      warnings,
+    });
+    globalWarnings.push(...warnings);
+  }
+
+  return {
+    scenes: computedScenes,
+    transitions: computedTransitions,
+    effectiveTransitionMode,
+    totalProjectDurationSec: Number(cursor.toFixed(3)),
+    warnings: globalWarnings,
+  };
+}
+

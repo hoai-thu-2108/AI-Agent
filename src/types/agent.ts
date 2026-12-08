@@ -427,7 +427,38 @@ export interface AutoEditSavedSceneConfig {
   speedProfile: AutoEditSpeedProfile;
 }
 
+export interface AutoEditV2SceneEffectConfig {
+  sceneNumber: number;
+  reverse?: { enabled: boolean; startSec?: number; durationSec?: number };
+  boomerang?: { enabled: boolean; startSec?: number; durationSec?: number };
+  freezeFrame?: { enabled: boolean; atSec: number; holdSec: number };
+  jCutLeadSec?: number;
+  lCutTailSec?: number;
+}
+
+/**
+ * Official single V2 configuration branch (`autoEditConfig.v2`).
+ * All fields are optional and default to disabled so v1 projects stay 100% unchanged.
+ */
+export interface AutoEditV2Config {
+  deviceProfile?: "lite" | "standard" | "performance";
+  sceneEffects?: AutoEditV2SceneEffectConfig[];
+  transitions?: Array<{
+    betweenScenes: [number, number];
+    durationSec?: number;
+    audioFadeSec?: number;
+    audioCurve?: "tri" | "qsin" | "log";
+  }>;
+  exportOptions?: {
+    aspectRatio?: "9:16" | "4:5" | "1:1" | "16:9";
+    muteOutput?: boolean;
+  };
+}
+
 export interface AutoEditSavedConfig {
+  schemaVersion?: 1 | 2;
+  /** Per-record monotonic revision for atomic conditional DB updates & 409 conflict detection */
+  revision?: number;
   audio?: {
     bgmTrackUrl?: string | null;
     bgmTrackTitle?: string | null;
@@ -462,6 +493,8 @@ export interface AutoEditSavedConfig {
     enablePip?: boolean;
     pipBadgeText?: string;
   };
+  /** Official V2 namespace — preserved by server even if a v1 client sends a payload without `v2` */
+  v2?: AutoEditV2Config;
   updatedAt?: string;
 }
 

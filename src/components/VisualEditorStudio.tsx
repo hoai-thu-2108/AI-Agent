@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -12,6 +12,7 @@ import {
   Palette,
   Scissors,
   Sparkles,
+  Square,
   Trash2,
   Type,
   Wand2,
@@ -22,8 +23,11 @@ import {
   uploadFileToServer,
 } from "@/lib/utils";
 import {
-  renderAutoEditMp4,
+  FFmpegJobCancelledError,
+  startAutoEditMp4Job,
+  type ActiveRenderJobHandle,
   type PipelineSceneInput,
+  type RenderStageProgress,
 } from "@/lib/video/ffmpeg-pipeline";
 import type {
   AutoEditPacingPreset,
@@ -219,7 +223,12 @@ export function VisualEditorStudio({
 
   // Render & Upload state
   const [stitching, setStitching] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [progressText, setProgressText] = useState("");
+  const [stageProgress, setStageProgress] = useState<RenderStageProgress | null>(
+    null
+  );
+  const activeJobRef = useRef<ActiveRenderJobHandle | null>(null);
   const [localOutputUrl, setLocalOutputUrl] = useState<string | null>(null);
   const [localOutputBlob, setLocalOutputBlob] = useState<Blob | null>(null);
   const [uploadingBlob, setUploadingBlob] = useState(false);
@@ -398,13 +407,15 @@ export function VisualEditorStudio({
   }, 0);
 
   async function handleExport() {
-    if (ordered.length === 0) return;
+    if (ordered.length === 0 || stitching) return;
     setError(null);
     setStitching(true);
+    setCancelling(false);
+    setStageProgress(null);
     setProgressText("Đang khởi tạo Agent 06B (FFmpeg.wasm)...");
     try {
       await onBeforeExport?.();
-      const blob = await renderAutoEditMp4({
+      const job = startAutoEditMp4Job({
         scenes: ordered,
         exportQuality,
         briefDeliveryMode,
@@ -436,7 +447,10 @@ export function VisualEditorStudio({
           : undefined,
         audioConfig,
         onProgress: setProgressText,
+        onStageProgress: setStageProgress,
       });
+      activeJobRef.current = job;
+      const blob = await job.promise;
 
       if (localOutputUrl) URL.revokeObjectURL(localOutputUrl);
       const objectUrl = URL.createObjectURL(blob);
@@ -444,14 +458,28 @@ export function VisualEditorStudio({
       setLocalOutputUrl(objectUrl);
       setProgressText("Hoàn tất! Video 9:16 sẵn sàng tải xuống hoặc lưu R2.");
     } catch (e) {
-      setError(
-        e instanceof Error
-          ? e.message
-          : "Ghép video bằng FFmpeg.wasm thất bại. Hãy thử lại."
-      );
+      if (e instanceof FFmpegJobCancelledError) {
+        setProgressText("Đã hủy render. Bạn có thể chỉnh lại và bấm Xuất MP4.");
+        setError(null);
+      } else {
+        setError(
+          e instanceof Error
+            ? e.message
+            : "Ghép video bằng FFmpeg.wasm thất bại. Hãy thử lại."
+        );
+      }
     } finally {
+      activeJobRef.current = null;
       setStitching(false);
+      setCancelling(false);
     }
+  }
+
+  async function handleCancelExport() {
+    if (!activeJobRef.current || cancelling) return;
+    setCancelling(true);
+    setProgressText("Đang hủy tác vụ & làm sạch worker FFmpeg.wasm...");
+    await activeJobRef.current.cancel();
   }
 
   async function handleSaveToCloud() {
@@ -1004,28 +1032,71 @@ export function VisualEditorStudio({
               </div>
             )}
 
-          <button
-            type="button"
-            disabled={stitching}
-            onClick={handleExport}
-            className="btn-ai-magic inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold disabled:opacity-50"
-          >
-            {stitching ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>{progressText || "Đang dựng video..."}</span>
-              </>
-            ) : (
-              <>
-                <Wand2 className="h-4 w-4" />
-                <span>
-                  Agent 06B · Xuất MP4 9:16 ({exportQuality})
-                  {audioConfig.keepNativeAudio ? " + Tiếng gốc" : ""}
-                  {audioConfig.autoSfxMode !== "none" ? ` + SFX` : ""}
-                </span>
-              </>
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={stitching}
+                onClick={handleExport}
+                className="btn-ai-magic inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold disabled:opacity-50"
+              >
+                {stitching ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>{progressText || "Đang dựng video..."}</span>
+                  </>
+                ) : (
+                  <>
+                    <Wand2 className="h-4 w-4" />
+                    <span>
+                      Agent 06B · Xuất MP4 9:16 ({exportQuality})
+                      {audioConfig.keepNativeAudio ? " + Tiếng gốc" : ""}
+                      {audioConfig.autoSfxMode !== "none" ? ` + SFX` : ""}
+                    </span>
+                  </>
+                )}
+              </button>
+              {stitching && (
+                <button
+                  type="button"
+                  disabled={cancelling}
+                  onClick={handleCancelExport}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/40 bg-rose-500/20 px-3.5 py-3 text-xs font-bold text-rose-100 hover:bg-rose-500/30 disabled:opacity-50"
+                >
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                  <span>{cancelling ? "Đang hủy..." : "Hủy"}</span>
+                </button>
+              )}
+            </div>
+
+            {stitching && stageProgress && (
+              <div className="space-y-1 rounded-xl border border-white/10 bg-black/25 px-3 py-2 text-[11px]">
+                <div className="flex items-center justify-between text-purple-200/85">
+                  <span>
+                    {stageProgress.stage} ({stageProgress.stageIndex + 1}/
+                    {stageProgress.totalStages})
+                  </span>
+                  <span className="font-semibold text-violet-300">
+                    ~{Math.round(stageProgress.overallProgress * 100)}% (ước lượng)
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-violet-500 to-cyan-400 transition-all duration-200"
+                    style={{
+                      width: `${Math.max(4, Math.round(stageProgress.overallProgress * 100))}%`,
+                    }}
+                  />
+                </div>
+              </div>
             )}
-          </button>
+
+            {!stitching && progressText && !error && (
+              <div className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-[11px] text-purple-100/90">
+                {progressText}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Right 2 cols: Final MP4 Preview & Cloud Actions */}

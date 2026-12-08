@@ -20,40 +20,16 @@ import {
   renderWarmLightLeakPng,
   splitVietnameseCaptions,
 } from "./canvas-overlays";
+import {
+  FFmpegJobCancelledError,
+  sharedFFmpegQueue,
+  type FFmpegJobContext,
+  type RenderStageProgress,
+} from "./ffmpeg-queue";
+import { runRenderPreflight } from "./capability-manifest";
+import { buildProjectTimelineMap } from "./timeline-mapper";
 
-type FFmpegInstance = {
-  load: (config: { coreURL: string; wasmURL: string }) => Promise<unknown>;
-  writeFile: (path: string, data: Uint8Array | string) => Promise<unknown>;
-  readFile: (path: string) => Promise<Uint8Array | string>;
-  deleteFile: (path: string) => Promise<unknown>;
-  exec: (args: string[]) => Promise<number>;
-};
-
-let sharedFfmpegPromise: Promise<FFmpegInstance> | null = null;
-
-/**
- * Shared singleton FFmpeg.wasm loader (@ffmpeg/core@0.12.6 single-threaded UMD)
- * so Agent 06A and Agent 06B NEVER allocate duplicate WASM memory in the browser tab.
- */
-export async function getSharedFFmpeg(): Promise<FFmpegInstance> {
-  if (!sharedFfmpegPromise) {
-    sharedFfmpegPromise = (async () => {
-      const { FFmpeg } = await import("@ffmpeg/ffmpeg");
-      const { toBlobURL } = await import("@ffmpeg/util");
-      const ffmpeg = new FFmpeg();
-      const baseURL = "https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd";
-      await ffmpeg.load({
-        coreURL: await toBlobURL(`${baseURL}/ffmpeg-core.js`, "text/javascript"),
-        wasmURL: await toBlobURL(`${baseURL}/ffmpeg-core.wasm`, "application/wasm"),
-      });
-      return ffmpeg as unknown as FFmpegInstance;
-    })().catch((err) => {
-      sharedFfmpegPromise = null;
-      throw err;
-    });
-  }
-  return sharedFfmpegPromise;
-}
+export { FFmpegJobCancelledError, type RenderStageProgress };
 
 export async function probeVideoDurationSec(url: string): Promise<number> {
   return new Promise((resolve) => {
@@ -127,25 +103,98 @@ export interface RenderAutoEditParams {
   };
   audioConfig: AudioMasterConfig;
   onProgress?: (msg: string) => void;
+  onStageProgress?: (progress: RenderStageProgress) => void;
+}
+
+export interface ActiveRenderJobHandle {
+  jobId: string;
+  promise: Promise<Blob>;
+  cancel: () => Promise<boolean>;
 }
 
 /**
- * Full 0-token client-side Auto-Edit FFmpeg.wasm render pipeline:
- * - Supports Đợt 1 (Text Timing 3.5s + Fade-in via -loop 1 -t, Watermark + Look Badge,
- *   4 SFX with amix normalize=0, Warm Light Leak Flash, Dynamic Audio Ducking via volume expr,
- *   Web Audio leading-silence trim preserving final 0.8s)
- * - Supports Đợt 2 (Auto-Caption 3-chunk locked at bottom 76%, 4 Color presets,
- *   50/50 Split-Screen hstack, Top-Left PiP Card)
- * - Strictly checks exitCode !== 0 everywhere + cleans virtual FS in finally{}.
+ * Enqueues a full 0-token client-side Auto-Edit FFmpeg.wasm render job on the shared
+ * singleton queue (Agent 06A + 06B), returning a cancellable handle with real progress.
+ */
+export function startAutoEditMp4Job(
+  params: RenderAutoEditParams
+): ActiveRenderJobHandle {
+  return sharedFFmpegQueue.enqueue<Blob>({
+    owner: "agent_06b",
+    label: `Xuất MP4 9:16 (${params.exportQuality})`,
+    run: (ctx) => executeAutoEditRender(params, ctx),
+  });
+}
+
+/**
+ * Backward-compatible wrapper awaiting the queued Auto-Edit MP4 render.
  */
 export async function renderAutoEditMp4(
   params: RenderAutoEditParams
 ): Promise<Blob> {
-  const { fetchFile } = await import("@ffmpeg/util");
-  const report = (msg: string) => params.onProgress?.(msg);
+  return startAutoEditMp4Job(params).promise;
+}
 
-  report("Đang khởi tạo lõi FFmpeg.wasm (singleton)...");
-  const ffmpeg = await getSharedFFmpeg();
+async function executeAutoEditRender(
+  params: RenderAutoEditParams,
+  ctx: FFmpegJobContext
+): Promise<Blob> {
+  const { fetchFile } = await import("@ffmpeg/util");
+  const ffmpeg = ctx.ffmpeg;
+  const totalStages = params.scenes.length + 2; // N normalize stages + stitch/mix + finalize
+  let currentStageIndex = 0;
+  let currentStageLabel = "Khởi tạo";
+  let currentMessage = "Đang khởi tạo lõi FFmpeg.wasm (singleton)...";
+
+  const emitStageProgress = (stageProg: number, msg?: string) => {
+    const clampedStage = Math.max(0, Math.min(1, Number.isFinite(stageProg) ? stageProg : 0));
+    if (msg) currentMessage = msg;
+    const overall = Math.max(
+      0,
+      Math.min(1, (currentStageIndex + clampedStage) / Math.max(1, totalStages))
+    );
+    params.onStageProgress?.({
+      jobId: ctx.jobId,
+      stage: currentStageLabel,
+      stageIndex: currentStageIndex,
+      totalStages,
+      stageProgress: clampedStage,
+      overallProgress: overall,
+      message: currentMessage,
+      isEstimate: true,
+    });
+  };
+
+  const report = (msg: string, stageIdx?: number, stageLabel?: string) => {
+    if (typeof stageIdx === "number") currentStageIndex = stageIdx;
+    if (stageLabel) currentStageLabel = stageLabel;
+    params.onProgress?.(msg);
+    emitStageProgress(0, msg);
+  };
+
+  ctx.setProgressHandler((e) => {
+    emitStageProgress(e.progress);
+  });
+
+  report("Đang khởi tạo lõi FFmpeg.wasm (singleton)...", 0, "Khởi tạo");
+  ctx.throwIfCancelled();
+
+  const hasVeoLipSyncScene = params.scenes.some(
+    (s) => s.speakingMode === "veo_lip_sync"
+  );
+  const preflight = runRenderPreflight({
+    sceneCount: params.scenes.length,
+    exportQuality: params.exportQuality,
+    transitionMode: params.transitionMode,
+    briefDeliveryMode: params.briefDeliveryMode,
+    hasVeoLipSyncScene,
+  });
+  if (!preflight.canProceed) {
+    const blockerMsg =
+      preflight.messages.find((m) => m.severity === "blocker")?.message ||
+      "Cấu hình vượt giới hạn an toàn bộ nhớ.";
+    throw new Error(blockerMsg);
+  }
 
   const targetW = params.exportQuality === "1080p" ? 1080 : 720;
   const targetH = params.exportQuality === "1080p" ? 1920 : 1280;
@@ -158,33 +207,38 @@ export async function renderAutoEditMp4(
   const normalizedDurations: number[] = [];
   const sceneSpeakingFlags: boolean[] = [];
 
-  const tempFiles = new Set<string>([
-    "concat.txt",
-    "stitched_video.mp4",
-    "stitched_warm.mp4",
-    "warm_leak.png",
-    "split_out.mp4",
-    "split_labels.png",
-    "voice.mp3",
-    "bgm.mp3",
-    "sfx.mp3",
-    "output.mp4",
-  ]);
+  const sc = (name: string) => {
+    const p = ctx.scopedPath(name);
+    ctx.trackTempFile(p);
+    return p;
+  };
+
+  const concatTxtName = sc("concat.txt");
+  const warmLeakPngName = sc("warm_leak.png");
+  const splitOutName = sc("split_out.mp4");
+  const splitLabelsPngName = sc("split_labels.png");
+  const voiceMp3Name = sc("voice.mp3");
+  const bgmMp3Name = sc("bgm.mp3");
+  const sfxMp3Name = sc("sfx.mp3");
+  const outputMp4Name = sc("output.mp4");
 
   try {
     // 1. Normalize each scene
     for (let i = 0; i < params.scenes.length; i++) {
+      ctx.throwIfCancelled();
       const scene = params.scenes[i];
       report(
-        `Đang dựng Cảnh SC-0${scene.sceneNumber} (${i + 1}/${params.scenes.length}) · Chữ, Màu & Âm thanh...`
+        `Đang dựng Cảnh SC-0${scene.sceneNumber} (${i + 1}/${params.scenes.length}) · Chữ, Màu & Âm thanh...`,
+        i,
+        `Chuẩn hóa SC-0${scene.sceneNumber}`
       );
-      const rawName = `raw_${i}.mp4`;
-      const normName = `norm_${i}.mp4`;
-      tempFiles.add(rawName);
-      tempFiles.add(normName);
+      const rawName = sc(`raw_${i}.mp4`);
+      const normName = sc(`norm_${i}.mp4`);
 
       const rawDuration = await probeVideoDurationSec(scene.videoUrl);
+      ctx.throwIfCancelled();
       await ffmpeg.writeFile(rawName, await fetchFile(scene.videoUrl));
+      ctx.throwIfCancelled();
 
       const manualStart = Number(scene.trimStartSec);
       const manualDur = Number(scene.trimDurationSec);
@@ -270,7 +324,7 @@ export async function renderAutoEditMp4(
         captionChunks.length > 0 ? "top" : params.textPosition;
 
       if (hookStr) {
-        const hookName = `hook_${i}.png`;
+        const hookName = sc(`hook_${i}.png`);
         const hookPng = await renderVietnameseOverlayPng({
           text: hookStr,
           width: targetW,
@@ -279,7 +333,6 @@ export async function renderAutoEditMp4(
           position: effectiveHookPos,
         });
         await ffmpeg.writeFile(hookName, hookPng);
-        tempFiles.add(hookName);
         sceneTempPngs.push(hookName);
 
         const hookEnd =
@@ -316,9 +369,8 @@ export async function renderAutoEditMp4(
         lookBadgeText,
       });
       if (staticBadgePng) {
-        const badgeName = `badge_${i}.png`;
+        const badgeName = sc(`badge_${i}.png`);
         await ffmpeg.writeFile(badgeName, staticBadgePng);
-        tempFiles.add(badgeName);
         sceneTempPngs.push(badgeName);
         const inIdx = nextInputIdx++;
         const outLbl = `[ov_b_${i}]`;
@@ -330,7 +382,7 @@ export async function renderAutoEditMp4(
       // (c) Auto-Caption 2–3 short chunks strictly locked to BOTTOM (~76%) so zero overlap with TOP Hook!
       for (let cIdx = 0; cIdx < captionChunks.length; cIdx++) {
         const chunk = captionChunks[cIdx];
-        const capName = `cap_${i}_${cIdx}.png`;
+        const capName = sc(`cap_${i}_${cIdx}.png`);
         const capPng = await renderVietnameseOverlayPng({
           text: chunk.text,
           width: targetW,
@@ -340,7 +392,6 @@ export async function renderAutoEditMp4(
           compactCaption: true,
         });
         await ffmpeg.writeFile(capName, capPng);
-        tempFiles.add(capName);
         sceneTempPngs.push(capName);
         const inIdx = nextInputIdx++;
         const outLbl = `[ov_c_${i}_${cIdx}]`;
@@ -360,9 +411,8 @@ export async function renderAutoEditMp4(
           badgeText: params.pipCard.badgeText,
         });
         if (pipPng) {
-          const pipName = `pip_${i}.png`;
+          const pipName = sc(`pip_${i}.png`);
           await ffmpeg.writeFile(pipName, pipPng);
-          tempFiles.add(pipName);
           sceneTempPngs.push(pipName);
           const inIdx = nextInputIdx++;
           const outLbl = `[ov_pip_${i}]`;
@@ -499,26 +549,31 @@ export async function renderAutoEditMp4(
     let sfxLoaded = false;
 
     const ensureAudioFiles = async (needSfx: boolean) => {
+      ctx.throwIfCancelled();
       if (hasVoice && audioConfig.voiceoverAudioUrl && !voiceLoaded) {
-        report("Đang tải giọng đọc KOC...");
+        report("Đang tải giọng đọc KOC...", params.scenes.length, "Nạp âm thanh");
         await ffmpeg.writeFile(
-          "voice.mp3",
+          voiceMp3Name,
           await fetchFile(audioConfig.voiceoverAudioUrl)
         );
         voiceLoaded = true;
       }
       if (useMusic && !bgmLoaded) {
-        report("Đang tải nhạc nền MP3...");
+        report("Đang tải nhạc nền MP3...", params.scenes.length, "Nạp âm thanh");
         const bgmBytes = audioConfig.musicFile
           ? await fetchFile(audioConfig.musicFile)
           : await fetchFile(audioConfig.bgmTrackUrl!);
-        await ffmpeg.writeFile("bgm.mp3", bgmBytes);
+        await ffmpeg.writeFile(bgmMp3Name, bgmBytes);
         bgmLoaded = true;
       }
       if (needSfx && !sfxLoaded) {
-        report(`Đang nạp SFX chuyển cảnh (${audioConfig.autoSfxMode})...`);
+        report(
+          `Đang nạp SFX chuyển cảnh (${audioConfig.autoSfxMode})...`,
+          params.scenes.length,
+          "Nạp SFX"
+        );
         await ffmpeg.writeFile(
-          "sfx.mp3",
+          sfxMp3Name,
           await fetchFile(`/sfx/${audioConfig.autoSfxMode}.mp3`)
         );
         sfxLoaded = true;
@@ -583,7 +638,7 @@ export async function renderAutoEditMp4(
         leftLabel: params.splitScreen.leftLabel || "ĐI HỌC",
         rightLabel: params.splitScreen.rightLabel || "ĐI CHƠI",
       });
-      await ffmpeg.writeFile("split_labels.png", splitLabelsPng);
+      await ffmpeg.writeFile(splitLabelsPngName, splitLabelsPng);
 
       const leftFile = normalizedFiles[params.splitScreen.leftIdx];
       const rightFile = normalizedFiles[params.splitScreen.rightIdx];
@@ -595,7 +650,7 @@ export async function renderAutoEditMp4(
         "-i",
         rightFile,
         "-i",
-        "split_labels.png",
+        splitLabelsPngName,
         "-filter_complex",
         splitGraph,
         "-map",
@@ -611,13 +666,13 @@ export async function renderAutoEditMp4(
           ? ["-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "128k"]
           : ["-an"]),
         "-shortest",
-        "split_out.mp4",
+        splitOutName,
       ]);
 
       if (splitCode !== 0) {
         throw new Error(`Ghép Split-Screen 50/50 thất bại (mã FFmpeg ${splitCode}).`);
       }
-      stitchedInputArgs = ["-i", "split_out.mp4"];
+      stitchedInputArgs = ["-i", splitOutName];
     } else {
       // Standard timeline stitching (Cut / Dissolve / Flash White / Warm Light Leak / Slide / Zoom)
       const writeConcatFallback = async () => {
@@ -628,19 +683,30 @@ export async function renderAutoEditMp4(
           cutOffsetsSec.push(Number(acc.toFixed(2)));
         }
         const concatList = normalizedFiles.map((f) => `file '${f}'`).join("\n");
-        await ffmpeg.writeFile("concat.txt", new TextEncoder().encode(concatList));
-        stitchedInputArgs = ["-f", "concat", "-safe", "0", "-i", "concat.txt"];
+        await ffmpeg.writeFile(concatTxtName, new TextEncoder().encode(concatList));
+        stitchedInputArgs = ["-f", "concat", "-safe", "0", "-i", concatTxtName];
       };
 
-      // Memory safety: cap xfade at <= 4 scenes in 1080p; 5-6 scenes default safely to concat unless 720p
-      const effectiveTransition: AutoEditTransitionMode =
-        normalizedFiles.length >= 5 && params.exportQuality === "1080p"
-          ? "cut"
-          : params.transitionMode;
+      // Compiler-level Timeline Map enforces Veo Lip-Sync cut lock + 1080p >=5 scene guard
+      const timelineMap = buildProjectTimelineMap({
+        scenes: params.scenes.map((s, idx) => ({
+          sceneNumber: s.sceneNumber,
+          rawDurationSec: normalizedDurations[idx] ?? 8,
+          trimStartSec: 0,
+          speed: 1,
+          speedProfile: "normal",
+          speakingMode: s.speakingMode,
+        })),
+        briefDeliveryMode: params.briefDeliveryMode,
+        transitionMode: preflight.effectiveTransition,
+      });
+      const effectiveTransition = timelineMap.effectiveTransitionMode;
 
       if (effectiveTransition !== "cut" && normalizedFiles.length >= 2) {
         report(
-          `Đang ghép chuyển cảnh mượt (${effectiveTransition}) + trộn âm thanh 1 pass (~${Math.round(normalizedDurations.reduce((a, b) => a + b, 0))}s)...`
+          `Đang ghép chuyển cảnh mượt (${effectiveTransition}) + trộn âm thanh 1 pass (~${Math.round(normalizedDurations.reduce((a, b) => a + b, 0))}s)...`,
+          params.scenes.length,
+          `Ghép ${effectiveTransition}`
         );
         // Technical Safeguard #2: warm_flash maps to fadewhite (NEVER nonexistent fadeorange!) + warm gradient PNG
         const xfadeMap: Record<Exclude<AutoEditTransitionMode, "cut">, string> = {
@@ -695,9 +761,9 @@ export async function renderAutoEditMp4(
 
           if (hasWarmLeak) {
             const leakPng = await renderWarmLightLeakPng(targetW, targetH);
-            await ffmpeg.writeFile("warm_leak.png", leakPng);
+            await ffmpeg.writeFile(warmLeakPngName, leakPng);
             const leakInputIdx = normalizedFiles.length;
-            xfadeInputs.push("-i", "warm_leak.png");
+            xfadeInputs.push("-i", warmLeakPngName);
             const enableExpr = cutOffsetsSec
               .map(
                 (o) =>
@@ -712,28 +778,41 @@ export async function renderAutoEditMp4(
           }
 
           // Unified audio mix inside the exact same xfade pass (zero extra re-encode or mux pass!)
+          // CRITICAL (Real-Browser P0 finding): NEVER attach unbounded `apad` to `amix=duration=first`
+          // inputs — an infinite first input causes FFmpeg 5.1.4 WASM to stall at EOF (~80%)!
+          // `amix=duration=first` natively pads shorter SFX streams until the finite first input ends.
+          const estXfadeDur = Math.max(
+            1,
+            Number(
+              (
+                normalizedDurations.reduce((a, b) => a + b, 0) -
+                transDur * Math.max(0, normalizedFiles.length - 1)
+              ).toFixed(2)
+            )
+          );
+
           let aInputIdx = normalizedFiles.length + (hasWarmLeak ? 1 : 0);
           const unifiedMixLabels: string[] = [];
 
           if (keepNativeAudio) {
             filterParts.push(...audioFilterParts);
             const natVol = hasVoice ? "0.20" : "1.0";
-            filterParts.push(`[anat_xf]volume=${natVol},apad[anat]`);
+            filterParts.push(`[anat_xf]volume=${natVol}[anat]`);
             unifiedMixLabels.push("[anat]");
           }
 
           if (hasVoice) {
-            xfadeInputs.push("-i", "voice.mp3");
-            filterParts.push(`[${aInputIdx}:a]volume=1.0,apad[avoice]`);
+            xfadeInputs.push("-i", voiceMp3Name);
+            filterParts.push(`[${aInputIdx}:a]volume=1.0[avoice]`);
             unifiedMixLabels.push("[avoice]");
             aInputIdx++;
           }
 
           if (useMusic) {
-            xfadeInputs.push("-stream_loop", "-1", "-i", "bgm.mp3");
+            xfadeInputs.push("-stream_loop", "-1", "-i", bgmMp3Name);
             const xfadeSpeakingWindows = buildSpeakingWindows(transDur);
             filterParts.push(
-              `[${aInputIdx}:a]${buildBgmVolumeFilter(xfadeSpeakingWindows)}[abgm]`
+              `[${aInputIdx}:a]atrim=0:${estXfadeDur},asetpts=PTS-STARTPTS,${buildBgmVolumeFilter(xfadeSpeakingWindows)}[abgm]`
             );
             unifiedMixLabels.push("[abgm]");
             aInputIdx++;
@@ -742,13 +821,13 @@ export async function renderAutoEditMp4(
           if (useXfadeSfx) {
             const cappedCuts = cutOffsetsSec.slice(0, 5);
             for (let k = 0; k < cappedCuts.length; k++) {
-              xfadeInputs.push("-i", "sfx.mp3");
+              xfadeInputs.push("-i", sfxMp3Name);
               const delayMs = Math.max(
                 0,
                 Math.round((cappedCuts[k] - 0.08) * 1000)
               );
               filterParts.push(
-                `[${aInputIdx}:a]adelay=${delayMs}|${delayMs},volume=0.45,apad[asfx${k}]`
+                `[${aInputIdx}:a]adelay=${delayMs}|${delayMs},volume=0.45[asfx${k}]`
               );
               unifiedMixLabels.push(`[asfx${k}]`);
               aInputIdx++;
@@ -766,6 +845,7 @@ export async function renderAutoEditMp4(
             unifiedAudioMapLabel = "[aout]";
           }
 
+          ctx.throwIfCancelled();
           xfadeCode = await ffmpeg.exec([
             ...xfadeInputs,
             "-filter_complex",
@@ -785,7 +865,7 @@ export async function renderAutoEditMp4(
             "-shortest",
             "-movflags",
             "+faststart",
-            "output.mp4",
+            outputMp4Name,
           ]);
         } catch {
           xfadeCode = 1;
@@ -814,23 +894,28 @@ export async function renderAutoEditMp4(
       const mixStreamLabels: string[] = [];
       let aInputIdx = 1; // 0 is stitched video (+ optional native audio)
 
+      const estConcatDur = Math.max(
+        1,
+        Number(normalizedDurations.reduce((a, b) => a + b, 0).toFixed(2))
+      );
+
       if (keepNativeAudio) {
         const natVol = hasVoice ? "0.20" : "1.0";
-        mixChains.push(`[0:a]volume=${natVol},apad[anat]`);
+        mixChains.push(`[0:a]volume=${natVol}[anat]`);
         mixStreamLabels.push("[anat]");
       }
 
       if (hasVoice) {
-        mixInputs.push("-i", "voice.mp3");
-        mixChains.push(`[${aInputIdx}:a]volume=1.0,apad[avoice]`);
+        mixInputs.push("-i", voiceMp3Name);
+        mixChains.push(`[${aInputIdx}:a]volume=1.0[avoice]`);
         mixStreamLabels.push("[avoice]");
         aInputIdx++;
       }
 
       if (useMusic) {
-        mixInputs.push("-stream_loop", "-1", "-i", "bgm.mp3");
+        mixInputs.push("-stream_loop", "-1", "-i", bgmMp3Name);
         mixChains.push(
-          `[${aInputIdx}:a]${buildBgmVolumeFilter(speakingWindows)}[abgm]`
+          `[${aInputIdx}:a]atrim=0:${estConcatDur},asetpts=PTS-STARTPTS,${buildBgmVolumeFilter(speakingWindows)}[abgm]`
         );
         mixStreamLabels.push("[abgm]");
         aInputIdx++;
@@ -839,10 +924,10 @@ export async function renderAutoEditMp4(
       if (useSfx) {
         const cappedCuts = cutOffsetsSec.slice(0, 5);
         for (let k = 0; k < cappedCuts.length; k++) {
-          mixInputs.push("-i", "sfx.mp3");
+          mixInputs.push("-i", sfxMp3Name);
           const delayMs = Math.max(0, Math.round((cappedCuts[k] - 0.08) * 1000));
           mixChains.push(
-            `[${aInputIdx}:a]adelay=${delayMs}|${delayMs},volume=0.45,apad[asfx${k}]`
+            `[${aInputIdx}:a]adelay=${delayMs}|${delayMs},volume=0.45[asfx${k}]`
           );
           mixStreamLabels.push(`[asfx${k}]`);
           aInputIdx++;
@@ -850,18 +935,23 @@ export async function renderAutoEditMp4(
       }
 
       let finalCode = 0;
+      ctx.throwIfCancelled();
       if (mixStreamLabels.length === 0) {
-        report("Đang xuất MP4 9:16...");
+        report("Đang xuất MP4 9:16...", params.scenes.length + 1, "Đóng gói MP4");
         finalCode = await ffmpeg.exec([
           ...stitchedInputArgs,
           "-c:v",
           "copy",
           "-movflags",
           "+faststart",
-          "output.mp4",
+          outputMp4Name,
         ]);
       } else if (mixStreamLabels.length === 1) {
-        report("Đang hoàn thiện âm thanh & đóng gói MP4 9:16...");
+        report(
+          "Đang hoàn thiện âm thanh & đóng gói MP4 9:16...",
+          params.scenes.length + 1,
+          "Đóng gói MP4"
+        );
         finalCode = await ffmpeg.exec([
           ...mixInputs,
           "-filter_complex",
@@ -879,11 +969,13 @@ export async function renderAutoEditMp4(
           "-shortest",
           "-movflags",
           "+faststart",
-          "output.mp4",
+          outputMp4Name,
         ]);
       } else {
         report(
-          `Đang mix ${mixStreamLabels.length} lớp âm thanh (normalize=0 bảo toàn giọng Xu)...`
+          `Đang mix ${mixStreamLabels.length} lớp âm thanh (normalize=0 bảo toàn giọng Xu)...`,
+          params.scenes.length + 1,
+          "Mix âm thanh & Đóng gói"
         );
         // CRITICAL: normalize=0 prevents FFmpeg amix from dividing Xu's voice volume by N when SFX/BGM are added!
         mixChains.push(
@@ -906,7 +998,7 @@ export async function renderAutoEditMp4(
           "-shortest",
           "-movflags",
           "+faststart",
-          "output.mp4",
+          outputMp4Name,
         ]);
       }
 
@@ -917,59 +1009,65 @@ export async function renderAutoEditMp4(
       }
     }
 
-    const outData = await ffmpeg.readFile("output.mp4");
+    ctx.throwIfCancelled();
+    const outData = await ffmpeg.readFile(outputMp4Name);
+    emitStageProgress(1, "Hoàn tất!");
     const bytes =
       outData instanceof Uint8Array
         ? new Uint8Array(outData)
         : new TextEncoder().encode(String(outData));
     return new Blob([bytes], { type: "video/mp4" });
   } finally {
-    // Always clean virtual FS to prevent browser RAM leak across multiple exports
-    for (const f of tempFiles) {
-      await ffmpeg.deleteFile(f).catch(() => {});
-    }
+    // Shared queue also guarantees deletion of all tracked scoped files before lock release
   }
 }
 
 /**
  * Extracts clean MP3 audio from a dropped TikTok/Reels .mp4 reference video in ~1s client-side.
+ * Runs through sharedFFmpegQueue (owner: agent_06a) so it never races with Agent 06B renders.
  */
 export async function extractAudioFromVideoFile(mp4File: File): Promise<File> {
   const { fetchFile } = await import("@ffmpeg/util");
-  const ffmpeg = await getSharedFFmpeg();
-  const inName = "extract_in.mp4";
-  const outName = "extract_out.mp3";
-  try {
-    await ffmpeg.writeFile(inName, await fetchFile(mp4File));
-    const code = await ffmpeg.exec([
-      "-i",
-      inName,
-      "-vn",
-      "-c:a",
-      "libmp3lame",
-      "-b:a",
-      "128k",
-      outName,
-    ]);
-    if (code !== 0) {
-      throw new Error(`Tách audio từ video MP4 thất bại (mã FFmpeg ${code}).`);
-    }
-    const data = await ffmpeg.readFile(outName);
-    const bytes =
-      data instanceof Uint8Array
-        ? new Uint8Array(data)
-        : new TextEncoder().encode(String(data));
-    const nextName = mp4File.name.replace(/\.[^.]+$/, "") + ".mp3";
-    return new File([bytes], nextName, { type: "audio/mpeg" });
-  } finally {
-    await ffmpeg.deleteFile(inName).catch(() => {});
-    await ffmpeg.deleteFile(outName).catch(() => {});
-  }
+  const job = sharedFFmpegQueue.enqueue<File>({
+    owner: "agent_06a",
+    label: "Tách âm thanh MP3 từ video",
+    run: async (ctx) => {
+      const inName = ctx.scopedPath("extract_in.mp4");
+      const outName = ctx.scopedPath("extract_out.mp3");
+      ctx.trackTempFile(inName);
+      ctx.trackTempFile(outName);
+      await ctx.ffmpeg.writeFile(inName, await fetchFile(mp4File));
+      ctx.throwIfCancelled();
+      const code = await ctx.ffmpeg.exec([
+        "-i",
+        inName,
+        "-vn",
+        "-c:a",
+        "libmp3lame",
+        "-b:a",
+        "128k",
+        outName,
+      ]);
+      ctx.throwIfCancelled();
+      if (code !== 0) {
+        throw new Error(`Tách audio từ video MP4 thất bại (mã FFmpeg ${code}).`);
+      }
+      const data = await ctx.ffmpeg.readFile(outName);
+      const bytes =
+        data instanceof Uint8Array
+          ? new Uint8Array(data)
+          : new TextEncoder().encode(String(data));
+      const nextName = mp4File.name.replace(/\.[^.]+$/, "") + ".mp3";
+      return new File([bytes], nextName, { type: "audio/mpeg" });
+    },
+  });
+  return job.promise;
 }
 
 /**
  * Cuts an exact 8s or 15s chorus snippet (MP3) from a trending track for external
  * Audio-Driven Lip-Sync tools (Mục 8: Kling Lip-Sync / Sync.so / LatentSync).
+ * Runs through sharedFFmpegQueue (owner: agent_06a) so it never races with Agent 06B renders.
  */
 export async function trimAudioChorus(
   source: File | string,
@@ -977,36 +1075,41 @@ export async function trimAudioChorus(
   durationSec: 8 | 15
 ): Promise<Blob> {
   const { fetchFile } = await import("@ffmpeg/util");
-  const ffmpeg = await getSharedFFmpeg();
-  const inName = "chorus_in.mp3";
-  const outName = "chorus_out.mp3";
-  try {
-    await ffmpeg.writeFile(inName, await fetchFile(source));
-    const code = await ffmpeg.exec([
-      "-ss",
-      String(Math.max(0, startSec)),
-      "-i",
-      inName,
-      "-t",
-      String(durationSec),
-      "-c:a",
-      "libmp3lame",
-      "-b:a",
-      "128k",
-      outName,
-    ]);
-    if (code !== 0) {
-      throw new Error(`Cắt đoạn điệp khúc ${durationSec}s thất bại (mã FFmpeg ${code}).`);
-    }
-    const data = await ffmpeg.readFile(outName);
-    const bytes =
-      data instanceof Uint8Array
-        ? new Uint8Array(data)
-        : new TextEncoder().encode(String(data));
-    return new Blob([bytes], { type: "audio/mpeg" });
-  } finally {
-    await ffmpeg.deleteFile(inName).catch(() => {});
-    await ffmpeg.deleteFile(outName).catch(() => {});
-  }
+  const job = sharedFFmpegQueue.enqueue<Blob>({
+    owner: "agent_06a",
+    label: `Cắt điệp khúc ${durationSec}s`,
+    run: async (ctx) => {
+      const inName = ctx.scopedPath("chorus_in.mp3");
+      const outName = ctx.scopedPath("chorus_out.mp3");
+      ctx.trackTempFile(inName);
+      ctx.trackTempFile(outName);
+      await ctx.ffmpeg.writeFile(inName, await fetchFile(source));
+      ctx.throwIfCancelled();
+      const code = await ctx.ffmpeg.exec([
+        "-ss",
+        String(Math.max(0, startSec)),
+        "-i",
+        inName,
+        "-t",
+        String(durationSec),
+        "-c:a",
+        "libmp3lame",
+        "-b:a",
+        "128k",
+        outName,
+      ]);
+      ctx.throwIfCancelled();
+      if (code !== 0) {
+        throw new Error(`Cắt đoạn điệp khúc ${durationSec}s thất bại (mã FFmpeg ${code}).`);
+      }
+      const data = await ctx.ffmpeg.readFile(outName);
+      const bytes =
+        data instanceof Uint8Array
+          ? new Uint8Array(data)
+          : new TextEncoder().encode(String(data));
+      return new Blob([bytes], { type: "audio/mpeg" });
+    },
+  });
+  return job.promise;
 }
 

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { videoAssets } from "@/db/schema";
 import type { AutoEditSavedConfig } from "@/types/agent";
@@ -9,6 +9,8 @@ export async function PATCH(request: Request) {
     const body = (await request.json()) as {
       briefId?: number;
       autoEditConfig?: AutoEditSavedConfig | null;
+      expectedRevision?: number;
+      resetV2?: boolean;
     };
 
     if (!body.briefId || !body.autoEditConfig) {
@@ -32,21 +34,99 @@ export async function PATCH(request: Request) {
       );
     }
 
+    const currentRevision =
+      typeof existing.autoEditConfig?.revision === "number" &&
+      Number.isFinite(existing.autoEditConfig.revision)
+        ? existing.autoEditConfig.revision
+        : 0;
+
+    // If caller provides expectedRevision, enforce atomic conditional DB update.
+    // Legacy v1 clients omitting expectedRevision default to currentRevision (still atomic against concurrent writes).
+    const expectedRevision =
+      typeof body.expectedRevision === "number" &&
+      Number.isFinite(body.expectedRevision)
+        ? body.expectedRevision
+        : typeof body.autoEditConfig.revision === "number" &&
+            Number.isFinite(body.autoEditConfig.revision)
+          ? body.autoEditConfig.revision
+          : currentRevision;
+
+    // Fast-fail conflict check before write (real atomicity is enforced by the WHERE clause below)
+    if (expectedRevision !== currentRevision) {
+      return NextResponse.json(
+        {
+          conflict: true,
+          error:
+            "Cấu hình Auto-Edit đã được cập nhật ở tab hoặc phiên khác. Vui lòng tải bản mới nhất hoặc xác nhận ghi đè.",
+          latestRevision: currentRevision,
+          latestConfig: existing.autoEditConfig ?? null,
+        },
+        { status: 409 }
+      );
+    }
+
+    // Preserve existing `v2` branch if a v1 client / rolled-back UI sends a payload without `v2`
+    const incomingHasV2Key = Object.prototype.hasOwnProperty.call(
+      body.autoEditConfig,
+      "v2"
+    );
+    const preservedV2 = body.resetV2
+      ? undefined
+      : incomingHasV2Key
+        ? body.autoEditConfig.v2
+        : existing.autoEditConfig?.v2;
+
+    const nextRevision = expectedRevision + 1;
     const configToSave: AutoEditSavedConfig = {
       ...body.autoEditConfig,
+      schemaVersion: preservedV2 !== undefined || body.autoEditConfig.schemaVersion === 2 ? 2 : 1,
+      revision: nextRevision,
+      ...(preservedV2 !== undefined ? { v2: preservedV2 } : {}),
       updatedAt: new Date().toISOString(),
     };
 
+    // Atomic conditional update in Postgres: succeeds ONLY if stored revision still equals expectedRevision
     const [updated] = await db
       .update(videoAssets)
       .set({
         autoEditConfig: configToSave,
         updatedAt: new Date(),
       })
-      .where(eq(videoAssets.id, existing.id))
+      .where(
+        and(
+          eq(videoAssets.id, existing.id),
+          sql`COALESCE((${videoAssets.autoEditConfig}->>'revision')::int, 0) = ${expectedRevision}`
+        )
+      )
       .returning();
 
-    return NextResponse.json({ videoAsset: updated });
+    if (!updated) {
+      // Another concurrent PATCH won the race between SELECT and UPDATE -> return 409 Conflict with latest state
+      const [latest] = await db
+        .select()
+        .from(videoAssets)
+        .where(eq(videoAssets.id, existing.id))
+        .limit(1);
+      const latestRevision =
+        typeof latest?.autoEditConfig?.revision === "number"
+          ? latest.autoEditConfig.revision
+          : 0;
+      return NextResponse.json(
+        {
+          conflict: true,
+          error:
+            "Xung đột lưu đồng thời: cấu hình vừa được cập nhật ở tab/request khác.",
+          latestRevision,
+          latestConfig: latest?.autoEditConfig ?? null,
+        },
+        { status: 409 }
+      );
+    }
+
+    return NextResponse.json({
+      videoAsset: updated,
+      revision: nextRevision,
+    });
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Lưu cấu hình Auto-Edit thất bại.";

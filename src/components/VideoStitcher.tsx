@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Film, Loader2 } from "lucide-react";
+import { AlertTriangle, Check, Film, Loader2 } from "lucide-react";
 import { getAutoEditPresetForBrief } from "@/lib/ai/skills/auto-edit-pacing.skill";
 import { AudioDirectorStudio } from "./AudioDirectorStudio";
 import { VisualEditorStudio, type VisualSceneInput } from "./VisualEditorStudio";
@@ -11,6 +11,7 @@ import type {
   AudioBeatMap,
   AudioMasterConfig,
   AutoEditSavedConfig,
+  AutoEditV2Config,
   DeliveryMode,
   VideoFormat,
 } from "@/types/agent";
@@ -43,9 +44,11 @@ interface VideoStitcherProps {
 function buildNormalizedPayload(
   audioConfig: AudioMasterConfig,
   extraMeta: { voiceModel: string; voiceRate: string; chorusStartSec: string },
-  visualConfig: NonNullable<AutoEditSavedConfig["visual"]> | null
+  visualConfig: NonNullable<AutoEditSavedConfig["visual"]> | null,
+  v2Config?: AutoEditV2Config
 ): AutoEditSavedConfig {
   return {
+    schemaVersion: v2Config !== undefined ? 2 : 1,
     audio: {
       bgmTrackUrl: audioConfig.bgmTrackUrl ?? null,
       bgmTrackTitle: audioConfig.bgmTrackTitle ?? null,
@@ -60,6 +63,7 @@ function buildNormalizedPayload(
       chorusStartSec: extraMeta.chorusStartSec,
     },
     ...(visualConfig ? { visual: visualConfig } : {}),
+    ...(v2Config !== undefined ? { v2: v2Config } : {}),
   };
 }
 
@@ -146,20 +150,41 @@ export function VideoStitcher({
   const [visualConfig, setVisualConfig] = useState<
     NonNullable<AutoEditSavedConfig["visual"]> | null
   >(() => savedAutoEditConfig?.visual ?? null);
+  const [v2Config, setV2Config] = useState<AutoEditV2Config | undefined>(
+    () => savedAutoEditConfig?.v2
+  );
 
   const [voiceDurationSec, setVoiceDurationSec] = useState<number | null>(null);
   const [saveStatus, setSaveStatus] = useState<
-    "idle" | "saving" | "saved" | "error"
+    "idle" | "saving" | "saved" | "conflict" | "error"
   >(() => (savedAutoEditConfig?.updatedAt ? "saved" : "idle"));
+  const [conflictInfo, setConflictInfo] = useState<{
+    message: string;
+    latestRevision: number;
+    latestConfig: AutoEditSavedConfig | null;
+  } | null>(null);
+
+  // Monotonic per-record revision + out-of-order protection refs
+  const revisionRef = useRef<number>(
+    typeof savedAutoEditConfig?.revision === "number"
+      ? savedAutoEditConfig.revision
+      : 0
+  );
+  const requestSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // StrictMode-safe baseline ref: prevents spurious PATCH on initial mount
   const baselineCapturedRef = useRef(false);
   const lastSavedJsonRef = useRef<string>(
     savedAutoEditConfig
       ? JSON.stringify({
+          schemaVersion: savedAutoEditConfig.v2 !== undefined ? 2 : 1,
           audio: savedAutoEditConfig.audio,
           ...(savedAutoEditConfig.visual
             ? { visual: savedAutoEditConfig.visual }
+            : {}),
+          ...(savedAutoEditConfig.v2 !== undefined
+            ? { v2: savedAutoEditConfig.v2 }
             : {}),
         })
       : ""
@@ -193,22 +218,78 @@ export function VideoStitcher({
   );
 
   const persistConfig = useCallback(
-    async (payload: AutoEditSavedConfig, normalizedJson: string) => {
+    async (
+      payload: AutoEditSavedConfig,
+      normalizedJson: string,
+      overrideExpectedRevision?: number
+    ) => {
+      const seq = ++requestSeqRef.current;
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
       setSaveStatus("saving");
       try {
+        const expectedRevision =
+          typeof overrideExpectedRevision === "number"
+            ? overrideExpectedRevision
+            : revisionRef.current;
         const res = await fetch("/api/producer/auto-edit", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({
             briefId,
+            expectedRevision,
             autoEditConfig: payload,
           }),
         });
+
+        // Ignore stale out-of-order responses
+        if (seq !== requestSeqRef.current) return;
+
+        if (res.status === 409) {
+          const conflictJson = (await res.json()) as {
+            error?: string;
+            latestRevision?: number;
+            latestConfig?: AutoEditSavedConfig | null;
+          };
+          setSaveStatus("conflict");
+          setConflictInfo({
+            message:
+              conflictJson.error ||
+              "Cấu hình vừa thay đổi ở tab/phiên khác.",
+            latestRevision:
+              typeof conflictJson.latestRevision === "number"
+                ? conflictJson.latestRevision
+                : revisionRef.current,
+            latestConfig: conflictJson.latestConfig ?? null,
+          });
+          return;
+        }
+
         if (!res.ok) {
           setSaveStatus("error");
           return;
         }
-        const json = (await res.json()) as { videoAsset?: VideoAsset };
+
+        const json = (await res.json()) as {
+          videoAsset?: VideoAsset;
+          revision?: number;
+        };
+        if (seq !== requestSeqRef.current) return;
+
+        if (typeof json.revision === "number") {
+          revisionRef.current = json.revision;
+        } else if (typeof json.videoAsset?.autoEditConfig?.revision === "number") {
+          revisionRef.current = json.videoAsset.autoEditConfig.revision;
+        } else {
+          revisionRef.current = expectedRevision + 1;
+        }
+
+        setConflictInfo(null);
         lastSavedJsonRef.current = normalizedJson;
         setSaveStatus("saved");
         if (json.videoAsset?.autoEditConfig) {
@@ -216,22 +297,26 @@ export function VideoStitcher({
         } else {
           onAutoEditConfigSavedRef.current?.({
             ...payload,
+            revision: revisionRef.current,
             updatedAt: new Date().toISOString(),
           });
         }
-      } catch {
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (seq !== requestSeqRef.current) return;
         setSaveStatus("error");
       }
     },
     [briefId]
   );
 
-  // Debounced auto-save (800ms) whenever Audio or Visual config changes after baseline capture
+  // Debounced auto-save (800ms) whenever Audio, Visual or V2 config changes after baseline capture
   useEffect(() => {
     const payload = buildNormalizedPayload(
       audioConfig,
       extraAudioMeta,
-      visualConfig
+      visualConfig,
+      v2Config
     );
     const nextJson = JSON.stringify(payload);
 
@@ -261,7 +346,7 @@ export function VideoStitcher({
         clearTimeout(debounceTimerRef.current);
       }
     };
-  }, [audioConfig, extraAudioMeta, visualConfig, scenes.length, persistConfig]);
+  }, [audioConfig, extraAudioMeta, visualConfig, v2Config, scenes.length, persistConfig]);
 
   const saveConfigNow = useCallback(async () => {
     if (debounceTimerRef.current) {
@@ -271,7 +356,8 @@ export function VideoStitcher({
     const payload = buildNormalizedPayload(
       audioConfig,
       extraAudioMeta,
-      visualConfig
+      visualConfig,
+      v2Config
     );
     const nextJson = JSON.stringify(payload);
     if (nextJson === lastSavedJsonRef.current && savedAutoEditConfig?.updatedAt) {
@@ -282,9 +368,52 @@ export function VideoStitcher({
     audioConfig,
     extraAudioMeta,
     visualConfig,
+    v2Config,
     savedAutoEditConfig?.updatedAt,
     persistConfig,
   ]);
+
+  function handleForceOverwriteConflict() {
+    if (!conflictInfo) return;
+    const payload = buildNormalizedPayload(
+      audioConfig,
+      extraAudioMeta,
+      visualConfig,
+      v2Config
+    );
+    void persistConfig(payload, JSON.stringify(payload), conflictInfo.latestRevision);
+  }
+
+  function handleReloadLatestConflict() {
+    if (!conflictInfo?.latestConfig) {
+      window.location.reload();
+      return;
+    }
+    const latest = conflictInfo.latestConfig;
+    revisionRef.current = conflictInfo.latestRevision;
+    setV2Config(latest.v2);
+    if (latest.audio) {
+      setAudioConfig((prev) => ({
+        ...prev,
+        bgmTrackUrl: latest.audio?.bgmTrackUrl ?? prev.bgmTrackUrl,
+        bgmTrackTitle: latest.audio?.bgmTrackTitle ?? prev.bgmTrackTitle,
+        bgmVolumePct: latest.audio?.bgmVolumePct ?? prev.bgmVolumePct,
+        audioBeatMap: latest.audio?.audioBeatMap ?? prev.audioBeatMap,
+        keepNativeAudio: latest.audio?.keepNativeAudio ?? prev.keepNativeAudio,
+        autoSfxMode: latest.audio?.autoSfxMode ?? prev.autoSfxMode,
+        enableDynamicDucking:
+          latest.audio?.enableDynamicDucking ?? prev.enableDynamicDucking,
+        trimLeadingSilence:
+          latest.audio?.trimLeadingSilence ?? prev.trimLeadingSilence,
+      }));
+    }
+    if (latest.visual) {
+      setVisualConfig(latest.visual);
+    }
+    setConflictInfo(null);
+    setSaveStatus("saved");
+    onAutoEditConfigSavedRef.current?.(latest);
+  }
 
   function handleApplySmartAudioPreset() {
     setAudioConfig((prev) => ({
@@ -316,7 +445,9 @@ export function VideoStitcher({
                 ? "border-violet-400/30 bg-violet-500/15 text-violet-200"
                 : saveStatus === "saved"
                   ? "border-emerald-400/30 bg-emerald-500/15 text-emerald-200"
-                  : "border-rose-400/30 bg-rose-500/15 text-rose-200"
+                  : saveStatus === "conflict"
+                    ? "border-amber-400/40 bg-amber-500/15 text-amber-200"
+                    : "border-rose-400/30 bg-rose-500/15 text-rose-200"
             }`}
           >
             {saveStatus === "saving" && (
@@ -331,10 +462,40 @@ export function VideoStitcher({
                 <span>Đã lưu cấu hình</span>
               </>
             )}
+            {saveStatus === "conflict" && (
+              <>
+                <AlertTriangle className="h-3 w-3 text-amber-300" />
+                <span>Xung đột phiên bản</span>
+              </>
+            )}
             {saveStatus === "error" && <span>Chưa lưu được cấu hình</span>}
           </span>
         )}
       </div>
+
+      {conflictInfo && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3.5 py-2.5 text-xs text-amber-100">
+          <span>
+            <strong>Xung đột lưu cấu hình (HTTP 409):</strong> {conflictInfo.message}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleReloadLatestConflict}
+              className="rounded-lg bg-amber-500/30 px-2.5 py-1 text-[11px] font-semibold text-amber-50 hover:bg-amber-500/40"
+            >
+              Tải bản mới nhất
+            </button>
+            <button
+              type="button"
+              onClick={handleForceOverwriteConflict}
+              className="rounded-lg border border-amber-300/40 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-white/10"
+            >
+              Ghi đè bằng bản này
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Agent 06A: Audio & Beat Director */}
       <AudioDirectorStudio
