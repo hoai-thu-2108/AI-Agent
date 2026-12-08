@@ -297,6 +297,8 @@ async function executeAutoEditRender(
         isVeoLipSync: isTalkingClip,
         punchIn: sceneV2?.punchIn,
         smoothZoom: sceneV2?.smoothZoom,
+        pan: sceneV2?.pan,
+        tilt: sceneV2?.tilt,
       });
       const colorFilter = getColorFilterExpr(params.colorPreset);
 

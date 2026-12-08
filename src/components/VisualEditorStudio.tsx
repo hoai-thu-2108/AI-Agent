@@ -44,6 +44,8 @@ import type {
   AutoEditV2Config,
   AutoEditV2SceneEffectConfig,
   CameraAnchorPreset,
+  CameraPanDirection,
+  CameraTiltDirection,
   DeliveryMode,
   SceneSpeakingMode,
 } from "@/types/agent";
@@ -228,7 +230,7 @@ export function VisualEditorStudio({
     savedVisualConfig?.pipBadgeText ?? "9,25/10 · Gọn eo"
   );
 
-  // V2 P1.1: Camera Motion (CAM01 Punch-in / CAM02 Smooth Zoom) — OFF by default
+  // V2 P1.1: Camera Motion (CAM01 Punch-in / CAM02 Smooth Zoom / CAM03 Pan / CAM04 Tilt 2D) — OFF by default
   const [sceneEffectsV2, setSceneEffectsV2] = useState<
     AutoEditV2SceneEffectConfig[]
   >(() => savedV2Config?.sceneEffects ?? []);
@@ -258,6 +260,8 @@ export function VisualEditorStudio({
       (it) =>
         it.punchIn?.enabled ||
         it.smoothZoom?.enabled ||
+        it.pan?.enabled ||
+        it.tilt?.enabled ||
         it.reverse?.enabled ||
         it.boomerang?.enabled ||
         it.freezeFrame?.enabled ||
@@ -913,11 +917,11 @@ export function VisualEditorStudio({
                   )}
                 </div>
 
-                {/* V2 P1.1: Camera Motion per scene (CAM01 Punch-in / CAM02 Smooth Zoom — OFF by default) */}
+                {/* V2 P1.1: Camera Motion per scene (CAM01..CAM04 — OFF by default) */}
                 <div className="space-y-2 rounded-lg border border-cyan-400/25 bg-cyan-950/20 p-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-1">
                     <span className="font-semibold text-cyan-100">
-                      Camera V2 (P1.1): Punch-in &amp; Smooth Zoom (Mặc định tắt)
+                      Camera V2 (P1.1): Punch-in · Smooth Zoom · Pan · Tilt 2D (Mặc định tắt)
                     </span>
                     <span className="text-[10px] text-cyan-200/75">
                       Gom cùng 1 pass normalize · 0 token
@@ -930,14 +934,25 @@ export function VisualEditorStudio({
                         clip.speakingMode === "veo_lip_sync" ||
                         briefDeliveryMode === "veo_talking_head";
                       const maxZoom = isVeo ? 1.2 : 1.3;
-                      const mode: "none" | "punch_in" | "zoom_in" | "zoom_out" =
-                        se?.punchIn?.enabled
-                          ? "punch_in"
-                          : se?.smoothZoom?.enabled
-                            ? se.smoothZoom.direction === "out"
-                              ? "zoom_out"
-                              : "zoom_in"
-                            : "none";
+                      const maxPan = isVeo ? 1.15 : 1.25;
+                      const maxTilt = isVeo ? 1.15 : 1.28;
+                      const mode:
+                        | "none"
+                        | "punch_in"
+                        | "zoom_in"
+                        | "zoom_out"
+                        | "pan"
+                        | "tilt" = se?.punchIn?.enabled
+                        ? "punch_in"
+                        : se?.smoothZoom?.enabled
+                          ? se.smoothZoom.direction === "out"
+                            ? "zoom_out"
+                            : "zoom_in"
+                          : se?.pan?.enabled
+                            ? "pan"
+                            : se?.tilt?.enabled
+                              ? "tilt"
+                              : "none";
 
                       return (
                         <div
@@ -949,7 +964,7 @@ export function VisualEditorStudio({
                               SC-0{clip.sceneNumber}: {clip.title}
                               {isVeo && (
                                 <span className="ml-1.5 rounded bg-indigo-500/30 px-1 py-0.5 text-[9px] text-indigo-200">
-                                  Veo ≤1.20x
+                                  Veo ≤{mode === "pan" || mode === "tilt" ? "1.15x" : "1.20x"}
                                 </span>
                               )}
                             </span>
@@ -964,6 +979,8 @@ export function VisualEditorStudio({
                                       ...prev,
                                       punchIn: undefined,
                                       smoothZoom: undefined,
+                                      pan: undefined,
+                                      tilt: undefined,
                                     };
                                   }
                                   if (val === "punch_in") {
@@ -977,11 +994,47 @@ export function VisualEditorStudio({
                                         anchor: prev.punchIn?.anchor ?? "face_upper",
                                       },
                                       smoothZoom: undefined,
+                                      pan: undefined,
+                                      tilt: undefined,
+                                    };
+                                  }
+                                  if (val === "pan") {
+                                    return {
+                                      ...prev,
+                                      punchIn: undefined,
+                                      smoothZoom: undefined,
+                                      tilt: undefined,
+                                      pan: {
+                                        enabled: true,
+                                        direction: "left_to_right",
+                                        oversampleScale: Math.min(
+                                          isVeo ? 1.15 : 1.25,
+                                          prev.pan?.oversampleScale ?? 1.14
+                                        ),
+                                      },
+                                    };
+                                  }
+                                  if (val === "tilt") {
+                                    return {
+                                      ...prev,
+                                      punchIn: undefined,
+                                      smoothZoom: undefined,
+                                      pan: undefined,
+                                      tilt: {
+                                        enabled: true,
+                                        direction: "top_to_bottom",
+                                        oversampleScale: Math.min(
+                                          isVeo ? 1.15 : 1.28,
+                                          prev.tilt?.oversampleScale ?? 1.16
+                                        ),
+                                      },
                                     };
                                   }
                                   return {
                                     ...prev,
                                     punchIn: undefined,
+                                    pan: undefined,
+                                    tilt: undefined,
                                     smoothZoom: {
                                       enabled: true,
                                       direction: val === "zoom_out" ? "out" : "in",
@@ -997,6 +1050,8 @@ export function VisualEditorStudio({
                               <option value="punch_in">CAM01: Punch-in (Nhấn câu)</option>
                               <option value="zoom_in">CAM02: Smooth Zoom In</option>
                               <option value="zoom_out">CAM02: Smooth Zoom Out</option>
+                              <option value="pan">CAM03: Pan ngang/dọc</option>
+                              <option value="tilt">CAM04: Tilt 2D (giả lập)</option>
                             </select>
                           </div>
 
@@ -1164,6 +1219,127 @@ export function VisualEditorStudio({
                                   {!isVeo && <option value="product_lower">Sản phẩm</option>}
                                 </select>
                               </label>
+                            </div>
+                          )}
+
+                          {mode === "pan" && se?.pan && (
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <label className="text-[10px] text-purple-200/75">
+                                Hướng Pan
+                                <select
+                                  value={se.pan.direction}
+                                  onChange={(e) =>
+                                    updateSceneV2(clip.sceneNumber, (prev) => ({
+                                      ...prev,
+                                      pan: {
+                                        ...(prev.pan ?? {
+                                          enabled: true,
+                                          direction: "left_to_right",
+                                          oversampleScale: Math.min(maxPan, 1.14),
+                                        }),
+                                        direction: e.target.value as CameraPanDirection,
+                                      },
+                                    }))
+                                  }
+                                  className="mt-0.5 w-full rounded border border-white/15 bg-[#1b1633] px-1.5 py-0.5 text-[11px] text-white"
+                                >
+                                  <option value="left_to_right">Trái → Phải</option>
+                                  <option value="right_to_left">Phải → Trái</option>
+                                  <option value="top_to_bottom">Trên → Dưới</option>
+                                  <option value="bottom_to_top">Dưới → Trên</option>
+                                </select>
+                              </label>
+                              <label className="text-[10px] text-purple-200/75">
+                                Biên độ oversample (1.06–{maxPan}x)
+                                <input
+                                  type="number"
+                                  min={1.06}
+                                  max={maxPan}
+                                  step={0.01}
+                                  value={se.pan.oversampleScale}
+                                  onChange={(e) =>
+                                    updateSceneV2(clip.sceneNumber, (prev) => ({
+                                      ...prev,
+                                      pan: {
+                                        ...(prev.pan ?? {
+                                          enabled: true,
+                                          direction: "left_to_right",
+                                          oversampleScale: Math.min(maxPan, 1.14),
+                                        }),
+                                        oversampleScale: Math.max(
+                                          1.06,
+                                          Math.min(maxPan, Number(e.target.value) || 1.14)
+                                        ),
+                                      },
+                                    }))
+                                  }
+                                  className="mt-0.5 w-full rounded border border-white/15 bg-black/40 px-1.5 py-0.5 text-[11px] text-white"
+                                />
+                              </label>
+                            </div>
+                          )}
+
+                          {mode === "tilt" && se?.tilt && (
+                            <div className="space-y-1">
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <label className="text-[10px] text-purple-200/75">
+                                  Hướng Tilt 2D
+                                  <select
+                                    value={se.tilt.direction}
+                                    onChange={(e) =>
+                                      updateSceneV2(clip.sceneNumber, (prev) => ({
+                                        ...prev,
+                                        tilt: {
+                                          ...(prev.tilt ?? {
+                                            enabled: true,
+                                            direction: "top_to_bottom",
+                                            oversampleScale: Math.min(maxTilt, 1.16),
+                                          }),
+                                          direction: e.target.value as CameraTiltDirection,
+                                        },
+                                      }))
+                                    }
+                                    className="mt-0.5 w-full rounded border border-white/15 bg-[#1b1633] px-1.5 py-0.5 text-[11px] text-white"
+                                  >
+                                    <option value="top_to_bottom">
+                                      Từ trên xuống (Mặt → Đồ)
+                                    </option>
+                                    <option value="bottom_to_top">
+                                      Từ dưới lên (Đồ → Mặt)
+                                    </option>
+                                  </select>
+                                </label>
+                                <label className="text-[10px] text-purple-200/75">
+                                  Biên độ oversample (1.08–{maxTilt}x)
+                                  <input
+                                    type="number"
+                                    min={1.08}
+                                    max={maxTilt}
+                                    step={0.01}
+                                    value={se.tilt.oversampleScale}
+                                    onChange={(e) =>
+                                      updateSceneV2(clip.sceneNumber, (prev) => ({
+                                        ...prev,
+                                        tilt: {
+                                          ...(prev.tilt ?? {
+                                            enabled: true,
+                                            direction: "top_to_bottom",
+                                            oversampleScale: Math.min(maxTilt, 1.16),
+                                          }),
+                                          oversampleScale: Math.max(
+                                            1.08,
+                                            Math.min(maxTilt, Number(e.target.value) || 1.16)
+                                          ),
+                                        },
+                                      }))
+                                    }
+                                    className="mt-0.5 w-full rounded border border-white/15 bg-black/40 px-1.5 py-0.5 text-[11px] text-white"
+                                  />
+                                </label>
+                              </div>
+                              <p className="text-[10px] text-purple-200/60">
+                                Tilt 2D giả lập bằng crop dọc, không đổi góc máy thật.
+                              </p>
                             </div>
                           )}
                         </div>

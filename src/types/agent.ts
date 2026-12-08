@@ -448,10 +448,34 @@ export interface CameraSmoothZoomConfig {
   anchor?: CameraAnchorPreset;
 }
 
+export type CameraPanDirection =
+  | "left_to_right"
+  | "right_to_left"
+  | "top_to_bottom"
+  | "bottom_to_top";
+
+export type CameraTiltDirection = "top_to_bottom" | "bottom_to_top";
+
+export interface CameraPanConfig {
+  enabled: boolean;
+  direction: CameraPanDirection;
+  /** Static oversample scale creating safe pan margin (default 1.14, clamped 1.06..1.25; <= 1.15 on veo_lip_sync) */
+  oversampleScale: number;
+}
+
+export interface CameraTiltConfig {
+  enabled: boolean;
+  direction: CameraTiltDirection;
+  /** Static oversample scale creating safe 2D vertical tilt margin (default 1.16, clamped 1.08..1.28; <= 1.15 on veo_lip_sync) */
+  oversampleScale: number;
+}
+
 export interface AutoEditV2SceneEffectConfig {
   sceneNumber: number;
   punchIn?: CameraPunchInConfig;
   smoothZoom?: CameraSmoothZoomConfig;
+  pan?: CameraPanConfig;
+  tilt?: CameraTiltConfig;
   reverse?: { enabled: boolean; startSec?: number; durationSec?: number };
   boomerang?: { enabled: boolean; startSec?: number; durationSec?: number };
   freezeFrame?: { enabled: boolean; atSec: number; holdSec: number };

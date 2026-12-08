@@ -1,8 +1,10 @@
 import { FFMPEG_WASM_CAPABILITY_MANIFEST } from "./capability-manifest";
 import type {
   CameraAnchorPreset,
+  CameraPanConfig,
   CameraPunchInConfig,
   CameraSmoothZoomConfig,
+  CameraTiltConfig,
 } from "@/types/agent";
 
 export type EffectVeoPolicy = "allowed" | "restricted" | "blocked";
@@ -66,6 +68,30 @@ export const EFFECT_REGISTRY: Record<string, RegisteredEffectDef> = {
     veoLipSyncPolicy: "restricted",
     resourceClass: "medium",
     notes: "Cảnh thoại Veo: giới hạn zoom ≤ 1.20x và khóa neo khuôn mặt an toàn.",
+  },
+  CAM03: {
+    id: "CAM03",
+    label: "Pan ngang/dọc",
+    group: "camera",
+    phase: "P1",
+    defaultEnabled: false,
+    uiEnabled: true,
+    requiredFilters: ["scale", "crop"],
+    veoLipSyncPolicy: "restricted",
+    resourceClass: "medium",
+    notes: "Cảnh thoại Veo: giới hạn oversample ≤ 1.15x và khóa vùng khuôn mặt an toàn.",
+  },
+  CAM04: {
+    id: "CAM04",
+    label: "Tilt 2D giả lập",
+    group: "camera",
+    phase: "P1",
+    defaultEnabled: false,
+    uiEnabled: true,
+    requiredFilters: ["scale", "crop"],
+    veoLipSyncPolicy: "restricted",
+    resourceClass: "medium",
+    notes: "Cảnh thoại Veo: giới hạn oversample ≤ 1.15x và khóa hành trình dọc trong 55% vùng trên để không cắt mặt.",
   },
   TIME01: {
     id: "TIME01",
@@ -227,8 +253,9 @@ function getAnchorRatios(
 }
 
 /**
- * Whitelisted compiler for CAM01 (Punch-in) & CAM02 (Smooth Zoom In/Out).
- * Runs inside the single per-scene normalize pass via `scale(eval=frame) + static crop`
+ * Whitelisted compiler for CAM01 (Punch-in), CAM02 (Smooth Zoom In/Out),
+ * CAM03 (Pan horizontal/vertical), and CAM04 (Simulated 2D Tilt).
+ * Runs inside the single per-scene normalize pass via `scale + crop`
  * to preserve exact PTS/FPS with zero extra encode passes.
  * Returns empty string when disabled (0 overhead).
  */
@@ -239,7 +266,13 @@ export function buildCameraZoomFilterExpr(params: {
   isVeoLipSync: boolean;
   punchIn?: CameraPunchInConfig;
   smoothZoom?: CameraSmoothZoomConfig;
-}): { filter: string; appliedEffectId: "CAM01" | "CAM02" | null; warning?: string } {
+  pan?: CameraPanConfig;
+  tilt?: CameraTiltConfig;
+}): {
+  filter: string;
+  appliedEffectId: "CAM01" | "CAM02" | "CAM03" | "CAM04" | null;
+  warning?: string;
+} {
   const safeDur = Math.max(0.8, Number.isFinite(params.clipDurationSec) ? params.clipDurationSec : 8);
   const w = Math.max(2, Math.round(params.targetW));
   const h = Math.max(2, Math.round(params.targetH));
@@ -287,6 +320,77 @@ export function buildCameraZoomFilterExpr(params: {
         ? `CAM02 Smooth Zoom trên cảnh thoại Veo đã giới hạn về ${maxScaleAllowed}x để bảo toàn khung khuôn mặt.`
         : undefined;
     return { filter, appliedEffectId: "CAM02", warning };
+  }
+
+  if (params.pan?.enabled) {
+    const maxScaleAllowed = params.isVeoLipSync ? 1.15 : 1.25;
+    const rawScale = Number.isFinite(params.pan.oversampleScale)
+      ? params.pan.oversampleScale
+      : 1.14;
+    const scale = Number(Math.max(1.06, Math.min(maxScaleAllowed, rawScale)).toFixed(3));
+    const osW = Math.max(w + 2, Math.floor((w * scale) / 2) * 2);
+    const osH = Math.max(h + 2, Math.floor((h * scale) / 2) * 2);
+    const durFixed = Number(safeDur.toFixed(2));
+    const p = `clip(t/${durFixed},0,1)`;
+    const faceSafeY = params.isVeoLipSync ? 0.35 : 0.5;
+    const maxY = params.isVeoLipSync ? 0.55 : 1;
+
+    let xExpr: string;
+    let yExpr: string;
+    switch (params.pan.direction) {
+      case "right_to_left":
+        xExpr = `clip((iw-${w})*(1-${p}),0,iw-${w})`;
+        yExpr = `(ih-${h})*${faceSafeY}`;
+        break;
+      case "top_to_bottom":
+        xExpr = `(iw-${w})*0.5`;
+        yExpr = `clip((ih-${h})*(${p}*${maxY}),0,ih-${h})`;
+        break;
+      case "bottom_to_top":
+        xExpr = `(iw-${w})*0.5`;
+        yExpr = `clip((ih-${h})*((1-${p})*${maxY}),0,ih-${h})`;
+        break;
+      case "left_to_right":
+      default:
+        xExpr = `clip((iw-${w})*${p},0,iw-${w})`;
+        yExpr = `(ih-${h})*${faceSafeY}`;
+        break;
+    }
+
+    const filter = `scale=${osW}:${osH},crop=${w}:${h}:x='${xExpr}':y='${yExpr}'`;
+    const warning =
+      params.isVeoLipSync && rawScale > maxScaleAllowed
+        ? `CAM03 Pan trên cảnh thoại Veo đã giới hạn oversample về ${maxScaleAllowed}x để bảo toàn khung khuôn mặt.`
+        : undefined;
+    return { filter, appliedEffectId: "CAM03", warning };
+  }
+
+  if (params.tilt?.enabled) {
+    const maxScaleAllowed = params.isVeoLipSync ? 1.15 : 1.28;
+    const rawScale = Number.isFinite(params.tilt.oversampleScale)
+      ? params.tilt.oversampleScale
+      : 1.16;
+    const scale = Number(Math.max(1.08, Math.min(maxScaleAllowed, rawScale)).toFixed(3));
+    const osW = Math.max(w + 2, Math.floor((w * scale) / 2) * 2);
+    const osH = Math.max(h + 2, Math.floor((h * scale) / 2) * 2);
+    const durFixed = Number(safeDur.toFixed(2));
+    const p = `clip(t/${durFixed},0,1)`;
+    const ease = `(pow(${p},2)*(3-2*${p}))`;
+    const maxY = params.isVeoLipSync ? 0.55 : 1;
+    const dir = params.tilt.direction === "bottom_to_top" ? "bottom_to_top" : "top_to_bottom";
+
+    const xExpr = `(iw-${w})*0.5`;
+    const yExpr =
+      dir === "bottom_to_top"
+        ? `clip((ih-${h})*((1-${ease})*${maxY}),0,ih-${h})`
+        : `clip((ih-${h})*(${ease}*${maxY}),0,ih-${h})`;
+
+    const filter = `scale=${osW}:${osH},crop=${w}:${h}:x='${xExpr}':y='${yExpr}'`;
+    const warning =
+      params.isVeoLipSync && rawScale > maxScaleAllowed
+        ? `CAM04 Tilt 2D trên cảnh thoại Veo đã giới hạn oversample về ${maxScaleAllowed}x và khóa vùng mặt an toàn.`
+        : undefined;
+    return { filter, appliedEffectId: "CAM04", warning };
   }
 
   return { filter: "", appliedEffectId: null };
