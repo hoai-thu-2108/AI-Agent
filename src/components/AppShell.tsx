@@ -8,6 +8,7 @@ import {
   UserCheck,
   LayoutDashboard,
   FolderCheck,
+  Music2,
   HardDrive,
   Menu,
   X,
@@ -55,6 +56,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           match: (p: string) => p.startsWith("/koc"),
         },
         {
+          href: "/bgm",
+          label: "Thư viện Nhạc BGM",
+          icon: Music2,
+          match: (p: string) => p.startsWith("/bgm"),
+        },
+        {
           href: "/library",
           label: "Thư viện nội dung",
           icon: FolderCheck,
@@ -66,11 +73,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const pageTitle = pathname.startsWith("/koc")
     ? "KOC AI Cố định"
-    : pathname.startsWith("/library")
-      ? "Thư viện Xuất bản"
-      : pathname.startsWith("/studio")
-        ? "Creative & Production Studio"
-        : "AI Fashion Affiliate Agent";
+    : pathname.startsWith("/bgm")
+      ? "Thư viện Nhạc BGM (R2)"
+      : pathname.startsWith("/library")
+        ? "Thư viện Xuất bản"
+        : pathname.startsWith("/studio")
+          ? "Creative & Production Studio"
+          : "AI Fashion Affiliate Agent";
 
   const sidebarContent = (
     <div className="flex h-full flex-col bg-gradient-to-b from-[#1e183a] via-[#191432] to-[#130f26] text-purple-50">

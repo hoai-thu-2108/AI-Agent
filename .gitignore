@@ -45,4 +45,8 @@ next-env.d.ts
 
 # local reference videos
 /docs/refs/*.mp4
+/docs/refs/templates/
 
+
+.vercel
+.env*

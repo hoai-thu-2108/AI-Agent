@@ -1,0 +1,438 @@
+import { getAutoEditPresetForBrief } from "@/lib/ai/skills/auto-edit-pacing.skill";
+import { AI_MODELS, runWithKeyAndModelFallback } from "./clients";
+import type {
+  AudioBeatMap,
+  AutoEditColorPreset,
+  AutoEditSavedConfig,
+  AutoEditSavedSceneConfig,
+  AutoEditSfxMode,
+  AutoEditTransitionMode,
+  BgmTrackItem,
+  DeliveryMode,
+  AsmrPreset,
+  SceneAsset,
+  VideoBriefScene,
+  VideoFormat,
+} from "@/types/agent";
+
+export interface AutoDirectorInput {
+  briefId: number;
+  productName: string;
+  format: VideoFormat;
+  scenario: string;
+  playbookId?: string | null;
+  aestheticStyle?: string | null;
+  deliveryMode: DeliveryMode;
+  asmrPreset: AsmrPreset;
+  currentBgmTrackUrl?: string | null;
+  currentAudioBeatMap?: AudioBeatMap | null;
+  scenes: VideoBriefScene[];
+  sceneAssets: SceneAsset[];
+  availableBgmTracks: BgmTrackItem[];
+  recentBgmUrls?: string[];
+  currentRevision?: number;
+  existingV2?: AutoEditSavedConfig["v2"];
+}
+
+export interface AutoDirectorSceneNote {
+  sceneNumber: number;
+  trimStartSec: string;
+  trimDurationSec: string;
+  reasonVi: string;
+}
+
+export interface AutoDirectorResult {
+  config: AutoEditSavedConfig;
+  selectedBgmTrackUrl: string | null;
+  selectedAudioBeatMap: AudioBeatMap | null;
+  usedVisionLayer: boolean;
+  usedDedicatedKey: boolean;
+  summaryVi: string;
+  sceneNotes: AutoDirectorSceneNote[];
+}
+
+interface VisionSceneAnalysis {
+  sceneNumber: number;
+  actionPeakSec?: number | null;
+  bestStartSec?: number | null;
+  bestDurationSec?: number | null;
+  reasonVi?: string;
+}
+
+function round1(val: number): number {
+  return Math.round(val * 10) / 10;
+}
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, val));
+}
+
+function pickBestBgmTrack(params: {
+  tracks: BgmTrackItem[];
+  format: VideoFormat;
+  deliveryMode: DeliveryMode;
+  playbookId?: string | null;
+  recentBgmUrls?: string[];
+}): BgmTrackItem | null {
+  const { tracks, format, deliveryMode, playbookId, recentBgmUrls } = params;
+  if (!tracks.length) return null;
+
+  const recentSet = new Set((recentBgmUrls || []).filter(Boolean));
+  const wantsBeatDrop =
+    format === "outfit_transformation" ||
+    playbookId === "pijama_transform" ||
+    playbookId === "multi_ootd" ||
+    deliveryMode === "visual_music_only";
+
+  let best = tracks[0];
+  let bestScore = -999;
+
+  for (const t of tracks) {
+    let score = 0;
+    const mood = (t.moodTag || "").toLowerCase();
+    const bm = t.beatMapJson;
+
+    // 1. Direct Playbook match from 1-time AI BGM profile (highest signal)
+    if (playbookId && Array.isArray(bm?.recommendedPlaybooks) && bm.recommendedPlaybooks.includes(playbookId)) {
+      score += 55;
+    }
+
+    // 2. Energy curve & beat-drop match
+    if (wantsBeatDrop) {
+      if (bm?.energyCurve === "slow_build_then_drop") score += 25;
+      else if (bm?.energyCurve === "steady_upbeat") score += 18;
+      if (bm?.beatDropSec && bm.beatDropSec > 1.5) score += 25;
+      if (mood.includes("beat") || mood.includes("ootd") || mood.includes("upbeat") || mood.includes("tươi") || mood.includes("remix")) {
+        score += 18;
+      }
+      if ((t.bpm ?? 0) >= 110) score += 12;
+    } else {
+      if (bm?.energyCurve === "calm_chill") score += 30;
+      if (mood.includes("lo-fi") || mood.includes("lofi") || mood.includes("cafe") || mood.includes("chill") || mood.includes("ballad")) {
+        score += 25;
+      }
+    }
+
+    if (bm?.recommendedCutsSec && bm.recommendedCutsSec.length > 0) score += 10;
+
+    // 3. Soft penalty if recently used in another campaign (encourages variety across 30+ tracks)
+    if (tracks.length > 2 && recentSet.has(t.audioUrl)) {
+      score -= 18;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = t;
+    }
+  }
+  return best;
+}
+
+async function fetchVideoInlineBase64(url: string, maxBytes = 10 * 1024 * 1024): Promise<string | null> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(12_000) });
+    if (!res.ok) return null;
+    const arr = await res.arrayBuffer();
+    if (arr.byteLength === 0 || arr.byteLength > maxBytes) return null;
+    return Buffer.from(arr).toString("base64");
+  } catch {
+    return null;
+  }
+}
+
+async function analyzeClipsWithGeminiVision(params: {
+  scenes: VideoBriefScene[];
+  sceneAssets: SceneAsset[];
+  format: VideoFormat;
+  deliveryMode: DeliveryMode;
+  beatDropSec: number | null;
+}): Promise<Map<number, VisionSceneAnalysis>> {
+  const results = new Map<number, VisionSceneAnalysis>();
+  const { scenes, sceneAssets, format, deliveryMode, beatDropSec } = params;
+
+  const readyClips = scenes
+    .map((sc) => {
+      const asset = sceneAssets.find((a) => a.sceneNumber === sc.sceneNumber);
+      return asset?.videoUrl ? { scene: sc, videoUrl: asset.videoUrl } : null;
+    })
+    .filter((x): x is { scene: VideoBriefScene; videoUrl: string } => Boolean(x))
+    .slice(0, 4); // Analyze up to first 4 clips to stay fast & within Vercel Hobby 60s limit
+
+  if (readyClips.length === 0) return results;
+
+  const inlineClips = await Promise.all(
+    readyClips.map(async (item) => ({
+      ...item,
+      base64: await fetchVideoInlineBase64(item.videoUrl),
+    }))
+  );
+
+  const validClips = inlineClips.filter((c): c is typeof c & { base64: string } => Boolean(c.base64));
+  if (validClips.length === 0) return results;
+
+  const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
+    {
+      text: `You are an expert TikTok fashion video editor (Agent 06 Auto-Director).
+Inspect these ${validClips.length} short 9:16 fashion clips in order and pick the cleanest trim window for each clip.
+Context: format="${format}", deliveryMode="${deliveryMode}", musicBeatDropSec=${beatDropSec ?? "none"}.
+Rules:
+1. For Scene 1 (Intro): find "actionPeakSec" — the exact timestamp (in seconds, e.g. 5.0) where the key transition gesture finishes (hand flick, finger snap, point, or main reveal). Avoid frozen/stiff tail seconds.
+2. For OOTD Look scenes (Scene 2+): pick the liveliest 2.2s–3.2s window ("bestStartSec", "bestDurationSec") with natural expression and zero stiff pause.
+3. For any speaking/lip-sync scene: keep "bestStartSec": 0 and do not cut mid-speech.
+4. Reply ONLY with valid JSON array (no markdown fences):
+[{"sceneNumber":1,"actionPeakSec":5.0,"bestStartSec":1.4,"bestDurationSec":3.6,"reasonVi":"..."}]`,
+    },
+  ];
+
+  for (const clip of validClips) {
+    parts.push({
+      text: `Clip for Scene ${clip.scene.sceneNumber} ("${clip.scene.title}", speakingMode=${clip.scene.speakingMode || "silent_broll"}, plannedDuration=${clip.scene.durationSec}s):`,
+    });
+    parts.push({
+      inlineData: {
+        mimeType: "video/mp4",
+        data: clip.base64,
+      },
+    });
+  }
+
+  const rawText = await runWithKeyAndModelFallback(
+    "editor",
+    AI_MODELS.text,
+    async (client, modelId) => {
+      const response = await client.models.generateContent({
+        model: modelId,
+        contents: [{ role: "user", parts }],
+        config: {
+          temperature: 0.2,
+          responseMimeType: "application/json",
+        },
+      });
+      return response.text || "";
+    },
+    {
+      label: "Agent06-AutoDirector",
+      perModelTimeoutMs: 25_000,
+    }
+  );
+
+  const cleaned = rawText.replace(/^```json\s*/i, "").replace(/```\s*$/, "").trim();
+  const parsed = JSON.parse(cleaned);
+  if (Array.isArray(parsed)) {
+    for (const row of parsed) {
+      if (row && typeof row.sceneNumber === "number") {
+        results.set(row.sceneNumber, {
+          sceneNumber: row.sceneNumber,
+          actionPeakSec: typeof row.actionPeakSec === "number" ? row.actionPeakSec : null,
+          bestStartSec: typeof row.bestStartSec === "number" ? row.bestStartSec : null,
+          bestDurationSec: typeof row.bestDurationSec === "number" ? row.bestDurationSec : null,
+          reasonVi: typeof row.reasonVi === "string" ? row.reasonVi : undefined,
+        });
+      }
+    }
+  }
+
+  return results;
+}
+
+export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDirectorResult> {
+  const smartPreset = getAutoEditPresetForBrief({
+    format: input.format,
+    scenario: input.scenario,
+    aestheticStyle: input.aestheticStyle,
+    deliveryMode: input.deliveryMode,
+    asmrPreset: input.asmrPreset,
+  });
+
+  // 1. Layer 1 — Resolve BGM + Beat Map
+  let selectedBgmUrl = input.currentBgmTrackUrl || null;
+  let selectedBeatMap = input.currentAudioBeatMap || null;
+  let selectedBgmTitle: string | null = selectedBeatMap?.trackTitle || null;
+
+  if (!selectedBgmUrl && input.availableBgmTracks.length > 0) {
+    const picked = pickBestBgmTrack({
+      tracks: input.availableBgmTracks,
+      format: input.format,
+      deliveryMode: input.deliveryMode,
+      playbookId: input.playbookId,
+      recentBgmUrls: input.recentBgmUrls,
+    });
+    if (picked) {
+      selectedBgmUrl = picked.audioUrl;
+      selectedBeatMap = picked.beatMapJson || null;
+      selectedBgmTitle = picked.bpm
+        ? `${picked.title} (${picked.bpm} BPM · ${picked.moodTag})`
+        : picked.title;
+    }
+  } else if (selectedBgmUrl) {
+    const matched = input.availableBgmTracks.find((t) => t.audioUrl === selectedBgmUrl);
+    if (matched) {
+      selectedBgmTitle = matched.bpm
+        ? `${matched.title} (${matched.bpm} BPM · ${matched.moodTag})`
+        : matched.title;
+      if (!selectedBeatMap && matched.beatMapJson) {
+        selectedBeatMap = matched.beatMapJson;
+      }
+    }
+  }
+
+  const beatDropSec =
+    selectedBeatMap?.beatDropSec && selectedBeatMap.beatDropSec > 1.5
+      ? round1(selectedBeatMap.beatDropSec)
+      : null;
+
+  // 2. Layer 2 — Gemini Vision inspection using dedicated GEMINI_EDITOR_API_KEY
+  let visionMap = new Map<number, VisionSceneAnalysis>();
+  let usedVisionLayer = false;
+  const usedDedicatedKey = Boolean(process.env.GEMINI_EDITOR_API_KEY?.trim());
+
+  try {
+    visionMap = await analyzeClipsWithGeminiVision({
+      scenes: input.scenes,
+      sceneAssets: input.sceneAssets,
+      format: input.format,
+      deliveryMode: input.deliveryMode,
+      beatDropSec,
+    });
+    usedVisionLayer = visionMap.size > 0;
+  } catch (err) {
+    console.warn("[Agent06-AutoDirector] Vision layer fallback to Layer 1:", err);
+  }
+
+  // 3. Build per-scene trim & overlay configs
+  const isTransform =
+    input.format === "outfit_transformation" ||
+    input.playbookId === "pijama_transform" ||
+    input.playbookId === "multi_ootd";
+
+  const orderedScenes: AutoEditSavedSceneConfig[] = [];
+  const sceneNotes: AutoDirectorSceneNote[] = [];
+
+  input.scenes.forEach((sc, idx) => {
+    const isFirst = idx === 0;
+    const isLast = idx === input.scenes.length - 1;
+    const isLipSync = sc.speakingMode === "veo_lip_sync";
+    const vis = visionMap.get(sc.sceneNumber);
+
+    let trimStart = 0;
+    let trimDur = clamp(sc.durationSec || (isFirst ? 4 : 2.5), 1.8, 8.0);
+    let reasonVi = "Cắt chuẩn theo nhịp kịch bản";
+
+    if (isLipSync) {
+      trimStart = 0;
+      trimDur = clamp(sc.durationSec || 7.5, 3.0, 8.0);
+      reasonVi = "Cảnh nói khớp miệng — giữ nguyên từ 0.0s, tốc độ 1.0x";
+    } else if (isFirst && isTransform && beatDropSec) {
+      trimDur = clamp(beatDropSec, 2.5, 6.0);
+      if (vis?.actionPeakSec && vis.actionPeakSec > trimDur) {
+        trimStart = round1(clamp(vis.actionPeakSec - trimDur, 0, 4.0));
+        reasonVi =
+          vis.reasonVi ||
+          `AI soi thấy điểm chuyển cảnh ở ${vis.actionPeakSec}s → tự căn cắt từ ${trimStart}s để rơi trúng beat drop ${trimDur}s`;
+      } else if (vis?.bestStartSec !== null && vis?.bestStartSec !== undefined) {
+        trimStart = round1(clamp(vis.bestStartSec, 0, 3.0));
+        reasonVi = vis.reasonVi || `Căn nhịp Intro khớp beat drop ${trimDur}s`;
+      } else {
+        reasonVi = `Khớp đúng beat drop ${trimDur}s của nhạc nền`;
+      }
+    } else if (isTransform && !isFirst) {
+      const targetLookDur = isLast ? 3.0 : 2.5;
+      trimStart = round1(clamp(vis?.bestStartSec ?? 0, 0, 2.5));
+      trimDur = round1(clamp(vis?.bestDurationSec ?? targetLookDur, 2.0, 3.5));
+      reasonVi =
+        vis?.reasonVi ||
+        `Cắt gọn ${trimDur}s động tác mượt nhất cho OOTD Look ${idx}`;
+    } else if (vis) {
+      trimStart = round1(clamp(vis.bestStartSec ?? 0, 0, 3.0));
+      trimDur = round1(clamp(vis.bestDurationSec ?? trimDur, 2.0, 6.0));
+      reasonVi = vis.reasonVi || `AI chọn đoạn ${trimStart}s → ${round1(trimStart + trimDur)}s tự nhiên nhất`;
+    }
+
+    const startStr = String(trimStart);
+    const durStr = String(trimDur);
+
+    orderedScenes.push({
+      sceneNumber: sc.sceneNumber,
+      overlayText: sc.onScreenText || "",
+      trimStartSec: startStr,
+      trimDurationSec: durStr,
+      speed: isLipSync ? 1.0 : smartPreset.recommendedSpeed,
+      speedProfile: isLipSync ? "normal" : smartPreset.recommendedSpeedProfile,
+    });
+
+    sceneNotes.push({
+      sceneNumber: sc.sceneNumber,
+      trimStartSec: startStr,
+      trimDurationSec: durStr,
+      reasonVi,
+    });
+  });
+
+  const transitionMode: AutoEditTransitionMode =
+    isTransform && input.deliveryMode === "visual_music_only"
+      ? "cut"
+      : smartPreset.transitionMode;
+
+  const colorPreset: AutoEditColorPreset =
+    smartPreset.colorPreset === "raw" && input.deliveryMode === "visual_music_only"
+      ? "clean_seoul"
+      : smartPreset.colorPreset;
+
+  const autoSfxMode: AutoEditSfxMode = isTransform ? "shutter" : smartPreset.autoSfxMode;
+
+  const nextRevision = (input.currentRevision ?? 0) + 1;
+  const config: AutoEditSavedConfig = {
+    schemaVersion: input.existingV2 ? 2 : 1,
+    revision: nextRevision,
+    audio: {
+      bgmTrackUrl: selectedBgmUrl,
+      bgmTrackTitle: selectedBgmTitle,
+      bgmVolumePct: Math.round(smartPreset.recommendedBgmVolume * 100),
+      audioBeatMap: selectedBeatMap,
+      keepNativeAudio: smartPreset.keepNativeAudio,
+      autoSfxMode,
+      enableDynamicDucking: smartPreset.enableDynamicDucking,
+      trimLeadingSilence: input.deliveryMode === "voiceover_broll",
+      chorusStartSec: "0",
+    },
+    visual: {
+      orderedScenes,
+      textTimingMode: isTransform ? "full_scene" : smartPreset.textTimingMode,
+      enableTextFadeIn: true,
+      textPreset: smartPreset.textPreset,
+      textPosition: smartPreset.textPosition,
+      enableWatermark: true,
+      watermarkText: "Xu 1m67 Phối Đồ ↓",
+      enableBrandLogo: true,
+      enableLookBadge: isTransform ? true : smartPreset.enableLookBadge,
+      enableAutoCaption: smartPreset.enableAutoCaption,
+      transitionMode,
+      exportQuality: "1080p",
+      colorPreset,
+    },
+    ...(input.existingV2 ? { v2: input.existingV2 } : {}),
+    updatedAt: new Date().toISOString(),
+  };
+
+  const totalSec = round1(
+    orderedScenes.reduce((acc, s) => acc + (parseFloat(s.trimDurationSec) || 0), 0)
+  );
+  const summaryVi = [
+    usedVisionLayer
+      ? `AI Vision (${usedDedicatedKey ? "Key riêng Agent 06" : "Gemini"}) đã soi trực tiếp ${visionMap.size} clip`
+      : "Đã áp cấu hình tự động Lớp 1 (0 token)",
+    selectedBgmTitle ? `Nhạc: ${selectedBgmTitle}` : "Chưa có nhạc trong thư viện R2",
+    `Tổng thời lượng: ${totalSec}s (${orderedScenes.length} cảnh · ${transitionMode} · 1080p)`,
+  ].join(" · ");
+
+  return {
+    config,
+    selectedBgmTrackUrl: selectedBgmUrl,
+    selectedAudioBeatMap: selectedBeatMap,
+    usedVisionLayer,
+    usedDedicatedKey,
+    summaryVi,
+    sceneNotes,
+  };
+}
+

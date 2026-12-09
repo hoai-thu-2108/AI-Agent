@@ -1,0 +1,138 @@
+import { NextResponse } from "next/server";
+import { desc, eq } from "drizzle-orm";
+import { getDb } from "@/db";
+import { bgmTracks, products, videoAssets, videoBriefs } from "@/db/schema";
+import { runAutoDirector } from "@/lib/ai/auto-director";
+import type { BgmTrackItem } from "@/types/agent";
+
+export const maxDuration = 60;
+
+export async function POST(req: Request) {
+  try {
+    const body = (await req.json()) as { briefId?: number };
+    const briefId = Number(body?.briefId);
+    if (!Number.isFinite(briefId) || briefId <= 0) {
+      return NextResponse.json({ error: "Thiếu briefId hợp lệ." }, { status: 400 });
+    }
+
+    const db = getDb();
+
+    const [brief] = await db
+      .select()
+      .from(videoBriefs)
+      .where(eq(videoBriefs.id, briefId))
+      .limit(1);
+
+    if (!brief) {
+      return NextResponse.json({ error: "Không tìm thấy video brief." }, { status: 404 });
+    }
+
+    const [product] = await db
+      .select()
+      .from(products)
+      .where(eq(products.id, brief.productId))
+      .limit(1);
+
+    const [asset] = await db
+      .select()
+      .from(videoAssets)
+      .where(eq(videoAssets.briefId, briefId))
+      .limit(1);
+
+    const dbTracks = await db
+      .select()
+      .from(bgmTracks)
+      .orderBy(desc(bgmTracks.createdAt))
+      .limit(60);
+
+    const recentBriefs = await db
+      .select({ id: videoBriefs.id, bgmTrackUrl: videoBriefs.bgmTrackUrl })
+      .from(videoBriefs)
+      .orderBy(desc(videoBriefs.createdAt))
+      .limit(6);
+
+    const recentBgmUrls = recentBriefs
+      .filter((b) => b.id !== briefId && Boolean(b.bgmTrackUrl))
+      .map((b) => b.bgmTrackUrl as string);
+
+    const availableBgmTracks: BgmTrackItem[] = dbTracks.map((t) => ({
+      id: t.id,
+      title: t.title,
+      audioUrl: t.audioUrl,
+      moodTag: t.moodTag,
+      bpm: t.bpm,
+      beatMapJson: t.beatMapJson,
+      createdAt: t.createdAt.toISOString(),
+    }));
+
+    const existingConfig = asset?.autoEditConfig ?? null;
+
+    const result = await runAutoDirector({
+      briefId,
+      productName: product?.name || "Sản phẩm thời trang",
+      format: brief.format,
+      scenario: brief.scenario,
+      playbookId: brief.playbookId,
+      aestheticStyle: brief.aestheticStyle,
+      deliveryMode: brief.deliveryMode,
+      asmrPreset: brief.asmrPreset,
+      currentBgmTrackUrl: existingConfig?.audio?.bgmTrackUrl ?? brief.bgmTrackUrl,
+      currentAudioBeatMap: existingConfig?.audio?.audioBeatMap ?? brief.audioBeatMap,
+      scenes: brief.scenes || [],
+      sceneAssets: asset?.sceneAssets || [],
+      availableBgmTracks,
+      recentBgmUrls,
+      currentRevision: existingConfig?.revision ?? 0,
+      existingV2: existingConfig?.v2,
+    });
+
+    // Persist selected BGM back to brief if resolved
+    if (result.selectedBgmTrackUrl) {
+      await db
+        .update(videoBriefs)
+        .set({
+          bgmTrackUrl: result.selectedBgmTrackUrl,
+          audioBeatMap: result.selectedAudioBeatMap,
+        })
+        .where(eq(videoBriefs.id, briefId));
+    }
+
+    // Persist autoEditConfig to video_assets
+    let updatedAsset = asset ?? null;
+    if (asset) {
+      const [saved] = await db
+        .update(videoAssets)
+        .set({
+          autoEditConfig: result.config,
+          updatedAt: new Date(),
+        })
+        .where(eq(videoAssets.id, asset.id))
+        .returning();
+      updatedAsset = saved ?? asset;
+    } else {
+      const [created] = await db
+        .insert(videoAssets)
+        .values({
+          briefId,
+          autoEditConfig: result.config,
+        })
+        .returning();
+      updatedAsset = created ?? null;
+    }
+
+    return NextResponse.json({
+      ok: true,
+      config: result.config,
+      summaryVi: result.summaryVi,
+      sceneNotes: result.sceneNotes,
+      usedVisionLayer: result.usedVisionLayer,
+      usedDedicatedKey: result.usedDedicatedKey,
+      asset: updatedAsset,
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Không thể tự cấu hình hậu kỳ lúc này.";
+    console.error("[POST /api/producer/auto-director]", error);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}

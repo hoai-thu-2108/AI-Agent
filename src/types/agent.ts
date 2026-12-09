@@ -390,6 +390,11 @@ export interface AudioBeatMap {
   beatGridSec?: number[];
   /** CUT11: Estimated downbeat (bar start) timestamps (seconds). */
   downbeatSec?: number[];
+  /** Semantic audio profile extracted once on upload for Agent 06 smart matching */
+  genre?: string;
+  vibe?: string;
+  recommendedPlaybooks?: string[];
+  aiSummaryVi?: string;
 }
 
 export type AutoEditTextPreset =

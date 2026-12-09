@@ -1,27 +1,109 @@
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { GoogleGenAI } from "@google/genai";
 
-export function getGeminiApiKey(): string {
-  const key =
-    process.env.GOOGLE_GENERATIVE_AI_API_KEY || process.env.GEMINI_API_KEY;
-  if (!key) {
+export type GeminiKeySlot = "primary" | "creative" | "editor";
+
+/**
+ * Returns an ordered, deduplicated Gemini API key pool tailored to each agent slot
+ * so Agents 01–06 spread traffic across all 4 keys and automatically rotate on 429/503.
+ */
+export function getGeminiKeyPool(slot: GeminiKeySlot = "primary"): string[] {
+  const primary =
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() ||
+    process.env.GEMINI_API_KEY?.trim() ||
+    "";
+  const editor = process.env.GEMINI_EDITOR_API_KEY?.trim() || "";
+  const backup1 = process.env.GEMINI_BACKUP_API_KEY_1?.trim() || "";
+  const backup2 = process.env.GEMINI_BACKUP_API_KEY_2?.trim() || "";
+
+  const ordered =
+    slot === "editor"
+      ? [editor, backup2, backup1, primary]
+      : slot === "creative"
+        ? [backup1, primary, backup2, editor]
+        : [primary, backup1, backup2, editor];
+
+  const pool = Array.from(new Set(ordered.filter(Boolean)));
+  if (pool.length === 0) {
     throw new Error(
       "Thiếu biến môi trường GOOGLE_GENERATIVE_AI_API_KEY. Hãy lấy key miễn phí tại Google AI Studio và thêm vào .env.local hoặc Vercel Settings."
     );
   }
-  return key;
+  return pool;
 }
 
-export function getGoogleProvider() {
+export function getGeminiApiKey(): string {
+  return getGeminiKeyPool("primary")[0];
+}
+
+export function getGoogleProvider(slot: GeminiKeySlot = "primary", apiKeyOverride?: string) {
   return createGoogleGenerativeAI({
-    apiKey: getGeminiApiKey(),
+    apiKey: apiKeyOverride || getGeminiKeyPool(slot)[0],
   });
 }
 
-export function getGenAiClient() {
+export function getGenAiClient(slot: GeminiKeySlot = "primary", apiKeyOverride?: string) {
   return new GoogleGenAI({
-    apiKey: getGeminiApiKey(),
+    apiKey: apiKeyOverride || getGeminiKeyPool(slot)[0],
   });
+}
+
+export function getGeminiEditorApiKey(): string {
+  return getGeminiKeyPool("editor")[0];
+}
+
+export function getEditorGenAiClient(apiKeyOverride?: string) {
+  return new GoogleGenAI({
+    apiKey: apiKeyOverride || getGeminiKeyPool("editor")[0],
+  });
+}
+
+/**
+ * Runs a Gemini task across both the API key pool (for the given agent slot) and
+ * the model fallback chain. Rotates keys first on 429/quota/503 before downgrading models.
+ */
+export async function runWithKeyAndModelFallback<T>(
+  slot: GeminiKeySlot,
+  primaryModel: string,
+  task: (client: GoogleGenAI, modelId: string, signal: AbortSignal) => Promise<T>,
+  options?: {
+    perModelTimeoutMs?: number;
+    fallbacks?: string[];
+    label?: string;
+  }
+): Promise<T> {
+  const keys = getGeminiKeyPool(slot);
+  const models = Array.from(
+    new Set([primaryModel, ...(options?.fallbacks ?? getTextFallbackModels())])
+  );
+  const perModelTimeoutMs = options?.perModelTimeoutMs ?? 20_000;
+  const label = options?.label ?? `AI-${slot}`;
+
+  let lastError: unknown = null;
+
+  for (let mIdx = 0; mIdx < models.length; mIdx++) {
+    const modelId = models[mIdx];
+    for (let kIdx = 0; kIdx < keys.length; kIdx++) {
+      const apiKey = keys[kIdx];
+      try {
+        const client = new GoogleGenAI({ apiKey });
+        return await task(client, modelId, AbortSignal.timeout(perModelTimeoutMs));
+      } catch (error) {
+        lastError = error;
+        const hasMoreAttempts = kIdx < keys.length - 1 || mIdx < models.length - 1;
+        if (!hasMoreAttempts || !isFallbackableAiError(error)) {
+          throw error;
+        }
+        console.warn(
+          `[${label}] Key#${kIdx + 1} / "${modelId}" unavailable (${getErrorMessage(error).slice(0, 120)}). Rotating...`
+        );
+      }
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("Tất cả key và model Gemini dự phòng đều đang bận. Vui lòng thử lại sau.");
 }
 
 export const AI_MODELS = {

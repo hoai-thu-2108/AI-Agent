@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Check, Film, Loader2 } from "lucide-react";
+import { AlertTriangle, Check, Film, Loader2, Sparkles } from "lucide-react";
 import { getAutoEditPresetForBrief } from "@/lib/ai/skills/auto-edit-pacing.skill";
 import { AudioDirectorStudio } from "./AudioDirectorStudio";
 import { VisualEditorStudio, type VisualSceneInput } from "./VisualEditorStudio";
@@ -285,6 +285,21 @@ export function VideoStitcher({
   const [saveStatus, setSaveStatus] = useState<
     "idle" | "saving" | "saved" | "conflict" | "error"
   >(() => (savedAutoEditConfig?.updatedAt ? "saved" : "idle"));
+  const [autoDirectorBusy, setAutoDirectorBusy] = useState(false);
+  const [autoDirectorError, setAutoDirectorError] = useState<string | null>(null);
+  const [autoDirectorVersion, setAutoDirectorVersion] = useState(0);
+  const [autoDirectorVisualOverride, setAutoDirectorVisualOverride] = useState<
+    NonNullable<AutoEditSavedConfig["visual"]> | null
+  >(null);
+  const [autoDirectorReport, setAutoDirectorReport] = useState<{
+    summaryVi: string;
+    sceneNotes: Array<{
+      sceneNumber: number;
+      trimStartSec: string;
+      trimDurationSec: string;
+      reasonVi: string;
+    }>;
+  } | null>(null);
   const [conflictInfo, setConflictInfo] = useState<{
     message: string;
     latestRevision: number;
@@ -612,6 +627,68 @@ export function VideoStitcher({
     }));
   }
 
+  async function handleRunAiAutoDirector() {
+    if (autoDirectorBusy) return;
+    setAutoDirectorBusy(true);
+    setAutoDirectorError(null);
+    try {
+      const res = await fetch("/api/producer/auto-director", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ briefId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.config) {
+        throw new Error(data?.error || `Lỗi tự cấu hình hậu kỳ (HTTP ${res.status})`);
+      }
+      const nextCfg = data.config as AutoEditSavedConfig;
+      if (typeof nextCfg.revision === "number") {
+        revisionRef.current = nextCfg.revision;
+      }
+      if (nextCfg.audio) {
+        setAudioConfig((prev) => ({
+          ...prev,
+          bgmTrackUrl: nextCfg.audio?.bgmTrackUrl ?? prev.bgmTrackUrl,
+          bgmTrackTitle: nextCfg.audio?.bgmTrackTitle ?? prev.bgmTrackTitle,
+          bgmVolumePct: nextCfg.audio?.bgmVolumePct ?? prev.bgmVolumePct,
+          audioBeatMap: nextCfg.audio?.audioBeatMap ?? prev.audioBeatMap,
+          keepNativeAudio: nextCfg.audio?.keepNativeAudio ?? prev.keepNativeAudio,
+          autoSfxMode: nextCfg.audio?.autoSfxMode ?? prev.autoSfxMode,
+          enableDynamicDucking:
+            nextCfg.audio?.enableDynamicDucking ?? prev.enableDynamicDucking,
+          trimLeadingSilence:
+            nextCfg.audio?.trimLeadingSilence ?? prev.trimLeadingSilence,
+        }));
+        setExtraAudioMeta((prev) => ({
+          ...prev,
+          chorusStartSec: nextCfg.audio?.chorusStartSec ?? prev.chorusStartSec,
+        }));
+      }
+      if (nextCfg.visual) {
+        setVisualConfig(nextCfg.visual);
+        setAutoDirectorVisualOverride(nextCfg.visual);
+        setAutoDirectorVersion((v) => v + 1);
+      }
+      lastSavedJsonRef.current = JSON.stringify(nextCfg);
+      setSaveStatus("saved");
+      setConflictInfo(null);
+      setAutoDirectorReport({
+        summaryVi: data.summaryVi || "Đã tự cấu hình xong hậu kỳ 6A + 6B.",
+        sceneNotes: Array.isArray(data.sceneNotes) ? data.sceneNotes : [],
+      });
+      if (data.asset) {
+        onAssetUpdated(data.asset as VideoAsset);
+      }
+      onAutoEditConfigSavedRef.current?.(nextCfg);
+    } catch (err) {
+      setAutoDirectorError(
+        err instanceof Error ? err.message : "Không thể chạy AI Tự Cấu Hình Hậu Kỳ."
+      );
+    } finally {
+      setAutoDirectorBusy(false);
+    }
+  }
+
   return (
     <div className="studio-dark-panel space-y-5 p-6">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -625,7 +702,27 @@ export function VideoStitcher({
           </p>
         </div>
 
-        {saveStatus !== "idle" && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleRunAiAutoDirector}
+            disabled={autoDirectorBusy}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-500 to-fuchsia-500 px-3.5 py-1.5 text-xs font-semibold text-white shadow-md shadow-violet-950/40 transition hover:brightness-110 disabled:opacity-60"
+          >
+            {autoDirectorBusy ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>AI đang soi clip &amp; căn beat...</span>
+              </>
+            ) : (
+              <>
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>AI Tự Cấu Hình 6A + 6B</span>
+              </>
+            )}
+          </button>
+
+          {saveStatus !== "idle" && (
           <span
             className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
               saveStatus === "saving"
@@ -657,8 +754,36 @@ export function VideoStitcher({
             )}
             {saveStatus === "error" && <span>Chưa lưu được cấu hình</span>}
           </span>
-        )}
+          )}
+        </div>
       </div>
+
+      {autoDirectorError && (
+        <div className="rounded-xl border border-rose-400/40 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-100">
+          <strong>AI Tự Cấu Hình 6A + 6B:</strong> {autoDirectorError}
+        </div>
+      )}
+
+      {autoDirectorReport && (
+        <div className="rounded-xl border border-violet-400/35 bg-violet-500/15 px-3.5 py-3 text-xs text-purple-100 space-y-1.5">
+          <div className="font-semibold text-violet-200">
+            ✨ {autoDirectorReport.summaryVi}
+          </div>
+          {autoDirectorReport.sceneNotes.length > 0 && (
+            <ul className="space-y-0.5 text-[11px] text-purple-100/85">
+              {autoDirectorReport.sceneNotes.map((n) => (
+                <li key={n.sceneNumber}>
+                  • <strong>SC-0{n.sceneNumber}</strong> ({n.trimStartSec}s →{" "}
+                  {Math.round(
+                    (parseFloat(n.trimStartSec) + parseFloat(n.trimDurationSec)) * 10
+                  ) / 10}
+                  s · {n.trimDurationSec}s): {n.reasonVi}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       {conflictInfo && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3.5 py-2.5 text-xs text-amber-100">
@@ -709,6 +834,7 @@ export function VideoStitcher({
 
       {/* Agent 06B: Visual Editor & MP4 Renderer */}
       <VisualEditorStudio
+        key={autoDirectorVersion}
         briefId={briefId}
         productName={productName}
         productInfo={productInfo}
@@ -720,7 +846,7 @@ export function VideoStitcher({
         audioConfig={audioConfig}
         voiceDurationSec={voiceDurationSec}
         savedFinalMp4Url={savedFinalMp4Url}
-        savedVisualConfig={savedAutoEditConfig?.visual ?? null}
+        savedVisualConfig={autoDirectorVisualOverride ?? savedAutoEditConfig?.visual ?? null}
         savedV2Config={v2Config}
         onVisualConfigChange={handleVisualConfigChange}
         onV2ConfigChange={handleVisualV2ConfigChange}
