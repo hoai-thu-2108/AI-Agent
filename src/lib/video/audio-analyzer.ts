@@ -1,4 +1,5 @@
-import type { AudioBeatMap } from "@/types/agent";
+import type { AudioBeatMap, AudioSilenceInterval } from "@/types/agent";
+import { computeBeatGridFromPcm } from "./beat-broll-p23";
 
 function getAudioContext(): AudioContext {
   const Ctx =
@@ -178,6 +179,14 @@ export async function analyzeAudioBeatMap(
       waveformPeaks.push(Number(peak.toFixed(2)));
     }
 
+    // CUT11: Compute 20ms energy-flux beat grid & downbeats alongside legacy AudioBeatMap
+    const grid = computeBeatGridFromPcm({
+      samples: channel,
+      sampleRate: sr,
+      durationSec,
+      hintBpm: bpm,
+    });
+
     return {
       bpm,
       durationSec,
@@ -187,6 +196,8 @@ export async function analyzeAudioBeatMap(
       recommendedCutsSec: cuts,
       waveformPeaks,
       trackTitle: trackTitle || (typeof source === "string" ? null : source.name),
+      beatGridSec: grid.beatGridSec,
+      downbeatSec: grid.downbeatSec,
     };
   } finally {
     await ctx.close().catch(() => {});
@@ -214,5 +225,275 @@ export function rebuildCutsForBeatDrop(
     beatDropSec: clamped,
     recommendedCutsSec: cuts,
   };
+}
+
+/**
+ * AUD12: Conservative dual-gate silence detector for verified silence intervals (Veo Freeze safety).
+ * A 20ms window is marked silent ONLY when BOTH hold simultaneously:
+ *   1. Window Peak < `peakNoiseDb` (default -35 dBFS — matches FFmpeg `silencedetect=n=-35dB` sample-peak gate)
+ *   2. Window RMS  < `rmsNoiseDb`  (default -40 dBFS — 5 dB extra margin rejecting quiet breaths/murmur)
+ * This prevents low-volume audio (e.g. peak -32 dB with RMS -37 dB) from being misclassified as verified silence.
+ */
+export const AUD12_DEFAULT_PEAK_NOISE_DB = -35;
+export const AUD12_DEFAULT_RMS_NOISE_DB = -40;
+
+export function detectSilenceIntervalsFromPcm(
+  samples: Float32Array,
+  sampleRate: number,
+  options?: {
+    /** Alias for peakNoiseDb (when set, rmsNoiseDb defaults to noiseDb - 5) */
+    noiseDb?: number;
+    peakNoiseDb?: number;
+    rmsNoiseDb?: number;
+    minSilenceDurSec?: number;
+    windowMs?: number;
+  }
+): AudioSilenceInterval[] {
+  if (
+    !samples ||
+    samples.length === 0 ||
+    !Number.isFinite(sampleRate) ||
+    sampleRate <= 0
+  ) {
+    return [];
+  }
+
+  const peakNoiseDb =
+    typeof options?.peakNoiseDb === "number" && Number.isFinite(options.peakNoiseDb)
+      ? options.peakNoiseDb
+      : typeof options?.noiseDb === "number" && Number.isFinite(options.noiseDb)
+        ? options.noiseDb
+        : AUD12_DEFAULT_PEAK_NOISE_DB;
+  const rmsNoiseDb =
+    typeof options?.rmsNoiseDb === "number" && Number.isFinite(options.rmsNoiseDb)
+      ? options.rmsNoiseDb
+      : typeof options?.noiseDb === "number" && Number.isFinite(options.noiseDb)
+        ? options.noiseDb - 5
+        : AUD12_DEFAULT_RMS_NOISE_DB;
+  const minSilenceDurSec =
+    typeof options?.minSilenceDurSec === "number" &&
+    Number.isFinite(options.minSilenceDurSec) &&
+    options.minSilenceDurSec > 0
+      ? options.minSilenceDurSec
+      : 0.25;
+  const windowMs =
+    typeof options?.windowMs === "number" &&
+    Number.isFinite(options.windowMs) &&
+    options.windowMs > 0
+      ? options.windowMs
+      : 20;
+
+  const peakThreshold = Math.pow(10, peakNoiseDb / 20);
+  const rmsThreshold = Math.pow(10, rmsNoiseDb / 20);
+  const windowSize = Math.max(1, Math.round((sampleRate * windowMs) / 1000));
+  const intervals: AudioSilenceInterval[] = [];
+  let silenceStartSample: number | null = null;
+
+  for (let start = 0; start < samples.length; start += windowSize) {
+    const end = Math.min(samples.length, start + windowSize);
+    let sumSq = 0;
+    let peak = 0;
+    for (let i = start; i < end; i++) {
+      const s = samples[i];
+      const a = Math.abs(s);
+      if (a > peak) peak = a;
+      sumSq += s * s;
+    }
+    const rms = Math.sqrt(sumSq / Math.max(1, end - start));
+
+    if (peak < peakThreshold && rms < rmsThreshold) {
+      if (silenceStartSample === null) {
+        silenceStartSample = start;
+      }
+    } else if (silenceStartSample !== null) {
+      const startSec = silenceStartSample / sampleRate;
+      const endSec = start / sampleRate;
+      if (endSec - startSec >= minSilenceDurSec - 1e-9) {
+        intervals.push({
+          startSec: Number(startSec.toFixed(3)),
+          endSec: Number(endSec.toFixed(3)),
+        });
+      }
+      silenceStartSample = null;
+    }
+  }
+
+  if (silenceStartSample !== null) {
+    const startSec = silenceStartSample / sampleRate;
+    const endSec = samples.length / sampleRate;
+    if (endSec - startSec >= minSilenceDurSec - 1e-9) {
+      intervals.push({
+        startSec: Number(startSec.toFixed(3)),
+        endSec: Number(endSec.toFixed(3)),
+      });
+    }
+  }
+
+  return intervals;
+}
+
+/**
+ * AUD12: Parses FFmpeg `silencedetect` log lines into structured silence intervals.
+ * Closes any trailing open `silence_start` at `totalDurationSec` if >= 0.15s remains.
+ */
+export function parseFFmpegSilenceDetectLogs(
+  logs: string[],
+  totalDurationSec?: number
+): AudioSilenceInterval[] {
+  if (!Array.isArray(logs) || logs.length === 0) {
+    return [];
+  }
+
+  const intervals: AudioSilenceInterval[] = [];
+  let openStart: number | null = null;
+
+  for (const entry of logs) {
+    if (typeof entry !== "string" || !entry) continue;
+    const lines = entry.split(/\r?\n/);
+    for (const line of lines) {
+      const startMatch = line.match(/silence_start:\s*([\d.]+)/);
+      if (startMatch) {
+        const val = Number(startMatch[1]);
+        if (Number.isFinite(val) && val >= 0) {
+          openStart = val;
+        }
+      }
+      const endMatch = line.match(/silence_end:\s*([\d.]+)/);
+      if (endMatch && openStart !== null) {
+        const endVal = Number(endMatch[1]);
+        if (Number.isFinite(endVal) && endVal > openStart) {
+          intervals.push({
+            startSec: Number(openStart.toFixed(3)),
+            endSec: Number(endVal.toFixed(3)),
+          });
+        }
+        openStart = null;
+      }
+    }
+  }
+
+  if (
+    openStart !== null &&
+    typeof totalDurationSec === "number" &&
+    Number.isFinite(totalDurationSec) &&
+    totalDurationSec - openStart >= 0.15 - 1e-9
+  ) {
+    intervals.push({
+      startSec: Number(openStart.toFixed(3)),
+      endSec: Number(totalDurationSec.toFixed(3)),
+    });
+  }
+
+  return intervals;
+}
+
+/**
+ * AUD12: Intersects raw-source silence intervals with `[trimStartSec, trimStartSec + effectiveRawDurSec]`
+ * and remaps surviving intervals (>= 0.15s raw overlap) into post-trim, post-speed scene output coordinates.
+ */
+export function remapSilenceIntervalsAfterTrim(
+  intervals: AudioSilenceInterval[],
+  params: {
+    trimStartSec: number;
+    effectiveRawDurSec: number;
+    speedFactor?: number;
+  }
+): AudioSilenceInterval[] {
+  if (!Array.isArray(intervals) || intervals.length === 0) {
+    return [];
+  }
+
+  const trimStart =
+    Number.isFinite(params.trimStartSec) && params.trimStartSec > 0
+      ? params.trimStartSec
+      : 0;
+  const rawDur =
+    Number.isFinite(params.effectiveRawDurSec) && params.effectiveRawDurSec > 0
+      ? params.effectiveRawDurSec
+      : 0;
+  if (rawDur <= 0) {
+    return [];
+  }
+
+  const trimEnd = trimStart + rawDur;
+  const safeSpeed =
+    typeof params.speedFactor === "number" &&
+    Number.isFinite(params.speedFactor) &&
+    params.speedFactor > 0
+      ? params.speedFactor
+      : 1;
+
+  const mapped: AudioSilenceInterval[] = [];
+  for (const iv of intervals) {
+    if (
+      !iv ||
+      !Number.isFinite(iv.startSec) ||
+      !Number.isFinite(iv.endSec) ||
+      iv.endSec <= iv.startSec
+    ) {
+      continue;
+    }
+    const clampedS = Math.max(trimStart, iv.startSec);
+    const clampedE = Math.min(trimEnd, iv.endSec);
+    if (clampedE - clampedS >= 0.15 - 1e-9) {
+      const outStart = Number(((clampedS - trimStart) / safeSpeed).toFixed(3));
+      const outEnd = Number(((clampedE - trimStart) / safeSpeed).toFixed(3));
+      if (outEnd > outStart) {
+        mapped.push({ startSec: outStart, endSec: outEnd });
+      }
+    }
+  }
+
+  return mapped;
+}
+
+/**
+ * AUD12: Fetches and decodes a media URL via Web Audio API to detect raw-source silence intervals.
+ * Always closes the AudioContext in `finally` and returns `[]` safely on error.
+ */
+export async function detectSilenceIntervalsFromMediaUrl(
+  mediaUrl: string,
+  options?: {
+    noiseDb?: number;
+    peakNoiseDb?: number;
+    rmsNoiseDb?: number;
+    minSilenceDurSec?: number;
+  }
+): Promise<AudioSilenceInterval[]> {
+  let ctx: AudioContext | null = null;
+  try {
+    if (!mediaUrl) return [];
+    const res = await fetch(mediaUrl);
+    if (!res.ok) return [];
+    const buf = await res.arrayBuffer();
+    ctx = getAudioContext();
+    const audioBuf = await ctx.decodeAudioData(buf);
+    const numCh = audioBuf.numberOfChannels;
+    if (numCh <= 1) {
+      return detectSilenceIntervalsFromPcm(
+        audioBuf.getChannelData(0),
+        audioBuf.sampleRate,
+        options
+      );
+    }
+    // Conservative multi-channel envelope: take per-sample max magnitude across all channels
+    // so quiet speech/sound on any channel is never masked by averaging.
+    const len = audioBuf.length;
+    const merged = new Float32Array(len);
+    for (let ch = 0; ch < numCh; ch++) {
+      const data = audioBuf.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        const v = Math.abs(data[i]);
+        if (v > merged[i]) merged[i] = v;
+      }
+    }
+    return detectSilenceIntervalsFromPcm(merged, audioBuf.sampleRate, options);
+  } catch {
+    return [];
+  } finally {
+    if (ctx) {
+      await ctx.close().catch(() => {});
+    }
+  }
 }
 

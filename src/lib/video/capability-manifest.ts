@@ -208,6 +208,9 @@ export interface PreflightMessage {
   code: string;
   severity: "info" | "warning" | "blocker";
   message: string;
+  sceneNumber?: number;
+  effect?: "reverse" | "boomerang";
+  maxCapSec?: number;
   choices?: Array<"shorten_segment" | "switch_720p" | "disable_effect">;
 }
 
@@ -218,10 +221,39 @@ export interface RenderPreflightResult {
 }
 
 /**
- * Initial test caps for Reverse/Boomerang (prototype harness only; release caps locked after B05).
+ * Desktop release caps for Reverse (TIME02) & Boomerang (TIME03) locked after Benchmark B05.
+ * Caps apply strictly to the post-trim SOURCE segment duration (Boomerang output is ~2x - 1 frame).
  */
-export const REVERSE_INITIAL_TEST_CAP_SEC = 4.0;
-export const BOOMERANG_INITIAL_TEST_CAP_SEC = 3.0;
+export const TIME02_TIME03_DESKTOP_CAPS = {
+  "720p": { reverseMaxSourceSec: 4.0, boomerangMaxSourceSec: 3.0 },
+  "1080p": { reverseMaxSourceSec: 3.0, boomerangMaxSourceSec: 3.0 },
+} as const;
+
+/** Candidate mobile/lite caps for future real Safari iOS / Chrome Android testing (currently disabled on mobile/lite). */
+export const TIME02_TIME03_MOBILE_CANDIDATE_CAPS = {
+  "720p": { reverseMaxSourceSec: 2.5, boomerangMaxSourceSec: 2.0 },
+} as const;
+
+export const REVERSE_INITIAL_TEST_CAP_SEC = TIME02_TIME03_DESKTOP_CAPS["720p"].reverseMaxSourceSec;
+export const BOOMERANG_INITIAL_TEST_CAP_SEC = TIME02_TIME03_DESKTOP_CAPS["720p"].boomerangMaxSourceSec;
+
+/**
+ * Returns max allowed post-trim source duration in seconds for TIME02/TIME03,
+ * or `null` when disabled on mobile/lite devices.
+ */
+export function getReverseBoomerangSourceCapSec(params: {
+  effect: "reverse" | "boomerang";
+  exportQuality: "720p" | "1080p";
+  deviceProfile?: DeviceProfileId;
+}): number | null {
+  if (params.deviceProfile === "lite") {
+    return null;
+  }
+  const caps = TIME02_TIME03_DESKTOP_CAPS[params.exportQuality];
+  return params.effect === "reverse"
+    ? caps.reverseMaxSourceSec
+    : caps.boomerangMaxSourceSec;
+}
 
 export function runRenderPreflight(params: {
   sceneCount: number;
@@ -230,6 +262,8 @@ export function runRenderPreflight(params: {
   briefDeliveryMode?: DeliveryMode | null;
   hasVeoLipSyncScene?: boolean;
   v2?: AutoEditV2Config | null;
+  /** Optional map of sceneNumber -> post-trim source duration in seconds */
+  sceneSourceDurations?: Record<number, number>;
   device?: DeviceCapabilityReport;
 }): RenderPreflightResult {
   const messages: PreflightMessage[] = [];
@@ -276,28 +310,59 @@ export function runRenderPreflight(params: {
     });
   }
 
-  // Check Reverse / Boomerang caps if enabled (blocked from UI until B05 completes)
+  // Check Reverse (TIME02) / Boomerang (TIME03) caps against post-trim source duration
   const sceneEffects = params.v2?.sceneEffects ?? [];
+  const qualityLabel = params.exportQuality === "1080p" ? "1080p30" : "720p24";
   for (const se of sceneEffects) {
-    if (se.reverse?.enabled) {
-      const segDur = se.reverse.durationSec ?? 0;
-      if (segDur > REVERSE_INITIAL_TEST_CAP_SEC) {
+    if (se.kenBurns?.enabled) continue;
+    const checks: Array<{ effect: "reverse" | "boomerang"; label: string; cfg?: { enabled: boolean; durationSec?: number } }> = [
+      { effect: "reverse", label: "Reverse (TIME02)", cfg: se.reverse },
+      { effect: "boomerang", label: "Boomerang (TIME03)", cfg: se.boomerang },
+    ];
+    for (const chk of checks) {
+      if (!chk.cfg?.enabled) continue;
+      const cap = getReverseBoomerangSourceCapSec({
+        effect: chk.effect,
+        exportQuality: params.exportQuality,
+        deviceProfile: dev.recommendedProfile,
+      });
+      if (cap === null) {
         messages.push({
-          code: "REVERSE_EXCEEDS_CAP",
+          code: "REVERSE_BOOMERANG_MOBILE_DISABLED",
           severity: "blocker",
-          message: `Đoạn Reverse cảnh SC-0${se.sceneNumber} (${segDur.toFixed(1)}s) vượt mốc an toàn ${REVERSE_INITIAL_TEST_CAP_SEC}s.`,
-          choices: ["shorten_segment", "switch_720p", "disable_effect"],
+          sceneNumber: se.sceneNumber,
+          effect: chk.effect,
+          message: `Cảnh SC-0${se.sceneNumber}: ${chk.label} tạm tắt trên thiết bị Mobile/Lite (ngưỡng ứng viên 720p: Reverse 2,5s / Boomerang 2,0s chờ kiểm thử Safari iOS & Chrome Android thật).`,
+          choices: ["disable_effect"],
         });
+        continue;
       }
-    }
-    if (se.boomerang?.enabled) {
-      const segDur = se.boomerang.durationSec ?? 0;
-      if (segDur > BOOMERANG_INITIAL_TEST_CAP_SEC) {
+      const segDur =
+        params.sceneSourceDurations?.[se.sceneNumber] ??
+        chk.cfg.durationSec ??
+        8;
+      if (segDur > cap + 0.01) {
+        const cap720 = TIME02_TIME03_DESKTOP_CAPS["720p"][
+          chk.effect === "reverse" ? "reverseMaxSourceSec" : "boomerangMaxSourceSec"
+        ];
+        const choices: Array<"shorten_segment" | "switch_720p" | "disable_effect"> = [
+          "shorten_segment",
+        ];
+        if (params.exportQuality === "1080p" && segDur <= cap720 + 0.01) {
+          choices.push("switch_720p");
+        }
+        choices.push("disable_effect");
         messages.push({
-          code: "BOOMERANG_EXCEEDS_CAP",
+          code:
+            chk.effect === "reverse"
+              ? "REVERSE_EXCEEDS_CAP"
+              : "BOOMERANG_EXCEEDS_CAP",
           severity: "blocker",
-          message: `Đoạn Boomerang cảnh SC-0${se.sceneNumber} (${segDur.toFixed(1)}s) vượt mốc an toàn ${BOOMERANG_INITIAL_TEST_CAP_SEC}s.`,
-          choices: ["shorten_segment", "switch_720p", "disable_effect"],
+          sceneNumber: se.sceneNumber,
+          effect: chk.effect,
+          maxCapSec: cap,
+          message: `Cảnh SC-0${se.sceneNumber}: đoạn nguồn sau trim (${segDur.toFixed(1)}s) vượt giới hạn an toàn ${cap.toFixed(1)}s của ${chk.label} ở ${qualityLabel}. Hãy chọn cắt ngắn đoạn nguồn, hạ xuống 720p (nếu hợp lệ) hoặc tắt hiệu ứng.`,
+          choices,
         });
       }
     }

@@ -1,9 +1,23 @@
 import type {
+  AudioSilenceRemovalConfig,
   AutoEditSpeedProfile,
   AutoEditTransitionMode,
   DeliveryMode,
   SceneSpeakingMode,
+  SmartJumpCutConfig,
+  TimeBoomerangConfig,
+  TimeLapseConfig,
+  TimeReverseConfig,
+  TimeSpeedCurveConfig,
 } from "@/types/agent";
+import { resolveSceneSpeedPlan } from "./effect-registry";
+import {
+  computeSilenceRemovalPlan,
+  mapTimeThroughSilencePlan,
+} from "./audio-timeline-cuts";
+import { mapProjectTimeWithInserts } from "./visual-inserts";
+
+export { mapTimeThroughSilencePlan, mapProjectTimeWithInserts };
 
 export interface SilenceInterval {
   startSec: number;
@@ -25,8 +39,22 @@ export interface TimelineSceneSpec {
     atSec: number;
     holdSec: number;
   };
-  /** Verified silence intervals from AUD12 (used to validate Freeze Frame on Veo scenes) */
+  /** Optional Reverse (TIME02) */
+  reverse?: TimeReverseConfig;
+  /** Optional Boomerang (TIME03) */
+  boomerang?: TimeBoomerangConfig;
+  /** Optional Time-lapse (TIME05) */
+  timeLapse?: TimeLapseConfig;
+  /** Optional Custom Speed Curve (TIME06) */
+  speedCurve?: TimeSpeedCurveConfig;
+  /** Optional target FPS (default 24, used for exact Boomerang 2x - 1 frame duration) */
+  targetFps?: number;
+  /** Verified silence intervals from AUD12 (used to validate Freeze Frame on Veo scenes & AUD13/CUT01) */
   verifiedSilenceIntervals?: SilenceInterval[];
+  /** Optional AUD13 silence removal */
+  silenceRemoval?: AudioSilenceRemovalConfig;
+  /** Optional CUT01 smart jump cut */
+  smartJumpCut?: SmartJumpCutConfig;
   /** Optional J/L-cut requests (CUT03/CUT04) */
   jCutLeadSec?: number;
   lCutTailSec?: number;
@@ -84,6 +112,7 @@ export function buildProjectTimelineMap(params: {
   scenes: TimelineSceneSpec[];
   briefDeliveryMode?: DeliveryMode | null;
   transitionMode: AutoEditTransitionMode;
+  keepNativeAudio?: boolean;
   perCutOverlapSec?: number[];
   perCutAudioFadeSec?: number[];
 }): ProjectTimelineMap {
@@ -125,33 +154,62 @@ export function buildProjectTimelineMap(params: {
     );
     const sourceEndSec = Number((sourceStartSec + sourceEffectiveDurSec).toFixed(3));
 
-    // Compiler-level 1.0x lock for Veo lip-sync
-    let effectiveSpeed = Number.isFinite(s.speed) && s.speed > 0 ? s.speed : 1.0;
-    let effectiveSpeedProfile: AutoEditSpeedProfile = s.speedProfile || "normal";
-    if (isVeoLipSync && (effectiveSpeed !== 1.0 || effectiveSpeedProfile !== "normal")) {
-      effectiveSpeed = 1.0;
-      effectiveSpeedProfile = "normal";
-      warnings.push(
-        `Cảnh SC-0${s.sceneNumber} là cảnh thoại Veo 3: compiler khóa tốc độ 1.0x (normal).`
-      );
+    // AUD13 / CUT01: Remap verified silence intervals to post-trim and compute post-cut duration
+    let postCutDurSec = sourceEffectiveDurSec;
+    if (s.silenceRemoval?.enabled || s.smartJumpCut?.enabled) {
+      const remappedSilences = (s.verifiedSilenceIntervals ?? [])
+        .map((iv) => ({
+          startSec: Math.max(0, iv.startSec - sourceStartSec),
+          endSec: Math.min(sourceEffectiveDurSec, iv.endSec - sourceStartSec),
+        }))
+        .filter((iv) => iv.endSec > iv.startSec);
+      const silencePlan = computeSilenceRemovalPlan({
+        postTrimDurSec: sourceEffectiveDurSec,
+        verifiedSilenceIntervals: remappedSilences,
+        silenceRemoval: s.silenceRemoval,
+        smartJumpCut: s.smartJumpCut,
+        isVeoLipSync,
+      });
+      if (silencePlan.warnings.length > 0) {
+        for (const w of silencePlan.warnings) {
+          warnings.push(`Cảnh SC-0${s.sceneNumber}: ${w}`);
+        }
+      }
+      if (silencePlan.active) {
+        postCutDurSec = silencePlan.outputDurSec;
+      }
     }
 
-    // Compute base output duration after speed/ramp
-    let baseOutDur = sourceEffectiveDurSec / effectiveSpeed;
-    if (effectiveSpeedProfile === "ramp_editorial" && sourceEffectiveDurSec >= 3) {
-      const t1 = Number((sourceEffectiveDurSec * 0.22).toFixed(2));
-      const t2 = Number((sourceEffectiveDurSec * 0.78).toFixed(2));
-      const d1 = t1 / 1.35;
-      const d2 = (t2 - t1) / 0.85;
-      const d3 = Math.max(0.4, sourceEffectiveDurSec - t2) / 1.3;
-      baseOutDur = d1 + d2 + d3;
+    // Resolve active speed/time plan (TIME03 > TIME02 > TIME06 > TIME05 > legacy ramp_editorial / normal) with Veo Lip-Sync 1.0x lock
+    const speedPlan = resolveSceneSpeedPlan({
+      effectiveRawDurSec: postCutDurSec,
+      legacySpeed: s.speed,
+      legacySpeedProfile: s.speedProfile || "normal",
+      isVeoLipSync,
+      keepNativeAudio: Boolean(params.keepNativeAudio),
+      reverse: s.reverse,
+      boomerang: s.boomerang,
+      timeLapse: s.timeLapse,
+      speedCurve: s.speedCurve,
+      targetFps: s.targetFps,
+    });
+    if (speedPlan.warning) {
+      warnings.push(`Cảnh SC-0${s.sceneNumber}: ${speedPlan.warning}`);
     }
+    const effectiveSpeed = speedPlan.effectiveSpeed;
+    const effectiveSpeedProfile: AutoEditSpeedProfile =
+      speedPlan.mode === "ramp_editorial"
+        ? "ramp_editorial"
+        : isVeoLipSync
+          ? "normal"
+          : s.speedProfile || "normal";
+    const baseOutDur = speedPlan.baseOutDurSec;
 
     // Freeze Frame (TIME01) validation on Veo Lip-Sync scenes
     let freezeAppliedSec = 0;
     if (s.freezeFrame?.enabled && s.freezeFrame.holdSec > 0) {
       const atSec = Math.max(0, Math.min(baseOutDur, s.freezeFrame.atSec));
-      const holdSec = Math.min(3.0, Math.max(0.2, s.freezeFrame.holdSec));
+      const holdSec = Math.min(3.0, Math.max(0.3, s.freezeFrame.holdSec));
       if (isVeoLipSync) {
         const isAtEnd = atSec >= baseOutDur - 0.15;
         const inVerifiedSilence = (s.verifiedSilenceIntervals ?? []).some(
@@ -270,5 +328,21 @@ export function buildProjectTimelineMap(params: {
     totalProjectDurationSec: Number(cursor.toFixed(3)),
     warnings: globalWarnings,
   };
+}
+
+/**
+ * Maps a pre-freeze scene timestamp to post-freeze scene output time.
+ * Any timestamp at or after `freeze.atSec` shifts forward by `+freeze.holdSec`.
+ */
+export function mapSceneTimeWithFreeze(
+  timeSec: number,
+  freeze?: { active: boolean; atSec: number; holdSec: number }
+): number {
+  if (!freeze?.active || !Number.isFinite(freeze.holdSec) || freeze.holdSec <= 0) {
+    return timeSec;
+  }
+  return timeSec >= freeze.atSec
+    ? Number((timeSec + freeze.holdSec).toFixed(3))
+    : timeSec;
 }
 

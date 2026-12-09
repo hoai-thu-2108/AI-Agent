@@ -1,4 +1,5 @@
 import { sharedFFmpegQueue } from "./ffmpeg-queue";
+import { detectHdrMetadataFromLogs, type HdrProbeInfo } from "./color-match-hdr";
 
 export interface ProbedMediaMetadata {
   durationSec: number | null;
@@ -12,6 +13,7 @@ export interface ProbedMediaMetadata {
   hasAudio: boolean;
   rotationDeg: number;
   isHdr: boolean;
+  hdrInfo?: HdrProbeInfo;
 }
 
 /**
@@ -73,6 +75,11 @@ export function parseFFmpegProbeLogs(logs: string[]): ProbedMediaMetadata {
     rotationDeg = Math.round(Number(rotM[1] ?? rotM[2] ?? 0));
   }
 
+  const hdrInfo = detectHdrMetadataFromLogs(logs);
+  if (hdrInfo.isHdr) {
+    isHdr = true;
+  }
+
   return {
     durationSec,
     width,
@@ -85,6 +92,7 @@ export function parseFFmpegProbeLogs(logs: string[]): ProbedMediaMetadata {
     hasAudio: Boolean(audioLine),
     rotationDeg,
     isHdr,
+    hdrInfo,
   };
 }
 

@@ -11,9 +11,11 @@ import type {
   AudioBeatMap,
   AudioMasterConfig,
   AutoEditSavedConfig,
+  AutoEditV2AudioMixerConfig,
   AutoEditV2Config,
   AvailableStaticImageOption,
   DeliveryMode,
+  ProductCardRealData,
   VideoFormat,
 } from "@/types/agent";
 
@@ -22,6 +24,7 @@ export type StitchSceneInput = VisualSceneInput;
 interface VideoStitcherProps {
   briefId: number;
   productName: string;
+  productInfo?: ProductCardRealData | null;
   productThumbnailUrl?: string | null;
   availableStaticImages?: AvailableStaticImageOption[];
   briefFormat?: VideoFormat | null;
@@ -47,23 +50,117 @@ function sanitizeV2ForPersistence(
   v2Config?: AutoEditV2Config
 ): AutoEditV2Config | undefined {
   if (!v2Config) return undefined;
-  if (!v2Config.sceneEffects) return v2Config;
-  return {
-    ...v2Config,
-    sceneEffects: v2Config.sceneEffects.map((se) => {
-      if (se.kenBurns?.imageUrl?.trim().toLowerCase().startsWith("blob:")) {
-        return {
-          ...se,
-          kenBurns: {
-            ...se.kenBurns,
-            imageUrl: "",
+  let next: AutoEditV2Config = v2Config;
+  if (next.sceneEffects) {
+    next = {
+      ...next,
+      sceneEffects: next.sceneEffects.map((se) => {
+        let nextSe = se;
+        if (se.kenBurns?.imageUrl?.trim().toLowerCase().startsWith("blob:")) {
+          nextSe = {
+            ...nextSe,
+            kenBurns: {
+              ...se.kenBurns,
+              imageUrl: "",
+              localSessionOnly: true,
+            },
+          };
+        }
+        if (nextSe.compositing) {
+          const comp = nextSe.compositing;
+          const nextSubject = comp.subjectMask
+            ? {
+                ...comp.subjectMask,
+                ...(comp.subjectMask.maskUrl?.trim().toLowerCase().startsWith("blob:")
+                  ? { maskUrl: "", localSessionOnly: true }
+                  : {}),
+                ...(comp.subjectMask.replacementBgUrl?.trim().toLowerCase().startsWith("blob:")
+                  ? { replacementBgUrl: "", localSessionOnly: true }
+                  : {}),
+              }
+            : undefined;
+          const nextLayers = comp.layers?.map((layer) =>
+            layer.sourceUrl?.trim().toLowerCase().startsWith("blob:")
+              ? { ...layer, sourceUrl: "", localSessionOnly: true }
+              : layer
+          );
+          nextSe = {
+            ...nextSe,
+            compositing: {
+              ...comp,
+              ...(nextSubject ? { subjectMask: nextSubject } : {}),
+              ...(nextLayers ? { layers: nextLayers } : {}),
+            },
+          };
+        }
+        return nextSe;
+      }),
+    };
+  }
+  if (next.colorGrading?.colorMatch?.referenceUrl?.trim().toLowerCase().startsWith("blob:")) {
+    next = {
+      ...next,
+      colorGrading: {
+        ...next.colorGrading,
+        colorMatch: {
+          ...next.colorGrading.colorMatch,
+          referenceUrl: null,
+          localSessionOnly: true,
+        },
+      },
+    };
+  }
+  if (next.audioMixer?.ambience?.url?.trim().toLowerCase().startsWith("blob:")) {
+    next = {
+      ...next,
+      audioMixer: {
+        ...next.audioMixer,
+        ambience: {
+          ...next.audioMixer.ambience,
+          url: "",
+          localSessionOnly: true,
+        },
+      },
+    };
+  }
+  if (next.smartEditing) {
+    const se = next.smartEditing;
+    let changed = false;
+    const stripBlob = <T extends { sourceUrl: string; localSessionOnly?: boolean }>(
+      list?: T[]
+    ): T[] | undefined => {
+      if (!list) return undefined;
+      let listChanged = false;
+      const mapped = list.map((item) => {
+        if (item.sourceUrl?.trim().toLowerCase().startsWith("blob:")) {
+          listChanged = true;
+          return {
+            ...item,
+            sourceUrl: "",
             localSessionOnly: true,
-          },
-        };
-      }
-      return se;
-    }),
-  };
+          };
+        }
+        return item;
+      });
+      if (listChanged) changed = true;
+      return listChanged ? mapped : list;
+    };
+    const nextCutaways = stripBlob(se.cutaways);
+    const nextBroll = stripBlob(se.brollOverlays);
+    const nextInserts = stripBlob(se.insertShots);
+    if (changed) {
+      next = {
+        ...next,
+        smartEditing: {
+          ...se,
+          ...(nextCutaways !== undefined ? { cutaways: nextCutaways } : {}),
+          ...(nextBroll !== undefined ? { brollOverlays: nextBroll } : {}),
+          ...(nextInserts !== undefined ? { insertShots: nextInserts } : {}),
+        },
+      };
+    }
+  }
+  return next;
 }
 
 function buildNormalizedPayload(
@@ -102,6 +199,7 @@ function buildNormalizedPayload(
 export function VideoStitcher({
   briefId,
   productName,
+  productInfo,
   productThumbnailUrl,
   availableStaticImages,
   briefFormat,
@@ -134,6 +232,7 @@ export function VideoStitcher({
 
   const [audioConfig, setAudioConfig] = useState<AudioMasterConfig>(() => ({
     musicFile: null,
+    ambienceFile: null,
     bgmTrackUrl:
       savedAudio?.bgmTrackUrl !== undefined
         ? savedAudio.bgmTrackUrl
@@ -180,6 +279,7 @@ export function VideoStitcher({
   const [v2Config, setV2Config] = useState<AutoEditV2Config | undefined>(
     () => savedAutoEditConfig?.v2
   );
+  const hadV2Ref = useRef<boolean>(Boolean(savedAutoEditConfig?.v2));
 
   const [voiceDurationSec, setVoiceDurationSec] = useState<number | null>(null);
   const [saveStatus, setSaveStatus] = useState<
@@ -240,6 +340,66 @@ export function VideoStitcher({
   const handleVisualConfigChange = useCallback(
     (nextVisual: NonNullable<AutoEditSavedConfig["visual"]>) => {
       setVisualConfig(nextVisual);
+    },
+    []
+  );
+
+  const handleVisualV2ConfigChange = useCallback(
+    (nextFromVisual: AutoEditV2Config | undefined) => {
+      hadV2Ref.current = true;
+      setV2Config((prev) => {
+        const merged: AutoEditV2Config = {
+          ...(nextFromVisual ?? {}),
+        };
+        if (prev?.audioMixer) {
+          merged.audioMixer = prev.audioMixer;
+        } else {
+          delete merged.audioMixer;
+        }
+        if (!merged.smartEditing) {
+          delete merged.smartEditing;
+        }
+        if (!merged.typography) {
+          delete merged.typography;
+        }
+        if (!merged.colorGrading) {
+          delete merged.colorGrading;
+        }
+        if (!merged.transitions || merged.transitions.length === 0) {
+          delete merged.transitions;
+        }
+        if (merged.sceneEffects && merged.sceneEffects.length === 0) {
+          delete merged.sceneEffects;
+        }
+        if (Object.keys(merged).length > 0) {
+          return merged;
+        }
+        // Keep an explicit empty V2 sentinel so PATCH sends `v2: { sceneEffects: [] }`
+        // and the server clears stale V2 branches instead of treating it as a legacy v1 client!
+        return hadV2Ref.current ? { sceneEffects: [] } : undefined;
+      });
+    },
+    []
+  );
+
+  const handleAudioMixerV2Change = useCallback(
+    (nextAudioMixer: AutoEditV2AudioMixerConfig | undefined) => {
+      hadV2Ref.current = true;
+      setV2Config((prev) => {
+        const merged: AutoEditV2Config = { ...(prev ?? {}) };
+        if (nextAudioMixer) {
+          merged.audioMixer = nextAudioMixer;
+        } else {
+          delete merged.audioMixer;
+        }
+        if (merged.sceneEffects && merged.sceneEffects.length === 0) {
+          delete merged.sceneEffects;
+        }
+        if (Object.keys(merged).length > 0) {
+          return merged;
+        }
+        return hadV2Ref.current ? { sceneEffects: [] } : undefined;
+      });
     },
     []
   );
@@ -536,7 +696,12 @@ export function VideoStitcher({
         initialVoiceoverScript={initialVoiceoverScript}
         recommendedBgmGenre={smartPreset.recommendedBgmGenre}
         audioConfig={audioConfig}
+        audioMixerV2={v2Config?.audioMixer}
+        hasVeoLipSyncScene={scenes.some((s) => s.speakingMode === "veo_lip_sync")}
+        briefDeliveryMode={briefDeliveryMode}
+        previewNativeUrl={scenes.find((s) => s.videoUrl)?.videoUrl ?? null}
         onAudioConfigChange={setAudioConfig}
+        onAudioMixerV2Change={handleAudioMixerV2Change}
         onExtraAudioMetaChange={setExtraAudioMeta}
         onAssetUpdated={onAssetUpdated}
         onVoiceDurationChange={setVoiceDurationSec}
@@ -546,6 +711,7 @@ export function VideoStitcher({
       <VisualEditorStudio
         briefId={briefId}
         productName={productName}
+        productInfo={productInfo}
         productThumbnailUrl={productThumbnailUrl}
         availableStaticImages={availableStaticImages}
         briefDeliveryMode={briefDeliveryMode}
@@ -557,7 +723,7 @@ export function VideoStitcher({
         savedVisualConfig={savedAutoEditConfig?.visual ?? null}
         savedV2Config={v2Config}
         onVisualConfigChange={handleVisualConfigChange}
-        onV2ConfigChange={setV2Config}
+        onV2ConfigChange={handleVisualV2ConfigChange}
         onBeforeExport={saveConfigNow}
         onApplySmartAudioPreset={handleApplySmartAudioPreset}
         onFinalSaved={onFinalSaved}

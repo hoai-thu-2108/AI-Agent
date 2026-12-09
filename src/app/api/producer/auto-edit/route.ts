@@ -73,7 +73,7 @@ export async function PATCH(request: Request) {
       body.autoEditConfig,
       "v2"
     );
-    const mergedV2 = body.resetV2
+    const rawMergedV2 = body.resetV2
       ? undefined
       : incomingHasV2Key
         ? body.autoEditConfig.v2
@@ -84,23 +84,238 @@ export async function PATCH(request: Request) {
           : existing.autoEditConfig?.v2
         : existing.autoEditConfig?.v2;
 
-    const preservedV2 = mergedV2?.sceneEffects
+    // When a v2-aware client sends `v2`, `typography` and `audioMixer` are owned by that payload:
+    // if all toggles are OFF or omitted, remove stale keys instead of resurrecting them from DB.
+    let mergedV2 = rawMergedV2;
+    if (incomingHasV2Key && body.autoEditConfig.v2 && mergedV2) {
+      const incTypo = body.autoEditConfig.v2.typography;
+      const hasActiveTypo = Boolean(
+        incTypo?.keywordHighlight?.enabled ||
+          incTypo?.fadeOut?.enabled ||
+          incTypo?.safeArea?.enabled ||
+          incTypo?.wordCaptions?.enabled ||
+          incTypo?.animation?.enabled ||
+          incTypo?.gradient?.enabled ||
+          incTypo?.styleOverrides?.enabled ||
+          incTypo?.animatedCta?.enabled ||
+          incTypo?.productCard?.enabled ||
+          incTypo?.stickers?.some((s) => s.enabled) ||
+          incTypo?.marquee?.enabled
+      );
+      if (!hasActiveTypo && "typography" in mergedV2) {
+        const rest = { ...mergedV2 };
+        delete rest.typography;
+        mergedV2 = rest;
+      }
+
+      const incColor = body.autoEditConfig.v2.colorGrading;
+      const hasActiveColor = Boolean(
+        incColor &&
+          (incColor.lut?.enabled ||
+            Math.abs(incColor.brightness ?? 0) > 0.001 ||
+            Math.abs((incColor.contrast ?? 1) - 1) > 0.001 ||
+            Math.abs((incColor.saturation ?? 1) - 1) > 0.001 ||
+            Math.abs(incColor.exposure ?? 0) > 0.001 ||
+            Math.abs((incColor.temperatureK ?? 6500) - 6500) >= 25 ||
+            incColor.curves?.enabled ||
+            incColor.colorBalance?.enabled ||
+            incColor.vignette?.enabled ||
+            (incColor.sharpen ?? 0) > 0.001 ||
+            incColor.filmGrain?.enabled ||
+            incColor.denoise?.enabled ||
+            incColor.glow?.enabled ||
+            incColor.hdrToSdr?.enabled ||
+            incColor.colorMatch?.enabled ||
+            Boolean(incColor.customPresetName))
+      );
+      if (!hasActiveColor && "colorGrading" in mergedV2) {
+        const rest = { ...mergedV2 };
+        delete rest.colorGrading;
+        mergedV2 = rest;
+      }
+
+      const incMixer = body.autoEditConfig.v2.audioMixer;
+      const hasActiveTrackOverride = Boolean(
+        incMixer?.tracks &&
+          Object.values(incMixer.tracks).some(
+            (t) =>
+              t &&
+              (t.gainPct !== 100 ||
+                Boolean(t.muted) ||
+                Boolean(t.solo) ||
+                (t.fadeInSec ?? 0) > 0 ||
+                (t.fadeOutSec ?? 0) > 0 ||
+                (t.delayMs ?? 0) > 0 ||
+                Math.abs((t.timeStretch ?? 1) - 1) > 0.005)
+          )
+      );
+      const hasActiveVoiceProcessing = Boolean(
+        incMixer?.voiceProcessing?.highPass?.enabled ||
+          incMixer?.voiceProcessing?.noiseReduction?.enabled ||
+          incMixer?.voiceProcessing?.deEsser?.enabled ||
+          incMixer?.voiceProcessing?.compressor?.enabled ||
+          incMixer?.voiceProcessing?.eq?.enabled
+      );
+      const hasActiveAudioMixer = Boolean(
+        incMixer?.ambience?.enabled ||
+          incMixer?.ducking?.enabled ||
+          incMixer?.loudness?.enabled ||
+          incMixer?.limiter?.enabled ||
+          hasActiveVoiceProcessing ||
+          hasActiveTrackOverride
+      );
+      if (!hasActiveAudioMixer && "audioMixer" in mergedV2) {
+        const rest = { ...mergedV2 };
+        delete rest.audioMixer;
+        mergedV2 = rest;
+      }
+
+      const incSmart = body.autoEditConfig.v2.smartEditing;
+      const hasActiveSmart = Boolean(
+        incSmart?.montage?.enabled ||
+          incSmart?.loopEnding?.enabled ||
+          incSmart?.cutaways?.some((c) => c.enabled) ||
+          incSmart?.brollOverlays?.some((b) => b.enabled) ||
+          incSmart?.insertShots?.some((ins) => ins.enabled)
+      );
+      if (!hasActiveSmart && "smartEditing" in mergedV2) {
+        const rest = { ...mergedV2 };
+        delete rest.smartEditing;
+        mergedV2 = rest;
+      }
+
+      const incTrans = body.autoEditConfig.v2.transitions;
+      const hasActiveTransitions = Boolean(Array.isArray(incTrans) && incTrans.length > 0);
+      if (!hasActiveTransitions && "transitions" in mergedV2) {
+        const rest = { ...mergedV2 };
+        delete rest.transitions;
+        mergedV2 = rest;
+      }
+
+      const incExport = body.autoEditConfig.v2.exportOptions;
+      const hasActiveExportOptions = Boolean(
+        incExport &&
+          ((incExport.aspectRatio && incExport.aspectRatio !== "9:16") ||
+            (incExport.fitMode && incExport.fitMode !== "fill") ||
+            (incExport.compressionPreset && incExport.compressionPreset !== "standard") ||
+            typeof incExport.customCrf === "number" ||
+            typeof incExport.maxrateKbps === "number" ||
+            incExport.enableLocalCache === true ||
+            incExport.muteOutput === true ||
+            incExport.proxyPreview === true)
+      );
+      if (!hasActiveExportOptions && "exportOptions" in mergedV2) {
+        const rest = { ...mergedV2 };
+        delete rest.exportOptions;
+        mergedV2 = rest;
+      }
+    }
+
+    let preservedV2 = mergedV2?.sceneEffects
       ? {
           ...mergedV2,
-          sceneEffects: mergedV2.sceneEffects.map((se) =>
-            se.kenBurns?.imageUrl?.trim().toLowerCase().startsWith("blob:")
-              ? {
-                  ...se,
-                  kenBurns: {
-                    ...se.kenBurns,
-                    imageUrl: "",
-                    localSessionOnly: true,
-                  },
-                }
-              : se
-          ),
+          sceneEffects: mergedV2.sceneEffects.map((se) => {
+            let nextSe = se;
+            if (se.kenBurns?.imageUrl?.trim().toLowerCase().startsWith("blob:")) {
+              nextSe = {
+                ...nextSe,
+                kenBurns: {
+                  ...se.kenBurns,
+                  imageUrl: "",
+                  localSessionOnly: true,
+                },
+              };
+            }
+            if (nextSe.compositing) {
+              const comp = nextSe.compositing;
+              const nextSubject = comp.subjectMask
+                ? {
+                    ...comp.subjectMask,
+                    ...(comp.subjectMask.maskUrl?.trim().toLowerCase().startsWith("blob:")
+                      ? { maskUrl: "", localSessionOnly: true }
+                      : {}),
+                    ...(comp.subjectMask.replacementBgUrl?.trim().toLowerCase().startsWith("blob:")
+                      ? { replacementBgUrl: "", localSessionOnly: true }
+                      : {}),
+                  }
+                : undefined;
+              const nextLayers = comp.layers?.map((layer) =>
+                layer.sourceUrl?.trim().toLowerCase().startsWith("blob:")
+                  ? { ...layer, sourceUrl: "", localSessionOnly: true }
+                  : layer
+              );
+              nextSe = {
+                ...nextSe,
+                compositing: {
+                  ...comp,
+                  ...(nextSubject ? { subjectMask: nextSubject } : {}),
+                  ...(nextLayers ? { layers: nextLayers } : {}),
+                },
+              };
+            }
+            return nextSe;
+          }),
         }
       : mergedV2;
+
+    if (
+      preservedV2?.colorGrading?.colorMatch?.referenceUrl
+        ?.trim()
+        .toLowerCase()
+        .startsWith("blob:")
+    ) {
+      preservedV2 = {
+        ...preservedV2,
+        colorGrading: {
+          ...preservedV2.colorGrading,
+          colorMatch: {
+            ...preservedV2.colorGrading.colorMatch,
+            referenceUrl: null,
+            localSessionOnly: true,
+          },
+        },
+      };
+    }
+
+    if (
+      preservedV2?.audioMixer?.ambience?.url
+        ?.trim()
+        .toLowerCase()
+        .startsWith("blob:")
+    ) {
+      preservedV2 = {
+        ...preservedV2,
+        audioMixer: {
+          ...preservedV2.audioMixer,
+          ambience: {
+            ...preservedV2.audioMixer.ambience,
+            url: null,
+            localSessionOnly: true,
+          },
+        },
+      };
+    }
+
+    if (preservedV2?.smartEditing) {
+      const se = preservedV2.smartEditing;
+      const stripBlob = <T extends { sourceUrl: string; localSessionOnly?: boolean }>(
+        items?: T[]
+      ): T[] | undefined =>
+        items?.map((item) =>
+          item.sourceUrl?.trim().toLowerCase().startsWith("blob:")
+            ? { ...item, sourceUrl: "", localSessionOnly: true }
+            : item
+        );
+      preservedV2 = {
+        ...preservedV2,
+        smartEditing: {
+          ...se,
+          ...(se.cutaways ? { cutaways: stripBlob(se.cutaways) } : {}),
+          ...(se.brollOverlays ? { brollOverlays: stripBlob(se.brollOverlays) } : {}),
+          ...(se.insertShots ? { insertShots: stripBlob(se.insertShots) } : {}),
+        },
+      };
+    }
 
     const nextRevision = expectedRevision + 1;
     const configToSave: AutoEditSavedConfig = {

@@ -4,6 +4,7 @@ import type {
   AutoEditTextTimingMode,
   AutoEditV2Config,
   DeliveryMode,
+  ProductCardRealData,
   SceneSpeakingMode,
 } from "@/types/agent";
 import type {
@@ -12,15 +13,67 @@ import type {
   AutoEditTextPreset,
   AutoEditTransitionMode,
 } from "@/lib/ai/skills/auto-edit-pacing.skill";
-import { detectLeadingSilenceSec } from "./audio-analyzer";
 import {
+  detectLeadingSilenceSec,
+  detectSilenceIntervalsFromMediaUrl,
+  remapSilenceIntervalsAfterTrim,
+} from "./audio-analyzer";
+import {
+  renderAnimatedCtaPng,
   renderPipCardPng,
+  renderProceduralSubjectMaskPng,
+  renderProductInfoCardPng,
+  renderShapeMaskPng,
+  renderSolidStudioBackgroundPng,
   renderSplitScreenLabelsPng,
   renderStaticBadgeLayerPng,
+  renderTextBehindSubjectPng,
   renderVietnameseOverlayPng,
   renderWarmLightLeakPng,
   splitVietnameseCaptions,
 } from "./canvas-overlays";
+import {
+  buildSceneCompositingFilterGraph,
+  resolveSceneCompositingPlan,
+  type CompositingFilterInputMap,
+} from "./compositing-v2";
+import {
+  buildColorGradingFilterChain,
+  validateCubeLutText,
+} from "./color-grading";
+import {
+  detectHdrMetadataFromLogs,
+  type HdrProbeInfo,
+} from "./color-match-hdr";
+import {
+  buildAnimatedCtaOverlayExpr,
+  buildTextAnimationOverlayExpr,
+  buildTypewriterStepTexts,
+  buildWordCaptionSteps,
+} from "./typography-v2";
+import {
+  MAX_STICKERS_PER_SCENE,
+  buildMarqueeOverlayFilter,
+  buildStickerOverlayFilter,
+  renderAnimatedStickerPng,
+  renderMarqueeStripPng,
+} from "./typography-p23";
+import {
+  buildCameraReframeFilter,
+  buildCameraShakeFilter,
+  buildCameraStabilizeFilter,
+} from "./camera-p23";
+import { buildXfadeFilterSegment } from "./transitions-p23";
+import {
+  buildAspectScaleFilter,
+  resolveCompressionEncodeArgs,
+  resolveExportDimensions,
+} from "./export-p24";
+import {
+  computeSceneCacheKey,
+  localMediaCache,
+} from "./local-cache";
+import { isMuteOutputEnabled } from "./media-exports-p24";
 import {
   FFmpegJobCancelledError,
   sharedFFmpegQueue,
@@ -29,10 +82,46 @@ import {
 } from "./ffmpeg-queue";
 import { runRenderPreflight } from "./capability-manifest";
 import {
+  buildCameraTransformFilterExpr,
   buildCameraZoomFilterExpr,
+  buildFreezeFrameAudioGraph,
+  buildFreezeFrameVideoGraph,
   buildKenBurnsFilterExpr,
+  buildReverseBoomerangVideoGraph,
+  buildSpeedCurveVideoGraph,
+  buildTextOverlayFadeFilter,
+  resolveFreezeFramePlan,
+  resolveSceneSpeedPlan,
+  resolveXfadeTransitionName,
+  type FreezeFramePlan,
 } from "./effect-registry";
-import { buildProjectTimelineMap } from "./timeline-mapper";
+import {
+  buildProjectTimelineMap,
+  mapSceneTimeWithFreeze,
+} from "./timeline-mapper";
+import {
+  buildUnifiedAudioMixGraph,
+  resolveEffectiveTrackStates,
+} from "./audio-mixer";
+import {
+  buildJLCutAudioGraph,
+  buildSilenceCutFilterGraph,
+  computeSilenceRemovalPlan,
+  type JLCutSceneAudioSpec,
+} from "./audio-timeline-cuts";
+import {
+  buildAnchoredTransitionAudioGraph,
+  resolvePerCutTransitionsPlan,
+} from "./transitions-v2";
+import {
+  buildInsertSpliceFilterGraph,
+  buildLoopEndingFilterGraph,
+  buildVisualOverlayFilterGraph,
+  buildVisualOverlayLayersPlan,
+  mapProjectTimeWithInserts,
+  resolveInsertShotsPlan,
+  resolveMontagePlan,
+} from "./visual-inserts";
 
 export { FFmpegJobCancelledError, type RenderStageProgress };
 
@@ -51,19 +140,6 @@ export async function probeVideoDurationSec(url: string): Promise<number> {
     video.src = url;
     setTimeout(() => done(8), 4000);
   });
-}
-
-function getColorFilterExpr(preset: AutoEditColorPreset): string {
-  switch (preset) {
-    case "clean_seoul":
-      return "eq=brightness=0.03:contrast=1.04:saturation=1.03";
-    case "warm_cafe":
-      return "eq=brightness=0.01:contrast=1.03:saturation=1.04,colorbalance=rs=0.04:gs=0.01:bs=-0.04";
-    case "crisp_fabric":
-      return "unsharp=5:5:0.45:5:5:0.0,eq=contrast=1.03";
-    default:
-      return "";
-  }
 }
 
 export interface PipelineSceneInput {
@@ -90,6 +166,8 @@ export interface RenderAutoEditParams {
   textPosition: AutoEditTextPosition;
   enableWatermark: boolean;
   watermarkText: string;
+  /** Static "Xu 1m67 Phối Đồ" brand logo sticker placed on final output frame (default true). */
+  enableBrandLogo?: boolean;
   enableLookBadge: boolean;
   enableAutoCaption: boolean;
   colorPreset: AutoEditColorPreset;
@@ -108,8 +186,41 @@ export interface RenderAutoEditParams {
   };
   audioConfig: AudioMasterConfig;
   v2Config?: AutoEditV2Config;
+  /** COL01: Local session `.cube` 3D LUT text (never uploaded to R2). */
+  lutFileText?: string | null;
+  /** TXT14: Real verified product DB fields (empty fields are automatically hidden). */
+  productInfo?: ProductCardRealData | null;
   onProgress?: (msg: string) => void;
   onStageProgress?: (progress: RenderStageProgress) => void;
+}
+
+export const BRAND_LOGO_URL = "/brand/xu-logo.png";
+
+/**
+ * Calibrated fixed placement for the "Xu 1m67 Phối Đồ" brand logo sticker on final output frames
+ * (after crop/reframe and transition stitching). Covers bottom-right sparkle on both 4K ref and 9:16 MP4:
+ * - 1080×1920 -> center (904, 1768), size 124px, top-left (842, 1706)
+ * - 720×1280  -> center (603, 1179), size 83px,  top-left (562, 1138)
+ */
+export const BRAND_LOGO_REF_1080 = {
+  centerX: 904,
+  centerY: 1768,
+  size: 124,
+} as const;
+
+export function resolveBrandLogoPlacement(
+  targetW: number,
+  targetH: number
+): { size: number; x: number; y: number; centerX: number; centerY: number } {
+  const size = Math.max(
+    24,
+    Math.round((BRAND_LOGO_REF_1080.size / 1080) * targetW)
+  );
+  const centerX = Math.round((BRAND_LOGO_REF_1080.centerX / 1080) * targetW);
+  const centerY = Math.round((BRAND_LOGO_REF_1080.centerY / 1920) * targetH);
+  const x = Math.max(0, Math.min(targetW - size, Math.round(centerX - size / 2)));
+  const y = Math.max(0, Math.min(targetH - size, Math.round(centerY - size / 2)));
+  return { size, x, y, centerX, centerY };
 }
 
 export interface ActiveRenderJobHandle {
@@ -202,16 +313,87 @@ async function executeAutoEditRender(
     throw new Error(blockerMsg);
   }
 
-  const targetW = params.exportQuality === "1080p" ? 1080 : 720;
-  const targetH = params.exportQuality === "1080p" ? 1920 : 1280;
-  const targetFps = params.exportQuality === "1080p" ? 30 : 24;
-  const crf = params.exportQuality === "1080p" ? "21" : "24";
+  const exportOpts = params.v2Config?.exportOptions;
+  const isProxyPreview = Boolean(exportOpts?.proxyPreview);
+  const muteOutput = isMuteOutputEnabled(exportOpts);
+  const enableLocalCache = Boolean(exportOpts?.enableLocalCache);
+
+  const dims = resolveExportDimensions({
+    aspectRatio: exportOpts?.aspectRatio,
+    quality: params.exportQuality,
+    proxyPreview: isProxyPreview,
+  });
+  const targetW = dims.width;
+  const targetH = dims.height;
+  const targetFps = dims.fps;
+  const compArgs = resolveCompressionEncodeArgs({
+    quality: params.exportQuality,
+    compressionPreset: exportOpts?.compressionPreset,
+    customCrf: exportOpts?.customCrf,
+    maxrateKbps: exportOpts?.maxrateKbps,
+    proxyPreview: isProxyPreview,
+  });
+  const crf = compArgs.crf;
+  const rateExtraArgs = compArgs.extraArgs;
 
   const { audioConfig } = params;
-  const keepNativeAudio = audioConfig.keepNativeAudio;
+  const keepNativeAudio = muteOutput ? false : audioConfig.keepNativeAudio;
+  const smartEditingV2 = params.v2Config?.smartEditing;
+
+  // CUT08: Optional Montage shot ordering & duration overrides (default OFF -> identical to params.scenes)
+  const montagePlan = resolveMontagePlan({
+    scenes: params.scenes.map((s) => ({
+      sceneNumber: s.sceneNumber,
+      speakingMode: s.speakingMode,
+    })),
+    montage: smartEditingV2?.montage,
+    beatMapRecommendedCutsSec: audioConfig.audioBeatMap?.recommendedCutsSec,
+    briefDeliveryMode: params.briefDeliveryMode,
+  });
+
+  const effectiveScenes = montagePlan.active
+    ? montagePlan.orderedSceneNumbers
+        .map((num) => params.scenes.find((s) => s.sceneNumber === num))
+        .filter((s): s is (typeof params.scenes)[number] => Boolean(s))
+        .map((s) => {
+          const overrideDur = montagePlan.perSceneDurationSec[s.sceneNumber];
+          return typeof overrideDur === "number" && overrideDur > 0
+            ? { ...s, trimDurationSec: String(overrideDur) }
+            : s;
+        })
+    : params.scenes;
+
+  const hasAnyJLCutRequest = Boolean(
+    keepNativeAudio &&
+      effectiveScenes.length >= 2 &&
+      params.v2Config?.sceneEffects?.some(
+        (se) => (se.jCutLeadSec ?? 0) > 0.01 || (se.lCutTailSec ?? 0) > 0.01
+      )
+  );
+  const hasAnyPostStitchSmartEdit = Boolean(
+    smartEditingV2?.insertShots?.some((ins) => ins.enabled && ins.sourceUrl.trim()) ||
+      smartEditingV2?.cutaways?.some((c) => c.enabled && c.sourceUrl.trim()) ||
+      smartEditingV2?.brollOverlays?.some((b) => b.enabled && b.sourceUrl.trim()) ||
+      (smartEditingV2?.loopEnding?.enabled &&
+        (smartEditingV2.loopEnding.loopCount ?? 0) >= 2) ||
+      hasAnyJLCutRequest
+  );
+
   const normalizedFiles: string[] = [];
   const normalizedDurations: number[] = [];
   const sceneSpeakingFlags: boolean[] = [];
+  const sceneRawMetas: Array<{
+    sceneNumber: number;
+    rawName: string | null;
+    rawDurationSec: number;
+    sourceStartSec: number;
+    sourceEndSec: number;
+    hasAudio: boolean;
+    isVeoLipSync: boolean;
+    effectiveSpeed: number;
+    jCutLeadSec: number;
+    lCutTailSec: number;
+  }> = [];
 
   const sc = (name: string) => {
     const p = ctx.scopedPath(name);
@@ -221,20 +403,52 @@ async function executeAutoEditRender(
 
   const concatTxtName = sc("concat.txt");
   const warmLeakPngName = sc("warm_leak.png");
+  const brandLogoPngName = sc("xu_brand_logo.png");
   const splitOutName = sc("split_out.mp4");
   const splitLabelsPngName = sc("split_labels.png");
   const voiceMp3Name = sc("voice.mp3");
   const bgmMp3Name = sc("bgm.mp3");
+  const ambienceMp3Name = sc("ambience.mp3");
   const sfxMp3Name = sc("sfx.mp3");
+  const jlNativeName = sc("jl_native.m4a");
+  const reactionAudioName = sc("reaction_mix.m4a");
+  const preLoopMp4Name = sc("preloop.mp4");
+  const lutCubeName = sc("lut.cube");
   const outputMp4Name = sc("output.mp4");
+
+  const useBrandLogo = params.enableBrandLogo ?? true;
+  const brandLogoPlacement = resolveBrandLogoPlacement(targetW, targetH);
+  let brandLogoLoaded = false;
+  const ensureBrandLogoLoaded = async () => {
+    if (!useBrandLogo || brandLogoLoaded) return;
+    await ffmpeg.writeFile(brandLogoPngName, await fetchFile(BRAND_LOGO_URL));
+    brandLogoLoaded = true;
+  };
+
+  // COL01: Validate and write local session `.cube` LUT into MEMFS once (never uploaded to R2)
+  let activeLutPathInMemfs: string | null = null;
+  if (params.v2Config?.colorGrading?.lut?.enabled && params.lutFileText?.trim()) {
+    const lutCheck = validateCubeLutText(
+      params.lutFileText,
+      params.v2Config.colorGrading.lut.fileName ?? undefined
+    );
+    if (!lutCheck.valid) {
+      throw new Error(lutCheck.error || "File LUT .cube không hợp lệ.");
+    }
+    await ffmpeg.writeFile(
+      lutCubeName,
+      new TextEncoder().encode(params.lutFileText)
+    );
+    activeLutPathInMemfs = lutCubeName;
+  }
 
   try {
     // 1. Normalize each scene
-    for (let i = 0; i < params.scenes.length; i++) {
+    for (let i = 0; i < effectiveScenes.length; i++) {
       ctx.throwIfCancelled();
-      const scene = params.scenes[i];
+      const scene = effectiveScenes[i];
       report(
-        `Đang dựng Cảnh SC-0${scene.sceneNumber} (${i + 1}/${params.scenes.length}) · Chữ, Màu & Âm thanh...`,
+        `Đang dựng Cảnh SC-0${scene.sceneNumber} (${i + 1}/${effectiveScenes.length}) · Chữ, Màu & Âm thanh...`,
         i,
         `Chuẩn hóa SC-0${scene.sceneNumber}`
       );
@@ -242,19 +456,95 @@ async function executeAutoEditRender(
       const sceneV2 = params.v2Config?.sceneEffects?.find(
         (se) => se.sceneNumber === scene.sceneNumber
       );
+      const isSceneSpeaking =
+        scene.speakingMode === "veo_lip_sync" ||
+        (params.briefDeliveryMode === "voiceover_broll" &&
+          Boolean(audioConfig.voiceoverAudioUrl));
+
+      // REN02: Local IndexedDB Scene Cache check (reuses normalized scene MP4 when scene EDL hash matches)
+      const sceneCacheKey = enableLocalCache
+        ? computeSceneCacheKey({
+            url: scene.videoUrl,
+            edlFingerprint: {
+              sceneNumber: scene.sceneNumber,
+              targetW,
+              targetH,
+              targetFps,
+              crf,
+              rateExtraArgs,
+              fitMode: exportOpts?.fitMode ?? "fill",
+              keepNativeAudio,
+              trimStartSec: scene.trimStartSec,
+              trimDurationSec: scene.trimDurationSec,
+              speed: scene.speed,
+              speedProfile: scene.speedProfile,
+              overlayText: scene.overlayText,
+              voiceText: scene.voiceText,
+              colorPreset: params.colorPreset,
+              colorV2: params.v2Config?.colorGrading ?? null,
+              typoV2: params.v2Config?.typography ?? null,
+              sceneV2: sceneV2 ?? null,
+              textTimingMode: params.textTimingMode,
+              textPreset: params.textPreset,
+              textPosition: params.textPosition,
+              enableAutoCaption: params.enableAutoCaption,
+              enableWatermark: params.enableWatermark,
+              watermarkText: params.watermarkText,
+              enableLookBadge: params.enableLookBadge,
+            },
+          })
+        : null;
+
+      if (sceneCacheKey && !hasAnyJLCutRequest) {
+        const cachedNorm = await localMediaCache.get(sceneCacheKey);
+        if (cachedNorm && cachedNorm.byteLength > 1024) {
+          report(
+            `Tái dùng Cache local cho SC-0${scene.sceneNumber} (${i + 1}/${effectiveScenes.length})...`,
+            i,
+            `Cache hit SC-0${scene.sceneNumber}`
+          );
+          await ffmpeg.writeFile(normName, cachedNorm);
+          const cachedDur = Number(scene.trimDurationSec);
+          const estDur =
+            Number.isFinite(cachedDur) && cachedDur > 0.5
+              ? cachedDur
+              : await probeVideoDurationSec(scene.videoUrl);
+          normalizedFiles.push(normName);
+          normalizedDurations.push(Math.max(0.5, Number(estDur.toFixed(2))));
+          sceneSpeakingFlags.push(isSceneSpeaking);
+          continue;
+        }
+      }
       const isTalkingClip =
         keepNativeAudio &&
         (scene.speakingMode === "veo_lip_sync" ||
           params.briefDeliveryMode === "veo_talking_head");
       const useKenBurns = Boolean(sceneV2?.kenBurns?.enabled && !isTalkingClip);
-      const colorFilter = getColorFilterExpr(params.colorPreset);
+      const cameraTransform = buildCameraTransformFilterExpr(sceneV2?.transform);
+      const tfPrefix = cameraTransform.filter
+        ? `${cameraTransform.filter},`
+        : "";
 
       let rawName: string | null = null;
+      let precutName: string | null = null;
       let kbImgName: string | null = null;
+      let rawDuration = 4;
+      let safeStart = 0;
+      let sourceEndSec = 4;
       let inputArgs: string[] = [];
       let speedFactor = 1;
+      let muteSceneNativeAudio = false;
+      let baseOutDur = 4;
       let outDur = 4;
+      let freezePlan: FreezeFramePlan = {
+        active: false,
+        mode: "none",
+        atSec: 0,
+        holdSec: 0,
+        outDurSec: 4,
+      };
       let videoChain = "";
+      let sceneProbedHdrForGrading: HdrProbeInfo | null = null;
 
       if (useKenBurns) {
         const imgUrl = sceneV2!.kenBurns!.imageUrl?.trim();
@@ -281,7 +571,15 @@ async function executeAutoEditRender(
           targetH,
           config: sceneV2!.kenBurns!,
         });
+        baseOutDur = kb.durationSec;
         outDur = kb.durationSec;
+        freezePlan = {
+          active: false,
+          mode: "none",
+          atSec: 0,
+          holdSec: 0,
+          outDurSec: outDur,
+        };
         inputArgs = [
           "-loop",
           "1",
@@ -292,18 +590,27 @@ async function executeAutoEditRender(
           "-i",
           kbImgName,
         ];
-        videoChain = `[0:v]${kb.filter}${colorFilter ? `,${colorFilter}` : ""},fps=${targetFps}[bg0]`;
+        videoChain = `[0:v]${tfPrefix}${kb.filter},fps=${targetFps}[bg0]`;
       } else {
         rawName = sc(`raw_${i}.mp4`);
 
-        const rawDuration = await probeVideoDurationSec(scene.videoUrl);
+        rawDuration = await probeVideoDurationSec(scene.videoUrl);
         ctx.throwIfCancelled();
         await ffmpeg.writeFile(rawName, await fetchFile(scene.videoUrl));
         ctx.throwIfCancelled();
 
+        // COL14: Probe HDR metadata on raw scene only when HDR -> SDR is enabled (0 extra cost when OFF)
+        if (params.v2Config?.colorGrading?.hdrToSdr?.enabled && rawName) {
+          const probeLogs: string[] = [];
+          ctx.setLogHandler((e) => probeLogs.push(e.message));
+          await ffmpeg.exec(["-i", rawName]).catch(() => 1);
+          ctx.setLogHandler(null);
+          sceneProbedHdrForGrading = detectHdrMetadataFromLogs(probeLogs);
+        }
+
         const manualStart = Number(scene.trimStartSec);
         const manualDur = Number(scene.trimDurationSec);
-        let safeStart =
+        safeStart =
           Number.isFinite(manualStart) && manualStart > 0 ? manualStart : 0;
 
         // Smart Web Audio leading-silence trim (max 0.40s, leaves 0.12s before first syllable, NEVER trims final 0.8s)
@@ -314,117 +621,590 @@ async function executeAutoEditRender(
           }
         }
 
-        const effectiveRawDur =
+        let effectiveRawDur =
           Number.isFinite(manualDur) && manualDur > 0.5
             ? Math.min(manualDur, Math.max(1, rawDuration - safeStart))
             : Math.max(1, rawDuration - safeStart);
+        sourceEndSec = Number((safeStart + effectiveRawDur).toFixed(3));
 
-        if (safeStart > 0) inputArgs.push("-ss", String(safeStart));
-        inputArgs.push("-i", rawName);
-        if (Number.isFinite(manualDur) && manualDur > 0.5) {
-          inputArgs.push("-t", String(manualDur));
+        const isVeoLipSync =
+          scene.speakingMode === "veo_lip_sync" ||
+          params.briefDeliveryMode === "veo_talking_head";
+
+        // AUD13 (Silence Removal) / CUT01 (Smart Jump Cut): synchronous video+audio cut before speed/camera/freeze/overlays
+        if (sceneV2?.silenceRemoval?.enabled || sceneV2?.smartJumpCut?.enabled) {
+          const rawSilenceIntervals =
+            sceneV2.verifiedSilenceIntervals &&
+            sceneV2.verifiedSilenceIntervals.length > 0
+              ? sceneV2.verifiedSilenceIntervals
+              : await detectSilenceIntervalsFromMediaUrl(scene.videoUrl);
+          ctx.throwIfCancelled();
+          const postTrimSilences = remapSilenceIntervalsAfterTrim(
+            rawSilenceIntervals,
+            {
+              trimStartSec: safeStart,
+              effectiveRawDurSec: effectiveRawDur,
+              speedFactor: 1,
+            }
+          );
+          const silencePlan = computeSilenceRemovalPlan({
+            postTrimDurSec: effectiveRawDur,
+            verifiedSilenceIntervals: postTrimSilences,
+            silenceRemoval: sceneV2.silenceRemoval,
+            smartJumpCut: sceneV2.smartJumpCut,
+            isVeoLipSync,
+          });
+          if (silencePlan.active) {
+            precutName = sc(`precut_${i}.mp4`);
+            const preInArgs: string[] = [];
+            if (safeStart > 0) preInArgs.push("-ss", String(safeStart));
+            if (Number.isFinite(manualDur) && manualDur > 0.5) {
+              preInArgs.push("-t", String(manualDur));
+            }
+            preInArgs.push("-i", rawName);
+            const cutGraph = buildSilenceCutFilterGraph({
+              plan: silencePlan,
+              hasAudio: keepNativeAudio,
+              targetW,
+              targetH,
+              targetFps,
+            });
+            if (cutGraph.filterGraph) {
+              const preCode = await ffmpeg.exec([
+                ...preInArgs,
+                "-filter_complex",
+                cutGraph.filterGraph,
+                "-map",
+                cutGraph.videoOutLabel,
+                ...(cutGraph.audioOutLabel ? ["-map", cutGraph.audioOutLabel] : []),
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-crf",
+                crf,
+                "-pix_fmt",
+                "yuv420p",
+                ...(cutGraph.audioOutLabel
+                  ? ["-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "128k"]
+                  : ["-an"]),
+                precutName,
+              ]);
+              if (preCode === 0) {
+                effectiveRawDur = silencePlan.outputDurSec;
+              } else {
+                precutName = null;
+              }
+            }
+          }
         }
 
-        const useRamp =
-          !isTalkingClip &&
-          !keepNativeAudio &&
-          scene.speedProfile === "ramp_editorial" &&
-          effectiveRawDur >= 3;
-        speedFactor = useRamp
-          ? 1
-          : isTalkingClip
-            ? 1
-            : scene.speed && scene.speed !== 1
-              ? Number(scene.speed)
-              : 1;
+        // Pre-export Preflight Gate for TIME02/TIME03 (enforces exact desktop/mobile caps before running WASM)
+        if (sceneV2?.reverse?.enabled || sceneV2?.boomerang?.enabled) {
+          const scenePreflight = runRenderPreflight({
+            sceneCount: effectiveScenes.length,
+            exportQuality: params.exportQuality,
+            transitionMode: params.transitionMode,
+            briefDeliveryMode: params.briefDeliveryMode,
+            hasVeoLipSyncScene: isTalkingClip,
+            v2: { sceneEffects: [sceneV2] },
+            sceneSourceDurations: { [scene.sceneNumber]: effectiveRawDur },
+          });
+          if (!scenePreflight.canProceed) {
+            throw new Error(
+              scenePreflight.messages.find((m) => m.severity === "blocker")
+                ?.message || "Vượt giới hạn an toàn Reverse/Boomerang."
+            );
+          }
+        }
 
-        outDur = effectiveRawDur / speedFactor;
-        const scaleCrop = `scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH}`;
+        if (precutName) {
+          inputArgs.push("-i", precutName);
+        } else {
+          if (safeStart > 0) inputArgs.push("-ss", String(safeStart));
+          if (Number.isFinite(manualDur) && manualDur > 0.5) {
+            inputArgs.push("-t", String(manualDur));
+          }
+          inputArgs.push("-i", rawName);
+        }
+        const speedPlan = resolveSceneSpeedPlan({
+          effectiveRawDurSec: effectiveRawDur,
+          legacySpeed: scene.speed,
+          legacySpeedProfile: scene.speedProfile,
+          isVeoLipSync,
+          keepNativeAudio,
+          reverse: sceneV2?.reverse,
+          boomerang: sceneV2?.boomerang,
+          timeLapse: sceneV2?.timeLapse,
+          speedCurve: sceneV2?.speedCurve,
+          targetFps,
+        });
+        speedFactor = speedPlan.effectiveSpeed;
+        baseOutDur = speedPlan.baseOutDurSec;
+        muteSceneNativeAudio = speedPlan.muteNativeAudio;
+
+        let postTrimSilenceIntervals:
+          | Array<{ startSec: number; endSec: number }>
+          | undefined;
+        if (sceneV2?.freezeFrame?.enabled && isTalkingClip) {
+          const rawSilenceIntervals =
+            sceneV2.verifiedSilenceIntervals &&
+            sceneV2.verifiedSilenceIntervals.length > 0
+              ? sceneV2.verifiedSilenceIntervals
+              : await detectSilenceIntervalsFromMediaUrl(scene.videoUrl);
+          ctx.throwIfCancelled();
+          postTrimSilenceIntervals = remapSilenceIntervalsAfterTrim(
+            rawSilenceIntervals,
+            {
+              trimStartSec: safeStart,
+              effectiveRawDurSec: effectiveRawDur,
+              speedFactor: speedPlan.effectiveSpeed,
+            }
+          );
+        }
+
+        freezePlan = resolveFreezeFramePlan({
+          freezeFrame: sceneV2?.freezeFrame,
+          baseOutDurSec: baseOutDur,
+          isVeoLipSync: isTalkingClip,
+          verifiedSilenceIntervals: postTrimSilenceIntervals,
+        });
+        outDur = freezePlan.outDurSec;
+
+        const reframeRes = buildCameraReframeFilter({
+          cfg: sceneV2?.reframe,
+          targetW,
+          targetH,
+        });
+        const scaleCrop = reframeRes.applied && reframeRes.filter
+          ? reframeRes.filter
+          : exportOpts?.fitMode && exportOpts.fitMode !== "fill"
+            ? buildAspectScaleFilter({
+                targetW,
+                targetH,
+                fitMode: exportOpts.fitMode,
+              })
+            : `scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH}`;
+        const stabilizeRes = buildCameraStabilizeFilter(sceneV2?.stabilize);
+        const shakeRes = buildCameraShakeFilter({
+          cfg: sceneV2?.shake,
+          targetW,
+          targetH,
+          isVeoLipSync: isTalkingClip,
+        });
+        const stabPrefix = stabilizeRes.applied && stabilizeRes.filter
+          ? `${stabilizeRes.filter},`
+          : "";
         const cameraZoom = buildCameraZoomFilterExpr({
           targetW,
           targetH,
-          clipDurationSec: outDur,
+          clipDurationSec: baseOutDur,
           isVeoLipSync: isTalkingClip,
+          keyframes: sceneV2?.keyframes,
           punchIn: sceneV2?.punchIn,
           smoothZoom: sceneV2?.smoothZoom,
           pan: sceneV2?.pan,
           tilt: sceneV2?.tilt,
         });
 
-        if (useRamp) {
-          const t1 = Number((effectiveRawDur * 0.22).toFixed(2));
-          const t2 = Number((effectiveRawDur * 0.78).toFixed(2));
-          const d1 = t1 / 1.35;
-          const d2 = (t2 - t1) / 0.85;
-          const d3 = Math.max(0.4, effectiveRawDur - t2) / 1.3;
-          outDur = d1 + d2 + d3;
-          const colorSuffix = colorFilter ? `,${colorFilter}` : "";
-          const camSuffix = cameraZoom.filter ? `,${cameraZoom.filter}` : "";
-          videoChain = `[0:v]${scaleCrop}${colorSuffix},fps=${targetFps},split=3[s1][s2][s3];[s1]trim=0:${t1},setpts=(PTS-STARTPTS)/1.35[v1];[s2]trim=${t1}:${t2},setpts=(PTS-STARTPTS)/0.85[v2];[s3]trim=${t2},setpts=(PTS-STARTPTS)/1.30[v3];[v1][v2][v3]concat=n=3:v=1:a=0${camSuffix},fps=${targetFps}[bg0]`;
+        const isReverseOrBoomerang =
+          speedPlan.mode === "reverse" || speedPlan.mode === "boomerang";
+        const isSegmentedSpeed =
+          speedPlan.mode === "speed_curve" ||
+          speedPlan.mode === "ramp_editorial";
+
+        if (isReverseOrBoomerang) {
+          const rbGraph = buildReverseBoomerangVideoGraph({
+            inputLabel: `[pre_rb_${i}]`,
+            outputLabel: `[rb_out_${i}]`,
+            mode: speedPlan.mode as "reverse" | "boomerang",
+            targetFps,
+            sceneIndex: i,
+          });
+          const preRbChain = `[0:v]${tfPrefix}${stabPrefix}${scaleCrop}[pre_rb_${i}]`;
+          if (freezePlan.active) {
+            const freezeInputLabel = cameraZoom.filter
+              ? `[pre_frz_${i}]`
+              : `[rb_out_${i}]`;
+            const camStage = cameraZoom.filter
+              ? `[rb_out_${i}]${cameraZoom.filter}[pre_frz_${i}];`
+              : "";
+            const freezeGraph = buildFreezeFrameVideoGraph({
+              inputLabel: freezeInputLabel,
+              outputLabel: `[frz_out_${i}]`,
+              plan: freezePlan,
+              sceneIndex: i,
+            });
+            videoChain = `${preRbChain};${rbGraph};${camStage}${freezeGraph};[frz_out_${i}]fps=${targetFps}[bg0]`;
+          } else {
+            const postParts: string[] = [];
+            if (cameraZoom.filter) postParts.push(cameraZoom.filter);
+            postParts.push(`fps=${targetFps}`);
+            videoChain = `${preRbChain};${rbGraph};[rb_out_${i}]${postParts.join(",")}[bg0]`;
+          }
+        } else if (isSegmentedSpeed) {
+          const speedCurveGraph = buildSpeedCurveVideoGraph({
+            inputLabel: `[pre_spd_${i}]`,
+            outputLabel: `[spd_out_${i}]`,
+            segments: speedPlan.segments,
+            sceneIndex: i,
+          });
+          const preSpeedChain = `[0:v]${tfPrefix}${stabPrefix}${scaleCrop},settb=1/10000,setpts=PTS-STARTPTS[pre_spd_${i}]`;
+          if (freezePlan.active) {
+            const freezeInputLabel = cameraZoom.filter
+              ? `[pre_frz_${i}]`
+              : `[spd_out_${i}]`;
+            const camStage = cameraZoom.filter
+              ? `[spd_out_${i}]${cameraZoom.filter}[pre_frz_${i}];`
+              : "";
+            const freezeGraph = buildFreezeFrameVideoGraph({
+              inputLabel: freezeInputLabel,
+              outputLabel: `[frz_out_${i}]`,
+              plan: freezePlan,
+              sceneIndex: i,
+            });
+            videoChain = `${preSpeedChain};${speedCurveGraph};${camStage}${freezeGraph};[frz_out_${i}]fps=${targetFps}[bg0]`;
+          } else {
+            const postParts: string[] = [];
+            if (cameraZoom.filter) postParts.push(cameraZoom.filter);
+            postParts.push(`fps=${targetFps}`);
+            videoChain = `${preSpeedChain};${speedCurveGraph};[spd_out_${i}]${postParts.join(",")}[bg0]`;
+          }
         } else {
-          const baseFilters: string[] = [scaleCrop];
-          if (speedFactor !== 1) {
-            baseFilters.push(`setpts=PTS/${speedFactor.toFixed(2)}`);
+          const preFilters: string[] = [];
+          if (cameraTransform.filter) {
+            preFilters.push(cameraTransform.filter);
+          }
+          if (stabilizeRes.applied && stabilizeRes.filter) {
+            preFilters.push(stabilizeRes.filter);
+          }
+          preFilters.push(scaleCrop);
+          if (speedPlan.mode === "time_lapse") {
+            preFilters.push(`setpts=(PTS-STARTPTS)/${speedPlan.effectiveSpeed}`);
+          } else if (speedFactor !== 1) {
+            preFilters.push(`setpts=(PTS-STARTPTS)/${speedFactor.toFixed(2)}`);
+          } else if (
+            freezePlan.active ||
+            cameraZoom.appliedEffectId === "CAM12" ||
+            shakeRes.applied
+          ) {
+            preFilters.push("setpts=PTS-STARTPTS");
           }
           if (cameraZoom.filter) {
-            baseFilters.push(cameraZoom.filter);
+            preFilters.push(cameraZoom.filter);
           }
-          if (colorFilter) baseFilters.push(colorFilter);
-          baseFilters.push(`fps=${targetFps}`);
-          videoChain = `[0:v]${baseFilters.join(",")}[bg0]`;
+          if (shakeRes.applied && shakeRes.filter) {
+            preFilters.push(shakeRes.filter);
+          }
+
+          if (freezePlan.active) {
+            const freezeGraph = buildFreezeFrameVideoGraph({
+              inputLabel: `[pre_frz_${i}]`,
+              outputLabel: `[frz_out_${i}]`,
+              plan: freezePlan,
+              sceneIndex: i,
+            });
+            videoChain = `[0:v]${preFilters.join(",")}[pre_frz_${i}];${freezeGraph};[frz_out_${i}]fps=${targetFps}[bg0]`;
+          } else {
+            preFilters.push(`fps=${targetFps}`);
+            videoChain = `[0:v]${preFilters.join(",")}[bg0]`;
+          }
         }
+      }
+
+      // Unified Color Grading stage ([bg0] -> [bgc]): COL01-21 (incl. P2.2 COL09, COL12-15)
+      let curVideoLabel = "[bg0]";
+      const colorGradingResult = buildColorGradingFilterChain({
+        preset: params.colorPreset,
+        colorV2: params.v2Config?.colorGrading,
+        lutFilePathInMemfs: activeLutPathInMemfs,
+        probedHdr: sceneProbedHdrForGrading,
+        sceneNumber: scene.sceneNumber,
+        inputLabel: "[bg0]",
+        outputLabel: "[bgc]",
+      });
+      if (colorGradingResult.filterGraph) {
+        videoChain = `${videoChain};${colorGradingResult.filterGraph}`;
+        curVideoLabel = "[bgc]";
       }
 
       // Prepare overlay inputs & chains cleanly
       const extraInputArgs: string[] = [];
       const overlayChains: string[] = [];
       let nextInputIdx = 1;
-      let curVideoLabel = "[bg0]";
       const sceneTempPngs: string[] = [];
+
+      // P2.1 Masking & Multi-Layer Compositing (MASK01-08, MASK10-13; max 5 layers/scene)
+      if (sceneV2?.compositing) {
+        const compPlan = resolveSceneCompositingPlan({
+          config: sceneV2.compositing,
+          targetW,
+          targetH,
+          sceneDurSec: outDur,
+        });
+        if (compPlan.active) {
+          const inputMap: CompositingFilterInputMap = { layerInputs: {} };
+
+          const isLikelyImageUrl = (url: string, hint?: "image" | "video"): boolean => {
+            if (hint === "image") return true;
+            if (hint === "video") return false;
+            return /\.(png|jpe?g|webp|gif)(\?.*)?$/i.test(url) || url.startsWith("__");
+          };
+
+          // 1. Subject Mask inputs (MASK11 / MASK12 / MASK13)
+          if (compPlan.subjectMask) {
+            const sm = compPlan.subjectMask;
+            const smMaskName = sc(`sm_mask_${i}.png`);
+            if (sm.maskUrl === "__procedural_koc__") {
+              const maskBytes = await renderProceduralSubjectMaskPng({
+                width: targetW,
+                height: targetH,
+              });
+              await ffmpeg.writeFile(smMaskName, maskBytes);
+            } else {
+              await ffmpeg.writeFile(smMaskName, await fetchFile(sm.maskUrl));
+            }
+            sceneTempPngs.push(smMaskName);
+            extraInputArgs.push("-loop", "1", "-t", outDur.toFixed(2), "-i", smMaskName);
+            inputMap.subjectMaskIdx = nextInputIdx++;
+
+            if (sm.mode === "bg_replace" && sm.replacementBgUrl) {
+              const bgName = sc(`sm_bg_${i}.dat`);
+              if (sm.replacementBgUrl === "__solid_studio__") {
+                const bgBytes = await renderSolidStudioBackgroundPng({
+                  width: targetW,
+                  height: targetH,
+                });
+                await ffmpeg.writeFile(bgName, bgBytes);
+                extraInputArgs.push("-loop", "1", "-t", outDur.toFixed(2), "-i", bgName);
+              } else {
+                await ffmpeg.writeFile(bgName, await fetchFile(sm.replacementBgUrl));
+                if (isLikelyImageUrl(sm.replacementBgUrl)) {
+                  extraInputArgs.push("-loop", "1", "-t", outDur.toFixed(2), "-i", bgName);
+                } else {
+                  extraInputArgs.push("-stream_loop", "-1", "-t", outDur.toFixed(2), "-i", bgName);
+                }
+              }
+              sceneTempPngs.push(bgName);
+              inputMap.replacementBgIdx = nextInputIdx++;
+            } else if (sm.mode === "text_behind" && sm.behindText?.trim()) {
+              const txtName = sc(`sm_txt_${i}.png`);
+              const txtBytes = await renderTextBehindSubjectPng({
+                width: targetW,
+                height: targetH,
+                text: sm.behindText,
+                color: sm.behindTextColor,
+                yPct: sm.behindTextYPct,
+              });
+              await ffmpeg.writeFile(txtName, txtBytes);
+              sceneTempPngs.push(txtName);
+              extraInputArgs.push("-loop", "1", "-t", outDur.toFixed(2), "-i", txtName);
+              inputMap.textBehindIdx = nextInputIdx++;
+            }
+          }
+
+          // 2. Multi-Layer Stack inputs (MASK01-04 PiP, MASK06 Chroma Key, MASK08 Blend, MASK10 Double Exposure)
+          for (let lIdx = 0; lIdx < compPlan.layers.length; lIdx++) {
+            const layer = compPlan.layers[lIdx];
+            const mediaName = sc(`comp_m_${i}_${lIdx}.dat`);
+            await ffmpeg.writeFile(mediaName, await fetchFile(layer.sourceUrl));
+            sceneTempPngs.push(mediaName);
+
+            const isImg = isLikelyImageUrl(layer.sourceUrl, layer.sourceMediaType);
+            if (isImg) {
+              extraInputArgs.push("-loop", "1", "-t", outDur.toFixed(2), "-i", mediaName);
+            } else {
+              extraInputArgs.push("-stream_loop", "-1", "-t", outDur.toFixed(2), "-i", mediaName);
+            }
+            const mediaIdx = nextInputIdx++;
+            let maskIdx: number | undefined;
+
+            if (layer.kind === "pip") {
+              const maskName = sc(`comp_k_${i}_${lIdx}.png`);
+              const maskBytes = await renderShapeMaskPng({
+                width: layer.pixelBounds.w,
+                height: layer.pixelBounds.h,
+                shape: layer.maskShape ?? "rounded_rect",
+                cornerRadiusPct: layer.cornerRadiusPct,
+                featherPx: layer.featherPx,
+              });
+              await ffmpeg.writeFile(maskName, maskBytes);
+              sceneTempPngs.push(maskName);
+              extraInputArgs.push("-loop", "1", "-t", outDur.toFixed(2), "-i", maskName);
+              maskIdx = nextInputIdx++;
+            }
+
+            inputMap.layerInputs[layer.id] = { mediaIdx, maskIdx };
+          }
+
+          const compGraph = buildSceneCompositingFilterGraph({
+            plan: compPlan,
+            baseVideoLabel: curVideoLabel,
+            outputLabel: `[bg_comp_${i}]`,
+            targetW,
+            targetH,
+            targetFps,
+            inputMap,
+          });
+          if (compGraph.filterParts.length > 0) {
+            overlayChains.push(...compGraph.filterParts);
+            curVideoLabel = compGraph.outputLabel;
+          }
+        }
+      }
+
+      const typoV2 = params.v2Config?.typography;
+      const hasWatermark = Boolean(
+        params.enableWatermark && params.watermarkText?.trim()
+      );
 
       // (a) Text Hook / Scene Overlay with Timing (locked to TOP ~16% when Auto-Caption is ON to prevent overlap!)
       const hookStr =
         params.textTimingMode !== "hidden" ? scene.overlayText.trim() : "";
-      const captionChunks =
-        params.enableAutoCaption && scene.voiceText?.trim()
-          ? splitVietnameseCaptions(scene.voiceText, outDur)
+
+      // TXT01 (Word-by-word) / TXT03 (Karaoke) vs legacy 3-chunk Auto-Caption
+      const useWordCaptions = Boolean(
+        typoV2?.wordCaptions?.enabled && params.enableAutoCaption && scene.voiceText?.trim()
+      );
+      const wordCaptionSteps = useWordCaptions
+        ? buildWordCaptionSteps({
+            text: scene.voiceText!,
+            sceneDurSec: baseOutDur,
+            config: typoV2!.wordCaptions!,
+            sceneNumber: scene.sceneNumber,
+            isFirstScene: i === 0,
+          })
+        : [];
+      const rawCaptionChunks =
+        !useWordCaptions && params.enableAutoCaption && scene.voiceText?.trim()
+          ? splitVietnameseCaptions(scene.voiceText, baseOutDur)
           : [];
+      const captionChunks = freezePlan.active
+        ? rawCaptionChunks.map((c) => ({
+            ...c,
+            startSec: mapSceneTimeWithFreeze(c.startSec, freezePlan),
+            endSec: mapSceneTimeWithFreeze(c.endSec, freezePlan),
+          }))
+        : rawCaptionChunks;
+      const mappedWordSteps = freezePlan.active
+        ? wordCaptionSteps.map((s) => ({
+            ...s,
+            startSec: mapSceneTimeWithFreeze(s.startSec, freezePlan),
+            endSec: mapSceneTimeWithFreeze(s.endSec, freezePlan),
+          }))
+        : wordCaptionSteps;
+      const hasAnyCaption = captionChunks.length > 0 || mappedWordSteps.length > 0;
       const effectiveHookPos: AutoEditTextPosition =
-        captionChunks.length > 0 ? "top" : params.textPosition;
+        hasAnyCaption ? "top" : params.textPosition;
 
       if (hookStr) {
-        const hookName = sc(`hook_${i}.png`);
-        const hookPng = await renderVietnameseOverlayPng({
-          text: hookStr,
-          width: targetW,
-          height: targetH,
-          preset: params.textPreset,
-          position: effectiveHookPos,
-        });
-        await ffmpeg.writeFile(hookName, hookPng);
-        sceneTempPngs.push(hookName);
-
         const hookEnd =
           params.textTimingMode === "hook_3_5s"
             ? Number(Math.min(3.5, outDur).toFixed(2))
             : Number(outDur.toFixed(2));
-        const inIdx = nextInputIdx++;
-        const outLbl = `[ov_h_${i}]`;
+        const animCfg = typoV2?.animation;
+        const isTypewriter = Boolean(
+          animCfg?.enabled && animCfg.mode === "typewriter"
+        );
 
-        if (params.enableTextFadeIn && hookEnd >= 0.6) {
-          // Technical Safeguard #2: -loop 1 -t <dur> required so fade=t=in:alpha=1 works on static PNG!
-          extraInputArgs.push("-loop", "1", "-t", String(hookEnd), "-i", hookName);
-          const fadeLbl = `[hf_${i}]`;
-          overlayChains.push(
-            `[${inIdx}:v]format=rgba,fade=t=in:st=0:d=0.25:alpha=1${fadeLbl};${curVideoLabel}${fadeLbl}overlay=0:0:enable='between(t,0,${hookEnd})':eof_action=pass${outLbl}`
-          );
+        if (isTypewriter) {
+          // TXT04: 4-6 progressive word-step PNGs (zero per-pixel geq overhead, 100% FFmpeg 5.1.4 WASM safe)
+          const steps = buildTypewriterStepTexts(hookStr, 5);
+          const revealDur = Math.min(1.5, hookEnd * 0.65);
+          const stepDur = steps.length > 1 ? revealDur / (steps.length - 1) : hookEnd;
+          for (let sIdx = 0; sIdx < steps.length; sIdx++) {
+            const st = Number((sIdx * stepDur).toFixed(3));
+            const en =
+              sIdx === steps.length - 1
+                ? hookEnd
+                : Number(((sIdx + 1) * stepDur).toFixed(3));
+            const twName = sc(`hook_tw_${i}_${sIdx}.png`);
+            const twPng = await renderVietnameseOverlayPng({
+              text: steps[sIdx],
+              width: targetW,
+              height: targetH,
+              preset: params.textPreset,
+              position: effectiveHookPos,
+              highlight: typoV2?.keywordHighlight,
+              safeArea: typoV2?.safeArea,
+              gradient: typoV2?.gradient,
+              styleOverrides: typoV2?.styleOverrides,
+              hasWatermark,
+              hasAutoCaption: hasAnyCaption,
+            });
+            await ffmpeg.writeFile(twName, twPng);
+            sceneTempPngs.push(twName);
+            const inIdx = nextInputIdx++;
+            const outLbl = `[ov_htw_${i}_${sIdx}]`;
+            extraInputArgs.push("-i", twName);
+            overlayChains.push(
+              `${curVideoLabel}[${inIdx}:v]overlay=0:0:enable='between(t,${st},${en})'${outLbl}`
+            );
+            curVideoLabel = outLbl;
+          }
         } else {
-          extraInputArgs.push("-i", hookName);
-          overlayChains.push(
-            `${curVideoLabel}[${inIdx}:v]overlay=0:0:enable='between(t,0,${hookEnd})'${outLbl}`
-          );
+          const hookName = sc(`hook_${i}.png`);
+          const hookPng = await renderVietnameseOverlayPng({
+            text: hookStr,
+            width: targetW,
+            height: targetH,
+            preset: params.textPreset,
+            position: effectiveHookPos,
+            highlight: typoV2?.keywordHighlight,
+            safeArea: typoV2?.safeArea,
+            gradient: typoV2?.gradient,
+            styleOverrides: typoV2?.styleOverrides,
+            hasWatermark,
+            hasAutoCaption: hasAnyCaption,
+          });
+          await ffmpeg.writeFile(hookName, hookPng);
+          sceneTempPngs.push(hookName);
+
+          const inIdx = nextInputIdx++;
+          const outLbl = `[ov_h_${i}]`;
+
+          const fadePlan = buildTextOverlayFadeFilter({
+            durationSec: hookEnd,
+            enableFadeIn: params.enableTextFadeIn,
+            enableFadeOut: Boolean(typoV2?.fadeOut?.enabled),
+            fadeOutDurSec: typoV2?.fadeOut?.durationSec,
+          });
+          const animExpr = buildTextAnimationOverlayExpr({
+            config: animCfg,
+            startSec: 0,
+            endSec: hookEnd,
+            targetW,
+            targetH,
+          });
+
+          const needsLoop = fadePlan.needsLoopInput || animExpr.needsLoop;
+          if (needsLoop) {
+            extraInputArgs.push("-loop", "1", "-t", String(hookEnd), "-i", hookName);
+            const preParts: string[] = [];
+            if (animExpr.preOverlayFilter) preParts.push(animExpr.preOverlayFilter);
+            if (fadePlan.filter && !animExpr.preOverlayFilter?.includes("fade=")) {
+              preParts.push(fadePlan.filter);
+            }
+            const ovX = animExpr.overlayX;
+            const ovY = animExpr.overlayY;
+            if (preParts.length > 0) {
+              const fadeLbl = `[hf_${i}]`;
+              overlayChains.push(
+                `[${inIdx}:v]${preParts.join(",")}${fadeLbl};${curVideoLabel}${fadeLbl}overlay=x='${ovX}':y='${ovY}':enable='between(t,0,${hookEnd})':eof_action=pass${outLbl}`
+              );
+            } else {
+              overlayChains.push(
+                `${curVideoLabel}[${inIdx}:v]overlay=x='${ovX}':y='${ovY}':enable='between(t,0,${hookEnd})':eof_action=pass${outLbl}`
+              );
+            }
+          } else {
+            extraInputArgs.push("-i", hookName);
+            overlayChains.push(
+              `${curVideoLabel}[${inIdx}:v]overlay=0:0:enable='between(t,0,${hookEnd})'${outLbl}`
+            );
+          }
+          curVideoLabel = outLbl;
         }
-        curVideoLabel = outLbl;
       }
 
       // (b) Layer 2 Static Badge PNG (Cart-Pointer Watermark + Left-Mid OOTD LOOK N combined into 1 PNG)
@@ -448,27 +1228,125 @@ async function executeAutoEditRender(
         curVideoLabel = outLbl;
       }
 
-      // (c) Auto-Caption 2–3 short chunks strictly locked to BOTTOM (~76%) so zero overlap with TOP Hook!
-      for (let cIdx = 0; cIdx < captionChunks.length; cIdx++) {
-        const chunk = captionChunks[cIdx];
-        const capName = sc(`cap_${i}_${cIdx}.png`);
-        const capPng = await renderVietnameseOverlayPng({
-          text: chunk.text,
+      // (c) Auto-Caption: either TXT01/TXT03 Word-by-Word/Karaoke OR legacy 2-3 chunks strictly locked to BOTTOM (~76%)
+      if (mappedWordSteps.length > 0) {
+        const isKaraoke = typoV2?.wordCaptions?.mode === "karaoke";
+        const karaokeColor = typoV2?.wordCaptions?.highlightColor || "#fde047";
+        for (let wIdx = 0; wIdx < mappedWordSteps.length; wIdx++) {
+          const step = mappedWordSteps[wIdx];
+          const wName = sc(`wcap_${i}_${wIdx}.png`);
+          const wPng = await renderVietnameseOverlayPng({
+            text: step.displayText,
+            width: targetW,
+            height: targetH,
+            preset: params.textPreset === "fashion_serif" ? "tiktok_pill" : params.textPreset,
+            position: "bottom",
+            compactCaption: true,
+            highlight: isKaraoke ? undefined : typoV2?.keywordHighlight,
+            karaokeActiveWordCount: isKaraoke ? step.activeWordIndexEnd : undefined,
+            karaokeColor: isKaraoke ? karaokeColor : undefined,
+            safeArea: typoV2?.safeArea,
+            gradient: typoV2?.gradient,
+            styleOverrides: typoV2?.styleOverrides,
+            hasWatermark,
+            hasAutoCaption: true,
+          });
+          await ffmpeg.writeFile(wName, wPng);
+          sceneTempPngs.push(wName);
+          const inIdx = nextInputIdx++;
+          const outLbl = `[ov_wc_${i}_${wIdx}]`;
+          extraInputArgs.push("-i", wName);
+          overlayChains.push(
+            `${curVideoLabel}[${inIdx}:v]overlay=0:0:enable='between(t,${step.startSec},${step.endSec})'${outLbl}`
+          );
+          curVideoLabel = outLbl;
+        }
+      } else {
+        for (let cIdx = 0; cIdx < captionChunks.length; cIdx++) {
+          const chunk = captionChunks[cIdx];
+          const capName = sc(`cap_${i}_${cIdx}.png`);
+          const capPng = await renderVietnameseOverlayPng({
+            text: chunk.text,
+            width: targetW,
+            height: targetH,
+            preset: params.textPreset === "fashion_serif" ? "tiktok_pill" : params.textPreset,
+            position: "bottom",
+            compactCaption: true,
+            highlight: typoV2?.keywordHighlight,
+            safeArea: typoV2?.safeArea,
+            gradient: typoV2?.gradient,
+            styleOverrides: typoV2?.styleOverrides,
+            hasWatermark,
+            hasAutoCaption: captionChunks.length > 0,
+          });
+          await ffmpeg.writeFile(capName, capPng);
+          sceneTempPngs.push(capName);
+          const inIdx = nextInputIdx++;
+          const outLbl = `[ov_c_${i}_${cIdx}]`;
+          extraInputArgs.push("-i", capName);
+          overlayChains.push(
+            `${curVideoLabel}[${inIdx}:v]overlay=0:0:enable='between(t,${chunk.startSec},${chunk.endSec})'${outLbl}`
+          );
+          curVideoLabel = outLbl;
+        }
+      }
+
+      // (c2) TXT14: Product Information Card strictly from real DB `products` fields on Scene 1
+      if (i === 0 && typoV2?.productCard?.enabled && params.productInfo) {
+        const cardPng = await renderProductInfoCardPng({
           width: targetW,
           height: targetH,
-          preset: params.textPreset === "fashion_serif" ? "tiktok_pill" : params.textPreset,
-          position: "bottom",
-          compactCaption: true,
+          product: params.productInfo,
+          config: typoV2.productCard,
+          safeAreaEnabled: Boolean(typoV2.safeArea?.enabled),
+          hasTopHook: Boolean(hookStr && effectiveHookPos === "top"),
+          hasAutoCaption: hasAnyCaption,
         });
-        await ffmpeg.writeFile(capName, capPng);
-        sceneTempPngs.push(capName);
-        const inIdx = nextInputIdx++;
-        const outLbl = `[ov_c_${i}_${cIdx}]`;
-        extraInputArgs.push("-i", capName);
-        overlayChains.push(
-          `${curVideoLabel}[${inIdx}:v]overlay=0:0:enable='between(t,${chunk.startSec},${chunk.endSec})'${outLbl}`
-        );
-        curVideoLabel = outLbl;
+        if (cardPng) {
+          const cardName = sc(`prodcard_${i}.png`);
+          await ffmpeg.writeFile(cardName, cardPng);
+          sceneTempPngs.push(cardName);
+          const cardStart = Math.max(0, Math.min(outDur - 0.3, typoV2.productCard.startSec ?? 0.4));
+          const cardEnd = Math.min(
+            outDur,
+            cardStart + Math.max(1.0, Math.min(6.0, typoV2.productCard.durationSec ?? 3.6))
+          );
+          const inIdx = nextInputIdx++;
+          const outLbl = `[ov_pcard_${i}]`;
+          extraInputArgs.push("-i", cardName);
+          overlayChains.push(
+            `${curVideoLabel}[${inIdx}:v]overlay=0:0:enable='between(t,${cardStart.toFixed(2)},${cardEnd.toFixed(2)})'${outLbl}`
+          );
+          curVideoLabel = outLbl;
+        }
+      }
+
+      // (c3) TXT13: Animated CTA cart pill in final 2.5-3.0s on the last scene
+      if (i === effectiveScenes.length - 1 && typoV2?.animatedCta?.enabled) {
+        const ctaExpr = buildAnimatedCtaOverlayExpr({
+          totalDurSec: outDur,
+          config: typoV2.animatedCta,
+        });
+        if (ctaExpr.active) {
+          const ctaPng = await renderAnimatedCtaPng({
+            width: targetW,
+            height: targetH,
+            text: typoV2.animatedCta.text?.trim() || "Chốt ngay giỏ hàng ↓",
+            safeAreaEnabled: Boolean(typoV2.safeArea?.enabled),
+            hasAutoCaption: hasAnyCaption,
+            hasWatermark,
+          });
+          const ctaName = sc(`cta_${i}.png`);
+          await ffmpeg.writeFile(ctaName, ctaPng);
+          sceneTempPngs.push(ctaName);
+          const inIdx = nextInputIdx++;
+          const outLbl = `[ov_cta_${i}]`;
+          extraInputArgs.push("-i", ctaName);
+          overlayChains.push(
+            `${curVideoLabel}[${inIdx}:v]overlay=x=0:y='${ctaExpr.overlayY}':enable='between(t,${ctaExpr.startSec},${ctaExpr.endSec})'${outLbl}`
+          );
+          curVideoLabel = outLbl;
+        }
       }
 
       // (d) Top-Left PiP Product / Anti-Hype Score Card on Scene 1 (first 3.8s)
@@ -494,6 +1372,72 @@ async function executeAutoEditRender(
         }
       }
 
+      // (e) TXT12: Built-in Canvas Animated Stickers (max 3/scene, safe-area clamped)
+      const sceneStickers = (typoV2?.stickers ?? [])
+        .filter(
+          (st) =>
+            st.enabled &&
+            ((st.sceneNumber ?? effectiveScenes[0]?.sceneNumber ?? 1) ===
+              scene.sceneNumber ||
+              (st.sceneNumber === 0 && i === 0))
+        )
+        .slice(0, MAX_STICKERS_PER_SCENE);
+      for (let sIdx = 0; sIdx < sceneStickers.length; sIdx++) {
+        const st = sceneStickers[sIdx];
+        const stPng = await renderAnimatedStickerPng({
+          presetId: st.presetId,
+          customLabel: st.customLabel,
+          sizePx: st.sizePx,
+        });
+        const stName = sc(`stk_${i}_${sIdx}.png`);
+        await ffmpeg.writeFile(stName, stPng);
+        sceneTempPngs.push(stName);
+        const inIdx = nextInputIdx++;
+        const outLbl = `[ov_stk_${i}_${sIdx}]`;
+        extraInputArgs.push("-loop", "1", "-t", outDur.toFixed(2), "-i", stName);
+        const stFilter = buildStickerOverlayFilter({
+          config: st,
+          baseLabel: curVideoLabel,
+          stickerInputIdx: inIdx,
+          outputLabel: outLbl,
+          targetW,
+          targetH,
+          sceneDurSec: outDur,
+        });
+        overlayChains.push(stFilter.filter);
+        curVideoLabel = outLbl;
+      }
+
+      // (f) TXT15: Horizontal Scrolling Text Marquee (safe-area aware, 0 text clipping)
+      if (typoV2?.marquee?.enabled && typoV2.marquee.text?.trim()) {
+        const marq = await renderMarqueeStripPng({
+          text: typoV2.marquee.text,
+          targetW,
+          targetH,
+          textColor: typoV2.marquee.textColor,
+          bgColor: typoV2.marquee.bgColor,
+        });
+        const marqName = sc(`marq_${i}.png`);
+        await ffmpeg.writeFile(marqName, marq.png);
+        sceneTempPngs.push(marqName);
+        const inIdx = nextInputIdx++;
+        const outLbl = `[ov_marq_${i}]`;
+        extraInputArgs.push("-loop", "1", "-t", outDur.toFixed(2), "-i", marqName);
+        const marqFilter = buildMarqueeOverlayFilter({
+          config: typoV2.marquee,
+          stripWidth: marq.stripWidth,
+          stripHeight: marq.stripHeight,
+          baseLabel: curVideoLabel,
+          marqueeInputIdx: inIdx,
+          outputLabel: outLbl,
+          targetW,
+          targetH,
+          sceneDurSec: outDur,
+        });
+        overlayChains.push(marqFilter.filter);
+        curVideoLabel = outLbl;
+      }
+
       const fullVideoGraph = [
         videoChain,
         ...overlayChains,
@@ -507,19 +1451,22 @@ async function executeAutoEditRender(
         "ultrafast",
         "-crf",
         crf,
+        ...rateExtraArgs,
+        "-metadata:s:v:0",
+        "rotate=0",
       ];
 
       if (keepNativeAudio) {
-        if (useKenBurns) {
-          // Static image has no audio stream: synthesize silent AAC via anullsrc directly
+        if (useKenBurns || muteSceneNativeAudio) {
+          // Static image or muted TIME05/TIME06 clip: synthesize exact-length silent AAC via anullsrc directly
           const nullIdx = nextInputIdx;
-          const kbAudioCode = await ffmpeg.exec([
+          const silentAudioCode = await ffmpeg.exec([
             ...inputArgs,
             ...extraInputArgs,
             "-f",
             "lavfi",
             "-t",
-            Math.max(1, outDur).toFixed(2),
+            Math.max(0.4, outDur).toFixed(2),
             "-i",
             "anullsrc=channel_layout=stereo:sample_rate=44100",
             "-filter_complex",
@@ -540,9 +1487,9 @@ async function executeAutoEditRender(
             "-shortest",
             normName,
           ]);
-          if (kbAudioCode !== 0) {
+          if (silentAudioCode !== 0) {
             throw new Error(
-              `Chuẩn hóa cảnh SC-0${scene.sceneNumber} (Ken Burns) thất bại (mã FFmpeg ${kbAudioCode}).`
+              `Chuẩn hóa cảnh SC-0${scene.sceneNumber}${useKenBurns ? " (Ken Burns)" : ""} thất bại (mã FFmpeg ${silentAudioCode}).`
             );
           }
         } else {
@@ -550,7 +1497,13 @@ async function executeAutoEditRender(
             speedFactor !== 1 && speedFactor >= 0.5 && speedFactor <= 2.0
               ? `atempo=${speedFactor.toFixed(2)},`
               : "";
-          const audioGraph = `[0:a]${tempoFilter}aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[aout]`;
+          const audioGraph = buildFreezeFrameAudioGraph({
+            inputStream: "[0:a]",
+            outputLabel: "[aout]",
+            tempoFilter,
+            plan: freezePlan,
+            sceneIndex: i,
+          });
 
           const normCode = await ffmpeg.exec([
             ...inputArgs,
@@ -583,7 +1536,7 @@ async function executeAutoEditRender(
               "-f",
               "lavfi",
               "-t",
-              Math.max(1, outDur).toFixed(2),
+              Math.max(0.4, outDur).toFixed(2),
               "-i",
               "anullsrc=channel_layout=stereo:sample_rate=44100",
               "-filter_complex",
@@ -630,9 +1583,13 @@ async function executeAutoEditRender(
         }
       }
 
-      // Immediately release raw clip / Ken Burns source image & temporary PNGs from WASM RAM
-      if (rawName) {
+      // Immediately release raw clip / precut / Ken Burns source image & temporary PNGs from WASM RAM
+      // (Keep rawName until J/L-Cut audio build ONLY when J/L-Cut is requested)
+      if (rawName && !hasAnyJLCutRequest) {
         await ffmpeg.deleteFile(rawName).catch(() => {});
+      }
+      if (precutName) {
+        await ffmpeg.deleteFile(precutName).catch(() => {});
       }
       if (kbImgName) {
         await ffmpeg.deleteFile(kbImgName).catch(() => {});
@@ -641,27 +1598,72 @@ async function executeAutoEditRender(
         await ffmpeg.deleteFile(p).catch(() => {});
       }
 
+      // REN02: Store normalized scene MP4 into local IndexedDB cache (0 R2 upload)
+      if (sceneCacheKey && !hasAnyJLCutRequest) {
+        try {
+          const normRaw = await ffmpeg.readFile(normName);
+          const normBytes =
+            typeof normRaw === "string"
+              ? new TextEncoder().encode(normRaw)
+              : new Uint8Array(normRaw);
+          await localMediaCache.set(sceneCacheKey, normBytes, "norm_scene");
+        } catch {
+          // Non-fatal: cache storage failure never blocks render
+        }
+      }
+
       normalizedFiles.push(normName);
-      normalizedDurations.push(Math.max(1, outDur));
-      sceneSpeakingFlags.push(
-        scene.speakingMode === "veo_lip_sync" ||
-          (params.briefDeliveryMode === "voiceover_broll" &&
-            Boolean(audioConfig.voiceoverAudioUrl))
-      );
+      normalizedDurations.push(Math.max(0.4, outDur));
+      sceneRawMetas.push({
+        sceneNumber: scene.sceneNumber,
+        rawName: hasAnyJLCutRequest ? rawName : null,
+        rawDurationSec: rawDuration,
+        sourceStartSec: safeStart,
+        sourceEndSec,
+        hasAudio: Boolean(keepNativeAudio && !muteSceneNativeAudio && !useKenBurns),
+        isVeoLipSync: Boolean(
+          scene.speakingMode === "veo_lip_sync" ||
+            params.briefDeliveryMode === "veo_talking_head"
+        ),
+        effectiveSpeed: speedFactor,
+        jCutLeadSec: sceneV2?.jCutLeadSec ?? 0,
+        lCutTailSec: sceneV2?.lCutTailSec ?? 0,
+      });
+      sceneSpeakingFlags.push(isSceneSpeaking);
     }
 
-    // Audio assets & Dynamic Ducking helpers (shared between Unified xfade pass & Pass 3 fallback/cut)
-    const hasVoice = Boolean(audioConfig.voiceoverAudioUrl);
-    const hasMusic = Boolean(audioConfig.musicFile || audioConfig.bgmTrackUrl);
+    // Audio assets & Unified 5-Track Mixer helpers (shared between Unified xfade pass & Pass 3 fallback/cut)
+    const audioMixerV2 = params.v2Config?.audioMixer;
+    const ambienceCfg = audioMixerV2?.ambience;
+    const hasVoice = muteOutput ? false : Boolean(audioConfig.voiceoverAudioUrl);
+    const hasMusic = muteOutput ? false : Boolean(audioConfig.musicFile || audioConfig.bgmTrackUrl);
+    const hasAmbienceSource = muteOutput
+      ? false
+      : Boolean(
+          ambienceCfg?.enabled &&
+            (audioConfig.ambienceFile ||
+              (ambienceCfg.url && ambienceCfg.url.trim().length > 0))
+        );
     const bgmBaseVol = Math.max(0, Math.min(1, audioConfig.bgmVolumePct / 100));
-    const useMusic = hasMusic && bgmBaseVol > 0.01;
+    const trackStates = resolveEffectiveTrackStates({
+      tracks: audioMixerV2?.tracks,
+      hasVoice,
+      bgmVolumePct: audioConfig.bgmVolumePct,
+    });
+    const useVoice = hasVoice && trackStates.voice.audible;
+    const useMusic =
+      hasMusic &&
+      (bgmBaseVol > 0.01 || Boolean(audioMixerV2?.ducking?.enabled)) &&
+      trackStates.bgm.audible;
+    const useAmbience = hasAmbienceSource && trackStates.ambience.audible;
     let voiceLoaded = false;
     let bgmLoaded = false;
+    let ambienceLoaded = false;
     let sfxLoaded = false;
 
     const ensureAudioFiles = async (needSfx: boolean) => {
       ctx.throwIfCancelled();
-      if (hasVoice && audioConfig.voiceoverAudioUrl && !voiceLoaded) {
+      if (useVoice && audioConfig.voiceoverAudioUrl && !voiceLoaded) {
         report("Đang tải giọng đọc KOC...", params.scenes.length, "Nạp âm thanh");
         await ffmpeg.writeFile(
           voiceMp3Name,
@@ -677,7 +1679,15 @@ async function executeAutoEditRender(
         await ffmpeg.writeFile(bgmMp3Name, bgmBytes);
         bgmLoaded = true;
       }
-      if (needSfx && !sfxLoaded) {
+      if (useAmbience && !ambienceLoaded) {
+        report("Đang tải âm nền Ambience/ASMR...", params.scenes.length, "Nạp âm thanh");
+        const ambBytes = audioConfig.ambienceFile
+          ? await fetchFile(audioConfig.ambienceFile)
+          : await fetchFile(ambienceCfg!.url!);
+        await ffmpeg.writeFile(ambienceMp3Name, ambBytes);
+        ambienceLoaded = true;
+      }
+      if (needSfx && trackStates.sfx.audible && !sfxLoaded) {
         report(
           `Đang nạp SFX chuyển cảnh (${audioConfig.autoSfxMode})...`,
           params.scenes.length,
@@ -708,25 +1718,6 @@ async function executeAutoEditRender(
             : end;
       }
       return windows;
-    };
-
-    const buildBgmVolumeFilter = (
-      speakingWindows: Array<[number, number]>
-    ): string => {
-      if (
-        audioConfig.enableDynamicDucking &&
-        speakingWindows.length > 0 &&
-        speakingWindows.length < normalizedDurations.length
-      ) {
-        // BGM ducks to 10-12% on talking scenes, breathes up to 38% on silent B-roll!
-        const duckVol = Math.min(0.12, Math.max(0.08, bgmBaseVol));
-        const brollVol = Math.max(0.35, Math.min(0.45, bgmBaseVol * 2.5));
-        const cond = speakingWindows
-          .map(([s, e]) => `between(t,${s},${e})`)
-          .join("+");
-        return `volume='if(${cond},${duckVol.toFixed(2)},${brollVol.toFixed(2)})':eval=frame`;
-      }
-      return `volume=${bgmBaseVol.toFixed(2)}`;
     };
 
     // 2. Optional 50/50 Split-Screen mode (ref-09: hstack 2 selected clips) OR Timeline Stitching
@@ -800,7 +1791,7 @@ async function executeAutoEditRender(
 
       // Compiler-level Timeline Map enforces Veo Lip-Sync cut lock + 1080p >=5 scene guard
       const timelineMap = buildProjectTimelineMap({
-        scenes: params.scenes.map((s, idx) => ({
+        scenes: effectiveScenes.map((s, idx) => ({
           sceneNumber: s.sceneNumber,
           rawDurationSec: normalizedDurations[idx] ?? 8,
           trimStartSec: 0,
@@ -813,55 +1804,64 @@ async function executeAutoEditRender(
       });
       const effectiveTransition = timelineMap.effectiveTransitionMode;
 
-      if (effectiveTransition !== "cut" && normalizedFiles.length >= 2) {
+      if (
+        effectiveTransition !== "cut" &&
+        normalizedFiles.length >= 2 &&
+        !hasAnyPostStitchSmartEdit
+      ) {
         report(
           `Đang ghép chuyển cảnh mượt (${effectiveTransition}) + trộn âm thanh 1 pass (~${Math.round(normalizedDurations.reduce((a, b) => a + b, 0))}s)...`,
           params.scenes.length,
           `Ghép ${effectiveTransition}`
         );
         // Technical Safeguard #2: warm_flash maps to fadewhite (NEVER nonexistent fadeorange!) + warm gradient PNG
-        const xfadeMap: Record<Exclude<AutoEditTransitionMode, "cut">, string> = {
-          dissolve: "dissolve",
-          flash_white: "fadewhite",
-          warm_flash: "fadewhite",
-          slide_left: "smoothleft",
-          zoom_in: "zoomin",
-        };
-        const xfadeName = xfadeMap[effectiveTransition] || "dissolve";
-        const transDur = effectiveTransition === "warm_flash" ? 0.3 : 0.35;
+        const xfadeName = resolveXfadeTransitionName(effectiveTransition) || "dissolve";
+        const perCutPlan = resolvePerCutTransitionsPlan({
+          sceneNumbers: effectiveScenes.map((s) => s.sceneNumber),
+          sceneDurations: normalizedDurations,
+          transitionMode: effectiveTransition,
+          transitionsV2: params.v2Config?.transitions,
+        });
         const xfadeInputs: string[] = [];
         for (const f of normalizedFiles) xfadeInputs.push("-i", f);
 
         const videoFilterParts: string[] = [];
-        const audioFilterParts: string[] = [];
         let prevVLabel = "[0:v]";
-        let prevALabel = "[0:a]";
-        let accDuration = normalizedDurations[0];
         cutOffsetsSec.length = 0;
 
         for (let i = 1; i < normalizedFiles.length; i++) {
-          const offset = Math.max(0.5, Number((accDuration - transDur).toFixed(2)));
+          const cut = perCutPlan.cuts[i - 1];
+          const cutDur = cut?.videoOverlapSec ?? (effectiveTransition === "warm_flash" ? 0.3 : 0.35);
+          const offset = cut?.videoOffsetSec ?? 0.1;
           cutOffsetsSec.push(offset);
           const outVLabel =
             i === normalizedFiles.length - 1 ? "[vxfade]" : `[vx${i}]`;
+          const xfadeSegment =
+            buildXfadeFilterSegment({
+              mode: effectiveTransition,
+              durationSec: cutDur,
+              offsetSec: offset,
+            }) || `xfade=transition=${xfadeName}:duration=${cutDur.toFixed(3)}:offset=${offset.toFixed(3)}`;
           videoFilterParts.push(
-            `${prevVLabel}[${i}:v]xfade=transition=${xfadeName}:duration=${transDur}:offset=${offset}${outVLabel}`
+            `${prevVLabel}[${i}:v]${xfadeSegment}${outVLabel}`
           );
           prevVLabel = outVLabel;
-
-          if (keepNativeAudio) {
-            const outALabel =
-              i === normalizedFiles.length - 1 ? "[anat_xf]" : `[ax${i}]`;
-            audioFilterParts.push(
-              `${prevALabel}[${i}:a]acrossfade=d=${transDur}:c1=tri:c2=tri${outALabel}`
-            );
-            prevALabel = outALabel;
-          }
-          accDuration = accDuration + normalizedDurations[i] - transDur;
         }
 
+        const audioTransitionGraph = keepNativeAudio
+          ? buildAnchoredTransitionAudioGraph({
+              plan: perCutPlan,
+              sceneCount: normalizedFiles.length,
+              outputLabel: "[anat_xf]",
+            })
+          : { filterParts: [], outputLabel: "[anat_xf]" };
+        const audioFilterParts = audioTransitionGraph.filterParts;
+
         const useXfadeSfx =
-          audioConfig.autoSfxMode !== "none" && cutOffsetsSec.length > 0;
+          !muteOutput &&
+          audioConfig.autoSfxMode !== "none" &&
+          cutOffsetsSec.length > 0 &&
+          trackStates.sfx.audible;
         await ensureAudioFiles(useXfadeSfx);
 
         let xfadeCode = 1;
@@ -869,11 +1869,13 @@ async function executeAutoEditRender(
           const hasWarmLeak =
             effectiveTransition === "warm_flash" && cutOffsetsSec.length > 0;
           const filterParts: string[] = [...videoFilterParts];
+          let nextXfadeInputIdx = normalizedFiles.length;
+          let curXfadeVideoLabel = "[vxfade]";
 
           if (hasWarmLeak) {
             const leakPng = await renderWarmLightLeakPng(targetW, targetH);
             await ffmpeg.writeFile(warmLeakPngName, leakPng);
-            const leakInputIdx = normalizedFiles.length;
+            const leakInputIdx = nextXfadeInputIdx++;
             xfadeInputs.push("-i", warmLeakPngName);
             const enableExpr = cutOffsetsSec
               .map(
@@ -882,79 +1884,62 @@ async function executeAutoEditRender(
               )
               .join("+");
             filterParts.push(
-              `[vxfade][${leakInputIdx}:v]overlay=0:0:enable='${enableExpr}',format=yuv420p[vfinal]`
+              `${curXfadeVideoLabel}[${leakInputIdx}:v]overlay=0:0:enable='${enableExpr}'[vx_leak]`
+            );
+            curXfadeVideoLabel = "[vx_leak]";
+          }
+
+          // Static "Xu 1m67 Phối Đồ" brand logo overlay AFTER xfade & warm_flash (stays fixed through transitions!)
+          if (useBrandLogo) {
+            await ensureBrandLogoLoaded();
+            const logoInputIdx = nextXfadeInputIdx++;
+            xfadeInputs.push("-i", brandLogoPngName);
+            filterParts.push(
+              `[${logoInputIdx}:v]scale=${brandLogoPlacement.size}:${brandLogoPlacement.size}:flags=lanczos[xu_lg]`,
+              `${curXfadeVideoLabel}[xu_lg]overlay=${brandLogoPlacement.x}:${brandLogoPlacement.y}:format=auto,format=yuv420p[vfinal]`
             );
           } else {
-            filterParts.push(`[vxfade]format=yuv420p[vfinal]`);
+            filterParts.push(`${curXfadeVideoLabel}format=yuv420p[vfinal]`);
           }
 
-          // Unified audio mix inside the exact same xfade pass (zero extra re-encode or mux pass!)
-          // CRITICAL (Real-Browser P0 finding): NEVER attach unbounded `apad` to `amix=duration=first`
-          // inputs — an infinite first input causes FFmpeg 5.1.4 WASM to stall at EOF (~80%)!
-          // `amix=duration=first` natively pads shorter SFX streams until the finite first input ends.
-          const estXfadeDur = Math.max(
-            1,
-            Number(
-              (
-                normalizedDurations.reduce((a, b) => a + b, 0) -
-                transDur * Math.max(0, normalizedFiles.length - 1)
-              ).toFixed(2)
-            )
-          );
-
-          let aInputIdx = normalizedFiles.length + (hasWarmLeak ? 1 : 0);
-          const unifiedMixLabels: string[] = [];
-
-          if (keepNativeAudio) {
-            filterParts.push(...audioFilterParts);
-            const natVol = hasVoice ? "0.20" : "1.0";
-            filterParts.push(`[anat_xf]volume=${natVol}[anat]`);
-            unifiedMixLabels.push("[anat]");
-          }
-
-          if (hasVoice) {
-            xfadeInputs.push("-i", voiceMp3Name);
-            filterParts.push(`[${aInputIdx}:a]volume=1.0[avoice]`);
-            unifiedMixLabels.push("[avoice]");
-            aInputIdx++;
-          }
-
-          if (useMusic) {
-            xfadeInputs.push("-stream_loop", "-1", "-i", bgmMp3Name);
-            const xfadeSpeakingWindows = buildSpeakingWindows(transDur);
-            filterParts.push(
-              `[${aInputIdx}:a]atrim=0:${estXfadeDur},asetpts=PTS-STARTPTS,${buildBgmVolumeFilter(xfadeSpeakingWindows)}[abgm]`
-            );
-            unifiedMixLabels.push("[abgm]");
-            aInputIdx++;
-          }
-
-          if (useXfadeSfx) {
-            const cappedCuts = cutOffsetsSec.slice(0, 5);
-            for (let k = 0; k < cappedCuts.length; k++) {
-              xfadeInputs.push("-i", sfxMp3Name);
-              const delayMs = Math.max(
-                0,
-                Math.round((cappedCuts[k] - 0.08) * 1000)
-              );
-              filterParts.push(
-                `[${aInputIdx}:a]adelay=${delayMs}|${delayMs},volume=0.45[asfx${k}]`
-              );
-              unifiedMixLabels.push(`[asfx${k}]`);
-              aInputIdx++;
+          // Unified 5-track audio mix inside the exact same xfade pass (zero extra re-encode or mux pass!)
+          const estXfadeDur = Math.max(1, perCutPlan.totalDurationSec);
+          const xfadeSpeakingWindows: Array<[number, number]> = [];
+          for (let i = 0; i < normalizedDurations.length; i++) {
+            if (sceneSpeakingFlags[i]) {
+              xfadeSpeakingWindows.push([
+                perCutPlan.sceneProjectStartsSec[i] ?? 0,
+                perCutPlan.sceneProjectEndsSec[i] ?? estXfadeDur,
+              ]);
             }
           }
 
-          let unifiedAudioMapLabel: string | null = null;
-          if (unifiedMixLabels.length === 1) {
-            unifiedAudioMapLabel = unifiedMixLabels[0];
-          } else if (unifiedMixLabels.length > 1) {
-            // CRITICAL: normalize=0 prevents FFmpeg amix from dividing Xu's voice volume by N!
-            filterParts.push(
-              `${unifiedMixLabels.join("")}amix=inputs=${unifiedMixLabels.length}:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]`
-            );
-            unifiedAudioMapLabel = "[aout]";
+          const nativeXfadeActive = keepNativeAudio && trackStates.native.audible;
+          if (nativeXfadeActive) {
+            filterParts.push(...audioFilterParts);
           }
+
+          const xfadeMix = buildUnifiedAudioMixGraph({
+            startInputIdx: nextXfadeInputIdx,
+            timelineDurationSec: estXfadeDur,
+            totalScenes: normalizedDurations.length,
+            speakingWindows: xfadeSpeakingWindows,
+            cutOffsetsSec: useXfadeSfx ? cutOffsetsSec : [],
+            nativeInputLabel: nativeXfadeActive ? audioTransitionGraph.outputLabel : null,
+            voiceFileName: useVoice && voiceLoaded ? voiceMp3Name : null,
+            bgmFileName: useMusic && bgmLoaded ? bgmMp3Name : null,
+            bgmVolumePct: audioConfig.bgmVolumePct,
+            ambienceFileName:
+              useAmbience && ambienceLoaded ? ambienceMp3Name : null,
+            sfxFileName: useXfadeSfx && sfxLoaded ? sfxMp3Name : null,
+            enableDynamicDucking: audioConfig.enableDynamicDucking,
+            audioMixerV2,
+            hasVeoLipSyncScene,
+            briefDeliveryMode: params.briefDeliveryMode,
+          });
+          xfadeInputs.push(...xfadeMix.extraInputs);
+          filterParts.push(...xfadeMix.filterChains);
+          const unifiedAudioMapLabel = xfadeMix.outputLabel;
 
           ctx.throwIfCancelled();
           xfadeCode = await ffmpeg.exec([
@@ -993,130 +1978,577 @@ async function executeAutoEditRender(
       }
     }
 
-    // 3. Final Audio Mixing (for Cut / Split-Screen / xfade Fallback — uses -c:v copy, 0 video re-encode!)
+    // 3. Post-Stitch Smart Editing (CUT03/04 J/L-Cut, CUT09 Insert, CUT05/06/07 Cutaway/B-roll/Reaction) + Final Audio Mixing + CUT10 Loop
     if (!xfadeUnifiedDone) {
-      const useSfx =
-        audioConfig.autoSfxMode !== "none" && cutOffsetsSec.length > 0;
-      await ensureAudioFiles(useSfx);
-
-      const speakingWindows = buildSpeakingWindows(0);
-      const mixInputs: string[] = [...stitchedInputArgs];
-      const mixChains: string[] = [];
-      const mixStreamLabels: string[] = [];
-      let aInputIdx = 1; // 0 is stitched video (+ optional native audio)
-
-      const estConcatDur = Math.max(
+      let currentTimelineDur = Math.max(
         1,
         Number(normalizedDurations.reduce((a, b) => a + b, 0).toFixed(2))
       );
+      let currentSpeakingWindows = buildSpeakingWindows(0);
+      let currentCutOffsets = [...cutOffsetsSec];
 
-      if (keepNativeAudio) {
-        const natVol = hasVoice ? "0.20" : "1.0";
-        mixChains.push(`[0:a]volume=${natVol}[anat]`);
-        mixStreamLabels.push("[anat]");
-      }
+      // 3a. CUT03 (J-Cut) & CUT04 (L-Cut): Build handle-clamped extended native audio track if active
+      let hasJlNativeAudio = false;
+      if (hasAnyJLCutRequest && trackStates.native.audible) {
+        const jlTimelineMap = buildProjectTimelineMap({
+          scenes: sceneRawMetas.map((m) => ({
+            sceneNumber: m.sceneNumber,
+            rawDurationSec: m.rawDurationSec,
+            trimStartSec: m.sourceStartSec,
+            trimDurationSec: Math.max(0.5, m.sourceEndSec - m.sourceStartSec),
+            speed: m.effectiveSpeed,
+            speedProfile: "normal",
+            speakingMode: m.isVeoLipSync ? "veo_lip_sync" : "silent_broll",
+            hasAudioStream: m.hasAudio,
+            jCutLeadSec: m.jCutLeadSec,
+            lCutTailSec: m.lCutTailSec,
+          })),
+          briefDeliveryMode: params.briefDeliveryMode,
+          transitionMode: "cut",
+          keepNativeAudio,
+        });
 
-      if (hasVoice) {
-        mixInputs.push("-i", voiceMp3Name);
-        mixChains.push(`[${aInputIdx}:a]volume=1.0[avoice]`);
-        mixStreamLabels.push("[avoice]");
-        aInputIdx++;
-      }
+        const jlInputs: string[] = [];
+        const jlSpecs: JLCutSceneAudioSpec[] = [];
+        let jlIdx = 0;
+        let projCursor = 0;
+        for (let idx = 0; idx < sceneRawMetas.length; idx++) {
+          const m = sceneRawMetas[idx];
+          const dur = normalizedDurations[idx] ?? 4;
+          const mapped = jlTimelineMap.scenes[idx];
+          if (m.rawName && m.hasAudio) {
+            jlInputs.push("-i", m.rawName);
+            jlSpecs.push({
+              sceneNumber: m.sceneNumber,
+              inputIdx: jlIdx,
+              sourceStartSec: m.sourceStartSec,
+              sourceEndSec: m.sourceEndSec,
+              rawDurationSec: m.rawDurationSec,
+              projectStartSec: Number(projCursor.toFixed(3)),
+              projectEndSec: Number((projCursor + dur).toFixed(3)),
+              effectiveJCutLeadSec: mapped?.effectiveJCutLeadSec ?? 0,
+              effectiveLCutTailSec: mapped?.effectiveLCutTailSec ?? 0,
+              hasAudio: m.hasAudio,
+              isVeoLipSync: m.isVeoLipSync,
+              effectiveSpeed: m.effectiveSpeed,
+            });
+            jlIdx++;
+          }
+          projCursor += dur;
+        }
 
-      if (useMusic) {
-        mixInputs.push("-stream_loop", "-1", "-i", bgmMp3Name);
-        mixChains.push(
-          `[${aInputIdx}:a]atrim=0:${estConcatDur},asetpts=PTS-STARTPTS,${buildBgmVolumeFilter(speakingWindows)}[abgm]`
-        );
-        mixStreamLabels.push("[abgm]");
-        aInputIdx++;
-      }
-
-      if (useSfx) {
-        const cappedCuts = cutOffsetsSec.slice(0, 5);
-        for (let k = 0; k < cappedCuts.length; k++) {
-          mixInputs.push("-i", sfxMp3Name);
-          const delayMs = Math.max(0, Math.round((cappedCuts[k] - 0.08) * 1000));
-          mixChains.push(
-            `[${aInputIdx}:a]adelay=${delayMs}|${delayMs},volume=0.45[asfx${k}]`
+        const jlGraph = buildJLCutAudioGraph({
+          scenes: jlSpecs,
+          totalProjectDurationSec: currentTimelineDur,
+          outputLabel: "[ajl_out]",
+        });
+        if (jlGraph.active && jlGraph.outputLabel) {
+          report(
+            "Đang dựng audio J/L-Cut (khóa handle nguồn & đồng bộ khẩu hình)...",
+            effectiveScenes.length,
+            "J/L-Cut Audio"
           );
-          mixStreamLabels.push(`[asfx${k}]`);
-          aInputIdx++;
+          const jlCode = await ffmpeg.exec([
+            ...jlInputs,
+            "-filter_complex",
+            jlGraph.filterChains.join(";"),
+            "-map",
+            jlGraph.outputLabel,
+            "-c:a",
+            "aac",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-b:a",
+            "128k",
+            jlNativeName,
+          ]);
+          if (jlCode === 0) {
+            hasJlNativeAudio = true;
+          }
+        }
+        // Release raw files kept for J/L-Cut immediately
+        for (const m of sceneRawMetas) {
+          if (m.rawName) {
+            await ffmpeg.deleteFile(m.rawName).catch(() => {});
+          }
         }
       }
 
+      // Materialize stitched base file when CUT09 inserts or CUT05/06/07 overlays are active
+      const insertPlan = resolveInsertShotsPlan({
+        insertShots: smartEditingV2?.insertShots,
+        baseTimelineDurSec: currentTimelineDur,
+      });
+      const prelimOverlayPlan = buildVisualOverlayLayersPlan({
+        cutaways: smartEditingV2?.cutaways,
+        brollOverlays: smartEditingV2?.brollOverlays,
+        timelineDurationSec: insertPlan.newTotalDurSec,
+      });
+
+      const needsVideoMaterialize =
+        insertPlan.inserts.length > 0 || prelimOverlayPlan.layers.length > 0;
+      let currentVideoInputArgs = [...stitchedInputArgs];
+      let reactionAudioReady = false;
+
+      if (needsVideoMaterialize) {
+        const stitchedBaseName = sc("stitched_base.mp4");
+        const matCode = await ffmpeg.exec([
+          ...stitchedInputArgs,
+          "-c",
+          "copy",
+          stitchedBaseName,
+        ]);
+        if (matCode !== 0) {
+          throw new Error(`Chuẩn bị timeline ghép thất bại (mã FFmpeg ${matCode}).`);
+        }
+        currentVideoInputArgs = ["-i", stitchedBaseName];
+
+        // 3b. CUT09 (Insert Shot): Splice inserts into timeline, extending duration & shifting downstream markers
+        if (insertPlan.inserts.length > 0) {
+          report(
+            `Đang chèn ${insertPlan.inserts.length} Insert Shot (CUT09)...`,
+            effectiveScenes.length,
+            "Chèn Insert Shot"
+          );
+          const insInputs: string[] = [...currentVideoInputArgs];
+          const insTempFiles: string[] = [];
+          for (let k = 0; k < insertPlan.inserts.length; k++) {
+            const ins = insertPlan.inserts[k];
+            const insFile = sc(`insert_${k}.mp4`);
+            insTempFiles.push(insFile);
+            await ffmpeg.writeFile(insFile, await fetchFile(ins.sourceUrl));
+            if (ins.sourceStartSec > 0) {
+              insInputs.push("-ss", String(ins.sourceStartSec));
+            }
+            insInputs.push("-t", String(ins.durationSec), "-i", insFile);
+          }
+          const spliceGraph = buildInsertSpliceFilterGraph({
+            inserts: insertPlan.inserts,
+            baseTimelineDurSec: currentTimelineDur,
+            baseHasAudio: keepNativeAudio,
+            firstInsertInputIdx: 1,
+            targetW,
+            targetH,
+            targetFps,
+          });
+          if (spliceGraph.filterGraph) {
+            const stitchedInsName = sc("stitched_ins.mp4");
+            const insCode = await ffmpeg.exec([
+              ...insInputs,
+              "-filter_complex",
+              spliceGraph.filterGraph,
+              "-map",
+              spliceGraph.videoOutLabel,
+              ...(spliceGraph.audioOutLabel ? ["-map", spliceGraph.audioOutLabel] : []),
+              "-c:v",
+              "libx264",
+              "-preset",
+              "ultrafast",
+              "-crf",
+              crf,
+              "-pix_fmt",
+              "yuv420p",
+              ...(spliceGraph.audioOutLabel
+                ? ["-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "128k"]
+                : ["-an"]),
+              stitchedInsName,
+            ]);
+            if (insCode === 0) {
+              currentVideoInputArgs = ["-i", stitchedInsName];
+              currentTimelineDur = insertPlan.newTotalDurSec;
+              currentCutOffsets = currentCutOffsets.map((c) =>
+                mapProjectTimeWithInserts(c, insertPlan.inserts)
+              );
+              currentSpeakingWindows = currentSpeakingWindows.map(([s, e]) => [
+                mapProjectTimeWithInserts(s, insertPlan.inserts),
+                mapProjectTimeWithInserts(e, insertPlan.inserts),
+              ]);
+            }
+          }
+          for (const f of insTempFiles) {
+            await ffmpeg.deleteFile(f).catch(() => {});
+          }
+        }
+
+        // 3c. CUT05 (Cutaway), CUT06 (B-roll Overlay), CUT07 (Reaction): Full-frame overlays preserving A-roll audio
+        const overlayPlan = buildVisualOverlayLayersPlan({
+          cutaways: smartEditingV2?.cutaways,
+          brollOverlays: smartEditingV2?.brollOverlays,
+          timelineDurationSec: currentTimelineDur,
+        });
+        if (overlayPlan.layers.length > 0) {
+          report(
+            `Đang ghép ${overlayPlan.layers.length} lớp B-roll / Cutaway / Reaction...`,
+            effectiveScenes.length,
+            "Chèn B-roll & Cutaway"
+          );
+          const ovInputs: string[] = [...currentVideoInputArgs];
+          const ovTempFiles: string[] = [];
+          for (let k = 0; k < overlayPlan.layers.length; k++) {
+            const layer = overlayPlan.layers[k];
+            const ovFile = sc(`ov_clip_${k}.mp4`);
+            ovTempFiles.push(ovFile);
+            await ffmpeg.writeFile(ovFile, await fetchFile(layer.sourceUrl));
+            if (layer.sourceStartSec > 0) {
+              ovInputs.push("-ss", String(layer.sourceStartSec));
+            }
+            ovInputs.push("-t", String(layer.durationSec), "-i", ovFile);
+          }
+
+          const ovGraph = buildVisualOverlayFilterGraph({
+            layers: overlayPlan.layers,
+            baseVideoLabel: "[0:v]",
+            firstLayerInputIdx: 1,
+            targetW,
+            targetH,
+            targetFps,
+            videoOutLabel: "[vov_final]",
+          });
+
+          const stitchedOvName = sc("stitched_ov.mp4");
+          const ovCode = await ffmpeg.exec([
+            ...ovInputs,
+            "-filter_complex",
+            ovGraph.filterParts.join(";"),
+            "-map",
+            ovGraph.videoOutLabel,
+            ...(keepNativeAudio ? ["-map", "0:a:0?"] : []),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            crf,
+            "-pix_fmt",
+            "yuv420p",
+            ...(keepNativeAudio ? ["-c:a", "copy"] : ["-an"]),
+            stitchedOvName,
+          ]);
+          if (ovCode === 0) {
+            currentVideoInputArgs = ["-i", stitchedOvName];
+          }
+
+          // Optional CUT07 Reaction audio mix track (only for reaction layers with audioMode === "mix")
+          if (ovGraph.reactionAudioChains.length > 0) {
+            const reactChains = ovGraph.reactionAudioChains.map((r) => r.chain);
+            const reactLabels = ovGraph.reactionAudioChains.map((r) => r.label);
+            let reactOut = reactLabels[0];
+            if (reactLabels.length > 1) {
+              reactChains.push(
+                `${reactLabels.join("")}amix=inputs=${reactLabels.length}:duration=longest:dropout_transition=0:normalize=0[areact_all]`
+              );
+              reactOut = "[areact_all]";
+            }
+            const reactCode = await ffmpeg.exec([
+              ...ovInputs,
+              "-filter_complex",
+              reactChains.join(";"),
+              "-map",
+              reactOut,
+              "-t",
+              currentTimelineDur.toFixed(3),
+              "-c:a",
+              "aac",
+              "-ar",
+              "44100",
+              "-ac",
+              "2",
+              "-b:a",
+              "128k",
+              reactionAudioName,
+            ]);
+            if (reactCode === 0) {
+              reactionAudioReady = true;
+            }
+          }
+
+          for (const f of ovTempFiles) {
+            await ffmpeg.deleteFile(f).catch(() => {});
+          }
+        }
+      }
+
+      const useSfx =
+        !muteOutput &&
+        audioConfig.autoSfxMode !== "none" &&
+        currentCutOffsets.length > 0 &&
+        trackStates.sfx.audible;
+      await ensureAudioFiles(useSfx);
+
+      // Build extra audio inputs before Audio Mixer if J/L-cut native audio or Reaction audio is present
+      const preMixerInputs: string[] = [...currentVideoInputArgs];
+      const preMixerChains: string[] = [];
+      let nextAudioIdx = 1;
+      let effectiveNativeInputLabel: string | null =
+        keepNativeAudio && trackStates.native.audible ? "[0:a]" : null;
+
+      if (hasJlNativeAudio && trackStates.native.audible) {
+        preMixerInputs.push("-i", jlNativeName);
+        // Pad J/L-cut native audio to exact post-CUT09 currentTimelineDur (bounded by atrim — never unbounded apad!)
+        // so amix=duration=first + -shortest never truncates a CUT09-extended video!
+        preMixerChains.push(
+          `[${nextAudioIdx}:a]apad,atrim=0:${currentTimelineDur.toFixed(3)},asetpts=PTS-STARTPTS[ajl_pad]`
+        );
+        effectiveNativeInputLabel = "[ajl_pad]";
+        nextAudioIdx++;
+      }
+
+      let reactionInputIdx: number | null = null;
+      if (reactionAudioReady) {
+        preMixerInputs.push("-i", reactionAudioName);
+        reactionInputIdx = nextAudioIdx;
+        nextAudioIdx++;
+      }
+
+      const concatMix = buildUnifiedAudioMixGraph({
+        startInputIdx: nextAudioIdx,
+        timelineDurationSec: currentTimelineDur,
+        totalScenes: normalizedDurations.length,
+        speakingWindows: currentSpeakingWindows,
+        cutOffsetsSec: useSfx ? currentCutOffsets : [],
+        nativeInputLabel: effectiveNativeInputLabel,
+        voiceFileName: useVoice && voiceLoaded ? voiceMp3Name : null,
+        bgmFileName: useMusic && bgmLoaded ? bgmMp3Name : null,
+        bgmVolumePct: audioConfig.bgmVolumePct,
+        ambienceFileName:
+          useAmbience && ambienceLoaded ? ambienceMp3Name : null,
+        sfxFileName: useSfx && sfxLoaded ? sfxMp3Name : null,
+        enableDynamicDucking: audioConfig.enableDynamicDucking,
+        audioMixerV2,
+        hasVeoLipSyncScene,
+        briefDeliveryMode: params.briefDeliveryMode,
+      });
+
+      const mixInputs: string[] = [
+        ...preMixerInputs,
+        ...concatMix.extraInputs,
+      ];
+      const finalMixChains = [...preMixerChains, ...concatMix.filterChains];
+      let finalAudioMapLabel = concatMix.outputLabel;
+
+      if (reactionInputIdx !== null) {
+        if (finalAudioMapLabel) {
+          finalMixChains.push(
+            `${finalAudioMapLabel}[${reactionInputIdx}:a]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout_react]`
+          );
+          finalAudioMapLabel = "[aout_react]";
+        } else {
+          finalAudioMapLabel = `${reactionInputIdx}:a:0`;
+        }
+      }
+
+      const loopPlan = buildLoopEndingFilterGraph({
+        loopEnding: smartEditingV2?.loopEnding,
+        baseDurSec: currentTimelineDur,
+        hasAudio: Boolean(finalAudioMapLabel),
+        targetFps,
+      });
+      const mixTargetMp4 = loopPlan.active ? preLoopMp4Name : outputMp4Name;
+
       let finalCode = 0;
       ctx.throwIfCancelled();
-      if (mixStreamLabels.length === 0) {
-        report("Đang xuất MP4 9:16...", params.scenes.length + 1, "Đóng gói MP4");
-        finalCode = await ffmpeg.exec([
-          ...stitchedInputArgs,
-          "-c:v",
-          "copy",
-          "-movflags",
-          "+faststart",
-          outputMp4Name,
-        ]);
-      } else if (mixStreamLabels.length === 1) {
-        report(
-          "Đang hoàn thiện âm thanh & đóng gói MP4 9:16...",
-          params.scenes.length + 1,
-          "Đóng gói MP4"
-        );
-        finalCode = await ffmpeg.exec([
-          ...mixInputs,
-          "-filter_complex",
-          mixChains.join(";"),
-          "-map",
-          "0:v:0",
-          "-map",
-          mixStreamLabels[0],
-          "-c:v",
-          "copy",
-          "-c:a",
-          "aac",
-          "-b:a",
-          "128k",
-          "-shortest",
-          "-movflags",
-          "+faststart",
-          outputMp4Name,
-        ]);
+      if (useBrandLogo) {
+        await ensureBrandLogoLoaded();
+      }
+      const logoFinalInputArgs = useBrandLogo ? ["-i", brandLogoPngName] : [];
+      const finalVideoEncodeArgs = [
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-crf",
+        crf,
+        ...rateExtraArgs,
+      ];
+
+      if (!finalAudioMapLabel) {
+        report("Đang xuất MP4 9:16...", effectiveScenes.length + 1, "Đóng gói MP4");
+        if (useBrandLogo) {
+          const logoFilter = `[1:v]scale=${brandLogoPlacement.size}:${brandLogoPlacement.size}:flags=lanczos[xu_lg];[0:v][xu_lg]overlay=${brandLogoPlacement.x}:${brandLogoPlacement.y}:format=auto,format=yuv420p[vlogo]`;
+          finalCode = await ffmpeg.exec([
+            ...currentVideoInputArgs,
+            ...logoFinalInputArgs,
+            "-filter_complex",
+            logoFilter,
+            "-map",
+            "[vlogo]",
+            ...finalVideoEncodeArgs,
+            "-an",
+            "-movflags",
+            "+faststart",
+            mixTargetMp4,
+          ]);
+        } else {
+          finalCode = await ffmpeg.exec([
+            ...currentVideoInputArgs,
+            "-map",
+            "0:v:0",
+            "-c:v",
+            "copy",
+            "-an",
+            "-movflags",
+            "+faststart",
+            mixTargetMp4,
+          ]);
+        }
+      } else if (finalMixChains.length === 0) {
+        if (useBrandLogo) {
+          const logoIdx = mixInputs.filter((a) => a === "-i").length;
+          const logoFilter = `[${logoIdx}:v]scale=${brandLogoPlacement.size}:${brandLogoPlacement.size}:flags=lanczos[xu_lg];[0:v][xu_lg]overlay=${brandLogoPlacement.x}:${brandLogoPlacement.y}:format=auto,format=yuv420p[vlogo]`;
+          finalCode = await ffmpeg.exec([
+            ...mixInputs,
+            ...logoFinalInputArgs,
+            "-filter_complex",
+            logoFilter,
+            "-map",
+            "[vlogo]",
+            "-map",
+            finalAudioMapLabel,
+            ...finalVideoEncodeArgs,
+            "-c:a",
+            "aac",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-b:a",
+            "128k",
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            mixTargetMp4,
+          ]);
+        } else {
+          finalCode = await ffmpeg.exec([
+            ...mixInputs,
+            "-map",
+            "0:v:0",
+            "-map",
+            finalAudioMapLabel,
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-b:a",
+            "128k",
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            mixTargetMp4,
+          ]);
+        }
       } else {
         report(
-          `Đang mix ${mixStreamLabels.length} lớp âm thanh (normalize=0 bảo toàn giọng Xu)...`,
-          params.scenes.length + 1,
-          "Mix âm thanh & Đóng gói"
+          concatMix.activeTracks.length > 1
+            ? `Đang mix ${concatMix.activeTracks.length} lớp âm thanh (normalize=0${concatMix.loudnessApplied ? " · loudnorm" : ""})...`
+            : "Đang hoàn thiện âm thanh & đóng gói MP4 9:16...",
+          effectiveScenes.length + 1,
+          concatMix.activeTracks.length > 1
+            ? "Mix âm thanh & Đóng gói"
+            : "Đóng gói MP4"
         );
-        // CRITICAL: normalize=0 prevents FFmpeg amix from dividing Xu's voice volume by N when SFX/BGM are added!
-        mixChains.push(
-          `${mixStreamLabels.join("")}amix=inputs=${mixStreamLabels.length}:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]`
-        );
-        finalCode = await ffmpeg.exec([
-          ...mixInputs,
-          "-filter_complex",
-          mixChains.join(";"),
-          "-map",
-          "0:v:0",
-          "-map",
-          "[aout]",
-          "-c:v",
-          "copy",
-          "-c:a",
-          "aac",
-          "-b:a",
-          "128k",
-          "-shortest",
-          "-movflags",
-          "+faststart",
-          outputMp4Name,
-        ]);
+        if (useBrandLogo) {
+          const logoIdx = mixInputs.filter((a) => a === "-i").length;
+          const combinedChains = [
+            ...finalMixChains,
+            `[${logoIdx}:v]scale=${brandLogoPlacement.size}:${brandLogoPlacement.size}:flags=lanczos[xu_lg]`,
+            `[0:v][xu_lg]overlay=${brandLogoPlacement.x}:${brandLogoPlacement.y}:format=auto,format=yuv420p[vlogo]`,
+          ];
+          finalCode = await ffmpeg.exec([
+            ...mixInputs,
+            ...logoFinalInputArgs,
+            "-filter_complex",
+            combinedChains.join(";"),
+            "-map",
+            "[vlogo]",
+            "-map",
+            finalAudioMapLabel,
+            ...finalVideoEncodeArgs,
+            "-c:a",
+            "aac",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-b:a",
+            "128k",
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            mixTargetMp4,
+          ]);
+        } else {
+          finalCode = await ffmpeg.exec([
+            ...mixInputs,
+            "-filter_complex",
+            finalMixChains.join(";"),
+            "-map",
+            "0:v:0",
+            "-map",
+            finalAudioMapLabel,
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-b:a",
+            "128k",
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            mixTargetMp4,
+          ]);
+        }
       }
 
       if (finalCode !== 0) {
         throw new Error(
           `Xuất MP4 cuối thất bại (mã FFmpeg ${finalCode}). Hãy thử chuyển sang chế độ ghép Cut thẳng.`
         );
+      }
+
+      // 3d. CUT10 (Loop Ending): Repeat assembled video 2x or 3x with optional seamless crossfade
+      if (loopPlan.active && loopPlan.filterGraph) {
+        report(
+          `Đang tạo Loop Ending ${loopPlan.loopCount}× (CUT10)...`,
+          effectiveScenes.length + 1,
+          "Loop Ending"
+        );
+        const loopCode = await ffmpeg.exec([
+          "-i",
+          preLoopMp4Name,
+          "-filter_complex",
+          loopPlan.filterGraph,
+          "-map",
+          loopPlan.videoOutLabel,
+          ...(loopPlan.audioOutLabel ? ["-map", loopPlan.audioOutLabel] : []),
+          "-c:v",
+          "libx264",
+          "-preset",
+          "ultrafast",
+          "-crf",
+          crf,
+          "-pix_fmt",
+          "yuv420p",
+          ...(loopPlan.audioOutLabel
+            ? ["-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "128k"]
+            : ["-an"]),
+          "-movflags",
+          "+faststart",
+          outputMp4Name,
+        ]);
+        if (loopCode !== 0) {
+          throw new Error(`Tạo Loop Ending (CUT10) thất bại (mã FFmpeg ${loopCode}).`);
+        }
       }
     }
 

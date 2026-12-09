@@ -1,14 +1,21 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
+  ChevronDown,
+  ChevronUp,
   Download,
   Loader2,
+  Lock,
   Mic,
   Music,
+  Play,
+  RotateCcw,
   Scissors,
+  Sliders,
   Sparkles,
+  Square,
   Trash2,
   Upload,
   Volume2,
@@ -19,6 +26,28 @@ import {
   rebuildCutsForBeatDrop,
 } from "@/lib/video/audio-analyzer";
 import {
+  AUDIO_MIXER_TRACK_IDS,
+  DEFAULT_AUDIO_TRACK_MIX,
+  hasActiveAudioMixerV2,
+  resolveEffectiveTrackStates,
+} from "@/lib/video/audio-mixer";
+import {
+  DEFAULT_AUDIO_DUCKING_V2,
+  DEFAULT_AUDIO_LOUDNESS_NORM,
+} from "@/lib/video/audio-master";
+import {
+  DEFAULT_AUDIO_DE_ESSER,
+  DEFAULT_AUDIO_HIGH_PASS,
+  DEFAULT_AUDIO_NOISE_REDUCTION,
+} from "@/lib/video/audio-cleanup";
+import {
+  DEFAULT_AUDIO_COMPRESSOR,
+  DEFAULT_AUDIO_LIMITER,
+  DEFAULT_AUDIO_VOICE_EQ,
+  VOICE_EQ_PRESET_DEFS,
+} from "@/lib/video/audio-dynamics";
+import { isTrackLockedForVeoLipSync } from "@/lib/video/audio-timing";
+import {
   extractAudioFromVideoFile,
   trimAudioChorus,
 } from "@/lib/video/ffmpeg-pipeline";
@@ -26,8 +55,14 @@ import type { VideoAsset } from "@/db/schema";
 import type {
   AudioBeatMap,
   AudioMasterConfig,
+  AudioMixerTrackId,
+  AudioTrackMixConfig,
+  AudioVoiceEqPreset,
+  AudioVoiceFxTarget,
   AutoEditSfxMode,
+  AutoEditV2AudioMixerConfig,
   BgmTrackItem,
+  DeliveryMode,
 } from "@/types/agent";
 
 const MOOD_TAGS = [
@@ -46,6 +81,37 @@ const SFX_OPTIONS: Array<{ id: AutoEditSfxMode; label: string; hint: string }> =
   { id: "pop", label: "Pop (Nhẹ)", hint: "Vào chữ Text Hook tinh tế" },
 ];
 
+const MIXER_TRACK_META: Record<
+  AudioMixerTrackId,
+  { label: string; shortLabel: string; accent: string }
+> = {
+  native: {
+    label: "Native (Tiếng gốc Veo 3)",
+    shortLabel: "Native",
+    accent: "text-teal-300",
+  },
+  voice: {
+    label: "Voice (Giọng đọc nền)",
+    shortLabel: "Voice",
+    accent: "text-violet-300",
+  },
+  bgm: {
+    label: "BGM (Nhạc nền)",
+    shortLabel: "BGM",
+    accent: "text-cyan-300",
+  },
+  ambience: {
+    label: "Ambience (Âm nền / ASMR)",
+    shortLabel: "Ambience",
+    accent: "text-emerald-300",
+  },
+  sfx: {
+    label: "SFX (Hiệu ứng chuyển cảnh)",
+    shortLabel: "SFX",
+    accent: "text-amber-300",
+  },
+};
+
 export interface AudioDirectorStudioProps {
   mode?: "full" | "music_first";
   briefId?: number;
@@ -57,7 +123,12 @@ export interface AudioDirectorStudioProps {
   initialVoiceoverScript?: string | null;
   recommendedBgmGenre?: string;
   audioConfig: AudioMasterConfig;
+  audioMixerV2?: AutoEditV2AudioMixerConfig;
+  hasVeoLipSyncScene?: boolean;
+  briefDeliveryMode?: DeliveryMode | null;
+  previewNativeUrl?: string | null;
   onAudioConfigChange: (next: AudioMasterConfig) => void;
+  onAudioMixerV2Change?: (next: AutoEditV2AudioMixerConfig | undefined) => void;
   onExtraAudioMetaChange?: (meta: {
     voiceModel: string;
     voiceRate: string;
@@ -87,7 +158,12 @@ export function AudioDirectorStudio({
   initialVoiceoverScript,
   recommendedBgmGenre,
   audioConfig,
+  audioMixerV2,
+  hasVeoLipSyncScene = false,
+  briefDeliveryMode = null,
+  previewNativeUrl = null,
   onAudioConfigChange,
+  onAudioMixerV2Change,
   onExtraAudioMetaChange,
   onAssetUpdated,
   onVoiceDurationChange,
@@ -121,6 +197,232 @@ export function AudioDirectorStudio({
 
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // P1.3 Audio Mixer V2 state & live Web Audio preview refs
+  const [showMixerV2, setShowMixerV2] = useState<boolean>(() =>
+    hasActiveAudioMixerV2(audioMixerV2)
+  );
+  const [previewPlaying, setPreviewPlaying] = useState(false);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewNote, setPreviewNote] = useState<string | null>(null);
+  const previewCtxRef = useRef<AudioContext | null>(null);
+  const previewSourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const previewGainNodesRef = useRef<
+    Partial<Record<AudioMixerTrackId, GainNode>>
+  >({});
+
+  const effectiveTrackStates = useMemo(
+    () =>
+      resolveEffectiveTrackStates({
+        tracks: audioMixerV2?.tracks,
+        hasVoice: Boolean(audioConfig.voiceoverAudioUrl),
+        bgmVolumePct: audioConfig.bgmVolumePct,
+      }),
+    [
+      audioMixerV2?.tracks,
+      audioConfig.voiceoverAudioUrl,
+      audioConfig.bgmVolumePct,
+    ]
+  );
+
+  const mixerV2Active = useMemo(
+    () => hasActiveAudioMixerV2(audioMixerV2),
+    [audioMixerV2]
+  );
+
+  const stopMixPreview = useCallback(() => {
+    for (const src of previewSourcesRef.current) {
+      try {
+        src.stop();
+        src.disconnect();
+      } catch {
+        // Ignore already-stopped nodes
+      }
+    }
+    previewSourcesRef.current = [];
+    previewGainNodesRef.current = {};
+    if (previewCtxRef.current) {
+      previewCtxRef.current.close().catch(() => {});
+      previewCtxRef.current = null;
+    }
+    setPreviewPlaying(false);
+  }, []);
+
+  // Live real-time Gain/Mute/Solo updates while Web Audio preview is playing
+  useEffect(() => {
+    const ctx = previewCtxRef.current;
+    if (!ctx || !previewPlaying) return;
+    for (const id of AUDIO_MIXER_TRACK_IDS) {
+      const gainNode = previewGainNodesRef.current[id];
+      if (!gainNode) continue;
+      const targetVol = effectiveTrackStates[id].effectiveVolume;
+      gainNode.gain.setTargetAtTime(targetVol, ctx.currentTime, 0.02);
+    }
+  }, [effectiveTrackStates, previewPlaying]);
+
+  useEffect(() => {
+    return () => {
+      stopMixPreview();
+    };
+  }, [stopMixPreview]);
+
+  function updateMixerV2(
+    updater: (prev: AutoEditV2AudioMixerConfig) => AutoEditV2AudioMixerConfig
+  ) {
+    if (!onAudioMixerV2Change) return;
+    const next = updater(audioMixerV2 ?? {});
+    onAudioMixerV2Change(hasActiveAudioMixerV2(next) ? next : undefined);
+  }
+
+  function patchTrackMix(
+    trackId: AudioMixerTrackId,
+    partial: Partial<AudioTrackMixConfig>
+  ) {
+    updateMixerV2((prev) => {
+      const current = prev.tracks?.[trackId] ?? DEFAULT_AUDIO_TRACK_MIX;
+      return {
+        ...prev,
+        tracks: {
+          ...(prev.tracks ?? {}),
+          [trackId]: {
+            ...current,
+            ...partial,
+          },
+        },
+      };
+    });
+  }
+
+  function handleResetMixerV2() {
+    stopMixPreview();
+    setPreviewNote(null);
+    if (audioConfig.ambienceFile) {
+      patchAudio({ ambienceFile: null });
+    }
+    onAudioMixerV2Change?.(undefined);
+  }
+
+  async function handleToggleMixPreview() {
+    if (previewPlaying) {
+      stopMixPreview();
+      setPreviewNote(null);
+      return;
+    }
+
+    setPreviewLoading(true);
+    setPreviewNote(null);
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext;
+      const ctx = new AudioCtx();
+      previewCtxRef.current = ctx;
+
+      const decodeSource = async (
+        src: File | string | null | undefined
+      ): Promise<AudioBuffer | null> => {
+        if (!src) return null;
+        try {
+          const buf =
+            src instanceof File
+              ? await src.arrayBuffer()
+              : await (await fetch(src)).arrayBuffer();
+          return await ctx.decodeAudioData(buf.slice(0));
+        } catch {
+          return null;
+        }
+      };
+
+      const ambSrc: File | string | null = audioMixerV2?.ambience?.enabled
+        ? audioConfig.ambienceFile || audioMixerV2.ambience.url || null
+        : null;
+      const bgmSrc: File | string | null =
+        audioConfig.musicFile || audioConfig.bgmTrackUrl || null;
+      const sfxSrc: string | null =
+        audioConfig.autoSfxMode !== "none"
+          ? `/sfx/${audioConfig.autoSfxMode}.mp3`
+          : null;
+
+      const entries: Array<{
+        id: AudioMixerTrackId;
+        src: File | string | null;
+        loop: boolean;
+      }> = [
+        {
+          id: "native",
+          src: audioConfig.keepNativeAudio ? previewNativeUrl : null,
+          loop: false,
+        },
+        {
+          id: "voice",
+          src: audioConfig.voiceoverAudioUrl,
+          loop: false,
+        },
+        { id: "bgm", src: bgmSrc, loop: true },
+        { id: "ambience", src: ambSrc, loop: true },
+        { id: "sfx", src: sfxSrc, loop: false },
+      ];
+
+      const decoded = await Promise.all(
+        entries.map(async (entry) => ({
+          ...entry,
+          buffer: await decodeSource(entry.src),
+        }))
+      );
+
+      // Guard if user cancelled while decoding
+      if (previewCtxRef.current !== ctx) return;
+
+      const playable = decoded.filter((d) => d.buffer !== null);
+      if (playable.length === 0) {
+        await ctx.close().catch(() => {});
+        previewCtxRef.current = null;
+        setPreviewNote(
+          "Chưa có track âm thanh nào sẵn sàng để nghe thử (hãy nạp BGM, Voice, Ambience hoặc bật SFX)."
+        );
+        return;
+      }
+
+      const startedNodes: AudioBufferSourceNode[] = [];
+      const gainMap: Partial<Record<AudioMixerTrackId, GainNode>> = {};
+      const loadedLabels: string[] = [];
+
+      for (const item of playable) {
+        const source = ctx.createBufferSource();
+        source.buffer = item.buffer!;
+        source.loop = item.loop;
+
+        const gainNode = ctx.createGain();
+        gainNode.gain.value = effectiveTrackStates[item.id].effectiveVolume;
+        source.connect(gainNode);
+        gainNode.connect(ctx.destination);
+
+        const delaySec =
+          Math.max(0, audioMixerV2?.tracks?.[item.id]?.delayMs ?? 0) / 1000;
+        const locked = isTrackLockedForVeoLipSync(item.id, {
+          hasVeoLipSyncScene,
+          briefDeliveryMode,
+        });
+        source.start(ctx.currentTime + (locked ? 0 : delaySec));
+        startedNodes.push(source);
+        gainMap[item.id] = gainNode;
+        loadedLabels.push(MIXER_TRACK_META[item.id].shortLabel);
+      }
+
+      previewSourcesRef.current = startedNodes;
+      previewGainNodesRef.current = gainMap;
+      setPreviewPlaying(true);
+      setPreviewNote(
+        `Đang nghe thử real-time: ${loadedLabels.join(" + ")} (kéo Gain / nhấn M / S để nghe đổi ngay)`
+      );
+    } catch {
+      stopMixPreview();
+      setPreviewNote("Không thể khởi tạo Web Audio Preview trên trình duyệt này.");
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
 
   useEffect(() => {
     setVoiceScript(initialVoiceoverScript || "");
@@ -985,6 +1287,1083 @@ export function AudioDirectorStudio({
               </div>
             )}
           </div>
+
+          {/* 5. P1.3 Audio Mixer V2 (Collapsible: AUD01 Ambience · AUD02 5-Track · AUD03 Smooth Ducking · AUD05 Loudnorm · AUD10/14/15) */}
+          {onAudioMixerV2Change && (
+            <div className="space-y-3 border-t border-white/10 pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowMixerV2((v) => !v)}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-cyan-200 hover:text-white"
+                >
+                  <Sliders className="h-3.5 w-3.5 text-cyan-400" />
+                  <span>
+                    Audio Mixer V2 (5 Track · Gain/Mute/Solo · Ducking · Loudnorm)
+                  </span>
+                  {mixerV2Active && (
+                    <span className="rounded-full border border-cyan-400/40 bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
+                      Đang bật V2
+                    </span>
+                  )}
+                  {showMixerV2 ? (
+                    <ChevronUp className="h-3.5 w-3.5 opacity-75" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5 opacity-75" />
+                  )}
+                </button>
+
+                {showMixerV2 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={previewLoading}
+                      onClick={handleToggleMixPreview}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                        previewPlaying
+                          ? "border-rose-400 bg-rose-500/25 text-rose-100 hover:bg-rose-500/35"
+                          : "border-emerald-400/40 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30"
+                      }`}
+                    >
+                      {previewLoading ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : previewPlaying ? (
+                        <Square className="h-3 w-3" />
+                      ) : (
+                        <Play className="h-3 w-3" />
+                      )}
+                      <span>{previewPlaying ? "Dừng Mix" : "Nghe thử Mix"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResetMixerV2}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-purple-200 hover:bg-white/10"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>Đặt lại Mixer V2</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {showMixerV2 && (
+                <div className="space-y-3 rounded-xl border border-cyan-400/20 bg-black/30 p-3">
+                  {previewNote && (
+                    <div className="rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-200">
+                      {previewNote}
+                    </div>
+                  )}
+
+                  {/* AUD01: Ambience / ASMR Track (Session-only local file or local preset, 0 R2 upload) */}
+                  <div className="space-y-2 rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-emerald-200">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(audioMixerV2?.ambience?.enabled)}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            updateMixerV2((prev) => ({
+                              ...prev,
+                              ambience: {
+                                enabled: checked,
+                                url: prev.ambience?.url ?? null,
+                                label: prev.ambience?.label ?? null,
+                                localSessionOnly:
+                                  prev.ambience?.localSessionOnly ?? false,
+                              },
+                            }));
+                          }}
+                          className="h-3.5 w-3.5 accent-emerald-400"
+                        />
+                        <span>Track 5 · Ambience / ASMR nền (AUD01 · 0 upload R2)</span>
+                      </label>
+                      {audioMixerV2?.ambience?.label && (
+                        <span className="truncate text-[10px] text-emerald-300/90">
+                          Đang chọn: {audioMixerV2.ambience.label}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-dashed border-emerald-400/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/20">
+                        <Upload className="h-3 w-3" />
+                        <span>Chọn file Ambience (.mp3/.wav/.m4a)</span>
+                        <input
+                          type="file"
+                          accept="audio/*,.mp3,.wav,.m4a"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            patchAudio({ ambienceFile: f });
+                            updateMixerV2((prev) => ({
+                              ...prev,
+                              ambience: {
+                                enabled: true,
+                                url: "",
+                                label: f.name,
+                                localSessionOnly: true,
+                              },
+                            }));
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          patchAudio({ ambienceFile: null });
+                          updateMixerV2((prev) => ({
+                            ...prev,
+                            ambience: {
+                              enabled: true,
+                              url: "/sfx/whoosh.mp3",
+                              label: "Whoosh mẫu cục bộ (/sfx/whoosh.mp3)",
+                              localSessionOnly: false,
+                            },
+                          }));
+                        }}
+                        className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-purple-100 hover:bg-white/10"
+                      >
+                        Dùng mẫu cục bộ (/sfx/whoosh.mp3)
+                      </button>
+
+                      {(audioConfig.ambienceFile ||
+                        audioMixerV2?.ambience?.url ||
+                        audioMixerV2?.ambience?.enabled) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            patchAudio({ ambienceFile: null });
+                            updateMixerV2((prev) => {
+                              const next = { ...prev };
+                              delete next.ambience;
+                              return next;
+                            });
+                          }}
+                          className="rounded-lg border border-rose-400/30 bg-rose-500/15 px-2 py-1 text-[11px] font-medium text-rose-200 hover:bg-rose-500/25"
+                        >
+                          Xóa Ambience
+                        </button>
+                      )}
+                    </div>
+
+                    {audioMixerV2?.ambience?.enabled &&
+                      audioMixerV2.ambience.localSessionOnly &&
+                      !audioConfig.ambienceFile && (
+                        <div className="text-[10px] text-amber-300">
+                          File Ambience cục bộ chỉ lưu theo phiên — hãy chọn lại file trước khi xuất MP4.
+                        </div>
+                      )}
+                  </div>
+
+                  {/* AUD02 / AUD10 / AUD14 / AUD15: 5-Track Mixer Strips */}
+                  <div className="space-y-2">
+                    <div className="text-[11px] font-semibold text-purple-200/85">
+                      Bàn trộn 5 Track (Gain 0–200% · Mute/Solo · Fade · Delay · Time Stretch):
+                    </div>
+                    <div className="space-y-1.5">
+                      {AUDIO_MIXER_TRACK_IDS.map((trackId) => {
+                        const meta = MIXER_TRACK_META[trackId];
+                        const cfg =
+                          audioMixerV2?.tracks?.[trackId] ??
+                          DEFAULT_AUDIO_TRACK_MIX;
+                        const state = effectiveTrackStates[trackId];
+                        const locked = isTrackLockedForVeoLipSync(trackId, {
+                          hasVeoLipSyncScene,
+                          briefDeliveryMode,
+                        });
+                        const hasSource =
+                          trackId === "native"
+                            ? audioConfig.keepNativeAudio
+                            : trackId === "voice"
+                              ? Boolean(audioConfig.voiceoverAudioUrl)
+                              : trackId === "bgm"
+                                ? Boolean(
+                                    audioConfig.musicFile ||
+                                      audioConfig.bgmTrackUrl
+                                  )
+                                : trackId === "ambience"
+                                  ? Boolean(
+                                      audioMixerV2?.ambience?.enabled &&
+                                        (audioConfig.ambienceFile ||
+                                          audioMixerV2.ambience.url)
+                                    )
+                                  : audioConfig.autoSfxMode !== "none";
+
+                        return (
+                          <div
+                            key={trackId}
+                            className={`space-y-1.5 rounded-lg border p-2 ${
+                              state.audible && hasSource
+                                ? "border-white/15 bg-white/[0.04]"
+                                : "border-white/5 bg-black/20 opacity-65"
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`min-w-[155px] text-[11px] font-bold ${meta.accent}`}
+                              >
+                                {meta.label}
+                              </span>
+                              <input
+                                type="range"
+                                min={0}
+                                max={200}
+                                step={5}
+                                value={cfg.gainPct}
+                                onChange={(e) =>
+                                  patchTrackMix(trackId, {
+                                    gainPct: Number(e.target.value),
+                                  })
+                                }
+                                aria-label={`Gain ${meta.shortLabel}`}
+                                className="h-1.5 min-w-[90px] flex-1 cursor-pointer accent-cyan-400"
+                              />
+                              <span className="w-16 text-right font-mono text-[10px] text-purple-100">
+                                {cfg.gainPct}% ({Math.round(state.effectiveVolume * 100)}%)
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  patchTrackMix(trackId, { muted: !cfg.muted })
+                                }
+                                className={`h-6 w-6 rounded text-[10px] font-bold transition-colors ${
+                                  cfg.muted
+                                    ? "bg-rose-500 text-white"
+                                    : "border border-white/15 bg-white/5 text-purple-200 hover:bg-white/15"
+                                }`}
+                                title="Mute (Tắt tiếng track)"
+                              >
+                                M
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  patchTrackMix(trackId, { solo: !cfg.solo })
+                                }
+                                className={`h-6 w-6 rounded text-[10px] font-bold transition-colors ${
+                                  cfg.solo
+                                    ? "bg-amber-400 text-black"
+                                    : "border border-white/15 bg-white/5 text-purple-200 hover:bg-white/15"
+                                }`}
+                                title="Solo (Chỉ nghe track này)"
+                              >
+                                S
+                              </button>
+                            </div>
+
+                            {/* Compact per-track AUD10 Fade / AUD14 Delay / AUD15 Time Stretch */}
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-purple-200/80">
+                              <label className="inline-flex items-center gap-1">
+                                <span>Fade-in(s):</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={3}
+                                  step={0.1}
+                                  value={cfg.fadeInSec ?? 0}
+                                  onChange={(e) =>
+                                    patchTrackMix(trackId, {
+                                      fadeInSec: Math.max(
+                                        0,
+                                        Math.min(3, Number(e.target.value) || 0)
+                                      ),
+                                    })
+                                  }
+                                  className="w-12 rounded border border-white/15 bg-black/30 px-1 py-0.5 text-white"
+                                />
+                              </label>
+                              <label className="inline-flex items-center gap-1">
+                                <span>Fade-out(s):</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={3}
+                                  step={0.1}
+                                  value={cfg.fadeOutSec ?? 0}
+                                  onChange={(e) =>
+                                    patchTrackMix(trackId, {
+                                      fadeOutSec: Math.max(
+                                        0,
+                                        Math.min(3, Number(e.target.value) || 0)
+                                      ),
+                                    })
+                                  }
+                                  className="w-12 rounded border border-white/15 bg-black/30 px-1 py-0.5 text-white"
+                                />
+                              </label>
+                              <label className="inline-flex items-center gap-1">
+                                <span>Delay(ms):</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={5000}
+                                  step={50}
+                                  disabled={locked}
+                                  value={locked ? 0 : (cfg.delayMs ?? 0)}
+                                  onChange={(e) =>
+                                    patchTrackMix(trackId, {
+                                      delayMs: Math.max(
+                                        0,
+                                        Math.min(
+                                          5000,
+                                          Math.round(Number(e.target.value) || 0)
+                                        )
+                                      ),
+                                    })
+                                  }
+                                  className="w-14 rounded border border-white/15 bg-black/30 px-1 py-0.5 text-white disabled:cursor-not-allowed disabled:opacity-45"
+                                />
+                              </label>
+                              <label className="inline-flex items-center gap-1">
+                                <span>Tốc độ(×):</span>
+                                <input
+                                  type="number"
+                                  min={0.75}
+                                  max={1.5}
+                                  step={0.05}
+                                  disabled={locked}
+                                  value={locked ? 1 : (cfg.timeStretch ?? 1)}
+                                  onChange={(e) =>
+                                    patchTrackMix(trackId, {
+                                      timeStretch: Math.max(
+                                        0.75,
+                                        Math.min(
+                                          1.5,
+                                          Number(e.target.value) || 1
+                                        )
+                                      ),
+                                    })
+                                  }
+                                  className="w-14 rounded border border-white/15 bg-black/30 px-1 py-0.5 text-white disabled:cursor-not-allowed disabled:opacity-45"
+                                />
+                              </label>
+                              {locked && (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200">
+                                  <Lock className="h-2.5 w-2.5" />
+                                  Khóa Veo Lip-Sync
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* AUD03 Smooth Ducking + AUD05 Master Loudness Normalization */}
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {/* AUD03 Smooth Ducking */}
+                    <div className="space-y-2 rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
+                      <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-violet-200">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(audioMixerV2?.ducking?.enabled)}
+                          onChange={(e) => {
+                            const enabled = e.target.checked;
+                            updateMixerV2((prev) => ({
+                              ...prev,
+                              ducking: {
+                                ...(prev.ducking ?? DEFAULT_AUDIO_DUCKING_V2),
+                                enabled,
+                              },
+                            }));
+                          }}
+                          className="h-3.5 w-3.5 accent-violet-400"
+                        />
+                        <span>Smooth Ducking V2 (AUD03 · Attack/Release mượt)</span>
+                      </label>
+
+                      {audioMixerV2?.ducking?.enabled && (
+                        <div className="grid grid-cols-2 gap-2 text-[10px] text-purple-100">
+                          <label className="flex flex-col gap-0.5">
+                            <span>Duck khi nói (5–40%)</span>
+                            <input
+                              type="number"
+                              min={5}
+                              max={40}
+                              step={1}
+                              value={audioMixerV2.ducking.duckGainPct}
+                              onChange={(e) =>
+                                updateMixerV2((prev) => ({
+                                  ...prev,
+                                  ducking: {
+                                    ...(prev.ducking ?? DEFAULT_AUDIO_DUCKING_V2),
+                                    enabled: true,
+                                    duckGainPct: Math.max(
+                                      5,
+                                      Math.min(40, Number(e.target.value) || 12)
+                                    ),
+                                  },
+                                }))
+                              }
+                              className="rounded border border-white/15 bg-black/30 px-1.5 py-1 text-white"
+                            />
+                          </label>
+                          <label className="flex flex-col gap-0.5">
+                            <span>B-roll im môi (15–80%)</span>
+                            <input
+                              type="number"
+                              min={15}
+                              max={80}
+                              step={1}
+                              value={audioMixerV2.ducking.brollGainPct}
+                              onChange={(e) =>
+                                updateMixerV2((prev) => ({
+                                  ...prev,
+                                  ducking: {
+                                    ...(prev.ducking ?? DEFAULT_AUDIO_DUCKING_V2),
+                                    enabled: true,
+                                    brollGainPct: Math.max(
+                                      15,
+                                      Math.min(80, Number(e.target.value) || 38)
+                                    ),
+                                  },
+                                }))
+                              }
+                              className="rounded border border-white/15 bg-black/30 px-1.5 py-1 text-white"
+                            />
+                          </label>
+                          <label className="flex flex-col gap-0.5">
+                            <span>Attack (0.05–1.0s)</span>
+                            <input
+                              type="number"
+                              min={0.05}
+                              max={1}
+                              step={0.05}
+                              value={audioMixerV2.ducking.attackSec}
+                              onChange={(e) =>
+                                updateMixerV2((prev) => ({
+                                  ...prev,
+                                  ducking: {
+                                    ...(prev.ducking ?? DEFAULT_AUDIO_DUCKING_V2),
+                                    enabled: true,
+                                    attackSec: Math.max(
+                                      0.05,
+                                      Math.min(1, Number(e.target.value) || 0.25)
+                                    ),
+                                  },
+                                }))
+                              }
+                              className="rounded border border-white/15 bg-black/30 px-1.5 py-1 text-white"
+                            />
+                          </label>
+                          <label className="flex flex-col gap-0.5">
+                            <span>Release (0.05–1.0s)</span>
+                            <input
+                              type="number"
+                              min={0.05}
+                              max={1}
+                              step={0.05}
+                              value={audioMixerV2.ducking.releaseSec}
+                              onChange={(e) =>
+                                updateMixerV2((prev) => ({
+                                  ...prev,
+                                  ducking: {
+                                    ...(prev.ducking ?? DEFAULT_AUDIO_DUCKING_V2),
+                                    enabled: true,
+                                    releaseSec: Math.max(
+                                      0.05,
+                                      Math.min(1, Number(e.target.value) || 0.35)
+                                    ),
+                                  },
+                                }))
+                              }
+                              className="rounded border border-white/15 bg-black/30 px-1.5 py-1 text-white"
+                            />
+                          </label>
+                          <label className="col-span-2 inline-flex cursor-pointer items-center gap-1.5 text-[10px] text-purple-200">
+                            <input
+                              type="checkbox"
+                              checked={
+                                audioMixerV2.ducking.duckAmbience !== false
+                              }
+                              onChange={(e) =>
+                                updateMixerV2((prev) => ({
+                                  ...prev,
+                                  ducking: {
+                                    ...(prev.ducking ?? DEFAULT_AUDIO_DUCKING_V2),
+                                    enabled: true,
+                                    duckAmbience: e.target.checked,
+                                  },
+                                }))
+                              }
+                              className="h-3 w-3 accent-violet-400"
+                            />
+                            <span>Duck cả track Ambience khi có thoại</span>
+                          </label>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* AUD05 Master Loudness Normalization (Default OFF) */}
+                    <div className="space-y-2 rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
+                      <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-amber-200">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(audioMixerV2?.loudness?.enabled)}
+                          onChange={(e) => {
+                            const enabled = e.target.checked;
+                            updateMixerV2((prev) => ({
+                              ...prev,
+                              loudness: {
+                                ...(prev.loudness ??
+                                  DEFAULT_AUDIO_LOUDNESS_NORM),
+                                enabled,
+                              },
+                            }));
+                          }}
+                          className="h-3.5 w-3.5 accent-amber-400"
+                        />
+                        <span>Loudness Normalization (AUD05 · Chuẩn hóa Master)</span>
+                      </label>
+                      <div className="text-[10px] text-purple-200/70">
+                        Mặc định TẮT (giữ nguyên âm lượng v1). Bật để chuẩn hóa 1-pass `loudnorm` chuẩn TikTok (-16 LUFS).
+                      </div>
+
+                      {audioMixerV2?.loudness?.enabled && (
+                        <div className="grid grid-cols-2 gap-2 text-[10px] text-purple-100">
+                          <label className="flex flex-col gap-0.5">
+                            <span>Target LUFS (-24..-12)</span>
+                            <input
+                              type="number"
+                              min={-24}
+                              max={-12}
+                              step={0.5}
+                              value={audioMixerV2.loudness.targetLufs ?? -16}
+                              onChange={(e) =>
+                                updateMixerV2((prev) => ({
+                                  ...prev,
+                                  loudness: {
+                                    ...(prev.loudness ??
+                                      DEFAULT_AUDIO_LOUDNESS_NORM),
+                                    enabled: true,
+                                    targetLufs: Math.max(
+                                      -24,
+                                      Math.min(
+                                        -12,
+                                        Number(e.target.value) || -16
+                                      )
+                                    ),
+                                  },
+                                }))
+                              }
+                              className="rounded border border-white/15 bg-black/30 px-1.5 py-1 text-white"
+                            />
+                          </label>
+                          <label className="flex flex-col gap-0.5">
+                            <span>True Peak dBTP (-3.0..-1.0)</span>
+                            <input
+                              type="number"
+                              min={-3}
+                              max={-1}
+                              step={0.1}
+                              value={audioMixerV2.loudness.truePeakDb ?? -1.5}
+                              onChange={(e) =>
+                                updateMixerV2((prev) => ({
+                                  ...prev,
+                                  loudness: {
+                                    ...(prev.loudness ??
+                                      DEFAULT_AUDIO_LOUDNESS_NORM),
+                                    enabled: true,
+                                    truePeakDb: Math.max(
+                                      -3,
+                                      Math.min(
+                                        -1,
+                                        Number(e.target.value) || -1.5
+                                      )
+                                    ),
+                                  },
+                                }))
+                              }
+                              className="rounded border border-white/15 bg-black/30 px-1.5 py-1 text-white"
+                            />
+                          </label>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* P2.2 Voice Processing Chain (AUD08 -> AUD04 -> AUD09 -> AUD06 -> AUD07) & AUD11 Limiter */}
+                  <div className="space-y-2.5 rounded-lg border border-cyan-400/20 bg-cyan-950/15 p-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-semibold text-cyan-200">
+                        Xử lý Giọng &amp; Peak Limiter (AUD04 · AUD06–09 · AUD11)
+                      </div>
+                      <label className="inline-flex items-center gap-1.5 text-[10px] text-purple-200">
+                        <span>Áp cho:</span>
+                        <select
+                          value={audioMixerV2?.voiceProcessing?.target ?? "both"}
+                          onChange={(e) => {
+                            const target = e.target.value as AudioVoiceFxTarget;
+                            updateMixerV2((prev) => ({
+                              ...prev,
+                              voiceProcessing: {
+                                ...(prev.voiceProcessing ?? {}),
+                                target,
+                              },
+                            }));
+                          }}
+                          className="rounded border border-white/15 bg-black/40 px-1.5 py-0.5 text-[10px] text-white"
+                        >
+                          <option value="both">Voice + Native</option>
+                          <option value="voice">Chỉ Voiceover</option>
+                          <option value="native">Chỉ Native</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div className="text-[10px] text-purple-200/70">
+                      Mặc định TẮT 100%. Thứ tự chuẩn: High-pass → Noise Reduction → De-esser → Compressor → EQ → Limiter.
+                    </div>
+
+                    <div className="grid gap-2 md:grid-cols-2">
+                      {/* AUD08 High-pass */}
+                      <div className="space-y-1.5 rounded border border-white/10 bg-black/25 p-2">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-cyan-100">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(audioMixerV2?.voiceProcessing?.highPass?.enabled)}
+                            onChange={(e) => {
+                              const enabled = e.target.checked;
+                              updateMixerV2((prev) => ({
+                                ...prev,
+                                voiceProcessing: {
+                                  ...(prev.voiceProcessing ?? {}),
+                                  highPass: {
+                                    ...(prev.voiceProcessing?.highPass ?? DEFAULT_AUDIO_HIGH_PASS),
+                                    enabled,
+                                  },
+                                },
+                              }));
+                            }}
+                            className="h-3.5 w-3.5 accent-cyan-400"
+                          />
+                          <span>AUD08 · Lọc rumble (&lt;80Hz)</span>
+                        </label>
+                        {audioMixerV2?.voiceProcessing?.highPass?.enabled && (
+                          <label className="flex items-center justify-between gap-2 text-[10px] text-purple-200">
+                            <span>Cutoff Hz (60–160): {audioMixerV2.voiceProcessing.highPass.cutoffHz ?? 80}Hz</span>
+                            <input
+                              type="range"
+                              min={60}
+                              max={160}
+                              step={5}
+                              value={audioMixerV2.voiceProcessing.highPass.cutoffHz ?? 80}
+                              onChange={(e) =>
+                                updateMixerV2((prev) => ({
+                                  ...prev,
+                                  voiceProcessing: {
+                                    ...(prev.voiceProcessing ?? {}),
+                                    highPass: {
+                                      ...(prev.voiceProcessing?.highPass ?? DEFAULT_AUDIO_HIGH_PASS),
+                                      enabled: true,
+                                      cutoffHz: Number(e.target.value),
+                                    },
+                                  },
+                                }))
+                              }
+                              className="w-24 accent-cyan-400"
+                            />
+                          </label>
+                        )}
+                      </div>
+
+                      {/* AUD04 Noise Reduction */}
+                      <div className="space-y-1.5 rounded border border-white/10 bg-black/25 p-2">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-cyan-100">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(audioMixerV2?.voiceProcessing?.noiseReduction?.enabled)}
+                            onChange={(e) => {
+                              const enabled = e.target.checked;
+                              updateMixerV2((prev) => ({
+                                ...prev,
+                                voiceProcessing: {
+                                  ...(prev.voiceProcessing ?? {}),
+                                  noiseReduction: {
+                                    ...(prev.voiceProcessing?.noiseReduction ?? DEFAULT_AUDIO_NOISE_REDUCTION),
+                                    enabled,
+                                  },
+                                },
+                              }));
+                            }}
+                            className="h-3.5 w-3.5 accent-cyan-400"
+                          />
+                          <span>AUD04 · Khử nhiễu nền (afftdn)</span>
+                        </label>
+                        {audioMixerV2?.voiceProcessing?.noiseReduction?.enabled && (
+                          <div className="grid grid-cols-2 gap-1.5 text-[10px] text-purple-200">
+                            <label className="flex flex-col gap-0.5">
+                              <span>Noise floor ({audioMixerV2.voiceProcessing.noiseReduction.noiseFloorDb ?? -25} dB)</span>
+                              <input
+                                type="range"
+                                min={-40}
+                                max={-15}
+                                step={1}
+                                value={audioMixerV2.voiceProcessing.noiseReduction.noiseFloorDb ?? -25}
+                                onChange={(e) =>
+                                  updateMixerV2((prev) => ({
+                                    ...prev,
+                                    voiceProcessing: {
+                                      ...(prev.voiceProcessing ?? {}),
+                                      noiseReduction: {
+                                        ...(prev.voiceProcessing?.noiseReduction ?? DEFAULT_AUDIO_NOISE_REDUCTION),
+                                        enabled: true,
+                                        noiseFloorDb: Number(e.target.value),
+                                      },
+                                    },
+                                  }))
+                                }
+                                className="w-full accent-cyan-400"
+                              />
+                            </label>
+                            <label className="flex flex-col gap-0.5">
+                              <span>Giảm ({audioMixerV2.voiceProcessing.noiseReduction.reductionDb ?? 12} dB)</span>
+                              <input
+                                type="range"
+                                min={6}
+                                max={24}
+                                step={1}
+                                value={audioMixerV2.voiceProcessing.noiseReduction.reductionDb ?? 12}
+                                onChange={(e) =>
+                                  updateMixerV2((prev) => ({
+                                    ...prev,
+                                    voiceProcessing: {
+                                      ...(prev.voiceProcessing ?? {}),
+                                      noiseReduction: {
+                                        ...(prev.voiceProcessing?.noiseReduction ?? DEFAULT_AUDIO_NOISE_REDUCTION),
+                                        enabled: true,
+                                        reductionDb: Number(e.target.value),
+                                      },
+                                    },
+                                  }))
+                                }
+                                className="w-full accent-cyan-400"
+                              />
+                            </label>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* AUD09 De-esser */}
+                      <div className="space-y-1.5 rounded border border-white/10 bg-black/25 p-2">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-cyan-100">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(audioMixerV2?.voiceProcessing?.deEsser?.enabled)}
+                            onChange={(e) => {
+                              const enabled = e.target.checked;
+                              updateMixerV2((prev) => ({
+                                ...prev,
+                                voiceProcessing: {
+                                  ...(prev.voiceProcessing ?? {}),
+                                  deEsser: {
+                                    ...(prev.voiceProcessing?.deEsser ?? DEFAULT_AUDIO_DE_ESSER),
+                                    enabled,
+                                  },
+                                },
+                              }));
+                            }}
+                            className="h-3.5 w-3.5 accent-cyan-400"
+                          />
+                          <span>AUD09 · De-esser (giảm xì s/ch)</span>
+                        </label>
+                        {audioMixerV2?.voiceProcessing?.deEsser?.enabled && (
+                          <label className="flex items-center justify-between gap-2 text-[10px] text-purple-200">
+                            <span>Cường độ ({(audioMixerV2.voiceProcessing.deEsser.intensity ?? 0.4).toFixed(2)})</span>
+                            <input
+                              type="range"
+                              min={0.1}
+                              max={0.8}
+                              step={0.05}
+                              value={audioMixerV2.voiceProcessing.deEsser.intensity ?? 0.4}
+                              onChange={(e) =>
+                                updateMixerV2((prev) => ({
+                                  ...prev,
+                                  voiceProcessing: {
+                                    ...(prev.voiceProcessing ?? {}),
+                                    deEsser: {
+                                      ...(prev.voiceProcessing?.deEsser ?? DEFAULT_AUDIO_DE_ESSER),
+                                      enabled: true,
+                                      intensity: Number(e.target.value),
+                                    },
+                                  },
+                                }))
+                              }
+                              className="w-24 accent-cyan-400"
+                            />
+                          </label>
+                        )}
+                      </div>
+
+                      {/* AUD06 Voice Compressor */}
+                      <div className="space-y-1.5 rounded border border-white/10 bg-black/25 p-2">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-cyan-100">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(audioMixerV2?.voiceProcessing?.compressor?.enabled)}
+                            onChange={(e) => {
+                              const enabled = e.target.checked;
+                              updateMixerV2((prev) => ({
+                                ...prev,
+                                voiceProcessing: {
+                                  ...(prev.voiceProcessing ?? {}),
+                                  compressor: {
+                                    ...(prev.voiceProcessing?.compressor ?? DEFAULT_AUDIO_COMPRESSOR),
+                                    enabled,
+                                  },
+                                },
+                              }));
+                            }}
+                            className="h-3.5 w-3.5 accent-cyan-400"
+                          />
+                          <span>AUD06 · Voice Compressor</span>
+                        </label>
+                        {audioMixerV2?.voiceProcessing?.compressor?.enabled && (
+                          <div className="grid grid-cols-3 gap-1.5 text-[10px] text-purple-200">
+                            <label className="flex flex-col gap-0.5">
+                              <span>Ngưỡng ({audioMixerV2.voiceProcessing.compressor.thresholdDb ?? -18}dB)</span>
+                              <input
+                                type="range"
+                                min={-30}
+                                max={-6}
+                                step={1}
+                                value={audioMixerV2.voiceProcessing.compressor.thresholdDb ?? -18}
+                                onChange={(e) =>
+                                  updateMixerV2((prev) => ({
+                                    ...prev,
+                                    voiceProcessing: {
+                                      ...(prev.voiceProcessing ?? {}),
+                                      compressor: {
+                                        ...(prev.voiceProcessing?.compressor ?? DEFAULT_AUDIO_COMPRESSOR),
+                                        enabled: true,
+                                        thresholdDb: Number(e.target.value),
+                                      },
+                                    },
+                                  }))
+                                }
+                                className="w-full accent-cyan-400"
+                              />
+                            </label>
+                            <label className="flex flex-col gap-0.5">
+                              <span>Ratio ({audioMixerV2.voiceProcessing.compressor.ratio ?? 3}:1)</span>
+                              <input
+                                type="range"
+                                min={1.5}
+                                max={8}
+                                step={0.5}
+                                value={audioMixerV2.voiceProcessing.compressor.ratio ?? 3}
+                                onChange={(e) =>
+                                  updateMixerV2((prev) => ({
+                                    ...prev,
+                                    voiceProcessing: {
+                                      ...(prev.voiceProcessing ?? {}),
+                                      compressor: {
+                                        ...(prev.voiceProcessing?.compressor ?? DEFAULT_AUDIO_COMPRESSOR),
+                                        enabled: true,
+                                        ratio: Number(e.target.value),
+                                      },
+                                    },
+                                  }))
+                                }
+                                className="w-full accent-cyan-400"
+                              />
+                            </label>
+                            <label className="flex flex-col gap-0.5">
+                              <span>Makeup (+{audioMixerV2.voiceProcessing.compressor.makeupDb ?? 2}dB)</span>
+                              <input
+                                type="range"
+                                min={0}
+                                max={6}
+                                step={0.5}
+                                value={audioMixerV2.voiceProcessing.compressor.makeupDb ?? 2}
+                                onChange={(e) =>
+                                  updateMixerV2((prev) => ({
+                                    ...prev,
+                                    voiceProcessing: {
+                                      ...(prev.voiceProcessing ?? {}),
+                                      compressor: {
+                                        ...(prev.voiceProcessing?.compressor ?? DEFAULT_AUDIO_COMPRESSOR),
+                                        enabled: true,
+                                        makeupDb: Number(e.target.value),
+                                      },
+                                    },
+                                  }))
+                                }
+                                className="w-full accent-cyan-400"
+                              />
+                            </label>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* AUD07 Voice EQ */}
+                      <div className="space-y-1.5 rounded border border-white/10 bg-black/25 p-2">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-cyan-100">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(audioMixerV2?.voiceProcessing?.eq?.enabled)}
+                            onChange={(e) => {
+                              const enabled = e.target.checked;
+                              updateMixerV2((prev) => ({
+                                ...prev,
+                                voiceProcessing: {
+                                  ...(prev.voiceProcessing ?? {}),
+                                  eq: {
+                                    ...(prev.voiceProcessing?.eq ?? DEFAULT_AUDIO_VOICE_EQ),
+                                    enabled,
+                                  },
+                                },
+                              }));
+                            }}
+                            className="h-3.5 w-3.5 accent-cyan-400"
+                          />
+                          <span>AUD07 · Voice EQ</span>
+                        </label>
+                        {audioMixerV2?.voiceProcessing?.eq?.enabled && (
+                          <div className="space-y-1.5 text-[10px] text-purple-200">
+                            <div className="flex flex-wrap gap-1">
+                              {VOICE_EQ_PRESET_DEFS.map((p) => {
+                                const active = (audioMixerV2.voiceProcessing?.eq?.preset ?? "warm") === p.id;
+                                return (
+                                  <button
+                                    key={p.id}
+                                    type="button"
+                                    onClick={() =>
+                                      updateMixerV2((prev) => ({
+                                        ...prev,
+                                        voiceProcessing: {
+                                          ...(prev.voiceProcessing ?? {}),
+                                          eq: {
+                                            ...(prev.voiceProcessing?.eq ?? DEFAULT_AUDIO_VOICE_EQ),
+                                            enabled: true,
+                                            preset: p.id as AudioVoiceEqPreset,
+                                          },
+                                        },
+                                      }))
+                                    }
+                                    className={`rounded px-2 py-0.5 font-semibold transition-colors ${
+                                      active
+                                        ? "bg-cyan-500 text-slate-950"
+                                        : "border border-white/15 bg-white/5 text-purple-100 hover:bg-white/15"
+                                    }`}
+                                  >
+                                    {p.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            {audioMixerV2.voiceProcessing.eq.preset === "custom" && (
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <label className="flex flex-col gap-0.5">
+                                  <span>Ấm 200Hz ({audioMixerV2.voiceProcessing.eq.lowGainDb ?? 0}dB)</span>
+                                  <input
+                                    type="range"
+                                    min={-6}
+                                    max={6}
+                                    step={0.5}
+                                    value={audioMixerV2.voiceProcessing.eq.lowGainDb ?? 0}
+                                    onChange={(e) =>
+                                      updateMixerV2((prev) => ({
+                                        ...prev,
+                                        voiceProcessing: {
+                                          ...(prev.voiceProcessing ?? {}),
+                                          eq: {
+                                            ...(prev.voiceProcessing?.eq ?? DEFAULT_AUDIO_VOICE_EQ),
+                                            enabled: true,
+                                            preset: "custom",
+                                            lowGainDb: Number(e.target.value),
+                                          },
+                                        },
+                                      }))
+                                    }
+                                    className="w-full accent-cyan-400"
+                                  />
+                                </label>
+                                <label className="flex flex-col gap-0.5">
+                                  <span>Rõ 3.5kHz ({audioMixerV2.voiceProcessing.eq.presenceGainDb ?? 0}dB)</span>
+                                  <input
+                                    type="range"
+                                    min={-6}
+                                    max={6}
+                                    step={0.5}
+                                    value={audioMixerV2.voiceProcessing.eq.presenceGainDb ?? 0}
+                                    onChange={(e) =>
+                                      updateMixerV2((prev) => ({
+                                        ...prev,
+                                        voiceProcessing: {
+                                          ...(prev.voiceProcessing ?? {}),
+                                          eq: {
+                                            ...(prev.voiceProcessing?.eq ?? DEFAULT_AUDIO_VOICE_EQ),
+                                            enabled: true,
+                                            preset: "custom",
+                                            presenceGainDb: Number(e.target.value),
+                                          },
+                                        },
+                                      }))
+                                    }
+                                    className="w-full accent-cyan-400"
+                                  />
+                                </label>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* AUD11 Master Peak Limiter */}
+                      <div className="space-y-1.5 rounded border border-white/10 bg-black/25 p-2">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-amber-200">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(audioMixerV2?.limiter?.enabled)}
+                            onChange={(e) => {
+                              const enabled = e.target.checked;
+                              updateMixerV2((prev) => ({
+                                ...prev,
+                                limiter: {
+                                  ...(prev.limiter ?? DEFAULT_AUDIO_LIMITER),
+                                  enabled,
+                                },
+                              }));
+                            }}
+                            className="h-3.5 w-3.5 accent-amber-400"
+                          />
+                          <span>AUD11 · Peak Limiter tùy chỉnh</span>
+                        </label>
+                        {audioMixerV2?.limiter?.enabled && (
+                          <label className="flex items-center justify-between gap-2 text-[10px] text-purple-200">
+                            <span>Trần ceiling ({(audioMixerV2.limiter.ceilingDb ?? -0.5).toFixed(1)} dBFS)</span>
+                            <input
+                              type="range"
+                              min={-3.0}
+                              max={-0.1}
+                              step={0.1}
+                              value={audioMixerV2.limiter.ceilingDb ?? -0.5}
+                              onChange={(e) =>
+                                updateMixerV2((prev) => ({
+                                  ...prev,
+                                  limiter: {
+                                    ...(prev.limiter ?? DEFAULT_AUDIO_LIMITER),
+                                    enabled: true,
+                                    ceilingDb: Number(e.target.value),
+                                  },
+                                }))
+                              }
+                              className="w-24 accent-amber-400"
+                            />
+                          </label>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </>
       )}
     </div>

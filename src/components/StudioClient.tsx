@@ -4450,6 +4450,13 @@ export function StudioClient({ productId }: { productId: number }) {
                 key={activeBrief.id}
                 briefId={activeBrief.id}
                 productName={product.name}
+                productInfo={{
+                  name: product.name,
+                  priceSegment: product.analysis?.priceSegment ?? null,
+                  materialEstimate: product.analysis?.materialEstimate ?? null,
+                  exactDimensions: product.analysis?.exactDimensions ?? null,
+                  availableColors: product.analysis?.availableColors ?? null,
+                }}
                 productThumbnailUrl={product.imageUrls?.[0] || null}
                 availableStaticImages={(() => {
                   const seen = new Set<string>();
