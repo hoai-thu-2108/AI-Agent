@@ -19,6 +19,13 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { cn, uploadFileToServer } from "@/lib/utils";
+import {
+  inferProductCategory,
+  matchProductCapture,
+  productCaptureKey,
+  productCaptureSchema,
+  type ProductCapture,
+} from "@/lib/product-capture";
 import type { KocProfile, Product } from "@/db/schema";
 import type { ProductCategory } from "@/types/agent";
 import type { StorageUsageReport } from "@/lib/storage";
@@ -65,6 +72,9 @@ export function DashboardClient() {
   const [uploading, setUploading] = useState(false);
   const [uploadingSpec, setUploadingSpec] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [capture, setCapture] = useState<ProductCapture | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importMessage, setImportMessage] = useState("");
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
   async function loadDashboard() {
@@ -142,8 +152,62 @@ export function DashboardClient() {
     }
   }
 
+  function readProductCapture() {
+    setCapture(null);
+    setImportMessage("");
+    try {
+      const raw = sessionStorage.getItem(productCaptureKey);
+      const result = productCaptureSchema.safeParse(raw ? JSON.parse(raw) : null);
+      if (!result.success || Date.now() - result.data.capturedAt > 30 * 60_000) {
+        setImportMessage("Hãy gửi lại dữ liệu từ tiện ích trên tab chi tiết sản phẩm.");
+        return;
+      }
+      if (!matchProductCapture(sourceUrl || result.data.url, result.data.url)) {
+        setImportMessage("Link trong form và trang đã gửi khác sản phẩm hoặc khác nền tảng.");
+        return;
+      }
+      setCapture(result.data);
+    } catch {
+      setImportMessage("Dữ liệu trang sản phẩm bị lỗi. Hãy gửi lại từ tiện ích.");
+    }
+  }
+
+  async function applyProductCapture(listing: ProductCapture) {
+    if (importing || submitting || uploading || uploadingSpec) return;
+    setImporting(true);
+    setImportMessage("");
+    try {
+      const imported = await Promise.allSettled(listing.images.slice(0, 3 - imageUrls.length).map(
+        async (image, index) => {
+          const blob = await (await fetch(image)).blob();
+          return uploadFileToServer(new File([blob], `listing-${index + 1}.${blob.type.split("/")[1]}`, {
+            type: blob.type,
+          }), "products");
+        }
+      ));
+      const urls = imported.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+      const failed = imported.find((result) => result.status === "rejected");
+      setImageUrls((previous) => [...previous, ...urls]);
+      setName(listing.name);
+      if (listing.price) setPrice(listing.price);
+      if (listing.description) setSourceSpecText(listing.description);
+      const inferred = inferProductCategory(listing.name);
+      if (inferred) setCategory(inferred);
+      if (!sourceUrl.trim()) setSourceUrl(listing.url);
+      setCapture(null);
+      setImportMessage(failed
+        ? `Đã điền thông tin. Có ảnh tải lên thất bại: ${failed.reason instanceof Error ? failed.reason.message : "hãy tải ảnh thủ công."}`
+        : imageUrls.length + urls.length > 0
+          ? "Đã điền thông tin sản phẩm. Kiểm tra lại trước khi lưu."
+          : "Đã điền thông tin sản phẩm. Hãy tải lên ít nhất một ảnh để phân tích.");
+    } finally {
+      setImporting(false);
+    }
+  }
+
   async function handleCreateProduct(e: React.FormEvent) {
     e.preventDefault();
+    if (importing || submitting || uploading || uploadingSpec) return;
     if (!name.trim() || imageUrls.length === 0) {
       setError("Vui lòng nhập tên sản phẩm và upload ít nhất 1 ảnh sản phẩm.");
       return;
@@ -406,6 +470,51 @@ export function DashboardClient() {
             <span>Tạo sản phẩm &amp; Chạy Agent 02 (Phân tích Vision tự động)</span>
           </div>
 
+          <fieldset disabled={importing || submitting} className="space-y-5">
+          <section className="space-y-2 rounded-xl border border-violet-200 bg-violet-50/40 p-4">
+            <label htmlFor="campaign-source-url" className="block text-sm font-semibold text-violet-950">
+              Link sản phẩm gốc (tùy chọn)
+            </label>
+            <input
+              id="campaign-source-url"
+              type="url"
+              value={sourceUrl}
+              onChange={(e) => {
+                setSourceUrl(e.target.value);
+                setCapture(null);
+                setImportMessage("");
+              }}
+              placeholder="Link Shopee, TikTok Shop hoặc Facebook Marketplace"
+              className="w-full rounded-lg border border-violet-200 bg-white px-3 py-2 text-sm"
+            />
+            <p className="text-xs text-violet-950">
+              Trên tab sản phẩm đã mở, bấm tiện ích Xu Studio để gửi dữ liệu về Dashboard.
+            </p>
+            <button type="button" onClick={readProductCapture} className="rounded-lg border border-violet-300 bg-white px-3 py-2 text-xs font-semibold text-violet-950">
+              {importing ? "Đang nhập sản phẩm…" : "Đọc dữ liệu đã gửi"}
+            </button>
+            {capture && (
+              <div className="space-y-1 text-sm text-zinc-800">
+                <p>{capture.name}{capture.price ? ` · ${capture.price}` : ""} · {capture.images.length} ảnh</p>
+                <a href={capture.url} target="_blank" rel="noreferrer" className="block break-all text-xs text-violet-700 underline">
+                  {capture.url}
+                </a>
+                {matchProductCapture(sourceUrl, capture.url) === "short" && (
+                  <p className="text-xs">Link rút gọn sẽ được giữ nguyên. Hãy xác nhận trang đã đọc là đúng sản phẩm.</p>
+                )}
+                <button
+                  type="button"
+                  disabled={uploading || uploadingSpec}
+                  onClick={() => void applyProductCapture(capture)}
+                  className="rounded-lg bg-violet-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  Điền vào form
+                </button>
+              </div>
+            )}
+            {importMessage && <p role="status" className="text-xs text-violet-950">{importMessage}</p>}
+          </section>
+
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="sm:col-span-2">
               <label className="mb-1.5 block text-sm font-medium text-zinc-700">
@@ -447,18 +556,6 @@ export function DashboardClient() {
                 value={price}
                 onChange={(e) => setPrice(e.target.value)}
                 placeholder="VD: 249.000đ"
-                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-zinc-700">
-                Link sản phẩm gốc (tùy chọn)
-              </label>
-              <input
-                type="url"
-                value={sourceUrl}
-                onChange={(e) => setSourceUrl(e.target.value)}
-                placeholder="https://shopee.vn/... hoặc https://vt.tiktok.com/..."
                 className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
               />
             </div>
@@ -611,7 +708,7 @@ export function DashboardClient() {
             </button>
             <button
               type="submit"
-              disabled={submitting || uploading || imageUrls.length === 0}
+              disabled={submitting || importing || uploading || uploadingSpec || imageUrls.length === 0}
               className="btn-ai-magic inline-flex items-center gap-2 rounded-xl px-5 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
             >
               {submitting ? (
@@ -627,6 +724,7 @@ export function DashboardClient() {
               )}
             </button>
           </div>
+          </fieldset>
         </form>
       )}
 

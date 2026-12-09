@@ -67,7 +67,7 @@
 3. **Agent 06B — `VisualEditorStudio.tsx` (0 tokens):** Manages 1-Click Smart Preset, Beat-Drop auto-trim, Text Timing (`3.5s` / `full` / `hidden`) + `-loop 1 -t` 0.25s fade-in, Layer 2 Cart-Pointer Watermark (`Xu 1m67 Phối Đồ ↓`) + `OOTD LOOK N` badge, CapCut-style 3-chunk Auto-Caption (locked bottom 76%), `warm_flash` Warm Light Leak transition, 4 Color Matching presets, Split-Screen 50/50 (`hstack`), Top-Left PiP card, and 720p/1080p MP4 export via shared singleton FFmpeg.wasm (`src/lib/video/ffmpeg-pipeline.ts` with `exitCode !== 0`, `anullsrc` fallback, `amix normalize=0`, `volume` expression ducking, and `finally { deleteFile }`). Bridged by thin `VideoStitcher.tsx`.
 
 ### UI & Routes
-- `/` — Lavender-Indigo Dashboard (`DashboardClient.tsx`) with R2 storage bar & product stage status.
+- `/` — Lavender-Indigo Dashboard (`DashboardClient.tsx`) with R2 storage bar, product stage status and campaign import from an open Shopee, TikTok Shop or Facebook Marketplace tab via the local Chrome/Edge extension (`browser-extension/`).
 - `/koc` — Fixed KOC AI Setup (`KocSetupClient.tsx`) with 3 equal `aspect-[3/4]` columns + 1–4 fixed room backgrounds.
 - `/studio/[id]` — 5-Stage Studio (`StudioClient.tsx`) with Cosmic Dark Image/Video Studio & 3 Approval Gates (`specApproved` -> `brief.status === "approved"` -> `imagesApproved`).
 - `/library` — Publishing Library (`LibraryClient.tsx`).

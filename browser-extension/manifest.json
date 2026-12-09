@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Xu Studio — Nhập sản phẩm",
+  "version": "1.0.0",
+  "permissions": ["activeTab", "scripting"],
+  "host_permissions": [
+    "https://ai-agent-aki.vercel.app/*",
+    "http://localhost/*",
+    "https://*.shopee.vn/*",
+    "https://*.susercontent.com/*",
+    "https://*.shopeemobile.com/*",
+    "https://*.tiktokcdn.com/*",
+    "https://*.tiktokcdn-us.com/*",
+    "https://*.tiktokcdn-eu.com/*",
+    "https://*.ibytedtos.com/*",
+    "https://*.fbcdn.net/*"
+  ],
+  "action": {
+    "default_title": "Nhập sản phẩm vào Xu Studio",
+    "default_popup": "popup.html"
+  }
+}
