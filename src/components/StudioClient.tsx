@@ -35,6 +35,7 @@ import {
   uploadFileToServer,
 } from "@/lib/utils";
 import { renderOutfitBoard } from "@/lib/video/outfit-board";
+import { buildFullVeoScenePrompt } from "@/lib/ai/veo-prompt-builder";
 import {
   CREATIVE_STYLES,
   VIDEO_SCENARIOS,
@@ -198,6 +199,8 @@ export function StudioClient({ productId }: { productId: number }) {
     >
   >({});
   const [uploadingStylingId, setUploadingStylingId] = useState<string | null>(null);
+  const [analyzingStylingId, setAnalyzingStylingId] = useState<string | null>(null);
+  const [stylingAnalyzeWarnings, setStylingAnalyzeWarnings] = useState<string[]>([]);
   const [editPatternLock, setEditPatternLock] = useState("");
   const [editEnglishLock, setEditEnglishLock] = useState("");
 
@@ -452,6 +455,7 @@ export function StudioClient({ productId }: { productId: number }) {
           sourceUrl: editSourceUrl,
           sourceSpecText: editSourceSpecText,
           specImageUrls: editSpecImages,
+          stylingItems: editStylingItems,
         }),
       });
       const json = (await res.json()) as { product?: Product; error?: string };
@@ -459,7 +463,8 @@ export function StudioClient({ productId }: { productId: number }) {
         throw new Error(json.error || "Phân tích thất bại.");
       }
       setData((prev) => (prev ? { ...prev, product: json.product! } : prev));
-      showToast("Đã phân tích lại sản phẩm bám sát Source of Truth!");
+      setEditStylingItems(json.product.stylingItems ?? []);
+      showToast("Đã phân tích lại sản phẩm & đồ phối bám sát Source of Truth!");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi Agent 02.");
     } finally {
@@ -522,15 +527,64 @@ export function StudioClient({ productId }: { productId: number }) {
     }
   }
 
+  async function handleAnalyzeStylingItems(
+    itemId?: string,
+    overrideItems?: StylingAccessoryItem[]
+  ) {
+    const itemsToSend = overrideItems ?? editStylingItems;
+    if (itemsToSend.length === 0) return;
+    setError(null);
+    setStylingAnalyzeWarnings([]);
+    setAnalyzingStylingId(itemId ?? "all");
+    try {
+      const res = await fetch(`/api/products/${productId}/styling-analyze`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(itemId ? { itemId } : {}),
+          stylingItems: itemsToSend,
+        }),
+      });
+      const json = (await res.json()) as {
+        product?: Product;
+        stylingItems?: StylingAccessoryItem[];
+        warnings?: string[];
+        error?: string;
+      };
+      if (!res.ok || !json.stylingItems) {
+        throw new Error(json.error || "Phân tích đồ phối thất bại.");
+      }
+      setEditStylingItems(json.stylingItems);
+      if (json.product) {
+        setData((prev) => (prev ? { ...prev, product: json.product! } : prev));
+      }
+      if (json.warnings?.length) {
+        setStylingAnalyzeWarnings(json.warnings);
+      }
+      showToast(
+        itemId
+          ? "Đã phân tích & khóa spec tiếng Anh cho món đồ phối!"
+          : "Đã phân tích & khóa spec cho toàn bộ đồ phối kèm!"
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Lỗi phân tích đồ phối.");
+    } finally {
+      setAnalyzingStylingId(null);
+    }
+  }
+
   async function handleUploadStylingImage(file: File, itemId: string) {
     setError(null);
     setUploadingStylingId(itemId);
     try {
       const url = await uploadFileToServer(file, "products");
-      setEditStylingItems((prev) =>
-        prev.map((it) => (it.id === itemId ? { ...it, imageUrl: url } : it))
+      const nextItems = editStylingItems.map((it) =>
+        it.id === itemId ? { ...it, imageUrl: url } : it
       );
-      showToast("Đã gắn ảnh mẫu món đồ phối!");
+      setEditStylingItems(nextItems);
+      showToast("Đã gắn ảnh mẫu — AI đang tự phân tích spec món đồ phối...");
+      setUploadingStylingId(null);
+      await handleAnalyzeStylingItems(itemId, nextItems);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Upload ảnh đồ phối thất bại.");
     } finally {
@@ -1796,29 +1850,58 @@ export function StudioClient({ productId }: { productId: number }) {
                           Khóa set đồ phối thời trang vào ảnh Try-on 4K và lưu link Affiliate để gắn thêm vào giỏ hàng tăng hoa hồng.
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEditStylingItems((prev) => [
-                            ...prev,
-                            {
-                              id: `style-${Date.now()}`,
-                              slot: "accessory" as StylingSlot,
-                              name: "",
-                              englishVisualLock: "",
-                              searchKeyword: "",
-                              platform: detectMarketplacePlatform(editSourceUrl),
-                              affiliateUrl: "",
-                              imageUrl: null,
-                            },
-                          ])
-                        }
-                        className="inline-flex items-center gap-1 rounded-lg border border-violet-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-violet-900 hover:bg-violet-50"
-                      >
-                        <Plus className="h-3 w-3" />
-                        <span>Thêm món phối</span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {editStylingItems.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={analyzingStylingId !== null}
+                            onClick={() => handleAnalyzeStylingItems()}
+                            className="inline-flex items-center gap-1 rounded-lg bg-violet-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-violet-800 disabled:opacity-50"
+                            title="AI đọc ảnh mẫu & link của tất cả món phối để cập nhật English Visual Lock chuẩn 100% cho Try-on"
+                          >
+                            {analyzingStylingId === "all" ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Sparkles className="h-3 w-3" />
+                            )}
+                            <span>AI phân tích tất cả đồ phối</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditStylingItems((prev) => [
+                              ...prev,
+                              {
+                                id: `style-${Date.now()}`,
+                                slot: "accessory" as StylingSlot,
+                                name: "",
+                                englishVisualLock: "",
+                                searchKeyword: "",
+                                platform: detectMarketplacePlatform(editSourceUrl),
+                                affiliateUrl: "",
+                                imageUrl: null,
+                              },
+                            ])
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-violet-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-violet-900 hover:bg-violet-50"
+                        >
+                          <Plus className="h-3 w-3" />
+                          <span>Thêm món phối</span>
+                        </button>
+                      </div>
                     </div>
+
+                    {stylingAnalyzeWarnings.length > 0 && (
+                      <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 space-y-1">
+                        {stylingAnalyzeWarnings.map((w, wIdx) => (
+                          <p key={wIdx} className="flex items-start gap-1.5">
+                            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                            <span>{w}</span>
+                          </p>
+                        ))}
+                      </div>
+                    )}
 
                     {editStylingItems.length === 0 ? (
                       <div className="rounded-lg border border-dashed border-violet-200 bg-white/70 p-3 text-center text-xs text-stone-500">
@@ -1877,6 +1960,25 @@ export function StudioClient({ productId }: { productId: number }) {
                                   placeholder="Tên món phối (VD: Chân váy chữ A kaki be...)"
                                   className="min-w-[180px] flex-1 rounded-md border border-stone-200 px-2.5 py-1 text-xs font-semibold text-zinc-900 focus:border-violet-500 focus:outline-none"
                                 />
+                                <button
+                                  type="button"
+                                  disabled={
+                                    analyzingStylingId !== null ||
+                                    (!item.imageUrl?.trim() &&
+                                      !item.affiliateUrl?.trim() &&
+                                      !item.name?.trim())
+                                  }
+                                  onClick={() => handleAnalyzeStylingItems(item.id)}
+                                  className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40"
+                                  title="AI phân tích lại từ ảnh ref & link để cập nhật English Visual Lock chính xác cho Try-on"
+                                >
+                                  {analyzingStylingId === item.id ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <Sparkles className="h-3 w-3" />
+                                  )}
+                                  <span>Phân tích spec</span>
+                                </button>
                                 <button
                                   type="button"
                                   disabled={searchingStylingId === item.id}
@@ -3468,14 +3570,14 @@ export function StudioClient({ productId }: { productId: number }) {
                             : null,
                           ``,
                           stylingList.length > 0
-                            ? `=== PAIRED STYLING OUTFIT & ACCESSORIES LOCK (100% MATCH FROM OUTFIT BOARD — DO NOT CHANGE) ===\n${
+                            ? `=== PAIRED STYLING OUTFIT & ACCESSORIES LOCK (100% EXACT ITEM-BY-ITEM MATCH — DO NOT INVENT OR SUBSTITUTE) ===\n${
                                 stylingRefPhotos.length > 0
-                                  ? `Reference the single attached "OUTFIT STYLING BOARD" collage PNG and reproduce EVERY paired item below with 100% identical color, material, silhouette, and hardware (ZERO color swaps or missing items):\n`
-                                  : ""
+                                  ? `Reference the single attached "OUTFIT STYLING BOARD" collage PNG and reproduce EVERY paired item below with 100% identical color, material, silhouette, and hardware (ZERO color swaps, ZERO invented designs, ZERO missing items):\n`
+                                  : `Reproduce EVERY paired item below with 100% identical color, material, silhouette, and structural details (ZERO substitution or invention):\n`
                               }${stylingList
                                 .map(
                                   (s, sIdx) =>
-                                    `${sIdx + 1}. ${s.name}: ${s.englishVisualLock || s.name}`
+                                    `${sIdx + 1}. [${s.slot.toUpperCase()}] ${s.name}: ${s.englishVisualLock || s.name}`
                                 )
                                 .join("\n")}`
                             : null,
@@ -4386,9 +4488,33 @@ export function StudioClient({ productId }: { productId: number }) {
                             <button
                               type="button"
                               onClick={async () => {
-                                await copyToClipboard(scene.veoVideoPrompt);
+                                const fullVeoPrompt = buildFullVeoScenePrompt({
+                                  scene,
+                                  productName: product.name,
+                                  productCategory: product.category,
+                                  selectedColor: product.selectedColor,
+                                  productAnalysis: product.analysis,
+                                  stylingItems: product.stylingItems ?? [],
+                                  kocName: koc?.name,
+                                  kocHeightCm: koc?.heightCm,
+                                  kocWeightKg: koc?.weightKg,
+                                  characterDna: koc?.characterDna,
+                                  makeupPresetId:
+                                    activeBrief.makeupPresetId || makeupPresetId,
+                                  makeupPresets: koc?.makeupPresets ?? [],
+                                  hairPresetId:
+                                    activeBrief.hairPresetId || hairPresetId,
+                                  scenario: activeBrief.scenario,
+                                  backgroundLabel: activeBrief.backgroundLabel,
+                                  backgroundImageUrl:
+                                    activeBrief.backgroundImageUrl,
+                                  aestheticStyle: activeBrief.aestheticStyle,
+                                  deliveryMode: activeBrief.deliveryMode,
+                                  briefAsmrPreset: activeBrief.asmrPreset,
+                                });
+                                await copyToClipboard(fullVeoPrompt);
                                 showToast(
-                                  `Đã copy Prompt Veo 3 Cảnh ${scene.sceneNumber} cho Google Pro!`
+                                  `Đã copy Prompt Veo 3 đầy đủ (Khóa sản phẩm/độ dài + Timeline từng giây) Cảnh ${scene.sceneNumber} cho Google Pro!`
                                 );
                               }}
                               className="inline-flex items-center justify-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-2 py-1.5 text-[11px] font-semibold text-violet-700 hover:bg-violet-100"

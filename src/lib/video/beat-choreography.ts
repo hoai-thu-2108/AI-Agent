@@ -64,10 +64,10 @@ export function buildSceneBeatSlices(params: {
             : `${startSec.toFixed(1)}–${endSec.toFixed(1)}s: Kết cảnh 8s · Giữ dáng chốt mượt`;
 
       const englishChoreographyDirective = lipSync
-        ? `PACING (${recommendedClipSec}s lip-sync clip): 0.0–7.2s natural Hanoi Vietnamese delivery with relaxed hand gestures; 7.2–8.0s stop speaking with a warm closed-lip smile.`
+        ? `TIMELINE (${recommendedClipSec}s lip-sync clip): 0-2s natural eye-level opening line & gentle head tilt; 2-4s relaxed hand gesture toward garment detail while speaking; 4-6s warm conversational emphasis with subtle eyebrow raise & weight shift; 6-8s finish line by 7.2s then hold a warm closed-lip smile 7.2-8.0s.`
         : recommendedClipSec === 4
-          ? `PACING (4s snappy B-roll clip): Execute ONE clean, focused fashion movement (0.0–1.5s initiate tactile detail/pose shift, 1.5–3.2s peak reveal, 3.2–4.0s clean poised hold for cut).`
-          : `PACING (8s smooth 3-beat clip): 0.0–2.5s establish distinct pose & natural gaze, 2.5–5.5s smooth primary motion (turn / step / prop interaction), 5.5–8.0s poised landing smile & clean hold.`;
+          ? `TIMELINE (4s snappy B-roll clip): 0-1.5s initiate tactile detail/pose shift from Frame 1; 1.5-3.0s peak garment reveal with natural micro-action; 3.0-4.0s clean poised smile & hold for cut.`
+          : `TIMELINE (8s detailed 4-beat clip): 0-2s establish Frame 1 pose, weight shift & initial eye gaze; 2-4s primary fashion motion (step / controlled 40° turn / tactile fabric touch with locked hemline); 4-6s secondary angle reveal + authentic micro-action (hair tuck / strap adjust / self-zoom) & eye contact shift; 6-8s poised recovery & warm relaxed smile hold.`;
 
       slices.push({
         sceneNumber,
@@ -185,25 +185,25 @@ export function buildSceneBeatSlices(params: {
 
     if (lipSync) {
       beatSyncCue = `${startSec.toFixed(1)}–${endSec.toFixed(1)}s: Thoại khớp miệng 8s · Giữ nhịp ${bpm} BPM (0% BGM trong Veo)`;
-      englishChoreographyDirective = `AUDIO BEAT CONTEXT (${bpm} BPM, 8s lip-sync clip — render 0% BGM in Veo 3): 0.0–7.2s natural Hanoi Vietnamese speech with relaxed chest-up hand gesture; 7.2–8.0s silent closed-lip smile hold for clean cut.`;
+      englishChoreographyDirective = `AUDIO BEAT TIMELINE (${bpm} BPM, 8s lip-sync clip — 0% BGM): 0-2s eye-level opening Hanoi Vietnamese delivery + gentle head tilt; 2-4s one-hand tactile gesture toward collar/fabric while speaking; 4-6s conversational emphasis + natural eye blink & subtle shoulder shift; 6-8s finish line by 7.2s, 7.2-8.0s silent warm closed-lip smile hold.`;
     } else if (dropInsideWindow && beatDropSec !== null) {
       const localDrop = round1(Math.min(recommendedClipSec - 1.0, Math.max(1.2, beatDropSec - startSec)));
       beatSyncCue = `${startSec.toFixed(1)}–${beatDropSec.toFixed(1)}s: Tạo đà chậm · ${beatDropSec.toFixed(1)}s BEAT DROP: Đổi dáng bắt nhịp`;
-      englishChoreographyDirective = `MUSIC CHOREOGRAPHY (${bpm} BPM, ${recommendedClipSec}s clip — render 0% BGM in Veo 3): 0.0–${localDrop.toFixed(1)}s slow controlled build-up/candid hold; EXACTLY at ${localDrop.toFixed(1)}s BEAT DROP execute a crisp pose change, shoulder turn, or confident step right on the beat, then hold graceful follow-through until ${recommendedClipSec}.0s.`;
+      englishChoreographyDirective = `MUSIC TIMELINE (${bpm} BPM, ${recommendedClipSec}s clip — 0% BGM): 0-${Math.min(2, localDrop).toFixed(1)}s calm poised build-up & candid micro-action; ${Math.min(2, localDrop).toFixed(1)}-${localDrop.toFixed(1)}s anticipation glance; EXACTLY at ${localDrop.toFixed(1)}s BEAT DROP execute crisp pose change/shoulder turn/confident step on beat (keeping garment hemline locked); ${Math.min(recommendedClipSec - 2, localDrop + 1.5).toFixed(1)}-${recommendedClipSec}.0s graceful follow-through, micro-action & poised smile hold.`;
     } else if (startsOnDrop && beatDropSec !== null) {
       const settleAt = round1(recommendedClipSec * 0.65);
       beatSyncCue = `${startSec.toFixed(1)}s BEAT DROP: Bùng dáng ngay 0.0s · Khớp nhịp ${bpm} BPM`;
-      englishChoreographyDirective = `MUSIC CHOREOGRAPHY (${bpm} BPM, ${recommendedClipSec}s clip — render 0% BGM in Veo 3): Opens DIRECTLY ON THE BEAT DROP at 0.0s — burst immediately into confident motion (step forward / 45-degree turn / skirt sway) from frame 1, settling into a poised editorial hold by ${settleAt.toFixed(1)}s–${recommendedClipSec}.0s.`;
+      englishChoreographyDirective = `MUSIC TIMELINE (${bpm} BPM, ${recommendedClipSec}s clip — 0% BGM): 0-2s opens DIRECTLY ON BEAT DROP with immediate confident step/45-degree turn & natural skirt/fabric sway (locked hemline); 2-4s secondary fabric/prop interaction & gaze shift; 4-${Math.max(4.5, settleAt).toFixed(1)}s smooth micro-action (hair tuck/strap touch/self-zoom); ${Math.max(4.5, settleAt).toFixed(1)}-${recommendedClipSec}.0s poised editorial hold.`;
     } else if (endsAtDrop && beatDropSec !== null) {
-      const triggerAt = round1(Math.max(1.5, recommendedClipSec - 1.2));
+      const triggerAt = round1(Math.max(1.5, recommendedClipSec - 1.5));
       beatSyncCue = `${startSec.toFixed(1)}–${endSec.toFixed(1)}s: Tạo đà chậm · Kết cảnh kích hoạt Beat Drop ${beatDropSec.toFixed(1)}s`;
-      englishChoreographyDirective = `MUSIC CHOREOGRAPHY (${bpm} BPM, ${recommendedClipSec}s clip — render 0% BGM in Veo 3): Slow poised build-up from 0.0–${triggerAt.toFixed(1)}s, then at ${triggerAt.toFixed(1)}–${recommendedClipSec}.0s execute a clear transition-trigger gesture (subtle shoulder turn, hair tuck, or camera glance) leading directly into the beat-drop cut.`;
+      englishChoreographyDirective = `MUSIC TIMELINE (${bpm} BPM, ${recommendedClipSec}s clip — 0% BGM): 0-2s slow poised opening & natural weight shift; 2-${triggerAt.toFixed(1)}s tactile garment showcase & candid eye gaze; ${triggerAt.toFixed(1)}-${recommendedClipSec}.0s crisp transition-trigger gesture (shoulder turn, hair tuck, or camera glance) leading right into the beat-drop cut.`;
     } else if (recommendedClipSec === 4) {
       beatSyncCue = `${startSec.toFixed(1)}–${endSec.toFixed(1)}s: Nhịp chuyển nhanh 4s (${bpm} BPM) · 1 động tác gọn`;
-      englishChoreographyDirective = `MUSIC CHOREOGRAPHY (${bpm} BPM, 4s snappy clip — render 0% BGM in Veo 3): Execute ONE crisp fashion motion synced to the ${bpm} BPM groove (0.0–1.5s initiate tactile detail/pose shift, 1.5–3.2s peak reveal on the beat, 3.2–4.0s clean hold for cut).`;
+      englishChoreographyDirective = `MUSIC TIMELINE (${bpm} BPM, 4s snappy clip — 0% BGM): 0-1.5s initiate tactile detail/pose shift synced to ${bpm} BPM; 1.5-3.0s peak garment reveal with natural micro-action; 3.0-4.0s clean poised hold for cut.`;
     } else {
-      beatSyncCue = `${startSec.toFixed(1)}–${endSec.toFixed(1)}s: Nhịp mượt 8s (${bpm} BPM) · 3 nhịp bắt beat`;
-      englishChoreographyDirective = `MUSIC CHOREOGRAPHY (${bpm} BPM, 8s clip — render 0% BGM in Veo 3): 3-beat choreography synced to ${bpm} BPM (0.0–2.5s establish distinct pose & gaze, 2.5–5.5s smooth primary motion/turn/prop interaction hitting the mid-beat, 5.5–8.0s poised landing smile & clean hold).`;
+      beatSyncCue = `${startSec.toFixed(1)}–${endSec.toFixed(1)}s: Nhịp mượt 8s (${bpm} BPM) · 4 mốc 2 giây bắt beat`;
+      englishChoreographyDirective = `MUSIC TIMELINE (${bpm} BPM, 8s clip — 0% BGM): 0-2s establish Frame 1 pose, weight shift & candid gaze; 2-4s primary fashion motion (step / controlled turn / tactile fabric touch with locked hemline) hitting mid-beat; 4-6s secondary detail reveal + authentic micro-action (hair tuck / self-zoom / hand shift) & eye contact transition; 6-8s poised landing smile & clean hold.`;
     }
 
     slices.push({

@@ -146,7 +146,7 @@ const SceneSchema = z.object({
   veoVideoPrompt: z
     .string()
     .describe(
-      "English Image-to-Video prompt for Veo 3 (vertical 9:16, matching this scene's 4s or 8s choreography). MUST embed the scene's beat choreography timing, copy every MANDATORY STYLING LOCK item verbatim with zero color drift, and keep 100% garment/KOC/environment fidelity. If speakingMode is 'veo_lip_sync', MUST embed the exact Voice DNA Lock, Vietnamese Lip-Sync articulation rules, and exact Vietnamese Dialogue string from `voice`. If 'silent_broll', MUST strictly enforce closed lips / no speech. Embed the active Optional ASMR foley block if asmrPreset != 'none'. Always command 0% BGM."
+      "Detailed, production-grade English Image-to-Video prompt for Veo 3 (vertical 9:16, matching this scene's 4s or 8s duration). NEVER write a short/sparse 2-sentence prompt! MUST include: (1) SUBJECT & KOC LOCK (exact 21-year-old Vietnamese woman from Frame 1, makeup & hair); (2) STRICT PRODUCT & HEMLINE/SILHOUETTE LOCK (verbatim englishProductLockPrompt, exact colorway, exact hemline/length anchor — strictly ZERO skirt/dress tail elongation, shortening, or garment morphing); (3) PAIRED STYLING LOCK verbatim; (4) CAMERA, FRAMING & ENVIRONMENT LOCK; (5) DETAILED SECOND-BY-SECOND TIMELINE with explicit timestamps ('0-2s:', '2-4s:', '4-6s:', '6-8s:' for 8s clips; '0-1.5s:', '1.5-3s:', '3-4s:' for 4s clips) detailing body motion, hand action, micro-actions, eye gaze transitions, and realistic fabric/hair inertia; (6) AUDIO/LIP-SYNC or CLOSED-LIP LOCK + active ASMR + 0% BGM."
     ),
 });
 
@@ -179,7 +179,7 @@ const RecompiledScenePromptsSchema = z.object({
   veoVideoPrompt: z
     .string()
     .describe(
-      "Updated English Veo 3 Image-to-Video prompt (9:16) matching the scene's exact durationSec (4s or 8s), edited actions/expression/micro-actions, beat choreography timing, exact Product & Styling Lock, KOC DNA, lip-sync or closed-lip rules, active ASMR preset, and 0% BGM."
+      "Detailed, production-grade English Veo 3 Image-to-Video prompt (9:16) matching the scene's exact durationSec (4s or 8s). MUST include: (1) KOC Identity, Makeup & Hair Lock; (2) STRICT PRODUCT & HEMLINE/SILHOUETTE LOCK (exact hemline/length anchor, zero dress tail/hem elongation or shortening, zero pattern morphing); (3) Verbatim Styling Lock items; (4) Camera, Framing & Environment/Lighting Lock; (5) Explicit second-by-second action & micro-action timeline ('0-2s:', '2-4s:', '4-6s:', '6-8s:' for 8s clips; '0-1.5s:', '1.5-3s:', '3-4s:' for 4s clips) incorporating all edited actions, eye gaze shifts, and micro-actions; (6) Lip-sync or closed-lip rules, active ASMR preset, and 0% BGM."
     ),
 });
 
@@ -336,22 +336,28 @@ ${playbookMeta.directorBlueprint}
 ${beatChoreographyBlock}
 
 === 4. QUY TẮC BẮT BUỘC CHO PHÂN CẢNH, IMAGE PROMPT & VEO 3 ===
-1. BẢO TOÀN SẢN PHẨM & PHỐI ĐỒ 100%: Mọi \`imagePrompt\` và \`veoVideoPrompt\` PHẢI khóa chặt chi tiết từ "englishProductLockPrompt":
+1. BẢO TOÀN SẢN PHẨM, ĐỘ DÀI TÀ VÁY/PHOM DÁNG & PHỐI ĐỒ 100%: Mọi \`imagePrompt\` và \`veoVideoPrompt\` PHẢI khóa chặt chi tiết từ "englishProductLockPrompt":
    "${params.analysis.englishProductLockPrompt}"
    - Khóa màu sắc đang quay: "${params.selectedColor || "exact colorway in reference image"}".
+   - Khóa kích thước & phom dáng thật (ANTI-DRIFT): "${params.analysis.exactDimensions || "Exact proportions from Frame 1"} | ${params.analysis.silhouetteAndFit}".
+   - Chi tiết cấu trúc CẤM biến dạng: ${(params.analysis.patternAndDesignLock ?? []).join("; ")}.
    ${stylingLockTable ? `\n${stylingLockTable}\n` : ""}
    - Khóa Makeup & Tóc: Makeup="${params.makeupDirective || "natural fresh makeup"}" | Hair="${params.hairDirective || "long straight jet-black hair with wispy see-through bangs"}".
-   - KHÔNG thay đổi họa tiết, đường may, màu sắc, chiều dài sản phẩm hay tự biến áo thường thành croptop.
-2. ĐA DẠNG TƯ THẾ, HÀNH ĐỘNG & KHÓA NỀN 100%:
+   - **KHÓA ĐỘ DÀI TÀ VÁY / GẤU ÁO / PHOM DÁNG TRONG VIDEO (CRITICAL):** Mọi \`veoVideoPrompt\` PHẢI ghi rõ câu khóa độ dài sản phẩm không đổi xuyên suốt từng giây (đặc biệt với váy/đầm: giữ nguyên 100% vị trí gấu váy & chiều dài đuôi váy như Frame 1, CẤM kéo dài đuôi váy, CẤM co ngắn váy hay biến dạng phom khi xoay/bước).
+2. TIMELINE HÀNH ĐỘNG THEO GIÂY CHI TIẾT TRONG MỌI \`veoVideoPrompt\` (CẤM VIẾT SƠ SÀI):
+   - Mỗi \`veoVideoPrompt\` PHẢI giàu chi tiết ngang \`imagePrompt\` và BẮT BUỘC chia hành động theo từng mốc giây cụ thể:
+     * Cảnh 8s: viết rõ \`0-2s:\` ... \`2-4s:\` ... \`4-6s:\` ... \`6-8s:\` ... (mỗi mốc nêu rõ chuyển động cơ thể, thao tác tay, micro-action, ánh mắt, độ rủ vải tự nhiên và chuyển động camera).
+     * Cảnh 4s: viết rõ \`0-1.5s:\` ... \`1.5-3s:\` ... \`3-4s:\` ... (hoặc \`0-2s:\` ... \`2-4s:\` ...).
+3. ĐA DẠNG TƯ THẾ, HÀNH ĐỘNG & KHÓA NỀN 100%:
 ${UNIVERSAL_POSE_DIVERSITY_BLOCK}
-3. KHÓA BỐI CẢNH THỐNG NHẤT & PHÂN BỔ ĐÚNG ${effectiveSceneCount} CẢNH:
+4. KHÓA BỐI CẢNH THỐNG NHẤT & PHÂN BỔ ĐÚNG ${effectiveSceneCount} CẢNH:
    - Mọi cảnh PHẢI giữ **cùng 1 không gian thống nhất** (${params.backgroundLabel ? `exact locked reference background "${params.backgroundLabel}"` : scenarioMeta.label}), KHÔNG đổi sang phòng/quán khác.
    ${sceneAllocationGuide}
-4. ÉP KHUNG HÌNH CHEST-UP CHO CẢNH NÓI KHỚP MIỆNG (\`veo_lip_sync\`):
+5. ÉP KHUNG HÌNH CHEST-UP CHO CẢNH NÓI KHỚP MIỆNG (\`veo_lip_sync\`):
    - BẤT KỲ cảnh nào có \`speakingMode: "veo_lip_sync"\` BẮT BUỘC viết \`imagePrompt\` ở khung hình **"vertical 9:16 eye-level medium close-up (chest-up framing)"** để mặt Xu đủ lớn và sắc nét khi đưa vào Veo 3 lip-sync.
    - BẤT KỲ cảnh nào là toàn thân (\`full-body\`) hoặc cận vải/giày PHẢI đặt \`speakingMode: "silent_broll"\`.
-5. Nếu nhóm hàng là "footwear" (giày dép), có ít nhất 1 cảnh low-angle/cafe POV cận dáng giày và 1 cảnh toàn thân phối đồ.
-6. Ghi đúng \`asmrPreset: "${asmrPreset}"\` vào từng cảnh (trừ cảnh bạn chủ động để "none" nếu không có tiếp xúc vật lý).
+6. Nếu nhóm hàng là "footwear" (giày dép), có ít nhất 1 cảnh low-angle/cafe POV cận dáng giày và 1 cảnh toàn thân phối đồ.
+7. Ghi đúng \`asmrPreset: "${asmrPreset}"\` vào từng cảnh (trừ cảnh bạn chủ động để "none" nếu không có tiếp xúc vật lý).
 
 === 5. BỘ SKILL CHUYÊN SÂU ĐƯỢC NẠP CHỌN LỌC (SELECTIVE INJECTION) ===
 ${getViralHookPacingSkill({
@@ -365,6 +371,9 @@ ${getVeoPromptCraftSkill(params.category, {
   deliveryMode,
   asmrPreset,
   sceneCount: effectiveSceneCount,
+  creativeStyleId: styleMeta.id,
+  scenario: scenarioMeta.id,
+  bpm: params.audioBeatMap?.bpm ?? null,
 })}`,
       }),
     { label: "Agent03-CreativeDirector", perModelTimeoutMs }
@@ -551,10 +560,11 @@ ${matchedSlice ? `- Beat Window: ${matchedSlice.startSec.toFixed(1)}–${matched
    - ${isLipSync ? 'Because speakingMode is "veo_lip_sync", MUST frame as "vertical 9:16 eye-level medium close-up (chest-up framing)".' : "Keep framing faithful to the user's edited shotType."}
    - Include an explicit \`BACKGROUND LOCK:\` sentence keeping walls, floor, furniture, and lighting 100% identical to the locked environment.
    - Copy EVERY item from the MANDATORY STYLING LOCK TABLE verbatim (zero color/material drift).
-2. \`veoVideoPrompt\` MUST:
-   - Be written for a **${effectiveClipSec}-second** vertical 9:16 Image-to-Video clip animating FROM this scene's keyframe image.
-   - Follow the edited \`cameraMovement\`, \`actionDescription\`, \`expressionAndGaze\`, \`microActions\`, and beat choreography timing.
-   - Copy EVERY item from the MANDATORY STYLING LOCK TABLE verbatim.
+2. \`veoVideoPrompt\` MUST be rich, thorough, and production-grade (comparable in detail to \`imagePrompt\`, NEVER a sparse 2-sentence summary):
+   - Written for a **${effectiveClipSec}-second** vertical 9:16 Image-to-Video clip animating FROM this scene's keyframe image (Frame 1).
+   - Explicitly lock **HERO PRODUCT & HEMLINE/SILHOUETTE**: embed "${params.analysis.englishProductLockPrompt}" + exact dimensions/fit ("${params.analysis.exactDimensions || "exact Frame 1 fit"} | ${params.analysis.silhouetteAndFit}") + explicit anti-drift rule keeping exact skirt/dress hemline & tail length, sleeve length, and patterns 100% identical to Frame 1 with ZERO elongation, shortening, or morphing during movement.
+   - Explicitly embed a **SECOND-BY-SECOND ACTION & MICRO-ACTION TIMELINE** (${effectiveClipSec === 8 ? "'0-2s:', '2-4s:', '4-6s:', '6-8s:'" : "'0-1.5s:', '1.5-3s:', '3-4s:'"}) translating \`actionDescription\`, \`expressionAndGaze\`, \`microActions\`, \`cameraMovement\`, and beat choreography into concrete physical movements, hand placement, gaze transitions, and realistic fabric/hair inertia.
+   - Copy EVERY item from the MANDATORY STYLING LOCK TABLE verbatim and lock the exact environment/lighting from Frame 1.
    - Always command 0% BGM.
 
 === 7. VEO 3 PROMPT CRAFT SKILL ===
@@ -562,6 +572,9 @@ ${getVeoPromptCraftSkill(params.category, {
   deliveryMode: params.deliveryMode,
   asmrPreset: effectiveAsmr,
   sceneCount: totalScenes,
+  creativeStyleId: styleMeta.id,
+  scenario: scenarioMeta.id,
+  bpm: params.audioBeatMap?.bpm ?? null,
 })}`,
       }),
     { label: "Agent03-SceneRecompile", perModelTimeoutMs: 15_000 }

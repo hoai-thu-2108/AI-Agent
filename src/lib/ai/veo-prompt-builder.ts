@@ -1,0 +1,266 @@
+import { getScenarioMeta } from "@/lib/concept-library";
+import {
+  ASMR_FOLEY_PROMPTS,
+  VIETNAMESE_LIP_SYNC_DIRECTIVE,
+  XU_VOICE_DNA_LOCK,
+} from "@/lib/ai/skills/veo-prompt-craft.skill";
+import {
+  DEFAULT_MAKEUP_PRESETS,
+  KOC_HAIR_PRESETS,
+  type AsmrPreset,
+  type DeliveryMode,
+  type KocMakeupPreset,
+  type ProductAnalysis,
+  type ProductCategory,
+  type StylingAccessoryItem,
+  type VideoBriefScene,
+} from "@/types/agent";
+
+export interface BuildVeoScenePromptParams {
+  scene: VideoBriefScene;
+  productName: string;
+  productCategory: ProductCategory;
+  selectedColor?: string | null;
+  productAnalysis?: ProductAnalysis | null;
+  stylingItems?: StylingAccessoryItem[];
+  kocName?: string | null;
+  kocHeightCm?: number | null;
+  kocWeightKg?: number | null;
+  characterDna?: string | null;
+  makeupPresetId?: string | null;
+  makeupPresets?: KocMakeupPreset[];
+  hairPresetId?: string | null;
+  scenario?: string | null;
+  backgroundLabel?: string | null;
+  backgroundImageUrl?: string | null;
+  aestheticStyle?: string | null;
+  deliveryMode?: DeliveryMode | null;
+  briefAsmrPreset?: AsmrPreset | null;
+}
+
+function hasExplicitSecondBySecondTimeline(prompt: string): boolean {
+  const hasStart = /\b0(?:\.0)?\s*[-–]\s*[12](?:\.\d)?s\b/i.test(prompt);
+  const hasNext = /\b[1234](?:\.\d)?\s*[-–]\s*[3456](?:\.\d)?s\b/i.test(prompt);
+  return hasStart && hasNext;
+}
+
+function buildCategoryAntiDriftLock(
+  category: ProductCategory,
+  clipSec: number
+): string {
+  if (category === "dress") {
+    return `- HEMLINE & SKIRT TAIL LENGTH LOCK (CRITICAL — ZERO LENGTH DRIFT): Keep the EXACT dress/skirt hemline position and tail length 100% identical to Frame 1 throughout all ${clipSec} seconds (same exact vertical landmark relative to knees/calves/ankles/floor). Strictly ZERO hemline lengthening, ZERO shortening, ZERO phantom trailing skirt tail growth, ZERO slit-height shift, and ZERO skirt volume inflation during steps, weight shifts, or turns. Fabric sways ONLY with realistic gravity/inertia matching the exact existing length in Frame 1.`;
+  }
+  if (category === "footwear") {
+    return `- FOOTWEAR PROPORTION LOCK (CRITICAL): Keep EXACT heel height, toe-box silhouette, strap/buckle/lace geometry, and sole thickness 100% identical to Frame 1 throughout all ${clipSec} seconds — ZERO sole morphing or disappearing straps during movement.`;
+  }
+  return `- GARMENT LENGTH & FIT LOCK (CRITICAL): Keep EXACT garment hem length, waistline position, sleeve cuff length, collar/lapel cut, buttons/zippers, and trouser/skirt length 100% identical to Frame 1 throughout all ${clipSec} seconds — ZERO shortening into croptop, ZERO stretching, and ZERO silhouette morphing.`;
+}
+
+function synthesizeSecondBySecondTimeline(params: {
+  scene: VideoBriefScene;
+  clipSec: 4 | 8;
+  isLipSync: boolean;
+  category: ProductCategory;
+}): string {
+  const { scene, clipSec, isLipSync, category } = params;
+  const microList = (scene.microActions ?? []).map((m) => m.trim()).filter(Boolean);
+  const micro1 = microList[0] || "subtle weight shift onto one leg and natural eye blinking";
+  const micro2 =
+    microList[1] ||
+    (category === "dress"
+      ? "fingertips lightly grazing waistline/fabric drape with natural inertia"
+      : "one hand lightly smoothing collar/sleeve or holding bag strap");
+  const micro3 = microList[2] || "soft hair tuck or relaxed shoulder settle";
+  const gaze =
+    scene.expressionAndGaze?.trim() ||
+    "glance briefly toward the garment detail then return warm, relaxed eye contact to camera";
+  const focus =
+    scene.productFocus?.length
+      ? scene.productFocus.join(", ")
+      : "garment texture, exact fit, and silhouette";
+
+  if (clipSec === 4) {
+    return [
+      `- 0-1.5s: Start cleanly from Frame 1 posture (${scene.shotType}); initiate gentle movement (${scene.cameraMovement}) with authentic micro-action (${micro1}).`,
+      `- 1.5-3.0s: Execute the primary action smoothly (${scene.actionDescription}), highlighting ${focus} with realistic fabric/hair inertia while keeping exact garment length/hemline locked; eye gaze follows (${gaze}) and natural micro-action (${micro2}).`,
+      `- 3.0-4.0s: Smooth poised recovery with relaxed natural closed-lip smile and steady hold for clean cut.`,
+    ].join("\n");
+  }
+
+  if (isLipSync) {
+    return [
+      `- 0-2s: Start cleanly from Frame 1 chest-up medium close-up; begin speaking the Vietnamese line naturally with gentle head tilt, relaxed eye contact, and subtle opening micro-action (${micro1}).`,
+      `- 2-4s: Continue speaking at calm conversational Hanoi pacing (~3 words/sec); one hand makes a relaxed tactile gesture toward ${focus} (${micro2}) while the other hand stays naturally anchored.`,
+      `- 4-6s: Deliver key phrase with warm authentic expression (${gaze}), subtle eyebrow raise on emphasized words, natural irregular blinking, and subtle micro-action (${micro3}).`,
+      `- 6-8s: Finish the final Vietnamese words cleanly by 7.2s; from 7.2-8.0s softly close lips into a warm, relaxed smile while holding gentle eye contact for a clean edit cut.`,
+    ].join("\n");
+  }
+
+  return [
+    `- 0-2s: Start seamlessly from Frame 1 posture (${scene.shotType}); camera begins ${scene.cameraMovement}; execute relaxed opening anticipation & micro-action (${micro1}) with natural eye blinking.`,
+    `- 2-4s: Perform the core fashion action smoothly (${scene.actionDescription}), showcasing ${focus} with authentic micro-action (${micro2}) and realistic fabric drape/inertia — strictly keeping garment silhouette and hemline length 100% locked to Frame 1.`,
+    `- 4-6s: Follow through into secondary angle/detail reveal with natural gaze transition (${gaze}) and authentic human micro-action (${micro3}) so neither hand freezes statically.`,
+    `- 6-8s: Smooth poised recovery settling into the most flattering silhouette stance with a warm, effortless closed-lip smile and steady hold for clean cut.`,
+  ].join("\n");
+}
+
+/**
+ * Deterministic 0-token Veo 3 Production Prompt Assembler.
+ * Used by both Step 04 "Copy Prompt Pro" (Google Flow) and Step 04 Auto Veo 3 API
+ * so EVERY scene — including existing briefs — carries full Product Lock, Hemline/Length Anti-Drift Lock,
+ * Paired Styling Lock, KOC/Environment Lock, and an explicit Second-by-Second Action & Micro-Action Timeline.
+ */
+export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): string {
+  const { scene } = params;
+  const clipSec: 4 | 8 =
+    scene.speakingMode === "veo_lip_sync" &&
+    params.deliveryMode === "veo_talking_head"
+      ? 8
+      : (scene.recommendedClipSec ?? scene.durationSec ?? 8) <= 5
+        ? 4
+        : 8;
+  const isLipSync =
+    params.deliveryMode === "veo_talking_head" &&
+    scene.speakingMode === "veo_lip_sync";
+  const effectiveAsmr: AsmrPreset =
+    scene.asmrPreset || params.briefAsmrPreset || "none";
+
+  const heightCm = params.kocHeightCm || 167;
+  const weightKg = params.kocWeightKg || 48;
+  const availableMakeups = params.makeupPresets?.length
+    ? params.makeupPresets
+    : DEFAULT_MAKEUP_PRESETS;
+  const activeMakeup =
+    availableMakeups.find((m) => m.id === params.makeupPresetId) ??
+    availableMakeups[0];
+  const activeHair =
+    KOC_HAIR_PRESETS.find((h) => h.id === params.hairPresetId) ??
+    KOC_HAIR_PRESETS[0];
+
+  const scenarioMeta = getScenarioMeta(params.scenario);
+  const environmentLock = params.backgroundImageUrl
+    ? `LOCK 100% of the exact room/location from Frame 1 ("${params.backgroundLabel || "Locked background"}") — identical walls, walnut flooring, furniture, decor, and soft directional daylight. ZERO background shift, lighting change, or warping.`
+    : `LOCK 100% of the exact environment and lighting from Frame 1 (${scenarioMeta.englishEnvironmentLock}). ZERO background shift or lighting flicker.`;
+
+  const validStyling = (params.stylingItems ?? []).filter(
+    (s) => s.name?.trim() || s.englishVisualLock?.trim()
+  );
+
+  const rawPrompt = (scene.veoVideoPrompt || "").trim();
+  const hasTimeline = hasExplicitSecondBySecondTimeline(rawPrompt);
+
+  const timelineSection = hasTimeline
+    ? [
+        `=== 5. SECOND-BY-SECOND ACTION & MICRO-ACTION TIMELINE (${clipSec}s) ===`,
+        rawPrompt,
+        scene.microActions?.length
+          ? `- Reinforced Micro-Actions (keep hands alive, zero frozen poses): ${scene.microActions.join("; ")}`
+          : null,
+        scene.expressionAndGaze?.trim()
+          ? `- Expression & Eye Gaze Cue: ${scene.expressionAndGaze.trim()}`
+          : null,
+      ]
+        .filter(Boolean)
+        .join("\n")
+    : [
+        `=== 5. SECOND-BY-SECOND ACTION & MICRO-ACTION TIMELINE (${clipSec}s) ===`,
+        synthesizeSecondBySecondTimeline({
+          scene,
+          clipSec,
+          isLipSync,
+          category: params.productCategory,
+        }),
+        rawPrompt ? `- Additional Scene Motion Direction: ${rawPrompt}` : null,
+      ]
+        .filter(Boolean)
+        .join("\n");
+
+  const asmrText =
+    effectiveAsmr !== "none" ? ASMR_FOLEY_PROMPTS[effectiveAsmr] : null;
+
+  const audioSectionLines: string[] = [
+    `=== 6. AUDIO, ${isLipSync ? "VIETNAMESE LIP-SYNC" : "CLOSED-LIP"} & ANTI-AI QUALITY LOCK ===`,
+  ];
+
+  if (isLipSync) {
+    if (!rawPrompt.includes("Northern Vietnamese (Hanoi)")) {
+      audioSectionLines.push(`- Voice DNA: ${XU_VOICE_DNA_LOCK}`);
+    }
+    if (!rawPrompt.includes("Authentic Vietnamese lip-sync")) {
+      audioSectionLines.push(`- Lip-Sync Articulation: ${VIETNAMESE_LIP_SYNC_DIRECTIVE}`);
+    }
+    if (scene.voice?.trim() && !rawPrompt.includes(scene.voice.trim())) {
+      audioSectionLines.push(`- Dialogue (Vietnamese): "${scene.voice.trim()}"`);
+    }
+    audioSectionLines.push(
+      asmrText
+        ? `- Subtle ASMR Foley: ${asmrText} Keep ambient/fabric foley very low (10-15%) strictly underneath her voice.`
+        : `- Room Acoustics: Clean intimate quiet apartment acoustics, zero studio reverb.`
+    );
+  } else {
+    audioSectionLines.push(
+      `- STRICT CLOSED-LIP LOCK: Her lips remain naturally closed in a relaxed, authentic smile throughout all ${clipSec} seconds — strictly NO talking, NO mouth opening, NO lip movement, NO singing, zero spoken dialogue.`
+    );
+    audioSectionLines.push(
+      asmrText
+        ? `- Natural ASMR Foley (40-60%): ${asmrText}`
+        : `- Ambient Audio: Quiet subtle natural room tone only, zero speech, zero artificial SFX.`
+    );
+  }
+
+  audioSectionLines.push(
+    `- STRICT AUDIO RULE: 0% background music (BGM) — post-production adds music separately.`,
+    `- ANTI-AI REALISM & QUALITY LOCK: Authentic 9:16 vertical smartphone/35mm UGC daylight look, realistic skin micro-texture (ZERO plastic/waxy skin), true fabric creases and grounded floor contact shadows, smooth natural motion, ZERO garment morphing, ZERO hemline/tail length drift, ZERO flickering, ZERO text overlays, ZERO watermarks.`
+  );
+
+  return [
+    `VERTICAL 9:16 IMAGE-TO-VIDEO PRODUCTION PROMPT (${clipSec}s CLIP · SCENE ${scene.sceneNumber}: ${scene.title})`,
+    `Animate seamlessly FROM the exact attached Frame 1 keyframe image. Preserve 100% visual continuity of the person, hero garment, hemline/silhouette, paired styling items, and room environment across every frame.`,
+    ``,
+    `=== 1. STRICT HERO PRODUCT & HEMLINE/SILHOUETTE LOCK (100% FIDELITY — ZERO DRIFT) ===`,
+    `- Hero Product: ${params.productName}${params.selectedColor ? ` (EXACT Colorway: ${params.selectedColor})` : ""}`,
+    `- Exact Visual Spec: ${params.productAnalysis?.englishProductLockPrompt || params.productName}`,
+    params.productAnalysis?.exactDimensions || params.productAnalysis?.silhouetteAndFit
+      ? `- True Dimensions & Fit: ${[params.productAnalysis?.exactDimensions, params.productAnalysis?.silhouetteAndFit].filter(Boolean).join(" | ")}`
+      : null,
+    params.productAnalysis?.patternAndDesignLock?.length
+      ? `- Immutable Details (Preserve 100%): ${params.productAnalysis.patternAndDesignLock.join("; ")}.`
+      : null,
+    buildCategoryAntiDriftLock(params.productCategory, clipSec),
+    scene.productFocus?.length
+      ? `- Scene Highlighted Focus: ${scene.productFocus.join(", ")}`
+      : null,
+    ``,
+    validStyling.length > 0
+      ? [
+          `=== 2. PAIRED STYLING & ACCESSORIES LOCK (100% CONTINUITY — ZERO SUBSTITUTION) ===`,
+          ...validStyling.map(
+            (s, idx) =>
+              `${idx + 1}. [${s.slot.toUpperCase()}] ${s.name}: ${s.englishVisualLock || s.name}`
+          ),
+          `- STRICT RULE: Keep every paired bag, shoe, inner top, bottom, and accessory 100% identical to Frame 1 (ZERO color swap, ZERO disappearing items, ZERO invented items).`,
+        ].join("\n")
+      : null,
+    validStyling.length > 0 ? `` : null,
+    `=== 3. KOC IDENTITY, MAKEUP & HAIR LOCK ===`,
+    `- Subject: The exact 21-year-old Vietnamese woman from Frame 1 (${heightCm}cm / ${weightKg}kg, slender natural proportions, 100% identical face and body).`,
+    params.characterDna?.trim() ? `- Character DNA: ${params.characterDna.trim()}` : null,
+    `- Makeup (${activeMakeup?.name || "Natural"}): ${activeMakeup?.englishDirective || "Minimal fresh natural makeup"}`,
+    `- Hairstyle (${activeHair?.name || "Straight"}): ${activeHair?.englishDirective || "Long straight jet-black hair with wispy see-through bangs"}`,
+    ``,
+    `=== 4. ENVIRONMENT, LIGHTING & CAMERA LOCK ===`,
+    `- Environment: ${environmentLock}`,
+    `- Shot Type / Framing: ${scene.shotType}`,
+    `- Camera Movement: ${scene.cameraMovement}`,
+    params.aestheticStyle ? `- Visual Aesthetic: ${params.aestheticStyle}` : null,
+    scene.beatSyncCue ? `- Rhythm / Beat Cue (motion only, 0% BGM): ${scene.beatSyncCue}` : null,
+    ``,
+    timelineSection,
+    ``,
+    audioSectionLines.join("\n"),
+  ]
+    .filter((line) => line !== null)
+    .join("\n");
+}
+

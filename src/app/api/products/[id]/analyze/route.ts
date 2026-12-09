@@ -2,7 +2,10 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { products } from "@/db/schema";
-import { analyzeProductWithVision } from "@/lib/ai/product-analyst";
+import {
+  analyzeProductWithVision,
+  analyzeStylingItemWithVision,
+} from "@/lib/ai/product-analyst";
 import {
   detectMarketplacePlatform,
   type StylingAccessoryItem,
@@ -22,6 +25,7 @@ export async function POST(
       specImageUrls?: string[];
       sourceUrl?: string;
       notes?: string;
+      stylingItems?: StylingAccessoryItem[];
     };
     const db = getDb();
 
@@ -64,20 +68,45 @@ export async function POST(
         ? product.selectedColor
         : analysis.availableColors?.[0] || analysis.colorPalette?.[0] || null;
 
-    const nextStyling: StylingAccessoryItem[] =
-      (product.stylingItems ?? []).length > 0
-        ? product.stylingItems
-        : (analysis.recommendedStyling ?? []).map((item, idx) => ({
-            id: `style-${Date.now()}-${idx}`,
-            slot: item.slot,
-            name: item.name,
-            englishVisualLock: item.englishVisualLock,
-            searchKeyword: item.searchKeyword,
-            platform: nextPlatform,
-            affiliateUrl: null,
-            imageUrl: null,
-            priceNote: null,
-          }));
+    const existingStyling: StylingAccessoryItem[] = Array.isArray(body.stylingItems)
+      ? body.stylingItems.slice(0, 8)
+      : product.stylingItems ?? [];
+
+    let nextStyling: StylingAccessoryItem[];
+    if (existingStyling.length > 0) {
+      // Re-analyze any companion styling item that has a user-attached photo or link
+      // so Try-on specs never keep stale AI guesses or empty visual locks.
+      nextStyling = await Promise.all(
+        existingStyling.map(async (item) => {
+          const hasAttachment = Boolean(
+            item.imageUrl?.trim() || item.affiliateUrl?.trim()
+          );
+          if (!hasAttachment) return item;
+          try {
+            const analyzed = await analyzeStylingItemWithVision({
+              item,
+              mainProductName: product.name,
+              mainProductColor: nextColor,
+            });
+            return analyzed.item;
+          } catch {
+            return item;
+          }
+        })
+      );
+    } else {
+      nextStyling = (analysis.recommendedStyling ?? []).map((item, idx) => ({
+        id: `style-${Date.now()}-${idx}`,
+        slot: item.slot,
+        name: item.name,
+        englishVisualLock: item.englishVisualLock,
+        searchKeyword: item.searchKeyword,
+        platform: nextPlatform,
+        affiliateUrl: null,
+        imageUrl: null,
+        priceNote: null,
+      }));
+    }
 
     const [updated] = await db
       .update(products)

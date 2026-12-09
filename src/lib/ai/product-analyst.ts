@@ -1,9 +1,9 @@
 import { generateObject } from "ai";
 import { z } from "zod";
-import { AI_MODELS, getGoogleProvider, runWithModelFallback } from "./clients";
+import { AI_MODELS, getGenAiClient, getGoogleProvider, runWithModelFallback } from "./clients";
 import { getFashionSpecSkill } from "./skills";
 import { fetchMediaAsBase64 } from "@/lib/storage";
-import type { ProductAnalysis, ProductCategory } from "@/types/agent";
+import type { ProductAnalysis, ProductCategory, StylingAccessoryItem } from "@/types/agent";
 
 const RecommendedConceptSchema = z.object({
   title: z
@@ -180,4 +180,340 @@ ${getFashionSpecSkill(params.category)}`,
 
   return object;
 }
+
+const StylingItemAnalysisSchema = z.object({
+  refinedName: z
+    .string()
+    .describe(
+      "Tên món đồ phối ngắn gọn, chính xác bằng tiếng Việt (VD: Giày Mary Jane da bóng đen quai ngang gót 3cm, Túi kẹp nách da nâu chocolate khóa vàng)"
+    ),
+  englishVisualLock: z
+    .string()
+    .describe(
+      "Hyper-accurate English visual specification (25-45 words) locking EXACT color, material/finish, silhouette, length/cut, heel/sole/straps/hardware/closures, and key structural details so 4K Try-on & Veo 3 reproduce this exact companion item with 0% hallucination."
+    ),
+  searchKeyword: z
+    .string()
+    .describe("Từ khóa tiếng Việt ngắn gọn khớp đúng món đồ này trên sàn TMĐT"),
+});
+
+function decodeBasicHtmlEntities(raw: string): string {
+  return raw
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isSafePublicHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host.endsWith(".local") ||
+      host.startsWith("127.") ||
+      host.startsWith("10.") ||
+      host.startsWith("192.168.") ||
+      host === "0.0.0.0" ||
+      host === "::1" ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      host.startsWith("169.254.")
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isLikelyGenericMarketplacePlaceholder(imageUrl: string): boolean {
+  const lower = imageUrl.toLowerCase();
+  return (
+    lower.includes("tiktok-logo") ||
+    lower.includes("tt_logo") ||
+    lower.includes("favicon") ||
+    lower.includes("shopee_logo") ||
+    lower.includes("default_avatar") ||
+    lower.endsWith(".svg")
+  );
+}
+
+interface LinkMetadataResult {
+  finalUrl: string;
+  title?: string;
+  description?: string;
+  ogImageUrl?: string;
+  blocked?: boolean;
+}
+
+async function fetchMarketplaceLinkMetadata(url: string): Promise<LinkMetadataResult> {
+  if (!isSafePublicHttpUrl(url)) {
+    return { finalUrl: url, blocked: true };
+  }
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      redirect: "follow",
+      signal: AbortSignal.timeout(6500),
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "vi-VN,vi;q=0.9,en;q=0.8",
+      },
+    });
+    const finalUrl = res.url || url;
+    if (!res.ok) {
+      return { finalUrl, blocked: true };
+    }
+    const contentType = res.headers.get("content-type") || "";
+    if (!contentType.includes("text/html") && !contentType.includes("application/xhtml")) {
+      return { finalUrl, blocked: true };
+    }
+    const html = (await res.text()).slice(0, 120_000);
+
+    const extractMeta = (attr: string, key: string): string | undefined => {
+      const re1 = new RegExp(
+        `<meta[^>]+${attr}=["']${key}["'][^>]+content=["']([^"']+)["']`,
+        "i"
+      );
+      const re2 = new RegExp(
+        `<meta[^>]+content=["']([^"']+)["'][^>]+${attr}=["']${key}["']`,
+        "i"
+      );
+      const match = html.match(re1) || html.match(re2);
+      return match?.[1] ? decodeBasicHtmlEntities(match[1]) : undefined;
+    };
+
+    const titleTag = html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1];
+    const ogTitle = extractMeta("property", "og:title") || extractMeta("name", "twitter:title");
+    const ogDesc =
+      extractMeta("property", "og:description") ||
+      extractMeta("name", "description") ||
+      extractMeta("name", "twitter:description");
+    const rawOgImage =
+      extractMeta("property", "og:image") || extractMeta("name", "twitter:image");
+
+    const title = (ogTitle || (titleTag ? decodeBasicHtmlEntities(titleTag) : "")).trim();
+    const isGenericGate =
+      !title ||
+      /^(tiktok|shopee|log in|login|verify|captcha|access denied|robot|just a moment)/i.test(
+        title
+      );
+
+    const ogImageUrl =
+      rawOgImage &&
+      isSafePublicHttpUrl(rawOgImage) &&
+      !isLikelyGenericMarketplacePlaceholder(rawOgImage)
+        ? rawOgImage
+        : undefined;
+
+    return {
+      finalUrl,
+      title: isGenericGate ? undefined : title,
+      description: ogDesc && !isGenericGate ? ogDesc : undefined,
+      ogImageUrl,
+      blocked: isGenericGate && !ogImageUrl,
+    };
+  } catch {
+    return { finalUrl: url, blocked: true };
+  }
+}
+
+async function fetchExternalImageAsBase64(
+  imageUrl: string
+): Promise<{ data: string; mimeType: string } | null> {
+  if (!isSafePublicHttpUrl(imageUrl)) return null;
+  try {
+    const res = await fetch(imageUrl, {
+      redirect: "follow",
+      signal: AbortSignal.timeout(5500),
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+      },
+    });
+    if (!res.ok) return null;
+    const mimeType = (res.headers.get("content-type") || "").split(";")[0].trim();
+    if (!mimeType.startsWith("image/")) return null;
+    const arr = await res.arrayBuffer();
+    if (arr.byteLength < 3000 || arr.byteLength > 8_000_000) return null;
+    return {
+      data: Buffer.from(arr).toString("base64"),
+      mimeType,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export interface AnalyzedStylingItemResult {
+  item: StylingAccessoryItem;
+  analyzedSource: "uploaded_image" | "link_image" | "link_metadata" | "text_only";
+  warning?: string;
+}
+
+/**
+ * Analyzes a single companion/styling item using its uploaded reference photo and/or
+ * marketplace link (TikTok Shop / Shopee) to produce an exact `englishVisualLock`
+ * so 4K Try-on & Veo 3 never hallucinate or substitute the companion product.
+ */
+export async function analyzeStylingItemWithVision(params: {
+  item: StylingAccessoryItem;
+  mainProductName: string;
+  mainProductColor?: string | null;
+}): Promise<AnalyzedStylingItemResult> {
+  const google = getGoogleProvider();
+  const { item } = params;
+
+  let media: { data: string; mimeType: string } | null = null;
+  let analyzedSource: AnalyzedStylingItemResult["analyzedSource"] = "text_only";
+  let linkMeta: LinkMetadataResult | null = null;
+  let searchSnippet = "";
+  let warning: string | undefined;
+
+  // 1. Prefer user-uploaded reference image (100% reliable)
+  if (item.imageUrl?.trim()) {
+    try {
+      media = await fetchMediaAsBase64(item.imageUrl.trim());
+      analyzedSource = "uploaded_image";
+    } catch {
+      media = null;
+    }
+  }
+
+  // 2. If affiliate/product link is attached, extract public metadata (and og:image if no uploaded image)
+  if (item.affiliateUrl?.trim()) {
+    linkMeta = await fetchMarketplaceLinkMetadata(item.affiliateUrl.trim());
+    if (!media && linkMeta.ogImageUrl) {
+      const externalImg = await fetchExternalImageAsBase64(linkMeta.ogImageUrl);
+      if (externalImg) {
+        media = externalImg;
+        analyzedSource = "link_image";
+      }
+    }
+    if (!media && linkMeta.title) {
+      analyzedSource = "link_metadata";
+    }
+
+    // 3. If link was bot-blocked AND no uploaded image, try lightweight Google Search grounding on the URL/name
+    if (!media && linkMeta.blocked) {
+      try {
+        const ai = getGenAiClient();
+        const queryHint = [item.affiliateUrl.trim(), item.name?.trim()]
+          .filter(Boolean)
+          .join(" ");
+        const searchRes = await runWithModelFallback(
+          AI_MODELS.text,
+          (modelId) =>
+            ai.models.generateContent({
+              model: modelId,
+              contents: `Trích xuất ngắn gọn tên, màu sắc, chất liệu và kiểu dáng của sản phẩm thời trang từ link/thông tin sau (chỉ nêu sự thật tìm thấy, không bịa): ${queryHint}`,
+              config: {
+                tools: [{ googleSearch: {} }],
+              },
+            }),
+          { label: "Stylist-LinkGrounding", perModelTimeoutMs: 10_000 }
+        );
+        const txt = searchRes.text?.trim() || "";
+        if (txt) {
+          searchSnippet = txt.slice(0, 800);
+          if (analyzedSource === "text_only") {
+            analyzedSource = "link_metadata";
+          }
+        }
+      } catch {
+        // Ignore search errors gracefully
+      }
+      warning =
+        "Link TikTok/Shopee chặn tải ảnh tự động — hãy bấm 'Ảnh ref' tải 1 ảnh chụp sản phẩm phối này để AI khóa chi tiết chuẩn 100%!";
+    }
+  }
+
+  const slotLabelMap: Record<StylingAccessoryItem["slot"], string> = {
+    inner_top: "Áo mặc trong (Inner Top)",
+    bottom: "Quần / Chân váy (Bottom)",
+    shoes: "Giày dép (Footwear)",
+    bag: "Túi xách (Bag)",
+    accessory: "Phụ kiện (Accessory)",
+    other: "Đồ phối khác (Other)",
+  };
+
+  const contextLines = [
+    `Bạn là chuyên gia Vision Spec cho Studio Thời trang 4K Try-on & Veo 3.`,
+    `Hãy phân tích CHÍNH XÁC món đồ phối kèm sau đây (sẽ phối cùng sản phẩm chính "${params.mainProductName}"${params.mainProductColor ? ` màu ${params.mainProductColor}` : ""}):`,
+    `- Vị trí phối (Slot): ${slotLabelMap[item.slot] || item.slot}`,
+    `- Tên người dùng đang nhập: ${item.name?.trim() || "(chưa nhập — hãy đặt tên chuẩn từ ảnh/link)"}`,
+    item.affiliateUrl?.trim() ? `- Link sản phẩm phối: ${item.affiliateUrl.trim()}` : null,
+    linkMeta?.finalUrl && linkMeta.finalUrl !== item.affiliateUrl?.trim()
+      ? `- Link đích sau redirect: ${linkMeta.finalUrl}`
+      : null,
+    linkMeta?.title ? `- Tiêu đề trích xuất từ link: ${linkMeta.title}` : null,
+    linkMeta?.description ? `- Mô tả trích xuất từ link: ${linkMeta.description}` : null,
+    searchSnippet ? `- Thông tin đối chiếu từ web: ${searchSnippet}` : null,
+    media
+      ? `- CÓ ẢNH THẬT CỦA SẢN PHẨM PHỐI ĐÍNH KÈM: BẮT BUỘC quan sát trực tiếp ảnh này làm nguồn sự thật tuyệt đối (Ghi đè hoàn toàn mô tả cũ nếu khác!). Mô tả cực kỳ chính xác màu sắc, chất liệu (da bóng/da lì/vải gân/kaki/lụa/kim loại), phom dáng, chiều dài, kiểu mũi/gót/quai/khóa kéo/nơ/chi tiết kim loại.`
+      : `- CHƯA CÓ ẢNH THẬT: Tổng hợp chặt chẽ từ tên sản phẩm và thông tin link trên, tuyệt đối không bịa màu sắc hoặc họa tiết trái ngược.`,
+    ``,
+    `QUY TẮC BẮT BUỘC:`,
+    `1. \`englishVisualLock\` (25-45 từ tiếng Anh) phải cực kỳ sắc nét để AI Try-on 4K & Veo 3 vẽ ĐÚNG 100% món đồ này, KHÔNG được chế ra sản phẩm khác.`,
+    `2. Nếu là túi xách: khóa rõ form túi, màu chính xác, chất da/vải, kiểu quai (dây xích/quai da/kẹp nách/đeo chéo), màu khóa kim loại.`,
+    `3. Nếu là giày dép: khóa rõ dáng mũi (tròn/vuông/nhọn), độ cao gót/đế, quai/dây/nơ, màu sắc và chất liệu.`,
+    `4. Nếu là áo/quần/váy phối kèm: khóa rõ màu, chất vải, dáng cổ/cạp, độ dài chính xác.`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const { object } = await runWithModelFallback(
+    AI_MODELS.text,
+    (modelId, signal) =>
+      generateObject({
+        model: google(modelId),
+        maxRetries: 0,
+        abortSignal: signal,
+        schema: StylingItemAnalysisSchema,
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: contextLines },
+              ...(media
+                ? [
+                    {
+                      type: "image" as const,
+                      image: `data:${media.mimeType};base64,${media.data}`,
+                    },
+                  ]
+                : []),
+            ],
+          },
+        ],
+      }),
+    { label: "Agent02-StylingItemVision", perModelTimeoutMs: 16_000 }
+  );
+
+  const nextName =
+    media || !item.name?.trim()
+      ? object.refinedName.trim() || item.name
+      : item.name.trim();
+
+  return {
+    item: {
+      ...item,
+      name: nextName,
+      englishVisualLock: object.englishVisualLock.trim(),
+      searchKeyword: item.searchKeyword?.trim() || object.searchKeyword.trim() || nextName,
+    },
+    analyzedSource,
+    warning,
+  };
+}
+
 

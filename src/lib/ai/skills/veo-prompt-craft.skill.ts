@@ -21,6 +21,67 @@ export interface VeoPromptCraftOptions {
   deliveryMode?: DeliveryMode;
   asmrPreset?: AsmrPreset;
   sceneCount?: number;
+  creativeStyleId?: string | null;
+  scenario?: string | null;
+  bpm?: number | null;
+}
+
+function buildRefMovementLibraryBlock(
+  category: ProductCategory,
+  options?: VeoPromptCraftOptions
+): string {
+  const deliveryMode: DeliveryMode = options?.deliveryMode || "voiceover_broll";
+  const styleId = (options?.creativeStyleId || "").toLowerCase();
+  const scenario = (options?.scenario || "").toLowerCase();
+  const bpm = typeof options?.bpm === "number" && Number.isFinite(options.bpm) ? options.bpm : null;
+
+  const isUpbeatOrDanceFriendly =
+    deliveryMode !== "veo_talking_head" &&
+    (styleId === "cute_girly" ||
+      styleId === "streetwear_y2k" ||
+      deliveryMode === "visual_music_only" ||
+      (bpm !== null && bpm >= 110));
+
+  const isEditorial =
+    styleId === "luxury_editorial" ||
+    styleId === "cinematic_fashion" ||
+    styleId === "korean_minimalist";
+
+  const productInteractionBank =
+    category === "dress"
+      ? `- Product Interactions (Dress — from 36 refs): controlled 35–55° waist/skirt sway keeping hemline 100% locked (ref-12); subtle forward-lean shoulder/neckline stability check (ref-37); fingertips tracing waistline/corset/pleats (ref-03, 36); sweeping long hair to one side to reveal neckline/back strap (ref-23); natural seated hem-smoothing reflex (ref-24); smooth Self-Zoom stepping closer to show weave/lace (ref-12, 36).`
+      : category === "footwear"
+        ? `- Product Interactions (Footwear — from 36 refs): grounded 2-step walk with crisp floor shadows; seated cafe POV subtle ankle-tilt & heel-lift showing toe box & straps (ref-06, 08); playful single-heel lift back ("co 1 chân sau") revealing chunky sole/heel silhouette (ref-07, 21); light rhythmic toe-tap on walnut floor (ref-37).`
+        : `- Product Interactions (Clothing — from 36 refs): gently pinching/stretching sleeve or hem slightly closer to camera to prove fabric quality (ref-05); smoothing lapel/collar or adjusting cuff/button (ref-17, 20); casual hand-in-pocket contrapposto stance (ref-20, 23); 3/4 turn smoothing side seam to prove true fit & exact length (ref-02, 04).`;
+
+  const expressionBank = isUpbeatOrDanceFriendly
+    ? `- Expressions & Micro-Expressions (Upbeat/Playful — from 36 refs): playful nose-scrunch smile ("nhăn mũi cười", ref-16), subtle single-eye wink (ref-16), bright eye-smile switching to chic poised gaze ("2 thái cực thần thái", ref-37), chin-tilt smirk on beat trigger (ref-11), warm over-shoulder grin (ref-04, 23).`
+    : isEditorial
+      ? `- Expressions & Micro-Expressions (Editorial/Minimalist — from 36 refs): serene candid side-glance before locking eyes with camera (ref-23, 24), soft relaxed gaze down at fabric detail for 1–2s then warm confident smile (ref-05, 15), chic High-Fashion poise switching to friendly warm smile (ref-37), slow natural eye blink & over-shoulder smile outro (ref-04, 12).`
+      : `- Expressions & Micro-Expressions (Natural UGC — from 36 refs): friendly bestie eye-smile with gentle head tilt (ref-05, 36), brief downward glance at garment detail while touching fabric (ref-15, 24), subtle eyebrow raise on key point, warm relaxed closing smile (ref-04, 23).`;
+
+  const gestureAndDanceBank = isUpbeatOrDanceFriendly
+    ? `- Gestures, Beat-Synced Groove & Hand-Dance (Veo-Safe — from ref-09, 11, 14, 15, 16, 25, 29):
+     * Body Groove: subtle alternating shoulder bounce, light rhythmic knee-dip / weight-shift groove on beat (ref-09, 17, 29), playful slight side-heel pop or mini step-tap (ref-11, 16, 29) — always slightly asymmetric and natural, NEVER stiff robotic loops.
+     * Hand-Dance & Beat Triggers: crisp index-finger point toward camera on beat-drop (ref-11), light finger-snap at chest (ref-15), graceful open-palm push left/right on micro-beat (ref-29), cute palms framing chin ("pose hoa nở") or light fingertip tap near cheek (ref-16), warm closing wave or gentle hand-toward-lens transition (ref-04, 25, 37), subtle air-kiss outro (ref-07).
+     * Veo 3 Finger-Safety Rule: keep hand-dance motions smooth and moderate speed, never rapidly crossing fingers over face so anatomy stays 100% clean.`
+    : `- Gestures & Silhouette Poses (Editorial / UGC — from ref-02, 04, 05, 12, 17, 20, 23):
+     * Silhouette Poses: one hand casually resting on hip to show waist silhouette (ref-02, 15), relaxed asymmetric contrapposto, smooth 2-step Self-Zoom closer to lens (ref-12), 3/4 turn with over-the-shoulder glance (ref-04, 12), warm friendly mini-wave or subtle nod outro (ref-04, 05).
+     * Conversational / Info Gestures: open-palm relaxed explanation, fingertips lightly indicating collar/waist/fabric while speaking (ref-05, 36).`;
+
+  const scenarioMicroActions =
+    scenario === "cafe"
+      ? `lifting/stirring iced drink with straw, resting forearm candidly on cafe table, natural hem-smoothing while seated (ref-24, 26)`
+      : scenario === "street" || scenario === "travel"
+        ? `lightly adjusting sunglasses, slipping phone into pocket, candid glance down street before turning to smile (ref-04, 23)`
+        : `lightly touching bag strap/clasp on shoulder (ref-21), grazing chair/doorway edge (ref-19, 20), smoothing collar or sleeve cuff (ref-20)`;
+
+  return `5. KHO ĐỘNG TÁC, BIỂU CẢM & NHÚN NHẢY THẬT TỪ 36 VIDEO REF (BẮT BUỘC BỐC CHỌN ĐA DẠNG VÀO CÁC MỐC 0-2s / 2-4s / 4-6s / 6-8s — CẤM LẶP LẠI CÙNG 1 KIỂU ĐỨNG TĨNH):
+   ${productInteractionBank}
+   ${expressionBank}
+   ${gestureAndDanceBank}
+   - Unconscious Everyday Micro-Actions (from Mục 8, 36 refs): tucking loose hair strand behind ear (ref-04, 05, 20), sweeping hair over one shoulder (ref-23), smooth weight shift between legs (ref-02, 14), plus context micro-actions: ${scenarioMicroActions}.
+   - ANTI-REPETITION RULE: Across scenes (SC-01..SC-0N), actively rotate different gestures, micro-actions, and expressions from this 36-Ref Bank so every scene feels alive, varied, and unmistakably like a real top Vietnamese KOC.`;
 }
 
 /**
@@ -36,10 +97,16 @@ export function getVeoPromptCraftSkill(
 
   const categoryProofGuide =
     category === "dress"
-      ? `- Dress Visual Proof (Veo-safe): grounded step forward -> smooth 35-to-60 degree turn letting skirt hem/chiffon drape with real inertia -> fingertip touch along waistline/pleats/neckline -> subtle self-zoom closer to camera to show texture & tailoring.`
+      ? `- Dress Visual Proof & HEMLINE LOCK (CRITICAL — ZERO SKIRT/TAIL LENGTH DRIFT):
+     * LOCK EXACT DRESS/SKIRT HEMLINE & TAIL LENGTH identical to Frame 1 throughout the entire clip: specify the exact hem anchor (e.g., mid-thigh / knee / mid-calf / ankle) and strictly forbid hemline elongation, shortening, phantom trailing skirt tail growth, slit height shift, or silhouette inflation during steps or turns.
+     * Veo-safe movement: grounded step forward -> controlled 35-to-55 degree turn letting the existing skirt fabric sway with natural gravity/inertia (never spawning extra train fabric) -> fingertip touch along waistline/pleats/neckline -> subtle self-zoom closer to camera to prove true weave & tailoring.`
       : category === "footwear"
-        ? `- Footwear Visual Proof (Veo-safe): grounded 2-step walk with crisp floor contact shadows -> seated cafe POV or standing subtle heel-lift/ankle-tilt showing toe box, straps, sole thickness, and specular leather highlight -> clean tilt-up to full outfit.`
-        : `- Clothing Visual Proof (Veo-safe): relaxed contrapposto weight shift -> one hand gently smooths lapel, collar, or sleeve drape to prove real weave/thickness -> natural 35-degree turn or casual hand-in-pocket posture showing true fit & exact length.`;
+        ? `- Footwear Visual Proof & PROPORTION LOCK (Veo-safe):
+     * LOCK EXACT heel height, toe box shape, straps/laces/buckles, and sole thickness identical to Frame 1 (zero sole thickening or strap disappearing during steps).
+     * Veo-safe movement: grounded 2-step walk with crisp floor contact shadows -> seated cafe POV or standing subtle heel-lift/ankle-tilt showing toe box, straps, sole thickness, and specular leather highlight -> clean tilt-up to full outfit.`
+        : `- Clothing Visual Proof & LENGTH/FIT LOCK (Veo-safe):
+     * LOCK EXACT garment hem length (never shorten regular tops into croptops or stretch jackets longer), collar/lapel shape, sleeve cuff position, buttons/zippers, and trouser/skirt hemline identical to Frame 1.
+     * Veo-safe movement: relaxed contrapposto weight shift -> one hand gently smooths lapel, collar, or sleeve drape to prove real weave/thickness -> natural 35-degree turn or casual hand-in-pocket posture showing true fit & exact length.`;
 
   // SELECTIVE INJECTION 1: Audio + Lip-Sync branch strictly for active deliveryMode
   const deliveryBranch =
@@ -78,12 +145,21 @@ ${deliveryBranch}
 
 ${asmrBranch}
 
-4. SHOW DON'T TELL, EYE GAZE & HUMAN REALISM (3 NHỊP TRỌN 8 GIÂY):
+4. SHOW DON'T TELL, TIMELINE HÀNH ĐỘNG THEO TỪNG MỐC GIÂY (BẮT BUỘC CHI TIẾT NGANG PROMPT ẢNH 4K):
    ${categoryProofGuide}
-   - Chia rõ 3 nhịp liên hoàn có chuỗi **Anticipation -> Action -> Recovery** (0.0–2.5s / 2.5–5.5s / 5.5–8.0s).
+   - **BẮT BUỘC CHIA TIMELINE THEO GIÂY CỤ THỂ TRONG MỌI \`veoVideoPrompt\`** (CẤM viết prompt sơ sài 2-3 câu chung chung!):
+     * Với clip **8 giây**: PHẢI viết rõ đủ **4 mốc 2 giây** theo cấu trúc:
+       - \`0-2s:\` Tư thế xuất phát từ Frame 1 + chuyển động khởi đà + ánh mắt đầu tiên + micro-action tự nhiên (VD: đổi trọng tâm chân, nghiêng nhẹ đầu, chớp mắt thật).
+       - \`2-4s:\` Hành động chính khoe sản phẩm (bước nhẹ / xoay 35-55° giữ nguyên tuyệt đối độ dài tà váy/vạt áo / tay vuốt nhẹ chất vải hoặc chạm cổ áo/cạp váy) + phản ứng quán tính thật của vải và tóc.
+       - \`4-6s:\` Hành động phụ & micro-action đời thường tạo sự sống động (VD: vén lọn tóc mai qua tai, chỉnh nhẹ dây túi/cổ tay áo, bước self-zoom gần cam hơn, chuyển ánh mắt từ chi tiết sản phẩm ngước lên ống kính).
+       - \`6-8s:\` Hồi dáng (Recovery) mượt mà, giữ tư thế tôn dáng nhất + nụ cười mỉm tự nhiên (nếu \`veo_lip_sync\`: kết câu thoại trước 7.2s, 7.2–8.0s khép môi cười ấm nhìn cam).
+     * Với clip **4 giây**: PHẢI viết rõ **2–3 mốc giây** (\`0-1.5s:\`, \`1.5-3s:\`, \`3-4s:\` hoặc \`0-2s:\`, \`2-4s:\`) với hành động sắc gọn, 1 micro-action rõ ràng và hold cuối mượt.
+   - **CẤU TRÚC ĐẦY ĐỦ CỦA MỖI \`veoVideoPrompt\`:** Phải chứa đủ 6 lớp thông tin rõ ràng: (1) Subject & KOC DNA Lock, (2) Hero Product & Hemline/Silhouette Anti-Drift Lock, (3) Paired Styling Lock, (4) Camera, Framing & Environment/Lighting Lock, (5) Second-by-Second Timeline (\`0-2s / 2-4s / 4-6s / 6-8s\`), (6) Audio/Lip-Sync or Closed-Lip + ASMR + 0% BGM + Anti-AI Realism Lock.
    - **Eye Gaze (Cấm nhìn trừng trừng cam 100%):** Mô tả ánh mắt chuyển tự nhiên — liếc xuống chi tiết áo/tay trong 1–2s rồi quay lại giao tiếp mắt với ống kính, hoặc phong cách candid nhìn lơ đãng rồi ngoái cười chốt cuối clip (ref-23, 24).
-   - **Bất đối xứng & Quán tính thật:** Dáng đứng contrapposto dồn trọng tâm 1 chân, hai tay KHÔNG làm động tác đối xứng giống hệt nhau, KHÔNG đóng băng bàn tay quá 2 giây (tránh lỗi ref-10); tóc mai, tà váy, dây túi xách chuyển động có độ trễ quán tính tự nhiên; ưu tiên kỹ thuật **Self-Zoom** (tự bước nhẹ lại gần cam để đổi cỡ cảnh mượt).
-   - **Chất ảnh UGC thật:** Authentic smartphone UGC daylight aesthetics, realistic natural skin micro-texture (zero plastic/waxy skin), true fabric creases and grounded floor contact shadows, zero text overlays, zero watermarks.`;
+   - **Bất đối xứng & Quán tính thật:** Dáng đứng contrapposto dồn trọng tâm 1 chân, hai tay KHÔNG làm động tác đối xứng giống hệt nhau, KHÔNG đóng băng bàn tay quá 2 giây (tránh lỗi ref-10); tóc mai, tà váy, dây túi xách chuyển động có độ trễ quán tính tự nhiên nhưng TUYỆT ĐỐI giữ nguyên chiều dài/phom gốc; ưu tiên kỹ thuật **Self-Zoom** (tự bước nhẹ lại gần cam để đổi cỡ cảnh mượt).
+   - **Chất ảnh UGC thật:** Authentic smartphone UGC daylight aesthetics, realistic natural skin micro-texture (zero plastic/waxy skin), true fabric creases and grounded floor contact shadows, zero garment morphing, zero hemline drift, zero text overlays, zero watermarks.
+
+${buildRefMovementLibraryBlock(category, options)}`;
 }
 
 export function getTryOnPromptCraftSkill(category: ProductCategory): string {

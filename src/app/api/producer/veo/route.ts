@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { videoAssets, videoBriefs } from "@/db/schema";
+import { kocProfiles, products, videoAssets, videoBriefs } from "@/db/schema";
+import { buildFullVeoScenePrompt } from "@/lib/ai/veo-prompt-builder";
 import {
   pollVeo3Operation,
   startVeo3SceneRender,
@@ -137,9 +138,42 @@ export async function POST(request: Request) {
       );
     }
 
+    const [[product], [koc]] = await Promise.all([
+      db
+        .select()
+        .from(products)
+        .where(eq(products.id, brief.productId))
+        .limit(1),
+      db.select().from(kocProfiles).limit(1),
+    ]);
+
+    const compiledVeoPrompt = product
+      ? buildFullVeoScenePrompt({
+          scene,
+          productName: product.name,
+          productCategory: product.category,
+          selectedColor: product.selectedColor,
+          productAnalysis: product.analysis,
+          stylingItems: product.stylingItems ?? [],
+          kocName: koc?.name,
+          kocHeightCm: koc?.heightCm,
+          kocWeightKg: koc?.weightKg,
+          characterDna: koc?.characterDna,
+          makeupPresetId: brief.makeupPresetId,
+          makeupPresets: koc?.makeupPresets ?? [],
+          hairPresetId: brief.hairPresetId,
+          scenario: brief.scenario,
+          backgroundLabel: brief.backgroundLabel,
+          backgroundImageUrl: brief.backgroundImageUrl,
+          aestheticStyle: brief.aestheticStyle,
+          deliveryMode: brief.deliveryMode,
+          briefAsmrPreset: brief.asmrPreset,
+        })
+      : scene.veoVideoPrompt;
+
     const { operationName } = await startVeo3SceneRender({
       sourceImageUrl,
-      veoVideoPrompt: scene.veoVideoPrompt,
+      veoVideoPrompt: compiledVeoPrompt,
     });
 
     const updated = await updateScene({
