@@ -169,9 +169,21 @@ export function StudioClient({ productId }: { productId: number }) {
   const [data, setData] = useState<StudioPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<StudioTab>("analyst");
+  const [directorSubTab, setDirectorSubTab] = useState<"concept" | "storyboard">("concept");
+  const [imagesSubTab, setImagesSubTab] = useState<"master" | "angles">("master");
+  const [videoSubTab, setVideoSubTab] = useState<"veo" | "stitcher">("veo");
+  const hasMountedScrollRef = useRef(false);
   const [selectedBriefId, setSelectedBriefId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!hasMountedScrollRef.current) {
+      hasMountedScrollRef.current = true;
+      return;
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [activeTab, directorSubTab, imagesSubTab, videoSubTab]);
 
   // Stage 01: Product Spec (Source of Truth, TikTok Color Picker & Stylist Cart)
   const [analyzing, setAnalyzing] = useState(false);
@@ -839,6 +851,7 @@ export function StudioClient({ productId }: { productId: number }) {
           : prev
       );
       setSelectedBriefId(json.brief.id);
+      setDirectorSubTab("storyboard");
       showToast("Creative Director đã tạo Video Brief & Storyboard!");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi Agent 03.");
@@ -2178,6 +2191,52 @@ export function StudioClient({ productId }: { productId: number }) {
       {/* ================= STAGE 02: CREATIVE STUDIO (AGENT 03) ================= */}
       {activeTab === "director" && (
         <div className="space-y-6">
+          {/* Sub-Tabs for Stage 02 */}
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-purple-200/70 bg-white/90 p-1.5 shadow-xs">
+            <button
+              type="button"
+              onClick={() => setDirectorSubTab("concept")}
+              className={cn(
+                "flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition",
+                directorSubTab === "concept"
+                  ? "bg-violet-600 text-white shadow-sm"
+                  : "text-slate-600 hover:bg-purple-50 hover:text-violet-900"
+              )}
+            >
+              <span>2.1 · Thiết lập Concept, Nhạc &amp; Bối cảnh</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDirectorSubTab("storyboard")}
+              className={cn(
+                "flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition",
+                directorSubTab === "storyboard"
+                  ? "bg-violet-600 text-white shadow-sm"
+                  : "text-slate-600 hover:bg-purple-50 hover:text-violet-900"
+              )}
+            >
+              <span>2.2 · Kịch bản &amp; Prompt từng cảnh</span>
+              {activeBrief && (
+                <span
+                  className={cn(
+                    "rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                    directorSubTab === "storyboard"
+                      ? "bg-white/20 text-white"
+                      : activeBrief.status === "approved"
+                        ? "bg-emerald-100 text-emerald-700"
+                        : "bg-amber-100 text-amber-800"
+                  )}
+                >
+                  {activeBrief.status === "approved"
+                    ? `Brief #${activeBrief.id} · Đã duyệt`
+                    : `Brief #${activeBrief.id}`}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {directorSubTab === "concept" && (
+            <>
           {/* ZONE 1: AI Recommended Concept Combos */}
           <div className="studio-card space-y-4 p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2873,8 +2932,23 @@ export function StudioClient({ productId }: { productId: number }) {
               </button>
             </div>
           </div>
+            </>
+          )}
 
-          {activeBrief && editBrief && (
+          {directorSubTab === "storyboard" && !activeBrief && (
+            <div className="studio-card border-dashed p-10 text-center text-xs text-stone-500 space-y-3">
+              <p>Chưa có kịch bản nào cho sản phẩm này. Hãy thiết lập Concept ở <strong>Tab 2.1</strong> rồi bấm Tạo Kịch bản.</p>
+              <button
+                type="button"
+                onClick={() => setDirectorSubTab("concept")}
+                className="rounded-xl bg-violet-600 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-700"
+              >
+                ← Về Tab 2.1 Thiết lập Concept
+              </button>
+            </div>
+          )}
+
+          {directorSubTab === "storyboard" && activeBrief && editBrief && (
             <div className="studio-card space-y-5 p-6">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-4">
                 <div className="flex flex-wrap items-center gap-2">
@@ -3447,6 +3521,61 @@ export function StudioClient({ productId }: { productId: number }) {
             </div>
           ) : (
             <>
+              {/* Sub-Tabs for Stage 03 */}
+              <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-purple-200/70 bg-white/90 p-1.5 shadow-xs">
+                <button
+                  type="button"
+                  onClick={() => setImagesSubTab("master")}
+                  className={cn(
+                    "flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition",
+                    imagesSubTab === "master"
+                      ? "bg-violet-600 text-white shadow-sm"
+                      : "text-slate-600 hover:bg-purple-50 hover:text-violet-900"
+                  )}
+                >
+                  <span>3.1 · Ảnh Master Try-on &amp; AI QA</span>
+                  {activeAsset?.masterTryOnImageUrl && (
+                    <span
+                      className={cn(
+                        "rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                        imagesSubTab === "master"
+                          ? "bg-white/20 text-white"
+                          : "bg-emerald-100 text-emerald-700"
+                      )}
+                    >
+                      {typeof activeAsset.qaReport?.overallScore === "number"
+                        ? `QA ${activeAsset.qaReport.overallScore}%`
+                        : "Đã có ảnh"}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setImagesSubTab("angles")}
+                  className={cn(
+                    "flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition",
+                    imagesSubTab === "angles"
+                      ? "bg-violet-600 text-white shadow-sm"
+                      : "text-slate-600 hover:bg-purple-50 hover:text-violet-900"
+                  )}
+                >
+                  <span>3.2 · Ảnh Góc Quay từng cảnh &amp; Duyệt</span>
+                  <span
+                    className={cn(
+                      "rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                      imagesSubTab === "angles"
+                        ? "bg-white/20 text-white"
+                        : "bg-purple-100 text-purple-800"
+                    )}
+                  >
+                    {(activeAsset?.sceneAssets ?? []).filter((s) => Boolean(s.angleImageUrl)).length}/
+                    {activeBrief.scenes.length} cảnh
+                  </span>
+                </button>
+              </div>
+
+              {imagesSubTab === "master" && (
+              <>
               {/* Master Try-on + Side-by-Side QA — Cosmic Dark Studio (Ref Image 2: Deena Studio) */}
               <div className="studio-dark-panel space-y-5 p-6">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
@@ -4095,9 +4224,27 @@ export function StudioClient({ productId }: { productId: number }) {
                     </div>
                   </div>
                 )}
-              </div>
 
-              {/* Multi-angle Scene Keyframes */}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
+                  <span className="text-xs text-purple-200/75">
+                    {activeAsset?.masterTryOnImageUrl
+                      ? "Đã có ảnh Master Try-on — bạn có thể chuyển sang Tab 3.2 để tạo/upload ảnh góc quay từng cảnh."
+                      : "Hãy tạo hoặc upload ảnh Master Try-on trước khi sang Tab 3.2."}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setImagesSubTab("angles")}
+                    className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-violet-500 to-fuchsia-500 px-4 py-2 text-xs font-semibold text-white shadow-md hover:brightness-110"
+                  >
+                    <span>Tiếp tục → 3.2 Ảnh góc quay từng cảnh</span>
+                  </button>
+                </div>
+              </div>
+              </>
+              )}
+
+              {imagesSubTab === "angles" && (
+              /* Multi-angle Scene Keyframes */
               <div className="studio-card space-y-4 p-6">
                 <div>
                   <h2 className="text-base font-bold text-zinc-900">
@@ -4316,6 +4463,7 @@ export function StudioClient({ productId }: { productId: number }) {
                   </div>
                 </div>
               </div>
+              )}
             </>
           )}
         </div>
@@ -4354,7 +4502,58 @@ export function StudioClient({ productId }: { productId: number }) {
                 </div>
               )}
 
-              {/* Per-Scene Veo 3 Studio */}
+              {/* Sub-Tabs for Stage 04 */}
+              <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-purple-200/70 bg-white/90 p-1.5 shadow-xs">
+                <button
+                  type="button"
+                  onClick={() => setVideoSubTab("veo")}
+                  className={cn(
+                    "flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition",
+                    videoSubTab === "veo"
+                      ? "bg-violet-600 text-white shadow-sm"
+                      : "text-slate-600 hover:bg-purple-50 hover:text-violet-900"
+                  )}
+                >
+                  <span>4.1 · Tạo / Upload Video từng cảnh (Veo 3)</span>
+                  <span
+                    className={cn(
+                      "rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                      videoSubTab === "veo"
+                        ? "bg-white/20 text-white"
+                        : "bg-purple-100 text-purple-800"
+                    )}
+                  >
+                    {readyStitchScenes.length}/{activeBrief.scenes.length} clip
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVideoSubTab("stitcher")}
+                  className={cn(
+                    "flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition",
+                    videoSubTab === "stitcher"
+                      ? "bg-violet-600 text-white shadow-sm"
+                      : "text-slate-600 hover:bg-purple-50 hover:text-violet-900"
+                  )}
+                >
+                  <span>4.2 · Hậu kỳ Auto-Edit (06A + 06B &amp; Xuất MP4)</span>
+                  {activeAsset?.finalMp4Url && (
+                    <span
+                      className={cn(
+                        "rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                        videoSubTab === "stitcher"
+                          ? "bg-white/20 text-white"
+                          : "bg-emerald-100 text-emerald-700"
+                      )}
+                    >
+                      Đã xuất MP4
+                    </span>
+                  )}
+                </button>
+              </div>
+
+              {videoSubTab === "veo" && (
+              /* Per-Scene Veo 3 Studio */
               <div className="space-y-4">
                 <div>
                   <h2 className="text-base font-bold text-zinc-900">
@@ -4569,9 +4768,24 @@ export function StudioClient({ productId }: { productId: number }) {
                     );
                   })}
                 </div>
-              </div>
 
-              {/* Voiceover KOC + FFmpeg.wasm 720p/1080p Stitcher */}
+                <div className="studio-card flex flex-wrap items-center justify-between gap-3 p-4">
+                  <span className="text-xs text-stone-600">
+                    Đã sẵn sàng <strong>{readyStitchScenes.length}/{activeBrief.scenes.length}</strong> clip video. Chuyển sang Tab 4.2 để AI tự cấu hình hậu kỳ 6A + 6B và xuất MP4.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setVideoSubTab("stitcher")}
+                    className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:brightness-110"
+                  >
+                    <span>Tiếp tục → 4.2 Hậu kỳ Auto-Edit (6A + 6B)</span>
+                  </button>
+                </div>
+              </div>
+              )}
+
+              {videoSubTab === "stitcher" && (
+              /* Voiceover KOC + FFmpeg.wasm 720p/1080p Stitcher */
               <VideoStitcher
                 key={activeBrief.id}
                 briefId={activeBrief.id}
@@ -4627,6 +4841,7 @@ export function StudioClient({ productId }: { productId: number }) {
                   }
                 }}
               />
+              )}
             </>
           )}
         </div>
