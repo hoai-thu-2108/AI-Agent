@@ -114,6 +114,9 @@ export async function DELETE(
         if (bg?.imageUrl) protectedUrls.add(bg.imageUrl);
       }
     }
+    for (const w of wardrobe) {
+      if (w.imageUrl) protectedUrls.add(w.imageUrl);
+    }
 
     const briefs = await db
       .select()

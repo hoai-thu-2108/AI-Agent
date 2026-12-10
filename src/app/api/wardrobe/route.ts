@@ -11,6 +11,7 @@ import {
 export const maxDuration = 60;
 
 const VALID_SLOTS: StylingSlot[] = [
+  "full_set",
   "inner_top",
   "bottom",
   "shoes",

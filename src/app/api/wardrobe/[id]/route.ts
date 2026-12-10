@@ -114,7 +114,14 @@ export async function DELETE(
 
     await db.delete(kocWardrobe).where(eq(kocWardrobe.id, itemId));
     if (existing.imageUrl) {
-      await deleteMediaUrl(existing.imageUrl).catch(() => {});
+      const stillReferenced = await db
+        .select({ id: kocWardrobe.id })
+        .from(kocWardrobe)
+        .where(eq(kocWardrobe.imageUrl, existing.imageUrl))
+        .limit(1);
+      if (stillReferenced.length === 0) {
+        await deleteMediaUrl(existing.imageUrl).catch(() => {});
+      }
     }
 
     return NextResponse.json({ ok: true });

@@ -82,6 +82,7 @@ export const DEFAULT_MAKEUP_PRESETS: KocMakeupPreset[] = [
 ];
 
 export type StylingSlot =
+  | "full_set"
   | "inner_top"
   | "bottom"
   | "shoes"

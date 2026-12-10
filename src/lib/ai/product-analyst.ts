@@ -438,6 +438,7 @@ export async function analyzeStylingItemWithVision(params: {
   }
 
   const slotLabelMap: Record<StylingAccessoryItem["slot"], string> = {
+    full_set: "Nguyên Set đồ (Full Outfit)",
     inner_top: "Áo mặc trong (Inner Top)",
     bottom: "Quần / Chân váy (Bottom)",
     shoes: "Giày dép (Footwear)",

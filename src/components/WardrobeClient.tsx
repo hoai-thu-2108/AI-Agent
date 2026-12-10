@@ -16,6 +16,7 @@ import type { KocWardrobeItem } from "@/db/schema";
 import type { StylingSlot } from "@/types/agent";
 
 const SLOT_OPTIONS: Array<{ id: StylingSlot; label: string }> = [
+  { id: "full_set", label: "Nguyên Set / Lookbook" },
   { id: "shoes", label: "Giày / Dép" },
   { id: "bag", label: "Túi xách" },
   { id: "accessory", label: "Phụ kiện (Kính / Khuyên / Tóc)" },
@@ -31,7 +32,7 @@ export function WardrobeClient() {
   const [toast, setToast] = useState<string | null>(null);
 
   // Form state
-  const [slot, setSlot] = useState<StylingSlot>("shoes");
+  const [slot, setSlot] = useState<StylingSlot>("full_set");
   const [name, setName] = useState("");
   const [colorTagsText, setColorTagsText] = useState("");
   const [styleTagsText, setStyleTagsText] = useState("");
@@ -42,6 +43,36 @@ export function WardrobeClient() {
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [splittingId, setSplittingId] = useState<number | null>(null);
+
+  async function handleAnalyzeFullSet(id: number) {
+    setSplittingId(id);
+    setError(null);
+    try {
+      const res = await fetch("/api/wardrobe/analyze-sets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ wardrobeItemId: id }),
+      });
+      const data = (await res.json()) as {
+        totalSetsDetected?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || "Phân tích Nguyên Set thất bại.");
+      }
+      await loadWardrobe();
+      showToast(
+        (data.totalSetsDetected ?? 1) > 1
+          ? `AI đã tách thành ${data.totalSetsDetected} Look riêng biệt (dùng chung 1 ảnh R2)!`
+          : "AI đã khóa lại mô tả Nguyên Set từ đầu đến chân!"
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Phân tích Nguyên Set thất bại.");
+    } finally {
+      setSplittingId(null);
+    }
+  }
 
   function showToast(msg: string) {
     setToast(msg);
@@ -431,7 +462,7 @@ export function WardrobeClient() {
                 {item.englishVisualLock}
               </p>
 
-              <div className="flex items-center justify-between gap-2 border-t border-zinc-100 pt-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-2 text-xs">
                 {item.affiliateUrl ? (
                   <a
                     href={item.affiliateUrl}
@@ -445,19 +476,39 @@ export function WardrobeClient() {
                 ) : (
                   <span className="text-[11px] text-zinc-400">Chưa gắn link</span>
                 )}
-                <button
-                  type="button"
-                  disabled={deletingId === item.id}
-                  onClick={() => handleDelete(item.id)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
-                >
-                  {deletingId === item.id ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <Trash2 className="h-3 w-3" />
+                <div className="flex items-center gap-1.5">
+                  {item.imageUrl && (
+                    <button
+                      type="button"
+                      disabled={splittingId !== null}
+                      onClick={() => handleAnalyzeFullSet(item.id)}
+                      title="AI Vision đọc lại nguyên cả set đồ từ đầu đến chân (hoặc tự tách 2-6 Look nếu ảnh ghép nhiều set)"
+                      className="inline-flex items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1 text-[11px] font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-60"
+                    >
+                      {splittingId === item.id ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3 w-3" />
+                      )}
+                      <span>
+                        {splittingId === item.id ? "Đang tách..." : "AI Tách / Khóa Set"}
+                      </span>
+                    </button>
                   )}
-                  <span>Xóa</span>
-                </button>
+                  <button
+                    type="button"
+                    disabled={deletingId === item.id}
+                    onClick={() => handleDelete(item.id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                  >
+                    {deletingId === item.id ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Trash2 className="h-3 w-3" />
+                    )}
+                    <span>Xóa</span>
+                  </button>
+                </div>
               </div>
             </div>
           ))}

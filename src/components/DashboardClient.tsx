@@ -26,8 +26,8 @@ import {
   productCaptureSchema,
   type ProductCapture,
 } from "@/lib/product-capture";
-import type { KocProfile, Product } from "@/db/schema";
-import type { ProductCategory } from "@/types/agent";
+import type { KocProfile, KocWardrobeItem, Product } from "@/db/schema";
+import type { AudioBeatMap, ProductCategory } from "@/types/agent";
 import type { StorageUsageReport } from "@/lib/storage";
 
 function formatBytes(bytes: number): string {
@@ -61,6 +61,35 @@ export function DashboardClient() {
 
   // Create form state
   const [showForm, setShowForm] = useState(false);
+  const [showLookbookForm, setShowLookbookForm] = useState(false);
+  const [wardrobeItems, setWardrobeItems] = useState<KocWardrobeItem[]>([]);
+  const [bgmTracks, setBgmTracks] = useState<
+    Array<{
+      id: number;
+      title: string;
+      audioUrl: string;
+      moodTag?: string | null;
+      bpm?: number | null;
+      beatMapJson?: AudioBeatMap | null;
+    }>
+  >([]);
+  const [loadingLookbookAssets, setLoadingLookbookAssets] = useState(false);
+  const [selectedWardrobeIds, setSelectedWardrobeIds] = useState<number[]>([]);
+  const [lookbookTitle, setLookbookTitle] = useState("");
+  const [lookbookTemplateId, setLookbookTemplateId] = useState<
+    "paper_doll_match_cut" | "doorway_walk_editorial" | "indoor_haul_detail"
+  >("paper_doll_match_cut");
+  const [lookbookHookTheme, setLookbookHookTheme] = useState<
+    "color_pairing" | "tryon_haul_rating" | "occasion_styling" | "clean_no_text"
+  >("color_pairing");
+  const [lookbookHookHint, setLookbookHookHint] = useState("");
+  const [lookbookBgUrl, setLookbookBgUrl] = useState<string>("");
+  const [lookbookBgmUrl, setLookbookBgmUrl] = useState<string>("");
+  const [lookbookIncludeIntro, setLookbookIncludeIntro] = useState(false);
+  const [creatingLookbook, setCreatingLookbook] = useState(false);
+  const [splittingWardrobeId, setSplittingWardrobeId] = useState<number | null>(
+    null
+  );
   const [name, setName] = useState("");
   const [category, setCategory] = useState<ProductCategory>("dress");
   const [price, setPrice] = useState("");
@@ -301,7 +330,7 @@ export function DashboardClient() {
       if (data.blocked) {
         showToast(
           data.message ||
-            "Trang sàn yêu cầu đăng nhập / xác minh (login/verify). Hãy dùng Extension trên tab đã đăng nhập hoặc dán ảnh trực tiếp vào form.",
+          "Trang sàn yêu cầu đăng nhập / xác minh (login/verify). Hãy dùng Extension trên tab đã đăng nhập hoặc dán ảnh trực tiếp vào form.",
           "warning"
         );
         setImportMessage(data.message || "Trang yêu cầu đăng nhập / xác minh (login/verify).");
@@ -407,6 +436,132 @@ export function DashboardClient() {
     }
   }
 
+  async function openLookbookBuilder() {
+    const nextOpen = !showLookbookForm;
+    setShowLookbookForm(nextOpen);
+    if (nextOpen) {
+      setShowForm(false);
+      setLoadingLookbookAssets(true);
+      try {
+        const [wRes, bRes] = await Promise.all([
+          fetch("/api/wardrobe"),
+          fetch("/api/bgm"),
+        ]);
+        const wData = (await wRes.json().catch(() => ({}))) as {
+          items?: KocWardrobeItem[];
+        };
+        const bData = (await bRes.json().catch(() => ({}))) as {
+          tracks?: Array<{
+            id: number;
+            title: string;
+            audioUrl: string;
+            moodTag?: string | null;
+            bpm?: number | null;
+            beatMapJson?: AudioBeatMap | null;
+          }>;
+        };
+        setWardrobeItems(wData.items ?? []);
+        const tracks = bData.tracks ?? [];
+        setBgmTracks(tracks);
+        if (!lookbookBgUrl && koc?.homeBackgrounds?.[0]?.imageUrl) {
+          setLookbookBgUrl(koc.homeBackgrounds[0].imageUrl);
+        }
+        if (!lookbookBgmUrl && tracks[0]?.audioUrl) {
+          setLookbookBgmUrl(tracks[0].audioUrl);
+        }
+      } finally {
+        setLoadingLookbookAssets(false);
+      }
+    }
+  }
+
+  function toggleWardrobeSelection(id: number) {
+    const maxCount = lookbookIncludeIntro ? 5 : 6;
+    setSelectedWardrobeIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= maxCount) {
+        showToast(
+          `Mỗi video Lookbook chọn tối đa ${maxCount} set đồ.`,
+          "warning"
+        );
+        return prev;
+      }
+      return [...prev, id];
+    });
+  }
+
+  async function handleSplitWardrobeSetInDashboard(id: number) {
+    setSplittingWardrobeId(id);
+    try {
+      const res = await fetch("/api/wardrobe/analyze-sets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ wardrobeItemId: id }),
+      });
+      const data = (await res.json()) as {
+        totalSetsDetected?: number;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error || "Tách set thất bại.");
+      const wRes = await fetch("/api/wardrobe");
+      const wData = (await wRes.json()) as { items?: KocWardrobeItem[] };
+      setWardrobeItems(wData.items ?? []);
+      showToast(
+        (data.totalSetsDetected ?? 1) > 1
+          ? `AI đã tách ảnh thành ${data.totalSetsDetected} Look riêng biệt!`
+          : "AI đã khóa lại mô tả Nguyên Set từ đầu đến chân!"
+      );
+    } catch (e) {
+      showToast(
+        e instanceof Error ? e.message : "AI tách set thất bại.",
+        "warning"
+      );
+    } finally {
+      setSplittingWardrobeId(null);
+    }
+  }
+
+  async function handleCreateLookbook(e: React.FormEvent) {
+    e.preventDefault();
+    if (creatingLookbook) return;
+    if (selectedWardrobeIds.length < 2) {
+      showToast("Hãy tick chọn ít nhất 2 set đồ để tạo Video Lookbook.", "warning");
+      return;
+    }
+    setCreatingLookbook(true);
+    setError(null);
+    try {
+      const pickedBg = (koc?.homeBackgrounds ?? []).find(
+        (b) => b.imageUrl === lookbookBgUrl
+      );
+      const pickedBgm = bgmTracks.find((t) => t.audioUrl === lookbookBgmUrl);
+      const res = await fetch("/api/products/lookbook", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          wardrobeItemIds: selectedWardrobeIds,
+          title: lookbookTitle.trim() || undefined,
+          templateId: lookbookTemplateId,
+          hookTheme: lookbookHookTheme,
+          customHookHint: lookbookHookHint.trim() || undefined,
+          backgroundImageUrl: pickedBg?.imageUrl || null,
+          backgroundLabel: pickedBg?.name || null,
+          bgmTrackUrl: pickedBgm?.audioUrl || null,
+          audioBeatMap: pickedBgm?.beatMapJson ?? null,
+          includeIntroBundle: lookbookIncludeIntro,
+        }),
+      });
+      const data = (await res.json()) as { product?: Product; error?: string };
+      if (!res.ok || !data.product) {
+        throw new Error(data.error || "Tạo Video Lookbook thất bại.");
+      }
+      router.push(`/studio/${data.product.id}?tab=director&sub=storyboard`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Tạo Video Lookbook thất bại.");
+      setCreatingLookbook(false);
+    }
+  }
+
   async function handleCreateProductAutopilot() {
     if (importing || submitting || uploading || uploadingSpec) return;
     if (!name.trim() || imageUrls.length === 0) {
@@ -450,19 +605,19 @@ export function DashboardClient() {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ specApproved: true }),
-      }).catch(() => {});
+      }).catch(() => { });
 
       const topConcept = createdProduct.analysis?.recommendedConcepts?.[0];
       const homeBgs = koc.homeBackgrounds ?? [];
       const pickedBg =
         category === "footwear"
           ? homeBgs.find((bg) => /cửa|giày|lối|ootd/i.test(bg.name)) ||
-            homeBgs[1] ||
-            homeBgs[0] ||
-            null
+          homeBgs[1] ||
+          homeBgs[0] ||
+          null
           : homeBgs.find((bg) => /phòng khách|toàn thân/i.test(bg.name)) ||
-            homeBgs[0] ||
-            null;
+          homeBgs[0] ||
+          null;
 
       let pickedBgmUrl: string | null = null;
       let pickedBeatMap: unknown = null;
@@ -571,7 +726,7 @@ export function DashboardClient() {
         .then((u: { usage?: StorageUsageReport | null }) =>
           setStorageUsage(u.usage ?? null)
         )
-        .catch(() => {});
+        .catch(() => { });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi xóa sản phẩm.");
     } finally {
@@ -605,62 +760,62 @@ export function DashboardClient() {
         storageUsage?.provider === "r2" &&
         (storageUsage.status !== "ok" ||
           storageUsage.usedBytes >= 7.5 * 1024 * 1024 * 1024) && (
-        <div
-          className={cn(
-            "rounded-2xl border px-5 py-3.5",
-            storageUsage.status === "blocked"
-              ? "border-rose-300 bg-rose-50"
-              : "border-amber-300 bg-amber-50"
-          )}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 font-semibold text-zinc-900">
-              {storageUsage.status === "blocked" ? (
-                <ShieldAlert className="h-4 w-4 text-rose-600" />
-              ) : (
-                <HardDrive className="h-4 w-4 text-amber-600" />
-              )}
-              <span>
-                Cloudflare R2 Free Guard:{" "}
-                <strong>{formatBytes(storageUsage.usedBytes)}</strong> / 9.00 GB
-                trần khóa (Free 10 GB · {storageUsage.objectCount} file)
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Link
-                href="/library"
-                className="inline-flex items-center gap-1 rounded-full border border-amber-400 bg-white px-3 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
-              >
-                <span>Dọn file thô R2</span>
-                <ArrowRight className="h-3 w-3" />
-              </Link>
-              <span
-                className={cn(
-                  "rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
-                  storageUsage.status === "blocked"
-                    ? "bg-rose-600 text-white"
-                    : "bg-amber-600 text-white"
+          <div
+            className={cn(
+              "rounded-2xl border px-5 py-3.5",
+              storageUsage.status === "blocked"
+                ? "border-rose-300 bg-rose-50"
+                : "border-amber-300 bg-amber-50"
+            )}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 font-semibold text-zinc-900">
+                {storageUsage.status === "blocked" ? (
+                  <ShieldAlert className="h-4 w-4 text-rose-600" />
+                ) : (
+                  <HardDrive className="h-4 w-4 text-amber-600" />
                 )}
-              >
-                {storageUsage.status === "blocked"
-                  ? "ĐÃ CHẶN UPLOAD (>= 9GB)"
-                  : storageUsage.status === "warning"
-                    ? "GẦN ĐẦY (>= 8GB)"
-                    : "GỢI Ý DỌN (>= 7.5GB)"}
-              </span>
+                <span>
+                  Cloudflare R2 Free Guard:{" "}
+                  <strong>{formatBytes(storageUsage.usedBytes)}</strong> / 9.00 GB
+                  trần khóa (Free 10 GB · {storageUsage.objectCount} file)
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/library"
+                  className="inline-flex items-center gap-1 rounded-full border border-amber-400 bg-white px-3 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                >
+                  <span>Dọn file thô R2</span>
+                  <ArrowRight className="h-3 w-3" />
+                </Link>
+                <span
+                  className={cn(
+                    "rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
+                    storageUsage.status === "blocked"
+                      ? "bg-rose-600 text-white"
+                      : "bg-amber-600 text-white"
+                  )}
+                >
+                  {storageUsage.status === "blocked"
+                    ? "ĐÃ CHẶN UPLOAD (>= 9GB)"
+                    : storageUsage.status === "warning"
+                      ? "GẦN ĐẦY (>= 8GB)"
+                      : "GỢI Ý DỌN (>= 7.5GB)"}
+                </span>
+              </div>
             </div>
+            {storageUsage.status === "blocked" ? (
+              <p className="mt-2 text-xs font-medium text-rose-700">
+                Hệ thống đã tự động khóa upload/tạo media mới để đảm bảo không bao giờ vượt 10 GB Free và không phát sinh phí. Hãy xóa bớt sản phẩm/video cũ bên dưới để tiếp tục!
+              </p>
+            ) : (
+              <p className="mt-2 text-xs text-amber-800">
+                Cảnh báo: Bạn đã dùng trên 8 GB / 10 GB miễn phí. Nên xóa bớt clip cũ không dùng nữa (hệ thống sẽ tự động chặn cứng ở mốc 9.0 GB).
+              </p>
+            )}
           </div>
-          {storageUsage.status === "blocked" ? (
-            <p className="mt-2 text-xs font-medium text-rose-700">
-              Hệ thống đã tự động khóa upload/tạo media mới để đảm bảo không bao giờ vượt 10 GB Free và không phát sinh phí. Hãy xóa bớt sản phẩm/video cũ bên dưới để tiếp tục!
-            </p>
-          ) : (
-            <p className="mt-2 text-xs text-amber-800">
-              Cảnh báo: Bạn đã dùng trên 8 GB / 10 GB miễn phí. Nên xóa bớt clip cũ không dùng nữa (hệ thống sẽ tự động chặn cứng ở mốc 9.0 GB).
-            </p>
-          )}
-        </div>
-      )}
+        )}
 
       {/* Hero Banner + Production Overview (Ref Image 1) */}
       <div className="grid gap-5 lg:grid-cols-12">
@@ -679,7 +834,10 @@ export function DashboardClient() {
             </p>
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
               <button
-                onClick={() => setShowForm((v) => !v)}
+                onClick={() => {
+                  setShowForm((v) => !v);
+                  setShowLookbookForm(false);
+                }}
                 className="btn-ai-magic inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-bold"
               >
                 {showForm ? (
@@ -692,6 +850,23 @@ export function DashboardClient() {
                     <Plus className="h-3.5 w-3.5" />
                     <span>Tạo chiến dịch mới</span>
                     <ArrowRight className="h-3.5 w-3.5" />
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={openLookbookBuilder}
+                className="inline-flex items-center gap-2 rounded-full border border-fuchsia-300 bg-fuchsia-50 px-5 py-2.5 text-xs font-bold text-fuchsia-800 transition hover:bg-fuchsia-100"
+              >
+                {showLookbookForm ? (
+                  <>
+                    <X className="h-3.5 w-3.5" />
+                    <span>Đóng Lookbook</span>
+                  </>
+                ) : (
+                  <>
+                    <Film className="h-3.5 w-3.5" />
+                    <span>Tạo Video Lookbook</span>
                   </>
                 )}
               </button>
@@ -802,6 +977,342 @@ export function DashboardClient() {
         </div>
       )}
 
+      {/* Multi-Set Lookbook Video Builder (from /wardrobe) */}
+      {showLookbookForm && (
+        <form
+          onSubmit={handleCreateLookbook}
+          className="space-y-5 rounded-2xl border border-fuchsia-200 bg-white p-6 shadow-sm"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2 text-base font-bold text-zinc-900">
+                <Film className="h-4 w-4 text-fuchsia-600" />
+                <span>Tạo Video Lookbook (Try-on Nhiều Set + Nhạc Trend · 0% Thoại)</span>
+              </div>
+              <p className="mt-0.5 text-xs text-zinc-500">
+                Chọn 2–6 set đồ từ Tủ đồ của Xu để dựng video biến hình / phối màu kéo view &amp; tương tác mà chưa cần review bán hàng.
+              </p>
+            </div>
+            <Link
+              href="/wardrobe"
+              className="inline-flex items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 text-xs font-semibold text-violet-800 hover:bg-violet-100"
+            >
+              <span>Quản lý Tủ đồ</span>
+              <ArrowRight className="h-3 w-3" />
+            </Link>
+          </div>
+
+          {/* 0. Choose Standardized Lookbook Template (3 Templates) */}
+          <div className="space-y-2">
+            <label className="block text-xs font-bold text-zinc-900">
+              Chọn Template Lookbook chuẩn
+            </label>
+            <div className="grid gap-2.5 md:grid-cols-3">
+              {[
+                {
+                  id: "paper_doll_match_cut" as const,
+                  title: "Template 1 · Paper-Doll Thay Đồ",
+                  ref: "Style @mania.cutie (nhịp chậm dễ xem)",
+                  desc: "Khóa chân máy giữa khung, đứng trực diện để đồ tự nhảy thay trên người mượt theo beat.",
+                },
+                {
+                  id: "doorway_walk_editorial" as const,
+                  title: "Template 2 · Bước Từ Cửa Editorial",
+                  ref: "Style @heynew_girl4 (Douyin Lookbook)",
+                  desc: "Bước từ cửa bên trái vào giữa phòng, xoay 3/4 khoe dáng + giày rồi bước ra nối sang Look sau.",
+                },
+                {
+                  id: "indoor_haul_detail" as const,
+                  title: "Template 3 · POV Try-On Chic",
+                  ref: "Style @quinneeeee (Ref 41 · Xoay 360° & Khoe chi tiết)",
+                  desc: "Tự tin, thời thượng: đánh hông, xoay 360° hất tóc / đeo kính mát + bước gần khoe cận chất liệu.",
+                },
+              ].map((tpl) => {
+                const active = lookbookTemplateId === tpl.id;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => {
+                      setLookbookTemplateId(tpl.id);
+                      const homeBgs = koc?.homeBackgrounds ?? [];
+                      if (tpl.id === "doorway_walk_editorial") {
+                        const doorBg = homeBgs.find((b) =>
+                          /cửa|lối|ootd|giày/i.test(b.name)
+                        );
+                        if (doorBg) setLookbookBgUrl(doorBg.imageUrl);
+                      } else if (tpl.id === "paper_doll_match_cut") {
+                        const mainBg = homeBgs.find((b) =>
+                          /phòng khách|toàn thân/i.test(b.name)
+                        );
+                        if (mainBg) setLookbookBgUrl(mainBg.imageUrl);
+                      }
+                    }}
+                    className={cn(
+                      "rounded-xl border p-3 text-left transition",
+                      active
+                        ? "border-fuchsia-500 bg-fuchsia-50/80 ring-1 ring-fuchsia-400"
+                        : "border-zinc-200 bg-white hover:border-zinc-300"
+                    )}
+                  >
+                    <div className="text-xs font-bold text-zinc-900">
+                      {tpl.title}
+                    </div>
+                    <div className="mt-0.5 text-[10px] font-semibold text-fuchsia-700">
+                      {tpl.ref}
+                    </div>
+                    <p className="mt-1 text-[11px] leading-snug text-zinc-600">
+                      {tpl.desc}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 1. Hook Theme & Options */}
+          <div className="grid gap-3 md:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-zinc-700">
+                Kiểu Hook kéo tương tác
+              </label>
+              <select
+                value={lookbookHookTheme}
+                onChange={(e) =>
+                  setLookbookHookTheme(
+                    e.target.value as
+                    | "color_pairing"
+                    | "tryon_haul_rating"
+                    | "occasion_styling"
+                    | "clean_no_text"
+                  )
+                }
+                className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-medium"
+              >
+                <option value="color_pairing">
+                  Phối màu (VD: Màu gì kết hợp màu gì ra vibe gì?)
+                </option>
+                <option value="tryon_haul_rating">
+                  Try-on Haul chấm điểm (1m67 48kg thử N set — chấm set nào?)
+                </option>
+                <option value="occasion_styling">
+                  Phối theo hoàn cảnh (Đi cafe / đi học / hẹn hò mặc set nào?)
+                </option>
+                <option value="clean_no_text">
+                  Clean Aesthetic (Không chữ trên video, chỉ nhạc trend + hình)
+                </option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-zinc-700">
+                Gợi ý ý tưởng Hook riêng (tùy chọn)
+              </label>
+              <input
+                type="text"
+                value={lookbookHookHint}
+                onChange={(e) => setLookbookHookHint(e.target.value)}
+                placeholder="VD: Màu nâu kết hợp màu kem sữa thì mặc đi đâu cho đẹp?"
+                className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-zinc-700">
+                Tên chiến dịch Lookbook (tùy chọn)
+              </label>
+              <input
+                type="text"
+                value={lookbookTitle}
+                onChange={(e) => setLookbookTitle(e.target.value)}
+                placeholder="Để trống để AI tự đặt tên"
+                className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-zinc-700">
+                Góc phòng cố định của Xu
+              </label>
+              <select
+                value={lookbookBgUrl}
+                onChange={(e) => setLookbookBgUrl(e.target.value)}
+                className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs"
+              >
+                {(koc?.homeBackgrounds ?? []).map((bg) => (
+                  <option key={bg.id} value={bg.imageUrl}>
+                    {bg.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-zinc-700">
+                Nhạc Trend BGM (từ /bgm)
+              </label>
+              <select
+                value={lookbookBgmUrl}
+                onChange={(e) => setLookbookBgmUrl(e.target.value)}
+                className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs"
+              >
+                <option value="">Chọn sau ở Bước 4</option>
+                {bgmTracks.map((t) => (
+                  <option key={t.id} value={t.audioUrl}>
+                    {t.title} {t.bpm ? `(${t.bpm} BPM)` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-zinc-700">
+            <input
+              type="checkbox"
+              checked={lookbookIncludeIntro}
+              onChange={(e) => setLookbookIncludeIntro(e.target.checked)}
+              className="h-3.5 w-3.5 rounded accent-fuchsia-600"
+            />
+            <span>
+              Thêm cảnh SC-01 Intro Xu cầm cụm đồ nhá hàng trước khi biến hình (chọn tối đa 5 set)
+            </span>
+          </label>
+
+          {/* 2. Pick Sets from Wardrobe */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-zinc-900">
+                Chọn 2–{lookbookIncludeIntro ? 5 : 6} set đồ trong Tủ đồ của Xu (Đã chọn:{" "}
+                <strong className="text-fuchsia-700">{selectedWardrobeIds.length}</strong>)
+              </span>
+              <span className="text-[11px] text-zinc-500">
+                Mẹo: Ảnh nào chưa có nhãn <strong>Nguyên Set</strong> hoặc chứa 2–6 bộ, bấm nút <em>AI Tách / Khóa Set</em> ngay trên thẻ.
+              </span>
+            </div>
+
+            {loadingLookbookAssets ? (
+              <div className="flex items-center justify-center py-10 text-xs text-zinc-500">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                Đang tải Tủ đồ của Xu...
+              </div>
+            ) : wardrobeItems.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-zinc-300 py-8 text-center text-xs text-zinc-500">
+                Tủ đồ chưa có ảnh nào. Hãy vào{" "}
+                <Link href="/wardrobe" className="font-semibold text-violet-700 underline">
+                  /wardrobe
+                </Link>{" "}
+                để tải ảnh set đồ lên trước.
+              </div>
+            ) : (
+              <div className="grid max-h-[380px] gap-3 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
+                {wardrobeItems.map((item) => {
+                  const orderIndex = selectedWardrobeIds.indexOf(item.id);
+                  const isSelected = orderIndex !== -1;
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={() => toggleWardrobeSelection(item.id)}
+                      className={cn(
+                        "cursor-pointer rounded-xl border p-2.5 transition",
+                        isSelected
+                          ? "border-fuchsia-500 bg-fuchsia-50/70 ring-1 ring-fuchsia-400"
+                          : "border-zinc-200 bg-white hover:border-zinc-300"
+                      )}
+                    >
+                      <div className="flex items-start gap-2.5">
+                        {item.imageUrl ? (
+                          <img
+                            src={item.imageUrl}
+                            alt={item.name}
+                            className="h-16 w-14 shrink-0 rounded-lg border border-zinc-200 object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-16 w-14 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-400">
+                            <Film className="h-4 w-4" />
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span
+                              className={cn(
+                                "rounded px-1.5 py-0.5 text-[10px] font-bold",
+                                item.slot === "full_set"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-amber-100 text-amber-800"
+                              )}
+                            >
+                              {item.slot === "full_set" ? "Nguyên Set" : item.slot}
+                            </span>
+                            {isSelected && (
+                              <span className="rounded-full bg-fuchsia-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                                Look {orderIndex + 1}
+                              </span>
+                            )}
+                          </div>
+                          <div className="line-clamp-2 text-xs font-bold text-zinc-900">
+                            {item.name}
+                          </div>
+                          {item.imageUrl && (
+                            <button
+                              type="button"
+                              disabled={splittingWardrobeId !== null}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleSplitWardrobeSetInDashboard(item.id);
+                              }}
+                              className="inline-flex items-center gap-1 rounded border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-60"
+                            >
+                              {splittingWardrobeId === item.id ? (
+                                <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                              ) : (
+                                <Sparkles className="h-2.5 w-2.5" />
+                              )}
+                              <span>
+                                {splittingWardrobeId === item.id
+                                  ? "Đang tách..."
+                                  : "AI Tách / Khóa Set"}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowLookbookForm(false)}
+              className="rounded-xl border border-zinc-300 px-4 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              disabled={creatingLookbook || selectedWardrobeIds.length < 2 || !koc}
+              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-fuchsia-600 to-violet-600 px-5 py-2 text-xs font-bold text-white shadow-sm hover:brightness-110 disabled:opacity-50"
+            >
+              {creatingLookbook ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>AI đang tạo Storyboard Lookbook...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>
+                    Tạo Video Lookbook ({selectedWardrobeIds.length} set)
+                  </span>
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      )}
+
       {/* New Product Form */}
       {showForm && (
         <form
@@ -844,177 +1355,262 @@ export function DashboardClient() {
           </div>
 
           <fieldset disabled={importing || submitting || ingestingUrl} className="space-y-5">
-          <section className="space-y-2.5 rounded-xl border border-violet-200 bg-violet-50/40 p-4">
-            <label htmlFor="campaign-source-url" className="block text-sm font-semibold text-violet-950">
-              Link sản phẩm gốc (Agent tự đọc trực tiếp hoặc dùng Extension)
-            </label>
-            <div className="flex flex-wrap gap-2">
-              <input
-                id="campaign-source-url"
-                type="url"
-                value={sourceUrl}
-                onChange={(e) => {
-                  setSourceUrl(e.target.value);
-                  setCapture(null);
-                  setImportMessage("");
-                }}
-                placeholder="Dán link sản phẩm (web shop, Shopee, TikTok Shop, Facebook Marketplace...)"
-                className="min-w-[240px] flex-1 rounded-lg border border-violet-200 bg-white px-3 py-2 text-sm"
-              />
-              <button
-                type="button"
-                disabled={ingestingUrl || !sourceUrl.trim()}
-                onClick={handleIngestFromUrl}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-violet-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-violet-800 disabled:opacity-50"
-                title="Đọc trực tiếp trang link gốc (KHÔNG tra nguồn ngoài; nếu sàn yêu cầu login/verify sẽ báo toast)"
-              >
-                {ingestingUrl ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="h-3.5 w-3.5" />
-                )}
-                <span>
-                  {ingestingUrl
-                    ? "Agent đang đọc link..."
-                    : "AI Tự đọc link & Điền full form"}
-                </span>
-              </button>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-violet-950">
-              <span>
-                Với sàn yêu cầu đăng nhập (Shopee/TikTok), mở tab đã đăng nhập → bấm Extension rồi chọn nút bên cạnh:
-              </span>
-              <button type="button" onClick={readProductCapture} className="rounded-lg border border-violet-300 bg-white px-3 py-1.5 text-xs font-semibold text-violet-950 hover:bg-violet-100">
-                {importing ? "Đang nhập sản phẩm…" : "Đọc dữ liệu từ Extension"}
-              </button>
-            </div>
-            {capture && (
-              <div className="space-y-1 text-sm text-zinc-800">
-                <p>
-                  {capture.name}
-                  {capture.price ? ` · ${capture.price}` : ""} · {capture.images.length} ảnh SP
-                  {(capture.specImages?.length ?? 0) > 0
-                    ? ` + ${capture.specImages!.length} ảnh bảng size`
-                    : ""}
-                </p>
-                <a href={capture.url} target="_blank" rel="noreferrer" className="block break-all text-xs text-violet-700 underline">
-                  {capture.url}
-                </a>
-                {matchProductCapture(sourceUrl, capture.url) === "short" && (
-                  <p className="text-xs">Link rút gọn sẽ được giữ nguyên. Hãy xác nhận trang đã đọc là đúng sản phẩm.</p>
-                )}
+            <section className="space-y-2.5 rounded-xl border border-violet-200 bg-violet-50/40 p-4">
+              <label htmlFor="campaign-source-url" className="block text-sm font-semibold text-violet-950">
+                Link sản phẩm gốc (Agent tự đọc trực tiếp hoặc dùng Extension)
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  id="campaign-source-url"
+                  type="url"
+                  value={sourceUrl}
+                  onChange={(e) => {
+                    setSourceUrl(e.target.value);
+                    setCapture(null);
+                    setImportMessage("");
+                  }}
+                  placeholder="Dán link sản phẩm (web shop, Shopee, TikTok Shop, Facebook Marketplace...)"
+                  className="min-w-[240px] flex-1 rounded-lg border border-violet-200 bg-white px-3 py-2 text-sm"
+                />
                 <button
                   type="button"
-                  disabled={uploading || uploadingSpec}
-                  onClick={() => void applyProductCapture(capture)}
-                  className="rounded-lg bg-violet-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                  disabled={ingestingUrl || !sourceUrl.trim()}
+                  onClick={handleIngestFromUrl}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-violet-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-violet-800 disabled:opacity-50"
+                  title="Đọc trực tiếp trang link gốc (KHÔNG tra nguồn ngoài; nếu sàn yêu cầu login/verify sẽ báo toast)"
                 >
-                  Điền toàn bộ vào form (kèm ảnh bảng size &amp; ghi chú AI)
+                  {ingestingUrl ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {ingestingUrl
+                      ? "Agent đang đọc link..."
+                      : "AI Tự đọc link & Điền full form"}
+                  </span>
                 </button>
               </div>
-            )}
-            {importMessage && <p role="status" className="text-xs text-violet-950">{importMessage}</p>}
-          </section>
-
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div className="sm:col-span-2">
-              <label className="mb-1.5 block text-sm font-medium text-zinc-700">
-                Tên sản phẩm *
-              </label>
-              <input
-                type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="VD: Váy midi hoa nhí cổ vuông tay bồng dáng xòe"
-                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-zinc-700">
-                Nhóm hàng *
-              </label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value as ProductCategory)}
-                className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
-              >
-                <option value="dress">Váy / Đầm</option>
-                <option value="clothing">Quần áo (Áo / Quần / Set)</option>
-                <option value="footwear">Giày dép</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-zinc-700">
-                Giá bán (Shopee / TikTok)
-              </label>
-              <input
-                type="text"
-                value={price}
-                onChange={(e) => setPrice(e.target.value)}
-                placeholder="VD: 249.000đ"
-                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-4 space-y-3">
-            <div>
-              <label className="mb-1 block text-sm font-semibold text-violet-950">
-                Thông số &amp; Mô tả gốc từ sàn (Source of Truth — Cấm AI suy diễn)
-              </label>
-              <p className="mb-2 text-xs text-violet-800/80">
-                Dán mô tả sản phẩm / số đo chiều dài–ngực–vai / danh sách phân loại màu từ TikTok Shop hoặc Shopee (và/hoặc upload ảnh chụp bảng size/bảng màu bên dưới).
-              </p>
-              <textarea
-                rows={3}
-                value={sourceSpecText}
-                onChange={(e) => setSourceSpecText(e.target.value)}
-                placeholder="VD: Màu: Nâu, Be Sáng, Đen, Vàng Bơ | Dài áo 58cm, Ngực 104cm, Kaki 2 lớp có lót, dáng regular vừa người (không phải croptop)..."
-                className="w-full rounded-lg border border-violet-200 bg-white px-3 py-2 text-sm focus:border-violet-600 focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <div className="mb-1.5 text-xs font-semibold text-violet-900">
-                Ảnh chụp bảng size / bảng phân loại màu từ sàn (tùy chọn, tối đa 2 ảnh)
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-violet-950">
+                <span>
+                  Với sàn yêu cầu đăng nhập (Shopee/TikTok), mở tab đã đăng nhập → bấm Extension rồi chọn nút bên cạnh:
+                </span>
+                <button type="button" onClick={readProductCapture} className="rounded-lg border border-violet-300 bg-white px-3 py-1.5 text-xs font-semibold text-violet-950 hover:bg-violet-100">
+                  {importing ? "Đang nhập sản phẩm…" : "Đọc dữ liệu từ Extension"}
+                </button>
               </div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                {specImageUrls.map((url, idx) => (
+              {capture && (
+                <div className="space-y-1 text-sm text-zinc-800">
+                  <p>
+                    {capture.name}
+                    {capture.price ? ` · ${capture.price}` : ""} · {capture.images.length} ảnh SP
+                    {(capture.specImages?.length ?? 0) > 0
+                      ? ` + ${capture.specImages!.length} ảnh bảng size`
+                      : ""}
+                  </p>
+                  <a href={capture.url} target="_blank" rel="noreferrer" className="block break-all text-xs text-violet-700 underline">
+                    {capture.url}
+                  </a>
+                  {matchProductCapture(sourceUrl, capture.url) === "short" && (
+                    <p className="text-xs">Link rút gọn sẽ được giữ nguyên. Hãy xác nhận trang đã đọc là đúng sản phẩm.</p>
+                  )}
+                  <button
+                    type="button"
+                    disabled={uploading || uploadingSpec}
+                    onClick={() => void applyProductCapture(capture)}
+                    className="rounded-lg bg-violet-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                  >
+                    Điền toàn bộ vào form (kèm ảnh bảng size &amp; ghi chú AI)
+                  </button>
+                </div>
+              )}
+              {importMessage && <p role="status" className="text-xs text-violet-950">{importMessage}</p>}
+            </section>
+
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div className="sm:col-span-2">
+                <label className="mb-1.5 block text-sm font-medium text-zinc-700">
+                  Tên sản phẩm *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="VD: Váy midi hoa nhí cổ vuông tay bồng dáng xòe"
+                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-zinc-700">
+                  Nhóm hàng *
+                </label>
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value as ProductCategory)}
+                  className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                >
+                  <option value="dress">Váy / Đầm</option>
+                  <option value="clothing">Quần áo (Áo / Quần / Set)</option>
+                  <option value="footwear">Giày dép</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-zinc-700">
+                  Giá bán (Shopee / TikTok)
+                </label>
+                <input
+                  type="text"
+                  value={price}
+                  onChange={(e) => setPrice(e.target.value)}
+                  placeholder="VD: 249.000đ"
+                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-4 space-y-3">
+              <div>
+                <label className="mb-1 block text-sm font-semibold text-violet-950">
+                  Thông số &amp; Mô tả gốc từ sàn (Source of Truth — Cấm AI suy diễn)
+                </label>
+                <p className="mb-2 text-xs text-violet-800/80">
+                  Dán mô tả sản phẩm / số đo chiều dài–ngực–vai / danh sách phân loại màu từ TikTok Shop hoặc Shopee (và/hoặc upload ảnh chụp bảng size/bảng màu bên dưới).
+                </p>
+                <textarea
+                  rows={3}
+                  value={sourceSpecText}
+                  onChange={(e) => setSourceSpecText(e.target.value)}
+                  placeholder="VD: Màu: Nâu, Be Sáng, Đen, Vàng Bơ | Dài áo 58cm, Ngực 104cm, Kaki 2 lớp có lót, dáng regular vừa người (không phải croptop)..."
+                  className="w-full rounded-lg border border-violet-200 bg-white px-3 py-2 text-sm focus:border-violet-600 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <div className="mb-1.5 text-xs font-semibold text-violet-900">
+                  Ảnh chụp bảng size / bảng phân loại màu từ sàn (tùy chọn, tối đa 2 ảnh)
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {specImageUrls.map((url, idx) => (
+                    <div
+                      key={url}
+                      className="relative h-20 w-20 overflow-hidden rounded-lg border border-violet-200 bg-white"
+                    >
+                      <img
+                        src={url}
+                        alt={`Spec ${idx + 1}`}
+                        className="h-full w-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSpecImageUrls((prev) =>
+                            prev.filter((_, i) => i !== idx)
+                          )
+                        }
+                        className="absolute top-1 right-1 rounded-full bg-zinc-900/75 p-0.5 text-white hover:bg-red-600"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    </div>
+                  ))}
+                  {specImageUrls.length < 2 && (
+                    <label className="flex h-20 w-36 cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-violet-300 bg-white/80 text-[11px] font-medium text-violet-700 hover:bg-white">
+                      {uploadingSpec ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <>
+                          <Upload className="mb-1 h-4 w-4" />
+                          <span>Upload ảnh bảng size/màu</span>
+                        </>
+                      )}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        className="hidden"
+                        onChange={(e) => {
+                          if (e.target.files?.length)
+                            handleSpecImages(e.target.files);
+                        }}
+                      />
+                    </label>
+                  )}
+                </div>
+                {specImageUrls.length < 2 && (
+                  <div className="mt-2 flex gap-1.5">
+                    <input
+                      type="url"
+                      value={specImageUrlInput}
+                      onChange={(e) => setSpecImageUrlInput(e.target.value)}
+                      placeholder="Hoặc dán link ảnh bảng size (https://...) — không cần tải về máy"
+                      className="flex-1 rounded-lg border border-violet-200 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={pullingUrlTarget !== null || !specImageUrlInput.trim()}
+                      onClick={() => handlePullImageFromUrl("spec")}
+                      className="rounded-lg border border-violet-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-violet-800 hover:bg-violet-50 disabled:opacity-50"
+                    >
+                      {pullingUrlTarget === "spec" ? "Đang kéo..." : "Lấy ảnh từ link"}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-zinc-700">
+                Ghi chú riêng cho chiến dịch (tùy chọn)
+              </label>
+              <textarea
+                rows={2}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="VD: Nhấn mạnh phần lót trong mềm, phối style đi cafe mùa thu..."
+                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-zinc-700">
+                Ảnh sản phẩm gốc (tối đa 3 ảnh — nên có mặt trước &amp; cận họa tiết) *
+              </label>
+              <div className="flex flex-wrap items-center gap-3">
+                {imageUrls.map((url, idx) => (
                   <div
                     key={url}
-                    className="relative h-20 w-20 overflow-hidden rounded-lg border border-violet-200 bg-white"
+                    className="relative h-28 w-24 overflow-hidden rounded-xl border border-zinc-200"
                   >
                     <img
                       src={url}
-                      alt={`Spec ${idx + 1}`}
+                      alt={`Product ${idx + 1}`}
                       className="h-full w-full object-cover"
                     />
                     <button
                       type="button"
                       onClick={() =>
-                        setSpecImageUrls((prev) =>
-                          prev.filter((_, i) => i !== idx)
-                        )
+                        setImageUrls((prev) => prev.filter((_, i) => i !== idx))
                       }
-                      className="absolute top-1 right-1 rounded-full bg-zinc-900/75 p-0.5 text-white hover:bg-red-600"
+                      className="absolute top-1 right-1 rounded-full bg-zinc-900/75 p-1 text-white hover:bg-red-600"
                     >
-                      <X className="h-2.5 w-2.5" />
+                      <X className="h-3 w-3" />
                     </button>
                   </div>
                 ))}
-                {specImageUrls.length < 2 && (
-                  <label className="flex h-20 w-36 cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-violet-300 bg-white/80 text-[11px] font-medium text-violet-700 hover:bg-white">
-                    {uploadingSpec ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
+
+                {imageUrls.length < 3 && (
+                  <label className="flex h-28 w-32 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-zinc-300 bg-zinc-50 text-xs text-zinc-600 hover:border-zinc-400 hover:bg-zinc-100">
+                    {uploading ? (
+                      <Loader2 className="h-5 w-5 animate-spin text-zinc-500" />
                     ) : (
                       <>
-                        <Upload className="mb-1 h-4 w-4" />
-                        <span>Upload ảnh bảng size/màu</span>
+                        <Upload className="mb-1 h-5 w-5 text-zinc-400" />
+                        <span>Upload / Ctrl+V</span>
                       </>
                     )}
                     <input
@@ -1023,165 +1619,80 @@ export function DashboardClient() {
                       multiple
                       className="hidden"
                       onChange={(e) => {
-                        if (e.target.files?.length)
-                          handleSpecImages(e.target.files);
+                        if (e.target.files?.length) {
+                          handleProductImages(e.target.files);
+                        }
                       }}
                     />
                   </label>
                 )}
               </div>
-              {specImageUrls.length < 2 && (
-                <div className="mt-2 flex gap-1.5">
+              {imageUrls.length < 3 && (
+                <div className="mt-2.5 flex gap-2">
                   <input
                     type="url"
-                    value={specImageUrlInput}
-                    onChange={(e) => setSpecImageUrlInput(e.target.value)}
-                    placeholder="Hoặc dán link ảnh bảng size (https://...) — không cần tải về máy"
-                    className="flex-1 rounded-lg border border-violet-200 bg-white px-2.5 py-1.5 text-xs"
+                    value={productImageUrlInput}
+                    onChange={(e) => setProductImageUrlInput(e.target.value)}
+                    placeholder="Hoặc dán link ảnh sản phẩm (https://..., nhiều link cách nhau bằng dấu cách) — tự kéo lên R2"
+                    className="flex-1 rounded-lg border border-zinc-300 px-3 py-1.5 text-xs"
                   />
                   <button
                     type="button"
-                    disabled={pullingUrlTarget !== null || !specImageUrlInput.trim()}
-                    onClick={() => handlePullImageFromUrl("spec")}
-                    className="rounded-lg border border-violet-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-violet-800 hover:bg-violet-50 disabled:opacity-50"
+                    disabled={pullingUrlTarget !== null || !productImageUrlInput.trim()}
+                    onClick={() => handlePullImageFromUrl("product")}
+                    className="rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-semibold text-zinc-800 hover:bg-zinc-100 disabled:opacity-50"
                   >
-                    {pullingUrlTarget === "spec" ? "Đang kéo..." : "Lấy ảnh từ link"}
+                    {pullingUrlTarget === "product" ? "Đang kéo..." : "Lấy ảnh từ link"}
                   </button>
                 </div>
               )}
             </div>
-          </div>
 
-          <div>
-            <label className="mb-1.5 block text-sm font-medium text-zinc-700">
-              Ghi chú riêng cho chiến dịch (tùy chọn)
-            </label>
-            <textarea
-              rows={2}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="VD: Nhấn mạnh phần lót trong mềm, phối style đi cafe mùa thu..."
-              className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1.5 block text-sm font-medium text-zinc-700">
-              Ảnh sản phẩm gốc (tối đa 3 ảnh — nên có mặt trước &amp; cận họa tiết) *
-            </label>
-            <div className="flex flex-wrap items-center gap-3">
-              {imageUrls.map((url, idx) => (
-                <div
-                  key={url}
-                  className="relative h-28 w-24 overflow-hidden rounded-xl border border-zinc-200"
-                >
-                  <img
-                    src={url}
-                    alt={`Product ${idx + 1}`}
-                    className="h-full w-full object-cover"
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setImageUrls((prev) => prev.filter((_, i) => i !== idx))
-                    }
-                    className="absolute top-1 right-1 rounded-full bg-zinc-900/75 p-1 text-white hover:bg-red-600"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </div>
-              ))}
-
-              {imageUrls.length < 3 && (
-                <label className="flex h-28 w-32 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-zinc-300 bg-zinc-50 text-xs text-zinc-600 hover:border-zinc-400 hover:bg-zinc-100">
-                  {uploading ? (
-                    <Loader2 className="h-5 w-5 animate-spin text-zinc-500" />
-                  ) : (
-                    <>
-                      <Upload className="mb-1 h-5 w-5 text-zinc-400" />
-                      <span>Upload / Ctrl+V</span>
-                    </>
-                  )}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    className="hidden"
-                    onChange={(e) => {
-                      if (e.target.files?.length) {
-                        handleProductImages(e.target.files);
-                      }
-                    }}
-                  />
-                </label>
-              )}
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowForm(false)}
+                className="rounded-xl border border-zinc-300 px-4 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={submitting || importing || uploading || uploadingSpec || imageUrls.length === 0}
+                className="inline-flex items-center gap-2 rounded-xl border border-violet-300 bg-white px-4 py-2 text-sm font-semibold text-violet-700 hover:bg-violet-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {submitting && !autopilotStep ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Đang phân tích (Agent 02)...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-4 w-4" />
+                    <span>Lưu &amp; Phân tích (Thường)</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                disabled={submitting || importing || uploading || uploadingSpec || imageUrls.length === 0 || !koc}
+                onClick={handleCreateProductAutopilot}
+                title="Tự phân tích SP + duyệt Spec + chọn Concept #1, Background & BGM → sinh sẵn Brief nháp tại Tab 2 để bạn kiểm tra & duyệt"
+                className="btn-ai-magic inline-flex items-center gap-2 rounded-xl px-5 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {autopilotStep ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>{autopilotStep}</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-4 w-4" />
+                    <span>Tạo &amp; Chạy nhanh (Autopilot)</span>
+                  </>
+                )}
+              </button>
             </div>
-            {imageUrls.length < 3 && (
-              <div className="mt-2.5 flex gap-2">
-                <input
-                  type="url"
-                  value={productImageUrlInput}
-                  onChange={(e) => setProductImageUrlInput(e.target.value)}
-                  placeholder="Hoặc dán link ảnh sản phẩm (https://..., nhiều link cách nhau bằng dấu cách) — tự kéo lên R2"
-                  className="flex-1 rounded-lg border border-zinc-300 px-3 py-1.5 text-xs"
-                />
-                <button
-                  type="button"
-                  disabled={pullingUrlTarget !== null || !productImageUrlInput.trim()}
-                  onClick={() => handlePullImageFromUrl("product")}
-                  className="rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-semibold text-zinc-800 hover:bg-zinc-100 disabled:opacity-50"
-                >
-                  {pullingUrlTarget === "product" ? "Đang kéo..." : "Lấy ảnh từ link"}
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setShowForm(false)}
-              className="rounded-xl border border-zinc-300 px-4 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50"
-            >
-              Hủy
-            </button>
-            <button
-              type="submit"
-              disabled={submitting || importing || uploading || uploadingSpec || imageUrls.length === 0}
-              className="inline-flex items-center gap-2 rounded-xl border border-violet-300 bg-white px-4 py-2 text-sm font-semibold text-violet-700 hover:bg-violet-50 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {submitting && !autopilotStep ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Đang phân tích (Agent 02)...</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="h-4 w-4" />
-                  <span>Lưu &amp; Phân tích (Thường)</span>
-                </>
-              )}
-            </button>
-            <button
-              type="button"
-              disabled={submitting || importing || uploading || uploadingSpec || imageUrls.length === 0 || !koc}
-              onClick={handleCreateProductAutopilot}
-              title="Tự phân tích SP + duyệt Spec + chọn Concept #1, Background & BGM → sinh sẵn Brief nháp tại Tab 2 để bạn kiểm tra & duyệt"
-              className="btn-ai-magic inline-flex items-center gap-2 rounded-xl px-5 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {autopilotStep ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>{autopilotStep}</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="h-4 w-4" />
-                  <span>Tạo &amp; Chạy nhanh (Autopilot)</span>
-                </>
-              )}
-            </button>
-          </div>
           </fieldset>
         </form>
       )}

@@ -7,6 +7,7 @@ export interface OutfitBoardResult {
 }
 
 const SLOT_LABELS: Record<StylingSlot, string> = {
+  full_set: "Nguyên Set",
   inner_top: "Áo trong",
   bottom: "Quần / Váy",
   shoes: "Giày dép",

@@ -2301,6 +2301,7 @@ export function StudioClient({ productId }: { productId: number }) {
                           const platform = detectMarketplacePlatform(editSourceUrl);
                           const searchResult = stylingSearchResults[item.id];
                           const slotLabels: Record<StylingSlot, string> = {
+                            full_set: "Nguyên Set",
                             inner_top: "Áo trong",
                             bottom: "Quần / Váy",
                             shoes: "Giày dép",
