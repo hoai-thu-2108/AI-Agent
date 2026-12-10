@@ -695,11 +695,26 @@ export function VideoStitcher({
         );
       }
 
-      const res = await fetch("/api/producer/auto-director", {
+      let res = await fetch("/api/producer/auto-director", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ briefId, skipVision: useQuickMode }),
       });
+
+      // Resilience fallback: if Vision timed out (504/502/503), seamlessly retry in 0-token Quick mode
+      if (!res.ok && !useQuickMode && [502, 503, 504].includes(res.status)) {
+        if (triggerExportAfter) {
+          setFullPipelineStatus(
+            "AI Vision tạm quá tải (504) → Tự chuyển cấu hình Nhanh (0 token)..."
+          );
+        }
+        res = await fetch("/api/producer/auto-director", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ briefId, skipVision: true }),
+        });
+      }
+
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.config) {
         throw new Error(data?.error || `Lỗi tự cấu hình hậu kỳ (HTTP ${res.status})`);

@@ -129,9 +129,9 @@ function pickBestBgmTrack(params: {
   return best;
 }
 
-async function fetchVideoInlineBase64(url: string, maxBytes = 10 * 1024 * 1024): Promise<string | null> {
+async function fetchVideoInlineBase64(url: string, maxBytes = 8 * 1024 * 1024): Promise<string | null> {
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(12_000) });
+    const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
     if (!res.ok) return null;
     const arr = await res.arrayBuffer();
     if (arr.byteLength === 0 || arr.byteLength > maxBytes) return null;
@@ -190,20 +190,22 @@ Rules:
   const rawText = await runWithKeyAndModelFallback(
     "editor",
     AI_MODELS.text,
-    async (client, modelId) => {
+    async (client, modelId, signal) => {
       const response = await client.models.generateContent({
         model: modelId,
         contents: [{ role: "user", parts }],
         config: {
           temperature: 0.2,
           responseMimeType: "application/json",
+          abortSignal: signal,
         },
       });
       return response.text || "";
     },
     {
       label: "Agent06-AutoDirector",
-      perModelTimeoutMs: 25_000,
+      perModelTimeoutMs: 16_000,
+      fallbacks: ["gemini-3-flash-preview"],
     }
   );
 
@@ -329,13 +331,18 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
 
   if (!input.skipVision) {
     try {
-      visionMap = await analyzeClipsWithGeminiVision({
+      // Hard 28s budget so Vercel Hobby 60s limit NEVER triggers HTTP 504
+      const visionPromise = analyzeClipsWithGeminiVision({
         scenes: input.scenes,
         sceneAssets: input.sceneAssets,
         format: input.format,
         deliveryMode: input.deliveryMode,
         beatDropSec,
       });
+      const timeoutPromise = new Promise<Map<number, VisionSceneAnalysis>>(
+        (resolve) => setTimeout(() => resolve(new Map()), 28_000)
+      );
+      visionMap = await Promise.race([visionPromise, timeoutPromise]);
       usedVisionLayer = visionMap.size > 0;
     } catch (err) {
       console.warn("[Agent06-AutoDirector] Vision layer fallback to Layer 1:", err);
