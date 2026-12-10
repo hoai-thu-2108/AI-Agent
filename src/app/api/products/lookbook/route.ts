@@ -31,17 +31,19 @@ export type LookbookTemplateId =
   | "indoor_haul_detail";
 
 const LookbookSceneSchema = z.object({
-  sceneNumber: z.number().int().min(1).max(6),
+  sceneNumber: z.number().optional(),
   title: z.string(),
-  durationSec: z.number().int().min(3).max(8),
-  shotType: z.string(),
-  cameraMovement: z.string(),
+  durationSec: z.number().optional(),
+  shotType: z.string().optional().default("Full-body 9:16"),
+  cameraMovement: z.string().optional().default("Static tripod"),
   actionDescription: z.string(),
-  expressionAndGaze: z.string(),
-  microActions: z.array(z.string()).max(3),
-  productFocus: z.array(z.string()).max(3),
+  expressionAndGaze: z.string().optional().default("Natural relaxed smile"),
+  microActions: z.array(z.string()).optional().default([]),
+  productFocus: z.array(z.string()).optional().default([]),
   onScreenText: z
     .string()
+    .optional()
+    .default("")
     .describe("Ngắn gọn 3-8 chữ hoặc chuỗi rỗng nếu hookTheme là clean_no_text"),
   imagePrompt: z
     .string()
@@ -56,13 +58,13 @@ const LookbookSceneSchema = z.object({
 });
 
 const LookbookBriefSchema = z.object({
-  campaignTitle: z.string(),
-  aestheticStyle: z.string(),
-  targetAudience: z.string(),
-  conceptSummary: z.string(),
-  hook3s: z.string(),
-  cta: z.string(),
-  scenes: z.array(LookbookSceneSchema).min(2).max(6),
+  campaignTitle: z.string().optional().default("Lookbook Phối Đồ Cùng Xu"),
+  aestheticStyle: z.string().optional().default("Korean Minimalist Lookbook"),
+  targetAudience: z.string().optional().default("Nữ 18-28 tuổi yêu thích phối đồ"),
+  conceptSummary: z.string().optional().default("Video Lookbook thử nhanh nhiều set đồ ghép nhạc trend"),
+  hook3s: z.string().optional().default("Phối đồ 1m67 48kg cùng Xu"),
+  cta: z.string().optional().default("Bình luận số Look bạn thích nhất nhé!"),
+  scenes: z.array(LookbookSceneSchema).min(1),
 });
 
 const TEMPLATE_DIRECTIVES: Record<
@@ -207,7 +209,7 @@ export async function POST(request: Request) {
       (modelId, signal) =>
         generateObject({
           model: google(modelId),
-          maxRetries: 0,
+          maxRetries: 1,
           abortSignal: signal,
           schema: LookbookBriefSchema,
           prompt: `You are Agent 03 — Viral TikTok Fashion Lookbook Director for Vietnamese KOC "${koc.name}" (${heightText} / ${weightKg}kg).
@@ -240,28 +242,31 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
       { label: "Agent03-LookbookMultiSet", perModelTimeoutMs: 28_000 }
     );
 
-    const normalizedScenes: VideoBriefScene[] = object.scenes.map((sc, idx) => ({
-      sceneNumber: idx + 1,
-      title: sc.title,
-      durationSec: 4,
-      recommendedClipSec: 4,
-      purpose:
-        includeIntroBundle && idx === 0
-          ? "Intro Tease (Cầm cụm đồ nhá hàng)"
-          : `Lookbook Try-On — Look ${includeIntroBundle ? idx : idx + 1}`,
-      shotType: sc.shotType,
-      cameraMovement: sc.cameraMovement,
-      actionDescription: sc.actionDescription,
-      expressionAndGaze: sc.expressionAndGaze,
-      microActions: sc.microActions,
-      productFocus: sc.productFocus,
-      speakingMode: "silent_broll",
-      voice: "",
-      onScreenText: hookTheme === "clean_no_text" ? "" : sc.onScreenText,
-      imagePrompt: sc.imagePrompt,
-      veoVideoPrompt: sc.veoVideoPrompt,
-      transitionHint: templateMeta.transitionHint,
-    }));
+    const normalizedScenes: VideoBriefScene[] = object.scenes
+      .slice(0, 6)
+      .map((sc, idx) => ({
+        sceneNumber: idx + 1,
+        title: sc.title,
+        durationSec: 4,
+        recommendedClipSec: 4,
+        purpose:
+          includeIntroBundle && idx === 0
+            ? "Intro Tease (Cầm cụm đồ nhá hàng)"
+            : `Lookbook Try-On — Look ${includeIntroBundle ? idx : idx + 1}`,
+        shotType: sc.shotType || "Full-body 9:16",
+        cameraMovement: sc.cameraMovement || "Static tripod",
+        actionDescription: sc.actionDescription,
+        expressionAndGaze: sc.expressionAndGaze || "Natural relaxed smile",
+        microActions: (sc.microActions ?? []).slice(0, 3),
+        productFocus: (sc.productFocus ?? []).slice(0, 3),
+        speakingMode: "silent_broll",
+        voice: "",
+        onScreenText:
+          hookTheme === "clean_no_text" ? "" : sc.onScreenText || "",
+        imagePrompt: sc.imagePrompt,
+        veoVideoPrompt: sc.veoVideoPrompt,
+        transitionHint: templateMeta.transitionHint,
+      }));
 
     // Build synthetic ProductAnalysis for this Lookbook campaign so StudioClient works seamlessly
     const allColorTags = Array.from(
