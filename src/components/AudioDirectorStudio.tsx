@@ -775,25 +775,75 @@ export function AudioDirectorStudio({
           </div>
         )}
 
-        <div className="grid gap-2.5 sm:grid-cols-2">
+        {/* Row: Grouped R2 BGM Dropdown (left) + Upload from Device button (right) */}
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="relative flex-1 min-w-0">
+            <select
+              aria-label="Chọn nhạc nền từ kho R2"
+              value={audioConfig.bgmTrackUrl || ""}
+              disabled={loadingLibrary && bgmLibrary.length === 0}
+              onChange={(e) => {
+                const url = e.target.value;
+                if (!url) {
+                  patchAudio({
+                    bgmTrackUrl: null,
+                    bgmTrackTitle: null,
+                    musicFile: null,
+                    audioBeatMap: null,
+                  });
+                  return;
+                }
+                const picked = bgmLibrary.find((t) => t.audioUrl === url);
+                if (picked) handlePickLibraryTrack(picked);
+              }}
+              className={
+                isLightTheme
+                  ? "w-full rounded-xl border border-cyan-300 bg-white px-3 py-2.5 text-xs font-medium text-zinc-800 outline-none focus:border-cyan-500"
+                  : "w-full rounded-xl border border-white/15 bg-[#1b1633] px-3 py-2.5 text-xs font-medium text-purple-100 outline-none focus:border-cyan-400"
+              }
+            >
+              <option value="">
+                {loadingLibrary && bgmLibrary.length === 0
+                  ? "Đang tải Kho Nhạc R2..."
+                  : `-- Chọn nhạc từ Kho R2 (${bgmLibrary.length} bài) --`}
+              </option>
+              {(() => {
+                const groups = new Map<string, BgmTrackItem[]>();
+                for (const track of bgmLibrary) {
+                  const groupName = (track.moodTag || "Khác").trim();
+                  const list = groups.get(groupName) || [];
+                  list.push(track);
+                  groups.set(groupName, list);
+                }
+                return Array.from(groups.entries())
+                  .sort(([a], [b]) => a.localeCompare(b, "vi"))
+                  .map(([genreLabel, items]) => (
+                    <optgroup key={genreLabel} label={genreLabel}>
+                      {items.map((track) => (
+                        <option key={track.id} value={track.audioUrl}>
+                          {track.title} — {track.moodTag}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ));
+              })()}
+            </select>
+          </div>
+
           <label
             className={
               isLightTheme
-                ? "flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-cyan-400 bg-white px-3 py-2.5 text-xs font-medium text-zinc-800 hover:bg-cyan-50"
-                : "flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-cyan-400/40 bg-white/5 px-3 py-2.5 text-xs text-purple-100 hover:bg-white/10"
+                ? "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-cyan-400 bg-white px-3.5 py-2.5 text-xs font-semibold text-cyan-800 hover:bg-cyan-50"
+                : "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-cyan-400/50 bg-cyan-500/10 px-3.5 py-2.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20"
             }
           >
             {analyzingBeat ? (
-              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-cyan-400" />
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-cyan-400" />
             ) : (
-              <Music className="h-4 w-4 shrink-0 text-cyan-400" />
+              <Upload className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
             )}
-            <span className="truncate">
-              {analyzingBeat
-                ? "Đang phân tích nhịp Beat..."
-                : audioConfig.bgmTrackTitle
-                  ? `Đang chọn: ${audioConfig.bgmTrackTitle}`
-                  : "Tải .mp3 / .m4a hoặc kéo thả .mp4 TikTok tách nhạc"}
+            <span>
+              {analyzingBeat ? "Đang tách & phân tích..." : "Upload nhạc từ thiết bị"}
             </span>
             <input
               type="file"
@@ -806,28 +856,40 @@ export function AudioDirectorStudio({
               }}
             />
           </label>
-
-          {mode === "full" && (
-            <div className="flex flex-col justify-center gap-1 rounded-xl border border-white/10 bg-black/20 px-3 py-2">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-purple-200/80">Âm lượng nhạc nền BGM</span>
-                <span className="font-bold text-cyan-300">{audioConfig.bgmVolumePct}%</span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                step={2}
-                value={audioConfig.bgmVolumePct}
-                onChange={(e) =>
-                  patchAudio({ bgmVolumePct: Number(e.target.value) })
-                }
-                aria-label="Âm lượng nhạc nền BGM"
-                className="h-1.5 w-full cursor-pointer accent-cyan-400"
-              />
-            </div>
-          )}
         </div>
+
+        {audioConfig.musicFile && !audioConfig.bgmTrackUrl && audioConfig.bgmTrackTitle && (
+          <div
+            className={
+              isLightTheme
+                ? "text-[11px] font-medium text-cyan-700"
+                : "text-[11px] font-medium text-cyan-200"
+            }
+          >
+            File nhạc từ thiết bị: <strong>{audioConfig.bgmTrackTitle}</strong>
+          </div>
+        )}
+
+        {mode === "full" && (
+          <div className="flex flex-col justify-center gap-1 rounded-xl border border-white/10 bg-black/20 px-3 py-2">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-purple-200/80">Âm lượng nhạc nền BGM</span>
+              <span className="font-bold text-cyan-300">{audioConfig.bgmVolumePct}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={2}
+              value={audioConfig.bgmVolumePct}
+              onChange={(e) =>
+                patchAudio({ bgmVolumePct: Number(e.target.value) })
+              }
+              aria-label="Âm lượng nhạc nền BGM"
+              className="h-1.5 w-full cursor-pointer accent-cyan-400"
+            />
+          </div>
+        )}
 
         {/* Save local uploaded track to R2 Trending Library */}
         {audioConfig.musicFile && !audioConfig.bgmTrackUrl && (
@@ -878,62 +940,6 @@ export function AudioDirectorStudio({
               <span>Lưu vào Kho Nhạc R2</span>
             </button>
           </div>
-        )}
-
-        {/* R2 Trending BGM Library Pills */}
-        {bgmLibrary.length > 0 && (
-          <div className="space-y-1.5">
-            <div
-              className={
-                isLightTheme
-                  ? "text-[11px] font-semibold text-stone-600"
-                  : "text-[11px] font-semibold text-purple-200/75"
-              }
-            >
-              Kho Nhạc Trending cá nhân trên R2 ({bgmLibrary.length} bài · 1 click dùng lại):
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {bgmLibrary.map((track) => {
-                const active = audioConfig.bgmTrackUrl === track.audioUrl;
-                return (
-                  <div
-                    key={track.id}
-                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] ${
-                      active
-                        ? isLightTheme
-                          ? "border-cyan-600 bg-cyan-600 text-white"
-                          : "border-cyan-400 bg-cyan-500/30 text-white"
-                        : isLightTheme
-                          ? "border-stone-200 bg-white text-zinc-700"
-                          : "border-white/15 bg-white/5 text-purple-100"
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handlePickLibraryTrack(track)}
-                      className="font-semibold hover:underline"
-                    >
-                      {track.title}
-                      {track.bpm ? ` · ${track.bpm} BPM` : ""}
-                    </button>
-                    <span className="opacity-70">({track.moodTag})</span>
-                    <button
-                      type="button"
-                      disabled={deletingTrackId === track.id}
-                      onClick={() => handleDeleteLibraryTrack(track.id)}
-                      title="Xóa khỏi Kho R2"
-                      className="ml-0.5 rounded p-0.5 opacity-60 hover:opacity-100"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-        {loadingLibrary && bgmLibrary.length === 0 && (
-          <div className="text-[11px] opacity-60">Đang tải Kho Nhạc R2...</div>
         )}
 
         {/* Interactive Mini Waveform & Manual Beat-Drop Scrubber (±0.1s) */}
