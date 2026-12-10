@@ -282,6 +282,13 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
         `Video Lookbook thử nhanh ${orderedSets.length} set đồ kéo view & tương tác`,
         "Nhạc trend bắt beat, chuyển cảnh nhanh trong cùng góc phòng nhà Xu",
       ],
+      priceSegment: "Lookbook Phối Đồ Kéo View",
+      painPointsSolved: [
+        "Gợi ý nhanh công thức phối màu & layering dễ mặc cho dáng 1m67 / 48kg",
+      ],
+      reviewAngles: [
+        "So sánh phom dáng & vibe của từng set đồ trên cùng vóc dáng KOC Xu",
+      ],
       targetAudience: object.targetAudience,
       recommendedAesthetics: [object.aestheticStyle],
       recommendedConcepts: [
