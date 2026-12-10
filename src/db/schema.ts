@@ -167,9 +167,25 @@ export const bgmTracks = pgTable("bgm_tracks", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
+export const kocWardrobe = pgTable("koc_wardrobe", {
+  id: serial("id").primaryKey(),
+  slot: text("slot").$type<StylingAccessoryItem["slot"]>().notNull().default("bag"),
+  name: text("name").notNull(),
+  colorTags: jsonb("color_tags").$type<string[]>().notNull().default([]),
+  styleTags: jsonb("style_tags").$type<string[]>().notNull().default([]),
+  englishVisualLock: text("english_visual_lock").notNull(),
+  imageUrl: text("image_url"),
+  affiliateUrl: text("affiliate_url"),
+  priceNote: text("price_note"),
+  platform: text("platform").$type<MarketplacePlatform>().notNull().default("shopee"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
 export type KocProfile = typeof kocProfiles.$inferSelect;
 export type Product = typeof products.$inferSelect;
 export type VideoBrief = typeof videoBriefs.$inferSelect;
 export type VideoAsset = typeof videoAssets.$inferSelect;
 export type SocialPost = typeof socialPosts.$inferSelect;
 export type BgmTrack = typeof bgmTracks.$inferSelect;
+export type KocWardrobeItem = typeof kocWardrobe.$inferSelect;

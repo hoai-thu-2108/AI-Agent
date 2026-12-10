@@ -86,6 +86,26 @@ ${getSocialPolicyCroSkill()}`,
     { label: "Agent05-SocialWriter", perModelTimeoutMs: 18_000 }
   );
 
-  return object;
+  // Deterministic guarantee: ensure real product & styling affiliate URLs are always present in facebookFirstComment
+  let finalFirstComment = object.facebookFirstComment.trim();
+  const missingLinks: string[] = [];
+  const mainUrl = params.sourceUrl?.trim();
+  if (mainUrl && !finalFirstComment.includes(mainUrl)) {
+    missingLinks.push(`• ${params.productName}: ${mainUrl}`);
+  }
+  for (const item of params.stylingItems ?? []) {
+    const url = item.affiliateUrl?.trim();
+    if (url && !finalFirstComment.includes(url)) {
+      missingLinks.push(`• ${item.name || "Đồ phối kèm"}: ${url}`);
+    }
+  }
+  if (missingLinks.length > 0) {
+    finalFirstComment = `${finalFirstComment}\n\nLink đồ Xu mặc trong video:\n${missingLinks.join("\n")}`;
+  }
+
+  return {
+    ...object,
+    facebookFirstComment: finalFirstComment,
+  };
 }
 

@@ -63,6 +63,7 @@ import {
   type SceneSpeakingMode,
   type StylingAccessoryItem,
   type StylingSlot,
+  type TryOnQaReport,
   type VideoBriefScene,
   type VideoFormat,
 } from "@/types/agent";
@@ -72,6 +73,7 @@ import {
 } from "@/lib/ai/skills/script-critic.skill";
 import type {
   KocProfile,
+  KocWardrobeItem,
   Product,
   SocialPost,
   VideoAsset,
@@ -83,6 +85,7 @@ import { VideoStitcher } from "./VideoStitcher";
 interface StudioPayload {
   product: Product;
   koc: KocProfile | null;
+  wardrobe?: KocWardrobeItem[];
   briefs: VideoBrief[];
   videoAssets: VideoAsset[];
   socialPosts: SocialPost[];
@@ -178,6 +181,22 @@ export function StudioClient({ productId }: { productId: number }) {
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get("tab") as StudioTab | null;
+    const subParam = params.get("sub");
+    if (
+      tabParam &&
+      ["analyst", "director", "images", "video", "social"].includes(tabParam)
+    ) {
+      setActiveTab(tabParam);
+    }
+    if (subParam === "storyboard" || subParam === "concept") {
+      setDirectorSubTab(subParam);
+    }
+  }, []);
+
+  useEffect(() => {
     if (!hasMountedScrollRef.current) {
       hasMountedScrollRef.current = true;
       return;
@@ -248,6 +267,8 @@ export function StudioClient({ productId }: { productId: number }) {
   const [customNotes, setCustomNotes] = useState("");
   const [generatingBrief, setGeneratingBrief] = useState(false);
   const [savingBrief, setSavingBrief] = useState(false);
+  const [repairingBrief, setRepairingBrief] = useState(false);
+  const [autoSocialOnApprove, setAutoSocialOnApprove] = useState(true);
   const [recompilingSceneNum, setRecompilingSceneNum] = useState<number | null>(
     null
   );
@@ -267,6 +288,13 @@ export function StudioClient({ productId }: { productId: number }) {
 
   // Stage 03 & 04: Image Studio & Video Studio
   const [tryOnLoading, setTryOnLoading] = useState(false);
+  const [autoQaMasterOnUpload, setAutoQaMasterOnUpload] = useState(true);
+  const [angleQaLoadingScene, setAngleQaLoadingScene] = useState<number | null>(
+    null
+  );
+  const [angleQaReports, setAngleQaReports] = useState<
+    Record<number, TryOnQaReport>
+  >({});
   const [tryOnFeedbackNote, setTryOnFeedbackNote] = useState("");
   const [outfitBoardLoading, setOutfitBoardLoading] = useState(false);
   const [outfitBoardPreviewUrl, setOutfitBoardPreviewUrl] = useState<
@@ -275,6 +303,21 @@ export function StudioClient({ productId }: { productId: number }) {
   const [angleLoadingScene, setAngleLoadingScene] = useState<number | null>(null);
   const [veoStartingScene, setVeoStartingScene] = useState<number | null>(null);
   const [uploadingScene, setUploadingScene] = useState<number | null>(null);
+
+  // Ý 5b: Bulk MP4 upload + preview table state
+  const [bulkMatching, setBulkMatching] = useState(false);
+  const [bulkUploading, setBulkUploading] = useState(false);
+  const [bulkPreviewItems, setBulkPreviewItems] = useState<
+    Array<{
+      fileIndex: number;
+      file: File;
+      frameDataUrl: string;
+      matchedSceneNumber: number;
+      confidence: number;
+      reasonVi: string;
+      warningVi: string | null;
+    }>
+  >([]);
 
   // Stage 05: Social Content
   const [generatingSocial, setGeneratingSocial] = useState(false);
@@ -893,10 +936,105 @@ export function StudioClient({ productId }: { productId: number }) {
           ? "Đã duyệt Kịch bản & Storyboard!"
           : "Đã lưu chỉnh sửa Video Brief!"
       );
+
+      // Ý 2: Auto-trigger Social Copy ngầm khi Duyệt Brief (nếu bật công tắc và chưa có Social Post cho brief này)
+      if (nextStatus === "approved" && autoSocialOnApprove) {
+        const briefIdToGenerate = json.brief.id;
+        const alreadyHasPost = (data?.socialPosts ?? []).some(
+          (sp) => sp.briefId === briefIdToGenerate
+        );
+        if (!alreadyHasPost && !generatingSocial) {
+          setGeneratingSocial(true);
+          fetch(`/api/products/${productId}/social`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ briefId: briefIdToGenerate }),
+          })
+            .then((r) => r.json())
+            .then((socialJson: { socialPost?: SocialPost }) => {
+              if (socialJson.socialPost) {
+                setData((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        socialPosts: [socialJson.socialPost!, ...prev.socialPosts],
+                      }
+                    : prev
+                );
+                showToast("Đã tự động tạo sẵn Social Copy + link đồ phối ở Tab 5!");
+              }
+            })
+            .catch(() => {
+              // Silent background fallback — user can still click manually in Tab 5
+            })
+            .finally(() => {
+              setGeneratingSocial(false);
+            });
+        }
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi lưu Brief.");
     } finally {
       setSavingBrief(false);
+    }
+  }
+
+  async function handleRepairBrief() {
+    if (!activeBrief || !editBrief) return;
+    setRepairingBrief(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/products/${productId}/brief/repair`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          briefId: activeBrief.id,
+          hook3s: editBrief.hook3s,
+          cta: editBrief.cta,
+          voiceoverScript: editBrief.voiceoverScript,
+          scenes: editBrief.scenes,
+        }),
+      });
+      const json = (await res.json()) as {
+        brief?: VideoBrief;
+        beforeScore?: number;
+        afterScore?: number;
+        repairSummaryVi?: string;
+        error?: string;
+      };
+      if (!res.ok || !json.brief) {
+        throw new Error(json.error || "AI tự sửa lỗi kịch bản thất bại.");
+      }
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              briefs: prev.briefs.map((b) =>
+                b.id === json.brief!.id ? json.brief! : b
+              ),
+            }
+          : prev
+      );
+      setEditBrief((prev) =>
+        prev
+          ? {
+              ...prev,
+              hook3s: json.brief!.hook3s,
+              cta: json.brief!.cta,
+              voiceoverScript: json.brief!.voiceoverScript ?? "",
+              scenes: json.brief!.scenes,
+            }
+          : prev
+      );
+      showToast(
+        `AI đã sửa lỗi kịch bản (${json.beforeScore ?? "?"} → ${json.afterScore ?? "?"}/100): ${json.repairSummaryVi || "Hoàn tất!"}`
+      );
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "AI tự sửa lỗi kịch bản thất bại."
+      );
+    } finally {
+      setRepairingBrief(false);
     }
   }
 
@@ -1064,33 +1202,38 @@ export function StudioClient({ productId }: { productId: number }) {
 
       if (action === "generate" || action === "manual") {
         if (action === "generate") setTryOnFeedbackNote("");
-        showToast("Đã lưu ảnh Try-on! Đang chạy AI Vision QA chấm điểm...");
-        // Step 2: Independent QA request to avoid 60s Vercel Hobby timeout
-        try {
-          const qaRes = await fetch("/api/producer/tryon", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              briefId: activeBrief.id,
-              action: "qa",
-            }),
-          });
-          const qaJson = (await qaRes.json()) as {
-            videoAsset?: VideoAsset;
-            error?: string;
-          };
-          if (qaRes.ok && qaJson.videoAsset) {
-            upsertAssetInState(qaJson.videoAsset);
-            showToast("Đã hoàn tất ảnh Master Try-on & chấm điểm AI QA!");
-          } else {
+        const shouldAutoQa = action === "generate" || autoQaMasterOnUpload;
+        if (!shouldAutoQa) {
+          showToast("Đã lưu ảnh Master Try-on (tắt tự động QA để tiết kiệm token).");
+        } else {
+          showToast("Đã lưu ảnh Try-on! Đang chạy AI Vision QA chấm điểm...");
+          // Step 2: Independent QA request to avoid 60s Vercel Hobby timeout
+          try {
+            const qaRes = await fetch("/api/producer/tryon", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                briefId: activeBrief.id,
+                action: "qa",
+              }),
+            });
+            const qaJson = (await qaRes.json()) as {
+              videoAsset?: VideoAsset;
+              error?: string;
+            };
+            if (qaRes.ok && qaJson.videoAsset) {
+              upsertAssetInState(qaJson.videoAsset);
+              showToast("Đã hoàn tất ảnh Master Try-on & chấm điểm AI QA!");
+            } else {
+              showToast(
+                "Đã lưu ảnh Try-on (bạn có thể bấm Chấm lại QA nếu cần)."
+              );
+            }
+          } catch {
             showToast(
-              "Đã lưu ảnh Try-on (bạn có thể bấm Chấm lại QA nếu cần)."
+              "Đã lưu ảnh Try-on (AI QA đang bận, bạn có thể bấm Chấm lại QA)."
             );
           }
-        } catch {
-          showToast(
-            "Đã lưu ảnh Try-on (AI QA đang bận, bạn có thể bấm Chấm lại QA)."
-          );
         }
       } else {
         showToast(
@@ -1107,6 +1250,238 @@ export function StudioClient({ productId }: { productId: number }) {
       setError(e instanceof Error ? e.message : "Lỗi Image Studio.");
     } finally {
       setTryOnLoading(false);
+    }
+  }
+
+  async function handleQaAngle(sceneNumber: number) {
+    if (!activeBrief) return;
+    setError(null);
+    setAngleQaLoadingScene(sceneNumber);
+    try {
+      const res = await fetch("/api/producer/angle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "qa",
+          briefId: activeBrief.id,
+          sceneNumber,
+        }),
+      });
+      const json = (await res.json()) as {
+        qaReport?: TryOnQaReport;
+        error?: string;
+      };
+      if (!res.ok || !json.qaReport) {
+        throw new Error(json.error || `QA ảnh góc SC-0${sceneNumber} thất bại.`);
+      }
+      setAngleQaReports((prev) => ({ ...prev, [sceneNumber]: json.qaReport! }));
+      showToast(
+        `QA ảnh góc SC-0${sceneNumber}: ${json.qaReport.overallScore}/100`
+      );
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : `Lỗi QA ảnh góc SC-0${sceneNumber}.`
+      );
+    } finally {
+      setAngleQaLoadingScene(null);
+    }
+  }
+
+  async function extractVideoFrameDataUrl(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const video = document.createElement("video");
+      const objectUrl = URL.createObjectURL(file);
+      video.preload = "metadata";
+      video.muted = true;
+      video.playsInline = true;
+      video.src = objectUrl;
+
+      const cleanup = () => URL.revokeObjectURL(objectUrl);
+
+      video.onloadedmetadata = () => {
+        const targetTime = Math.min(0.8, Math.max(0.1, (video.duration || 1) * 0.2));
+        video.currentTime = targetTime;
+      };
+      video.onseeked = () => {
+        try {
+          const maxDim = 480;
+          const scale = Math.min(
+            1,
+            maxDim / Math.max(video.videoWidth || 360, video.videoHeight || 640)
+          );
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round((video.videoWidth || 360) * scale));
+          canvas.height = Math.max(1, Math.round((video.videoHeight || 640) * scale));
+          const ctx = canvas.getContext("2d");
+          ctx?.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.72);
+          cleanup();
+          resolve(dataUrl);
+        } catch (err) {
+          cleanup();
+          reject(err);
+        }
+      };
+      video.onerror = () => {
+        cleanup();
+        reject(new Error(`Không thể đọc khung hình của file ${file.name}`));
+      };
+    });
+  }
+
+  async function handleBulkSelectMp4Files(fileList: FileList) {
+    if (!activeBrief) return;
+    const files = Array.from(fileList)
+      .filter((f) => f.type.startsWith("video/") || f.name.toLowerCase().endsWith(".mp4"))
+      .slice(0, 6);
+    if (files.length === 0) {
+      setError("Vui lòng chọn các file video MP4.");
+      return;
+    }
+    setError(null);
+    setBulkMatching(true);
+    try {
+      const frames = await Promise.all(
+        files.map(async (file, fileIndex) => ({
+          fileIndex,
+          file,
+          frameDataUrl: await extractVideoFrameDataUrl(file),
+        }))
+      );
+
+      const res = await fetch("/api/producer/bulk-match", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          briefId: activeBrief.id,
+          items: frames.map((f) => ({
+            fileIndex: f.fileIndex,
+            fileName: f.file.name,
+            frameBase64: f.frameDataUrl,
+          })),
+        }),
+      });
+      const json = (await res.json()) as {
+        matches?: Array<{
+          fileIndex: number;
+          matchedSceneNumber: number;
+          confidence: number;
+          reasonVi: string;
+          warningVi: string | null;
+        }>;
+        error?: string;
+      };
+      if (!res.ok || !json.matches) {
+        throw new Error(json.error || "AI tự khớp cảnh thất bại.");
+      }
+
+      const matchMap = new Map(json.matches.map((m) => [m.fileIndex, m]));
+      const fallbackScenes = activeBrief.scenes.map((s) => s.sceneNumber);
+      setBulkPreviewItems(
+        frames.map((f) => {
+          const m = matchMap.get(f.fileIndex);
+          return {
+            fileIndex: f.fileIndex,
+            file: f.file,
+            frameDataUrl: f.frameDataUrl,
+            matchedSceneNumber:
+              m?.matchedSceneNumber ??
+              fallbackScenes[Math.min(f.fileIndex, fallbackScenes.length - 1)] ??
+              1,
+            confidence: m?.confidence ?? 70,
+            reasonVi: m?.reasonVi ?? "Tự xếp theo thứ tự",
+            warningVi: m?.warningVi ?? null,
+          };
+        })
+      );
+      showToast(`AI đã khớp ${frames.length} clip! Hãy kiểm tra bảng xem trước rồi bấm Xác nhận upload.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Lỗi phân tích video hàng loạt.");
+    } finally {
+      setBulkMatching(false);
+    }
+  }
+
+  async function handleConfirmBulkUpload() {
+    if (!activeBrief || bulkPreviewItems.length === 0) return;
+    setBulkUploading(true);
+    setError(null);
+    try {
+      for (const item of bulkPreviewItems) {
+        await handleUploadProVideo(item.matchedSceneNumber, item.file);
+      }
+      setBulkPreviewItems([]);
+      showToast("Đã upload tất cả clip vào đúng từng cảnh trên R2!");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Upload hàng loạt thất bại.");
+    } finally {
+      setBulkUploading(false);
+    }
+  }
+
+  function handleSendToExtensionSidePanel() {
+    if (!activeBrief || !data?.product) return;
+    const payload = {
+      productId: data.product.id,
+      productName: data.product.name,
+      briefId: activeBrief.id,
+      masterTryOnImageUrl: activeAsset?.masterTryOnImageUrl || null,
+      backgroundImageUrl: activeBrief.backgroundImageUrl || null,
+      backgroundLabel: activeBrief.backgroundLabel || null,
+      syncedAt: Date.now(),
+      scenes: activeBrief.scenes.map((sc) => {
+        const sa = activeAsset?.sceneAssets.find(
+          (x) => x.sceneNumber === sc.sceneNumber
+        );
+        return {
+          sceneNumber: sc.sceneNumber,
+          title: sc.title,
+          shotType: sc.shotType,
+          durationSec: sc.durationSec,
+          speakingMode: sc.speakingMode || "silent_broll",
+          imagePrompt: sc.imagePrompt,
+          veoVideoPrompt: buildFullVeoScenePrompt({
+            scene: sc,
+            productName: data.product.name,
+            productCategory: data.product.category,
+            selectedColor: data.product.selectedColor,
+            productAnalysis: data.product.analysis,
+            stylingItems: data.product.stylingItems ?? [],
+            kocName: data.koc?.name,
+            kocHeightCm: data.koc?.heightCm,
+            kocWeightKg: data.koc?.weightKg,
+            characterDna: data.koc?.characterDna,
+            makeupPresetId: activeBrief.makeupPresetId,
+            makeupPresets: data.koc?.makeupPresets ?? undefined,
+            hairPresetId: activeBrief.hairPresetId,
+            scenario: activeBrief.scenario,
+            backgroundLabel: activeBrief.backgroundLabel,
+            backgroundImageUrl: activeBrief.backgroundImageUrl,
+            aestheticStyle: activeBrief.aestheticStyle,
+            deliveryMode: activeBrief.deliveryMode,
+            briefAsmrPreset: activeBrief.asmrPreset,
+          }),
+          angleImageUrl:
+            sa?.angleImageUrl || activeAsset?.masterTryOnImageUrl || null,
+        };
+      }),
+    };
+    try {
+      localStorage.setItem(
+        "xu-studio:sidekick-campaign",
+        JSON.stringify(payload)
+      );
+      window.postMessage(
+        { type: "XU_STUDIO_SYNC_CAMPAIGN", payload },
+        window.location.origin
+      );
+      showToast(
+        "Đã gửi bộ Prompt & Ảnh SC-01..0" +
+          activeBrief.scenes.length +
+          " sang Extension Xu Flow Sidekick (0 token)!"
+      );
+    } catch {
+      setError("Không thể đồng bộ sang Extension.");
     }
   }
 
@@ -1965,6 +2340,7 @@ export function StudioClient({ productId }: { productId: number }) {
                                     next[idx] = {
                                       ...item,
                                       name: e.target.value,
+                                      wardrobeItemId: null,
                                       searchKeyword:
                                         item.searchKeyword || e.target.value,
                                     };
@@ -1973,6 +2349,47 @@ export function StudioClient({ productId }: { productId: number }) {
                                   placeholder="Tên món phối (VD: Chân váy chữ A kaki be...)"
                                   className="min-w-[180px] flex-1 rounded-md border border-stone-200 px-2.5 py-1 text-xs font-semibold text-zinc-900 focus:border-violet-500 focus:outline-none"
                                 />
+                                {item.wardrobeItemId && (
+                                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                    Tủ đồ Xu
+                                  </span>
+                                )}
+                                {(data?.wardrobe?.length ?? 0) > 0 && (
+                                  <select
+                                    value={item.wardrobeItemId ? String(item.wardrobeItemId) : ""}
+                                    onChange={(e) => {
+                                      const wid = Number(e.target.value);
+                                      if (!wid) return;
+                                      const picked = (data?.wardrobe ?? []).find(
+                                        (w) => w.id === wid
+                                      );
+                                      if (!picked) return;
+                                      const next = [...editStylingItems];
+                                      next[idx] = {
+                                        ...item,
+                                        slot: picked.slot,
+                                        name: picked.name,
+                                        englishVisualLock: picked.englishVisualLock,
+                                        imageUrl: picked.imageUrl || null,
+                                        affiliateUrl: picked.affiliateUrl || null,
+                                        priceNote: picked.priceNote || null,
+                                        platform: picked.platform,
+                                        wardrobeItemId: picked.id,
+                                      };
+                                      setEditStylingItems(next);
+                                      showToast(`Đã chọn "${picked.name}" từ Tủ đồ của Xu (0 token)!`);
+                                    }}
+                                    className="max-w-[170px] rounded-md border border-emerald-200 bg-emerald-50/70 px-2 py-1 text-[11px] font-medium text-emerald-900"
+                                    title="Chọn nhanh 1 món có sẵn trong Tủ đồ của Xu hoặc giữ nút tìm mới bên cạnh"
+                                  >
+                                    <option value="">Tủ đồ Xu ({data?.wardrobe?.length})</option>
+                                    {(data?.wardrobe ?? []).map((w) => (
+                                      <option key={w.id} value={w.id}>
+                                        {w.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                )}
                                 <button
                                   type="button"
                                   disabled={
@@ -2983,6 +3400,18 @@ export function StudioClient({ productId }: { productId: number }) {
                     )}
                     <span>Lưu nháp</span>
                   </button>
+                  <label
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-2 text-[11px] font-medium text-stone-700 hover:bg-stone-100"
+                    title="Tự động chạy ngầm Agent 05 tạo caption TikTok + Facebook kèm link đồ phối ngay khi duyệt Brief"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={autoSocialOnApprove}
+                      onChange={(e) => setAutoSocialOnApprove(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded accent-emerald-600"
+                    />
+                    <span>Tự tạo Social Copy</span>
+                  </label>
                   <button
                     type="button"
                     disabled={savingBrief}
@@ -3036,17 +3465,44 @@ export function StudioClient({ productId }: { productId: number }) {
                             : "Cần sửa Hard Constraint"}
                       </span>
                     </div>
-                    <span className="text-[11px] opacity-80">
-                      {liveBriefQuality.stats.sceneCount} cảnh ·{" "}
-                      {editBrief.deliveryMode === "veo_talking_head"
-                        ? `${liveBriefQuality.stats.speakingSceneCount} cảnh nói Veo 3`
-                        : editBrief.deliveryMode === "visual_music_only"
-                          ? "0% thoại (Visual + Nhạc)"
-                          : `${liveBriefQuality.stats.totalVoiceWords} chữ Voiceover`}
-                      {editBrief.asmrPreset !== "none"
-                        ? ` · ASMR: ${ASMR_PRESETS.find((a) => a.id === editBrief.asmrPreset)?.label}`
-                        : ""}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] opacity-80">
+                        {liveBriefQuality.stats.sceneCount} cảnh ·{" "}
+                        {editBrief.deliveryMode === "veo_talking_head"
+                          ? `${liveBriefQuality.stats.speakingSceneCount} cảnh nói Veo 3`
+                          : editBrief.deliveryMode === "visual_music_only"
+                            ? "0% thoại (Visual + Nhạc)"
+                            : `${liveBriefQuality.stats.totalVoiceWords} chữ Voiceover`}
+                        {editBrief.asmrPreset !== "none"
+                          ? ` · ASMR: ${ASMR_PRESETS.find((a) => a.id === editBrief.asmrPreset)?.label}`
+                          : ""}
+                      </span>
+                      {(liveBriefQuality.hardFailures.length > 0 ||
+                        liveBriefQuality.suggestions.length > 0) && (
+                        <button
+                          type="button"
+                          disabled={repairingBrief || savingBrief}
+                          onClick={handleRepairBrief}
+                          className={cn(
+                            "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold text-white shadow-xs transition-colors disabled:opacity-60",
+                            liveBriefQuality.hardFailures.length > 0
+                              ? "bg-rose-600 hover:bg-rose-700"
+                              : "bg-amber-600 hover:bg-amber-700"
+                          )}
+                        >
+                          {repairingBrief ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Wand2 className="h-3.5 w-3.5" />
+                          )}
+                          <span>
+                            {repairingBrief
+                              ? "AI đang sửa lỗi..."
+                              : "AI Tự sửa toàn bộ lỗi"}
+                          </span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                   {liveBriefQuality.hardFailures.length > 0 && (
                     <ul className="list-disc space-y-0.5 pl-4 text-[11px] font-medium text-rose-800">
@@ -3998,16 +4454,32 @@ export function StudioClient({ productId }: { productId: number }) {
                         <span className="text-xs font-semibold text-purple-200/80">
                           Consistency Score (AI QA)
                         </span>
-                        {activeAsset?.masterTryOnImageUrl && (
-                          <button
-                            type="button"
-                            disabled={tryOnLoading}
-                            onClick={() => handleMasterTryOn("qa")}
-                            className="text-[11px] font-medium text-violet-300 hover:underline"
+                        <div className="flex items-center gap-2.5">
+                          <label
+                            className="inline-flex cursor-pointer items-center gap-1 text-[10px] font-medium text-purple-200/80"
+                            title="Tự động chạy AI Vision QA ngay khi upload ảnh Master Try-on"
                           >
-                            Chấm lại
-                          </button>
-                        )}
+                            <input
+                              type="checkbox"
+                              checked={autoQaMasterOnUpload}
+                              onChange={(e) =>
+                                setAutoQaMasterOnUpload(e.target.checked)
+                              }
+                              className="h-3 w-3 rounded accent-violet-500"
+                            />
+                            <span>Tự QA khi tải lên</span>
+                          </label>
+                          {activeAsset?.masterTryOnImageUrl && (
+                            <button
+                              type="button"
+                              disabled={tryOnLoading}
+                              onClick={() => handleMasterTryOn("qa")}
+                              className="text-[11px] font-medium text-violet-300 hover:underline"
+                            >
+                              Chấm lại
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       {activeAsset?.qaReport ? (() => {
@@ -4151,6 +4623,31 @@ export function StudioClient({ productId }: { productId: number }) {
                                     Ghép tất cả lỗi vào Ghi chú tạo lại
                                   </span>
                                 </button>
+                              )}
+                              {qa.fullFixedPrompt && (
+                                <div className="mt-2.5 space-y-1.5 rounded-lg border border-fuchsia-400/35 bg-fuchsia-950/40 p-2.5">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[10px] font-bold tracking-wide text-fuchsia-200 uppercase">
+                                      Full Fixed Prompt (Dùng lại ảnh KOC + SP gốc)
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        await copyToClipboard(qa.fullFixedPrompt!);
+                                        showToast(
+                                          "Đã copy Full Fixed Prompt — dán vào Flow kèm ảnh KOC + SP gốc!"
+                                        );
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded bg-fuchsia-500 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-fuchsia-400"
+                                    >
+                                      <ClipboardCopy className="h-3 w-3" />
+                                      <span>Copy Prompt mới</span>
+                                    </button>
+                                  </div>
+                                  <p className="line-clamp-3 text-[10px] leading-relaxed text-fuchsia-100/85">
+                                    {qa.fullFixedPrompt}
+                                  </p>
+                                </div>
                               )}
                             </div>
                           </div>
@@ -4394,21 +4891,71 @@ export function StudioClient({ productId }: { productId: number }) {
                           </label>
 
                           {previewImg && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                triggerDownload(
-                                  previewImg,
-                                  `scene-${scene.sceneNumber}-frame.png`
-                                )
-                              }
-                              title="Tải ảnh góc quay này"
-                              className="rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-xs text-zinc-700 hover:bg-stone-100"
-                            >
-                              <Download className="h-3.5 w-3.5" />
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                disabled={angleQaLoadingScene === scene.sceneNumber}
+                                onClick={() => handleQaAngle(scene.sceneNumber)}
+                                title="Chấm QA ảnh góc này + sinh Full Fixed Prompt mới (dùng ảnh KOC + SP gốc) nếu có lỗi"
+                                className="inline-flex items-center gap-1 rounded-lg border border-violet-300 bg-violet-50 px-2.5 py-2 text-[11px] font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-60"
+                              >
+                                {angleQaLoadingScene === scene.sceneNumber ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <ShieldCheck className="h-3.5 w-3.5" />
+                                )}
+                                <span>QA</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  triggerDownload(
+                                    previewImg,
+                                    `scene-${scene.sceneNumber}-frame.png`
+                                  )
+                                }
+                                title="Tải ảnh góc quay này"
+                                className="rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-xs text-zinc-700 hover:bg-stone-100"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                              </button>
+                            </>
                           )}
                         </div>
+
+                        {angleQaReports[scene.sceneNumber] && (() => {
+                          const aqa = angleQaReports[scene.sceneNumber];
+                          return (
+                            <div
+                              className={cn(
+                                "space-y-1.5 rounded-lg border p-2.5 text-[11px]",
+                                aqa.overallScore >= 80
+                                  ? "border-emerald-200 bg-emerald-50 text-emerald-950"
+                                  : "border-amber-200 bg-amber-50 text-amber-950"
+                              )}
+                            >
+                              <div className="flex items-center justify-between gap-2 font-bold">
+                                <span>QA Ảnh góc: {aqa.overallScore}/100</span>
+                                {aqa.fullFixedPrompt && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await copyToClipboard(aqa.fullFixedPrompt!);
+                                      showToast(
+                                        `Đã copy Full Fixed Prompt cho SC-0${scene.sceneNumber}!`
+                                      );
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded bg-violet-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-violet-700"
+                                  >
+                                    <ClipboardCopy className="h-3 w-3" />
+                                    <span>Copy Prompt vá lỗi</span>
+                                  </button>
+                                )}
+                              </div>
+                              <p className="text-[10px] opacity-90">{aqa.verdict}</p>
+                            </div>
+                          );
+                        })()}
 
                         <p className="rounded-lg border border-violet-100 bg-violet-50/50 px-2.5 py-1.5 text-[11px] leading-snug text-stone-600">
                           <span className="font-semibold text-violet-800">
@@ -4555,14 +5102,157 @@ export function StudioClient({ productId }: { productId: number }) {
               {videoSubTab === "veo" && (
               /* Per-Scene Veo 3 Studio */
               <div className="space-y-4">
-                <div>
-                  <h2 className="text-base font-bold text-zinc-900">
-                    1. Tạo Video Chuyển động từng phân cảnh (Veo 3 API / Google Pro)
-                  </h2>
-                  <p className="text-xs text-stone-500">
-                    Chạy song song 2 chế độ: gọi <strong>Veo 3 API tự động</strong> (đã bật Async Polling) hoặc <strong>Copy Prompt Pro + Upload MP4</strong>.
-                  </p>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-bold text-zinc-900">
+                      1. Tạo Video Chuyển động từng phân cảnh (Veo 3 API / Google Pro)
+                    </h2>
+                    <p className="text-xs text-stone-500">
+                      Chạy song song 2 chế độ: gọi <strong>Veo 3 API tự động</strong> (đã bật Async Polling) hoặc <strong>Copy Prompt Pro + Upload MP4</strong>.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSendToExtensionSidePanel}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-violet-300 bg-violet-50 px-3.5 py-2 text-xs font-semibold text-violet-800 hover:bg-violet-100"
+                      title="Đồng bộ danh sách SC-01..06 sang Chrome Side Panel của Xu Flow Sidekick (0 token)"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>Gửi sang Extension Side Panel</span>
+                    </button>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-zinc-800">
+                      {bulkMatching ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {bulkMatching
+                          ? "AI đang nhận diện cảnh..."
+                          : "Kéo/Chọn hàng loạt MP4 (AI tự xếp cảnh)"}
+                      </span>
+                      <input
+                        type="file"
+                        accept="video/mp4,video/*"
+                        multiple
+                        className="hidden"
+                        onChange={(e) => {
+                          if (e.target.files?.length) {
+                            handleBulkSelectMp4Files(e.target.files);
+                            e.target.value = "";
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
                 </div>
+
+                {/* Ý 5b: Bảng xem trước ghép cặp Bulk MP4 trước khi upload R2 */}
+                {bulkPreviewItems.length > 0 && (
+                  <div className="space-y-3 rounded-2xl border border-violet-200 bg-violet-50/60 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-bold text-violet-950">
+                          Xem trước ghép cặp AI ({bulkPreviewItems.length} clip) — kiểm tra nhanh trước khi upload lên R2
+                        </div>
+                        <p className="text-[11px] text-violet-800/80">
+                          Bạn có thể đổi lại cảnh ở dropdown nếu cần hoặc xóa bớt clip lỗi rồi mới bấm Xác nhận upload.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={bulkUploading}
+                          onClick={() => setBulkPreviewItems([])}
+                          className="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-stone-50"
+                        >
+                          Hủy
+                        </button>
+                        <button
+                          type="button"
+                          disabled={bulkUploading}
+                          onClick={handleConfirmBulkUpload}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                        >
+                          {bulkUploading ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          )}
+                          <span>
+                            {bulkUploading
+                              ? "Đang upload lên R2..."
+                              : `Xác nhận upload tất cả (${bulkPreviewItems.length})`}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                      {bulkPreviewItems.map((item, idx) => (
+                        <div
+                          key={`${item.file.name}-${item.fileIndex}`}
+                          className="flex items-start gap-2.5 rounded-xl border border-white bg-white p-2.5 shadow-xs"
+                        >
+                          <img
+                            src={item.frameDataUrl}
+                            alt={item.file.name}
+                            className="h-20 w-12 shrink-0 rounded-lg border border-stone-200 object-cover"
+                          />
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="truncate text-[11px] font-semibold text-zinc-900">
+                                {item.file.name}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBulkPreviewItems((prev) =>
+                                    prev.filter((_, i) => i !== idx)
+                                  )
+                                }
+                                className="text-stone-400 hover:text-rose-600"
+                                title="Bỏ file này"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                            <select
+                              value={item.matchedSceneNumber}
+                              onChange={(e) => {
+                                const nextScene = Number(e.target.value);
+                                setBulkPreviewItems((prev) =>
+                                  prev.map((row, i) =>
+                                    i === idx
+                                      ? { ...row, matchedSceneNumber: nextScene }
+                                      : row
+                                  )
+                                );
+                              }}
+                              className="w-full rounded-md border border-violet-200 bg-violet-50 px-2 py-1 text-[11px] font-semibold text-violet-900"
+                            >
+                              {activeBrief.scenes.map((sc) => (
+                                <option key={sc.sceneNumber} value={sc.sceneNumber}>
+                                  SC-0{sc.sceneNumber}: {sc.title}
+                                </option>
+                              ))}
+                            </select>
+                            <div className="text-[10px] text-stone-500">
+                              Độ khớp {item.confidence}% · {item.reasonVi}
+                            </div>
+                            {item.warningVi && (
+                              <div className="flex items-start gap-1 rounded bg-amber-50 px-1.5 py-1 text-[10px] font-medium text-amber-800">
+                                <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                                <span>{item.warningVi}</span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="grid gap-5 lg:grid-cols-3">
                   {activeBrief.scenes.map((scene) => {

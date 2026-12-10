@@ -72,7 +72,26 @@ export function DashboardClient() {
   const [uploading, setUploading] = useState(false);
   const [uploadingSpec, setUploadingSpec] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [autopilotStep, setAutopilotStep] = useState<string | null>(null);
+  const [ingestingUrl, setIngestingUrl] = useState(false);
+  const [productImageUrlInput, setProductImageUrlInput] = useState("");
+  const [specImageUrlInput, setSpecImageUrlInput] = useState("");
+  const [pullingUrlTarget, setPullingUrlTarget] = useState<
+    "product" | "spec" | null
+  >(null);
+  const [pasteTarget, setPasteTarget] = useState<"product" | "spec">("product");
+  const [toast, setToast] = useState<{
+    message: string;
+    tone: "success" | "warning";
+  } | null>(null);
   const [capture, setCapture] = useState<ProductCapture | null>(null);
+
+  function showToast(message: string, tone: "success" | "warning" = "success") {
+    setToast({ message, tone });
+    setTimeout(() => {
+      setToast((curr) => (curr?.message === message ? null : curr));
+    }, 5200);
+  }
   const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState("");
   const [deletingId, setDeletingId] = useState<number | null>(null);
@@ -185,9 +204,26 @@ export function DashboardClient() {
           }), "products");
         }
       ));
+      const importedSpecs = await Promise.allSettled(
+        (listing.specImages ?? []).slice(0, 2 - specImageUrls.length).map(
+          async (image, index) => {
+            const blob = await (await fetch(image)).blob();
+            return uploadFileToServer(
+              new File([blob], `listing-spec-${index + 1}.${blob.type.split("/")[1]}`, {
+                type: blob.type,
+              }),
+              "products"
+            );
+          }
+        )
+      );
       const urls = imported.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+      const specUrls = importedSpecs.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
       const failed = imported.find((result) => result.status === "rejected");
       setImageUrls((previous) => [...previous, ...urls]);
+      if (specUrls.length > 0) {
+        setSpecImageUrls((previous) => [...previous, ...specUrls]);
+      }
       setName(listing.name);
       if (listing.price) setPrice(listing.price);
       if (listing.description) setSourceSpecText(listing.description);
@@ -195,13 +231,289 @@ export function DashboardClient() {
       if (inferred) setCategory(inferred);
       if (!sourceUrl.trim()) setSourceUrl(listing.url);
       setCapture(null);
+
+      // Auto-draft private notes from the exact captured text (no outside search)
+      if (!notes.trim() && (listing.name || listing.description)) {
+        try {
+          const noteRes = await fetch("/api/products/ingest-url", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              mode: "notes_only",
+              name: listing.name,
+              price: listing.price,
+              description: listing.description,
+            }),
+          });
+          const noteData = (await noteRes.json().catch(() => ({}))) as {
+            notes?: string;
+            category?: ProductCategory;
+          };
+          if (noteRes.ok && noteData.notes) {
+            setNotes(noteData.notes);
+          }
+          if (noteRes.ok && noteData.category && !inferred) {
+            setCategory(noteData.category);
+          }
+        } catch {
+          // Optional notes
+        }
+      }
+
       setImportMessage(failed
         ? `Đã điền thông tin. Có ảnh tải lên thất bại: ${failed.reason instanceof Error ? failed.reason.message : "hãy tải ảnh thủ công."}`
         : imageUrls.length + urls.length > 0
-          ? "Đã điền thông tin sản phẩm. Kiểm tra lại trước khi lưu."
-          : "Đã điền thông tin sản phẩm. Hãy tải lên ít nhất một ảnh để phân tích.");
+          ? `Đã điền đủ thông tin${specUrls.length > 0 ? ` + ${specUrls.length} ảnh bảng size` : ""} & ghi chú riêng!`
+          : "Đã điền thông tin sản phẩm. Hãy dán link ảnh hoặc Ctrl+V ít nhất một ảnh để phân tích.");
     } finally {
       setImporting(false);
+    }
+  }
+
+  async function handleIngestFromUrl() {
+    const trimmed = sourceUrl.trim();
+    if (!trimmed) {
+      showToast("Vui lòng dán link sản phẩm trước khi chạy AI đọc link.", "warning");
+      return;
+    }
+    setError(null);
+    setIngestingUrl(true);
+    setImportMessage("");
+    try {
+      const res = await fetch("/api/products/ingest-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: trimmed }),
+      });
+      const data = (await res.json()) as {
+        blocked?: boolean;
+        message?: string;
+        error?: string;
+        name?: string;
+        category?: ProductCategory;
+        price?: string;
+        sourceSpecText?: string;
+        notes?: string;
+        imageUrls?: string[];
+        specImageUrls?: string[];
+      };
+
+      if (data.blocked) {
+        showToast(
+          data.message ||
+            "Trang sàn yêu cầu đăng nhập / xác minh (login/verify). Hãy dùng Extension trên tab đã đăng nhập hoặc dán ảnh trực tiếp vào form.",
+          "warning"
+        );
+        setImportMessage(data.message || "Trang yêu cầu đăng nhập / xác minh (login/verify).");
+        return;
+      }
+
+      if (!res.ok) {
+        throw new Error(data.error || "Không đọc được link sản phẩm.");
+      }
+
+      if (data.name) setName(data.name);
+      if (data.category) setCategory(data.category);
+      if (data.price) setPrice(data.price);
+      if (data.sourceSpecText) setSourceSpecText(data.sourceSpecText);
+      if (data.notes) setNotes(data.notes);
+      if (Array.isArray(data.imageUrls) && data.imageUrls.length > 0) {
+        setImageUrls((prev) => [...prev, ...data.imageUrls!].slice(0, 3));
+      }
+      if (Array.isArray(data.specImageUrls) && data.specImageUrls.length > 0) {
+        setSpecImageUrls((prev) => [...prev, ...data.specImageUrls!].slice(0, 2));
+      }
+      showToast(
+        `AI đã tự điền đầy đủ thông tin, ghi chú & kéo ${(data.imageUrls?.length ?? 0) + (data.specImageUrls?.length ?? 0)} ảnh lên R2!`
+      );
+    } catch (e) {
+      showToast(
+        e instanceof Error ? e.message : "Agent đọc link sản phẩm thất bại.",
+        "warning"
+      );
+    } finally {
+      setIngestingUrl(false);
+    }
+  }
+
+  async function handlePullImageFromUrl(target: "product" | "spec") {
+    const raw = (target === "product" ? productImageUrlInput : specImageUrlInput).trim();
+    if (!raw) return;
+    const limit = target === "product" ? 3 - imageUrls.length : 2 - specImageUrls.length;
+    if (limit <= 0) {
+      showToast(
+        target === "product"
+          ? "Đã đủ tối đa 3 ảnh sản phẩm."
+          : "Đã đủ tối đa 2 ảnh bảng size/màu.",
+        "warning"
+      );
+      return;
+    }
+    setPullingUrlTarget(target);
+    setError(null);
+    try {
+      const urlsInput = raw
+        .split(/[\s,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, limit);
+      const res = await fetch("/api/upload/from-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ imageUrls: urlsInput, folder: "products" }),
+      });
+      const data = (await res.json()) as { urls?: string[]; error?: string };
+      if (!res.ok || !data.urls?.length) {
+        throw new Error(data.error || "Không thể kéo ảnh từ link này.");
+      }
+      if (target === "product") {
+        setImageUrls((prev) => [...prev, ...data.urls!].slice(0, 3));
+        setProductImageUrlInput("");
+      } else {
+        setSpecImageUrls((prev) => [...prev, ...data.urls!].slice(0, 2));
+        setSpecImageUrlInput("");
+      }
+      showToast(`Đã tự kéo ${data.urls.length} ảnh từ link lên R2!`);
+    } catch (e) {
+      showToast(
+        e instanceof Error ? e.message : "Kéo ảnh từ link thất bại.",
+        "warning"
+      );
+    } finally {
+      setPullingUrlTarget(null);
+    }
+  }
+
+  async function handleFormPaste(e: React.ClipboardEvent) {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const imageFiles = items
+      .filter((it) => it.type.startsWith("image/"))
+      .map((it) => it.getAsFile())
+      .filter((f): f is File => Boolean(f));
+    if (imageFiles.length === 0) return;
+
+    e.preventDefault();
+    const dt = new DataTransfer();
+    imageFiles.forEach((f) => dt.items.add(f));
+    if (pasteTarget === "spec" && specImageUrls.length < 2) {
+      await handleSpecImages(dt.files);
+      showToast(`Đã dán ${imageFiles.length} ảnh bảng size/màu lên R2 (Ctrl+V)!`);
+    } else if (imageUrls.length < 3) {
+      await handleProductImages(dt.files);
+      showToast(`Đã dán ${imageFiles.length} ảnh sản phẩm lên R2 (Ctrl+V)!`);
+    } else if (specImageUrls.length < 2) {
+      await handleSpecImages(dt.files);
+      showToast(`Ảnh SP đã đủ 3 — đã tự dán vào ô bảng size/màu!`);
+    }
+  }
+
+  async function handleCreateProductAutopilot() {
+    if (importing || submitting || uploading || uploadingSpec) return;
+    if (!name.trim() || imageUrls.length === 0) {
+      setError("Vui lòng nhập tên sản phẩm và upload ít nhất 1 ảnh sản phẩm.");
+      return;
+    }
+    if (!koc) {
+      setError("Cần thiết lập KOC AI cố định (/koc) trước khi chạy Autopilot.");
+      return;
+    }
+    setError(null);
+    setSubmitting(true);
+    setAutopilotStep("1/3 Đang phân tích sản phẩm (Agent 02) & khớp Tủ đồ Xu...");
+    try {
+      const createRes = await fetch("/api/products", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          category,
+          price,
+          sourceUrl,
+          sourceSpecText,
+          specImageUrls,
+          notes,
+          imageUrls,
+          autoAnalyze: true,
+        }),
+      });
+      const createJson = (await createRes.json()) as {
+        product?: Product;
+        error?: string;
+      };
+      if (!createRes.ok || !createJson.product) {
+        throw new Error(createJson.error || "Tạo sản phẩm thất bại.");
+      }
+      const createdProduct = createJson.product;
+
+      setAutopilotStep("2/3 Đang xác nhận Spec & chọn Background + BGM phù hợp...");
+      await fetch(`/api/products/${createdProduct.id}/analyze`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ specApproved: true }),
+      }).catch(() => {});
+
+      const topConcept = createdProduct.analysis?.recommendedConcepts?.[0];
+      const homeBgs = koc.homeBackgrounds ?? [];
+      const pickedBg =
+        category === "footwear"
+          ? homeBgs.find((bg) => /cửa|giày|lối|ootd/i.test(bg.name)) ||
+            homeBgs[1] ||
+            homeBgs[0] ||
+            null
+          : homeBgs.find((bg) => /phòng khách|toàn thân/i.test(bg.name)) ||
+            homeBgs[0] ||
+            null;
+
+      let pickedBgmUrl: string | null = null;
+      let pickedBeatMap: unknown = null;
+      try {
+        const bgmRes = await fetch("/api/bgm");
+        const bgmData = (await bgmRes.json()) as {
+          tracks?: Array<{
+            audioUrl: string;
+            moodTag?: string | null;
+            beatMapJson?: unknown;
+          }>;
+        };
+        const tracks = bgmData.tracks ?? [];
+        if (tracks.length > 0) {
+          const bestTrack =
+            tracks.find((t) =>
+              /lo-fi|lofi|chill|cafe|nhẹ/i.test(t.moodTag || "")
+            ) || tracks[0];
+          pickedBgmUrl = bestTrack.audioUrl;
+          pickedBeatMap = bestTrack.beatMapJson ?? null;
+        }
+      } catch {
+        // Optional BGM
+      }
+
+      setAutopilotStep("3/3 Đang viết Kịch bản & Storyboard (Agent 03)...");
+      const briefRes = await fetch(`/api/products/${createdProduct.id}/brief`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          format: topConcept?.format || "fashion_try_on",
+          scenario: topConcept?.scenario || "koc_home",
+          creativeStyleId: topConcept?.creativeStyle || "korean_minimalist",
+          deliveryMode: "veo_talking_head",
+          asmrPreset: "none",
+          backgroundImageUrl: pickedBg?.imageUrl || null,
+          backgroundLabel: pickedBg?.name || null,
+          bgmTrackUrl: pickedBgmUrl,
+          audioBeatMap: pickedBeatMap,
+        }),
+      });
+
+      if (briefRes.ok) {
+        router.push(`/studio/${createdProduct.id}?tab=director&sub=storyboard`);
+      } else {
+        router.push(`/studio/${createdProduct.id}`);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Lỗi chạy Autopilot.");
+      setSubmitting(false);
+      setAutopilotStep(null);
     }
   }
 
@@ -269,10 +581,30 @@ export function DashboardClient() {
 
   return (
     <div className="space-y-6">
-      {/* Cloudflare R2 10GB Free-Tier Quota Alert (Sidebar always shows live meter; main banner expands on warning/block) */}
+      {toast && (
+        <div
+          role="status"
+          className={cn(
+            "fixed right-5 bottom-5 z-50 flex max-w-md items-start gap-2.5 rounded-xl px-4 py-3 text-xs font-medium shadow-xl",
+            toast.tone === "warning"
+              ? "border border-amber-300 bg-amber-50 text-amber-950"
+              : "bg-zinc-900 text-white"
+          )}
+        >
+          {toast.tone === "warning" ? (
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+          ) : (
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+          )}
+          <span>{toast.message}</span>
+        </div>
+      )}
+
+      {/* Cloudflare R2 10GB Free-Tier Quota Alert (Sidebar always shows live meter; main banner expands >= 7.5GB) */}
       {!loading &&
         storageUsage?.provider === "r2" &&
-        storageUsage.status !== "ok" && (
+        (storageUsage.status !== "ok" ||
+          storageUsage.usedBytes >= 7.5 * 1024 * 1024 * 1024) && (
         <div
           className={cn(
             "rounded-2xl border px-5 py-3.5",
@@ -294,18 +626,29 @@ export function DashboardClient() {
                 trần khóa (Free 10 GB · {storageUsage.objectCount} file)
               </span>
             </div>
-            <span
-              className={cn(
-                "rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
-                storageUsage.status === "blocked"
-                  ? "bg-rose-600 text-white"
-                  : "bg-amber-600 text-white"
-              )}
-            >
-              {storageUsage.status === "blocked"
-                ? "ĐÃ CHẶN UPLOAD (>= 9GB)"
-                : "GẦN ĐẦY (>= 8GB)"}
-            </span>
+            <div className="flex items-center gap-2">
+              <Link
+                href="/library"
+                className="inline-flex items-center gap-1 rounded-full border border-amber-400 bg-white px-3 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+              >
+                <span>Dọn file thô R2</span>
+                <ArrowRight className="h-3 w-3" />
+              </Link>
+              <span
+                className={cn(
+                  "rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
+                  storageUsage.status === "blocked"
+                    ? "bg-rose-600 text-white"
+                    : "bg-amber-600 text-white"
+                )}
+              >
+                {storageUsage.status === "blocked"
+                  ? "ĐÃ CHẶN UPLOAD (>= 9GB)"
+                  : storageUsage.status === "warning"
+                    ? "GẦN ĐẦY (>= 8GB)"
+                    : "GỢI Ý DỌN (>= 7.5GB)"}
+              </span>
+            </div>
           </div>
           {storageUsage.status === "blocked" ? (
             <p className="mt-2 text-xs font-medium text-rose-700">
@@ -463,39 +806,97 @@ export function DashboardClient() {
       {showForm && (
         <form
           onSubmit={handleCreateProduct}
+          onPaste={handleFormPaste}
           className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm space-y-5"
         >
-          <div className="flex items-center gap-2 text-base font-semibold text-zinc-900">
-            <Sparkles className="h-4 w-4 text-violet-600" />
-            <span>Tạo sản phẩm &amp; Chạy Agent 02 (Phân tích Vision tự động)</span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-base font-semibold text-zinc-900">
+              <Sparkles className="h-4 w-4 text-violet-600" />
+              <span>Tạo sản phẩm &amp; Chạy Agent 02 (Phân tích Vision tự động)</span>
+            </div>
+            <div className="flex items-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50/70 px-2.5 py-1 text-[11px] text-violet-900">
+              <span>Ctrl+V dán ảnh vào:</span>
+              <button
+                type="button"
+                onClick={() => setPasteTarget("product")}
+                className={cn(
+                  "rounded px-1.5 py-0.5 font-semibold",
+                  pasteTarget === "product"
+                    ? "bg-violet-600 text-white"
+                    : "text-violet-700 hover:bg-violet-100"
+                )}
+              >
+                Ảnh SP
+              </button>
+              <button
+                type="button"
+                onClick={() => setPasteTarget("spec")}
+                className={cn(
+                  "rounded px-1.5 py-0.5 font-semibold",
+                  pasteTarget === "spec"
+                    ? "bg-violet-600 text-white"
+                    : "text-violet-700 hover:bg-violet-100"
+                )}
+              >
+                Ảnh bảng size
+              </button>
+            </div>
           </div>
 
-          <fieldset disabled={importing || submitting} className="space-y-5">
-          <section className="space-y-2 rounded-xl border border-violet-200 bg-violet-50/40 p-4">
+          <fieldset disabled={importing || submitting || ingestingUrl} className="space-y-5">
+          <section className="space-y-2.5 rounded-xl border border-violet-200 bg-violet-50/40 p-4">
             <label htmlFor="campaign-source-url" className="block text-sm font-semibold text-violet-950">
-              Link sản phẩm gốc (tùy chọn)
+              Link sản phẩm gốc (Agent tự đọc trực tiếp hoặc dùng Extension)
             </label>
-            <input
-              id="campaign-source-url"
-              type="url"
-              value={sourceUrl}
-              onChange={(e) => {
-                setSourceUrl(e.target.value);
-                setCapture(null);
-                setImportMessage("");
-              }}
-              placeholder="Link Shopee, TikTok Shop hoặc Facebook Marketplace"
-              className="w-full rounded-lg border border-violet-200 bg-white px-3 py-2 text-sm"
-            />
-            <p className="text-xs text-violet-950">
-              Trên tab sản phẩm đã mở, bấm tiện ích Xu Studio để gửi dữ liệu về Dashboard.
-            </p>
-            <button type="button" onClick={readProductCapture} className="rounded-lg border border-violet-300 bg-white px-3 py-2 text-xs font-semibold text-violet-950">
-              {importing ? "Đang nhập sản phẩm…" : "Đọc dữ liệu đã gửi"}
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <input
+                id="campaign-source-url"
+                type="url"
+                value={sourceUrl}
+                onChange={(e) => {
+                  setSourceUrl(e.target.value);
+                  setCapture(null);
+                  setImportMessage("");
+                }}
+                placeholder="Dán link sản phẩm (web shop, Shopee, TikTok Shop, Facebook Marketplace...)"
+                className="min-w-[240px] flex-1 rounded-lg border border-violet-200 bg-white px-3 py-2 text-sm"
+              />
+              <button
+                type="button"
+                disabled={ingestingUrl || !sourceUrl.trim()}
+                onClick={handleIngestFromUrl}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-violet-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-violet-800 disabled:opacity-50"
+                title="Đọc trực tiếp trang link gốc (KHÔNG tra nguồn ngoài; nếu sàn yêu cầu login/verify sẽ báo toast)"
+              >
+                {ingestingUrl ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {ingestingUrl
+                    ? "Agent đang đọc link..."
+                    : "AI Tự đọc link & Điền full form"}
+                </span>
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-violet-950">
+              <span>
+                Với sàn yêu cầu đăng nhập (Shopee/TikTok), mở tab đã đăng nhập → bấm Extension rồi chọn nút bên cạnh:
+              </span>
+              <button type="button" onClick={readProductCapture} className="rounded-lg border border-violet-300 bg-white px-3 py-1.5 text-xs font-semibold text-violet-950 hover:bg-violet-100">
+                {importing ? "Đang nhập sản phẩm…" : "Đọc dữ liệu từ Extension"}
+              </button>
+            </div>
             {capture && (
               <div className="space-y-1 text-sm text-zinc-800">
-                <p>{capture.name}{capture.price ? ` · ${capture.price}` : ""} · {capture.images.length} ảnh</p>
+                <p>
+                  {capture.name}
+                  {capture.price ? ` · ${capture.price}` : ""} · {capture.images.length} ảnh SP
+                  {(capture.specImages?.length ?? 0) > 0
+                    ? ` + ${capture.specImages!.length} ảnh bảng size`
+                    : ""}
+                </p>
                 <a href={capture.url} target="_blank" rel="noreferrer" className="block break-all text-xs text-violet-700 underline">
                   {capture.url}
                 </a>
@@ -508,7 +909,7 @@ export function DashboardClient() {
                   onClick={() => void applyProductCapture(capture)}
                   className="rounded-lg bg-violet-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
                 >
-                  Điền vào form
+                  Điền toàn bộ vào form (kèm ảnh bảng size &amp; ghi chú AI)
                 </button>
               </div>
             )}
@@ -629,6 +1030,25 @@ export function DashboardClient() {
                   </label>
                 )}
               </div>
+              {specImageUrls.length < 2 && (
+                <div className="mt-2 flex gap-1.5">
+                  <input
+                    type="url"
+                    value={specImageUrlInput}
+                    onChange={(e) => setSpecImageUrlInput(e.target.value)}
+                    placeholder="Hoặc dán link ảnh bảng size (https://...) — không cần tải về máy"
+                    className="flex-1 rounded-lg border border-violet-200 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={pullingUrlTarget !== null || !specImageUrlInput.trim()}
+                    onClick={() => handlePullImageFromUrl("spec")}
+                    className="rounded-lg border border-violet-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-violet-800 hover:bg-violet-50 disabled:opacity-50"
+                  >
+                    {pullingUrlTarget === "spec" ? "Đang kéo..." : "Lấy ảnh từ link"}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
@@ -679,7 +1099,7 @@ export function DashboardClient() {
                   ) : (
                     <>
                       <Upload className="mb-1 h-5 w-5 text-zinc-400" />
-                      <span>Upload ảnh</span>
+                      <span>Upload / Ctrl+V</span>
                     </>
                   )}
                   <input
@@ -696,9 +1116,28 @@ export function DashboardClient() {
                 </label>
               )}
             </div>
+            {imageUrls.length < 3 && (
+              <div className="mt-2.5 flex gap-2">
+                <input
+                  type="url"
+                  value={productImageUrlInput}
+                  onChange={(e) => setProductImageUrlInput(e.target.value)}
+                  placeholder="Hoặc dán link ảnh sản phẩm (https://..., nhiều link cách nhau bằng dấu cách) — tự kéo lên R2"
+                  className="flex-1 rounded-lg border border-zinc-300 px-3 py-1.5 text-xs"
+                />
+                <button
+                  type="button"
+                  disabled={pullingUrlTarget !== null || !productImageUrlInput.trim()}
+                  onClick={() => handlePullImageFromUrl("product")}
+                  className="rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-semibold text-zinc-800 hover:bg-zinc-100 disabled:opacity-50"
+                >
+                  {pullingUrlTarget === "product" ? "Đang kéo..." : "Lấy ảnh từ link"}
+                </button>
+              </div>
+            )}
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
             <button
               type="button"
               onClick={() => setShowForm(false)}
@@ -709,17 +1148,36 @@ export function DashboardClient() {
             <button
               type="submit"
               disabled={submitting || importing || uploading || uploadingSpec || imageUrls.length === 0}
-              className="btn-ai-magic inline-flex items-center gap-2 rounded-xl px-5 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-xl border border-violet-300 bg-white px-4 py-2 text-sm font-semibold text-violet-700 hover:bg-violet-50 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {submitting ? (
+              {submitting && !autopilotStep ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Đang chạy Agent 02 phân tích...</span>
+                  <span>Đang phân tích (Agent 02)...</span>
                 </>
               ) : (
                 <>
                   <Sparkles className="h-4 w-4" />
-                  <span>Lưu &amp; Phân tích ngay</span>
+                  <span>Lưu &amp; Phân tích (Thường)</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={submitting || importing || uploading || uploadingSpec || imageUrls.length === 0 || !koc}
+              onClick={handleCreateProductAutopilot}
+              title="Tự phân tích SP + duyệt Spec + chọn Concept #1, Background & BGM → sinh sẵn Brief nháp tại Tab 2 để bạn kiểm tra & duyệt"
+              className="btn-ai-magic inline-flex items-center gap-2 rounded-xl px-5 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {autopilotStep ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>{autopilotStep}</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-4 w-4" />
+                  <span>Tạo &amp; Chạy nhanh (Autopilot)</span>
                 </>
               )}
             </button>

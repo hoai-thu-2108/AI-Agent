@@ -9,12 +9,22 @@ import {
   Download,
   Film,
   FolderCheck,
+  HardDrive,
   Loader2,
   Search,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import { buildMediaDownloadUrl, copyToClipboard } from "@/lib/utils";
 import type { SocialPost } from "@/db/schema";
+import type { StorageUsageReport } from "@/lib/storage";
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024)
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
 
 interface LibraryItem {
   productId: number;
@@ -27,9 +37,17 @@ interface LibraryItem {
   finalMp4Url: string | null;
   voiceoverAudioUrl: string | null;
   readySceneCount: number;
+  rawCleanupCount?: number;
   sceneVideoUrls: Array<{ sceneNumber: number; videoUrl: string }>;
   socialPost: SocialPost | null;
   createdAt: string;
+}
+
+interface CleanupSummary {
+  usage: StorageUsageReport | null;
+  shouldSuggestCleanup: boolean;
+  totalRawFiles: number;
+  candidateCount: number;
 }
 
 export function LibraryClient() {
@@ -39,18 +57,80 @@ export function LibraryClient() {
   const [filter, setFilter] = useState<"all" | "ready_mp4" | "has_social">("all");
   const [toast, setToast] = useState<string | null>(null);
   const [deletingBriefId, setDeletingBriefId] = useState<number | null>(null);
+  const [cleaningBriefId, setCleaningBriefId] = useState<number | "all" | null>(
+    null
+  );
+  const [cleanupSummary, setCleanupSummary] = useState<CleanupSummary | null>(
+    null
+  );
 
   function showToast(msg: string) {
     setToast(msg);
-    setTimeout(() => setToast(null), 2400);
+    setTimeout(() => setToast(null), 2800);
+  }
+
+  async function refreshLibraryAndCleanup() {
+    try {
+      const [libRes, cleanRes] = await Promise.all([
+        fetch("/api/library"),
+        fetch("/api/storage/cleanup"),
+      ]);
+      const libData = (await libRes.json()) as { items?: LibraryItem[] };
+      setItems(libData.items ?? []);
+      if (cleanRes.ok) {
+        const cleanData = (await cleanRes.json()) as {
+          usage?: StorageUsageReport | null;
+          shouldSuggestCleanup?: boolean;
+          totalRawFiles?: number;
+          candidates?: unknown[];
+        };
+        setCleanupSummary({
+          usage: cleanData.usage ?? null,
+          shouldSuggestCleanup: Boolean(cleanData.shouldSuggestCleanup),
+          totalRawFiles: cleanData.totalRawFiles ?? 0,
+          candidateCount: Array.isArray(cleanData.candidates)
+            ? cleanData.candidates.length
+            : 0,
+        });
+      }
+    } finally {
+      setLoading(false);
+    }
   }
 
   useEffect(() => {
-    fetch("/api/library")
-      .then((r) => r.json())
-      .then((data: { items?: LibraryItem[] }) => setItems(data.items ?? []))
-      .finally(() => setLoading(false));
+    refreshLibraryAndCleanup();
   }, []);
+
+  async function handleCleanRawFiles(briefId?: number) {
+    const confirmMsg = briefId
+      ? "Dọn các file thô (clip MP4 từng cảnh & lịch sử ảnh try-on cũ) trên R2 cho chiến dịch này? Video MP4 hoàn chỉnh, ảnh sản phẩm & caption vẫn được giữ nguyên."
+      : `Dọn toàn bộ ${cleanupSummary?.totalRawFiles ?? 0} file thô của ${cleanupSummary?.candidateCount ?? 0} chiến dịch đã có MP4 hoàn chỉnh? Video MP4 cuối, ảnh sản phẩm & caption vẫn được giữ nguyên.`;
+    if (!confirm(confirmMsg)) return;
+
+    setCleaningBriefId(briefId ?? "all");
+    try {
+      const res = await fetch("/api/storage/cleanup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(briefId ? { briefIds: [briefId] } : {}),
+      });
+      const data = (await res.json()) as {
+        cleanedBriefCount?: number;
+        deletedFileCount?: number;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error || "Dọn file thô thất bại.");
+      await refreshLibraryAndCleanup();
+      showToast(
+        `Đã dọn ${data.deletedFileCount ?? 0} file thô (${data.cleanedBriefCount ?? 0} chiến dịch) khỏi R2!`
+      );
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "Dọn file thô thất bại.");
+    } finally {
+      setCleaningBriefId(null);
+    }
+  }
 
   async function handleDeleteFinalMp4(briefId: number) {
     if (!confirm("Xóa file MP4 hoàn chỉnh trên Cloud R2 để giải phóng dung lượng?")) {
@@ -156,6 +236,73 @@ export function LibraryClient() {
         </div>
       </div>
 
+      {cleanupSummary &&
+        (cleanupSummary.shouldSuggestCleanup ||
+          cleanupSummary.totalRawFiles > 0) && (
+          <div
+            className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border px-5 py-4 ${
+              cleanupSummary.shouldSuggestCleanup
+                ? "border-amber-300 bg-amber-50"
+                : "border-zinc-200 bg-white"
+            }`}
+          >
+            <div className="flex items-start gap-3">
+              <HardDrive
+                className={`mt-0.5 h-5 w-5 shrink-0 ${
+                  cleanupSummary.shouldSuggestCleanup
+                    ? "text-amber-600"
+                    : "text-violet-600"
+                }`}
+              />
+              <div className="space-y-0.5 text-xs">
+                <div className="font-bold text-zinc-900">
+                  R2 Cleanup Advisor (0 token)
+                  {cleanupSummary.usage && (
+                    <span className="ml-2 font-medium text-zinc-600">
+                      · Đang dùng {formatBytes(cleanupSummary.usage.usedBytes)} / 9.00 GB
+                    </span>
+                  )}
+                </div>
+                <p className="text-zinc-600">
+                  {cleanupSummary.totalRawFiles > 0 ? (
+                    <>
+                      Có <strong>{cleanupSummary.totalRawFiles} file thô</strong>{" "}
+                      (clip cảnh MP4 + lịch sử try-on cũ) từ{" "}
+                      <strong>{cleanupSummary.candidateCount} chiến dịch</strong>{" "}
+                      đã có MP4 hoàn chỉnh. Dọn file thô sẽ giữ nguyên video MP4
+                      cuối, ảnh sản phẩm, ảnh góc &amp; caption.
+                    </>
+                  ) : (
+                    "R2 đã vượt 7.5 GB nhưng không còn file thô thừa. Bạn có thể xóa bớt MP4 cuối của các chiến dịch đã đăng xong."
+                  )}
+                </p>
+              </div>
+            </div>
+
+            {cleanupSummary.totalRawFiles > 0 && (
+              <button
+                type="button"
+                disabled={cleaningBriefId !== null}
+                onClick={() => handleCleanRawFiles()}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white transition-colors disabled:opacity-60 ${
+                  cleanupSummary.shouldSuggestCleanup
+                    ? "bg-amber-600 hover:bg-amber-700"
+                    : "bg-zinc-900 hover:bg-zinc-800"
+                }`}
+              >
+                {cleaningBriefId === "all" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  Dọn tất cả file thô ({cleanupSummary.totalRawFiles} file)
+                </span>
+              </button>
+            )}
+          </div>
+        )}
+
       {filtered.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-zinc-300 bg-white py-16 text-center text-sm text-zinc-500">
           <Film className="mx-auto mb-2 h-8 w-8 text-zinc-400" />
@@ -228,6 +375,22 @@ export function LibraryClient() {
                         <Download className="h-3.5 w-3.5" />
                         <span>Tải MP4 9:16</span>
                       </a>
+                      {item.briefId && (item.rawCleanupCount ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          disabled={cleaningBriefId !== null}
+                          onClick={() => handleCleanRawFiles(item.briefId!)}
+                          title="Xóa clip cảnh MP4 thô & lịch sử try-on cũ trên R2, giữ nguyên MP4 cuối & caption"
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-60"
+                        >
+                          {cleaningBriefId === item.briefId ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <HardDrive className="h-3.5 w-3.5" />
+                          )}
+                          <span>Dọn {item.rawCleanupCount} file thô</span>
+                        </button>
+                      )}
                       {item.briefId && (
                         <button
                           type="button"

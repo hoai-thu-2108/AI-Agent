@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Xu Studio — Nhập sản phẩm",
-  "version": "1.0.0",
-  "permissions": ["activeTab", "scripting"],
+  "name": "Xu Studio — Nhập sản phẩm & Flow Sidekick",
+  "version": "2.0.0",
+  "permissions": ["activeTab", "scripting", "sidePanel", "storage", "downloads"],
   "host_permissions": [
     "https://ai-agent-aki.vercel.app/*",
     "http://localhost/*",
@@ -15,8 +15,21 @@
     "https://*.ibytedtos.com/*",
     "https://*.fbcdn.net/*"
   ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://ai-agent-aki.vercel.app/*",
+        "http://localhost/*"
+      ],
+      "js": ["studio-bridge.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
   "action": {
-    "default_title": "Nhập sản phẩm vào Xu Studio",
+    "default_title": "Xu Studio — Nhập sản phẩm & Flow Sidekick",
     "default_popup": "popup.html"
   }
 }

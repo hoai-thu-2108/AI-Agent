@@ -627,15 +627,78 @@ export function VideoStitcher({
     }));
   }
 
-  async function handleRunAiAutoDirector() {
-    if (autoDirectorBusy) return;
+  const [autoDirectorMode, setAutoDirectorMode] = useState<"vision" | "quick">(
+    "vision"
+  );
+  const [autoSaveR2AfterExport, setAutoSaveR2AfterExport] = useState(false);
+  const [autoExportTrigger, setAutoExportTrigger] = useState(0);
+  const [fullPipelineBusy, setFullPipelineBusy] = useState(false);
+  const [fullPipelineStatus, setFullPipelineStatus] = useState<string | null>(
+    null
+  );
+
+  async function handleRunAiAutoDirector(options?: {
+    skipVision?: boolean;
+    triggerExportAfter?: boolean;
+  }) {
+    if (autoDirectorBusy || fullPipelineBusy) return;
+    const useQuickMode =
+      typeof options?.skipVision === "boolean"
+        ? options.skipVision
+        : autoDirectorMode === "quick";
+    const triggerExportAfter = Boolean(options?.triggerExportAfter);
+
     setAutoDirectorBusy(true);
+    if (triggerExportAfter) {
+      setFullPipelineBusy(true);
+    }
     setAutoDirectorError(null);
     try {
+      // 1. Auto-generate Edge TTS (0 token) if voiceover_broll is missing audio
+      if (
+        triggerExportAfter &&
+        briefDeliveryMode === "voiceover_broll" &&
+        !audioConfig.voiceoverAudioUrl &&
+        initialVoiceoverScript?.trim()
+      ) {
+        setFullPipelineStatus("1/3 Đang tạo giọng đọc Edge TTS (0 token)...");
+        const ttsRes = await fetch("/api/producer/voice", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            briefId,
+            script: initialVoiceoverScript.trim(),
+            voice: defaultVoiceModel || "vi-VN-HoaiMyNeural",
+            rate: defaultVoiceRate || "+5%",
+          }),
+        });
+        const ttsJson = (await ttsRes.json().catch(() => ({}))) as {
+          audioUrl?: string;
+          videoAsset?: VideoAsset;
+        };
+        if (ttsRes.ok && ttsJson.audioUrl) {
+          setAudioConfig((prev) => ({
+            ...prev,
+            voiceoverAudioUrl: ttsJson.audioUrl!,
+          }));
+          if (ttsJson.videoAsset) {
+            onAssetUpdated(ttsJson.videoAsset);
+          }
+        }
+      }
+
+      if (triggerExportAfter) {
+        setFullPipelineStatus(
+          useQuickMode
+            ? "2/3 Đang cấu hình nhanh 6A + 6B (0 token)..."
+            : "2/3 AI Vision đang soi 5–6 clip & căn beat..."
+        );
+      }
+
       const res = await fetch("/api/producer/auto-director", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ briefId }),
+        body: JSON.stringify({ briefId, skipVision: useQuickMode }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.config) {
@@ -680,12 +743,19 @@ export function VideoStitcher({
         onAssetUpdated(data.asset as VideoAsset);
       }
       onAutoEditConfigSavedRef.current?.(nextCfg);
+
+      if (triggerExportAfter) {
+        setFullPipelineStatus("3/3 Đang khởi chạy FFmpeg.wasm xuất MP4 9:16...");
+        setAutoExportTrigger((t) => t + 1);
+      }
     } catch (err) {
       setAutoDirectorError(
         err instanceof Error ? err.message : "Không thể chạy AI Tự Cấu Hình Hậu Kỳ."
       );
     } finally {
       setAutoDirectorBusy(false);
+      setFullPipelineBusy(false);
+      setTimeout(() => setFullPipelineStatus(null), 2000);
     }
   }
 
@@ -703,21 +773,86 @@ export function VideoStitcher({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center rounded-xl border border-white/15 bg-white/5 p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setAutoDirectorMode("vision")}
+              className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                autoDirectorMode === "vision"
+                  ? "bg-violet-500 text-white"
+                  : "text-purple-200/75 hover:text-white"
+              }`}
+              title="Gemini Vision xem đủ 5–6 clip để chọn đoạn cắt mượt nhất"
+            >
+              AI Vision (5–6 clip)
+            </button>
+            <button
+              type="button"
+              onClick={() => setAutoDirectorMode("quick")}
+              className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                autoDirectorMode === "quick"
+                  ? "bg-emerald-500 text-white"
+                  : "text-purple-200/75 hover:text-white"
+              }`}
+              title="Dùng Smart Preset + Beat Map BGM (0 token)"
+            >
+              Nhanh (0 token)
+            </button>
+          </div>
+
+          <label
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] font-medium text-purple-100"
+            title="Nếu tích, video MP4 xuất xong sẽ tự upload lên Cloud R2 (ghi đè xóa bản cũ của brief này)"
+          >
+            <input
+              type="checkbox"
+              checked={autoSaveR2AfterExport}
+              onChange={(e) => setAutoSaveR2AfterExport(e.target.checked)}
+              className="h-3.5 w-3.5 rounded accent-violet-500"
+            />
+            <span>Tự lưu R2</span>
+          </label>
+
           <button
             type="button"
-            onClick={handleRunAiAutoDirector}
-            disabled={autoDirectorBusy}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-500 to-fuchsia-500 px-3.5 py-1.5 text-xs font-semibold text-white shadow-md shadow-violet-950/40 transition hover:brightness-110 disabled:opacity-60"
+            onClick={() => handleRunAiAutoDirector()}
+            disabled={autoDirectorBusy || fullPipelineBusy}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-violet-400/40 bg-violet-500/20 px-3 py-1.5 text-xs font-semibold text-violet-100 transition hover:bg-violet-500/30 disabled:opacity-60"
           >
-            {autoDirectorBusy ? (
+            {autoDirectorBusy && !fullPipelineBusy ? (
               <>
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>AI đang soi clip &amp; căn beat...</span>
+                <span>Đang cấu hình...</span>
               </>
             ) : (
               <>
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>AI Tự Cấu Hình 6A + 6B</span>
+                <span>Chỉ cấu hình 6A+6B</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              handleRunAiAutoDirector({ triggerExportAfter: true })
+            }
+            disabled={
+              autoDirectorBusy ||
+              fullPipelineBusy ||
+              scenes.filter((s) => Boolean(s.videoUrl)).length === 0
+            }
+            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-500 to-fuchsia-500 px-3.5 py-1.5 text-xs font-semibold text-white shadow-md shadow-violet-950/40 transition hover:brightness-110 disabled:opacity-60"
+          >
+            {fullPipelineBusy ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>{fullPipelineStatus || "Đang dựng & xuất..."}</span>
+              </>
+            ) : (
+              <>
+                <Film className="h-3.5 w-3.5" />
+                <span>AI Dựng &amp; Xuất trọn gói</span>
               </>
             )}
           </button>
@@ -853,6 +988,8 @@ export function VideoStitcher({
         onBeforeExport={saveConfigNow}
         onApplySmartAudioPreset={handleApplySmartAudioPreset}
         onFinalSaved={onFinalSaved}
+        autoExportTrigger={autoExportTrigger}
+        autoSaveToCloudAfterExport={autoSaveR2AfterExport}
       />
     </div>
   );

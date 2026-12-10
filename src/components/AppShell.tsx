@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   FolderCheck,
   Music2,
+  Shirt,
   HardDrive,
   Menu,
   X,
@@ -56,6 +57,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           match: (p: string) => p.startsWith("/koc"),
         },
         {
+          href: "/wardrobe",
+          label: "Tủ đồ của Xu",
+          icon: Shirt,
+          match: (p: string) => p.startsWith("/wardrobe"),
+        },
+        {
           href: "/bgm",
           label: "Thư viện Nhạc BGM",
           icon: Music2,
@@ -73,7 +80,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const pageTitle = pathname.startsWith("/koc")
     ? "KOC AI Cố định"
-    : pathname.startsWith("/bgm")
+    : pathname.startsWith("/wardrobe")
+      ? "Tủ đồ cố định của Xu"
+      : pathname.startsWith("/bgm")
       ? "Thư viện Nhạc BGM (R2)"
       : pathname.startsWith("/library")
         ? "Thư viện Xuất bản"

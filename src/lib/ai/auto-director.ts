@@ -32,6 +32,7 @@ export interface AutoDirectorInput {
   recentBgmUrls?: string[];
   currentRevision?: number;
   existingV2?: AutoEditSavedConfig["v2"];
+  skipVision?: boolean;
 }
 
 export interface AutoDirectorSceneNote {
@@ -140,28 +141,18 @@ async function fetchVideoInlineBase64(url: string, maxBytes = 10 * 1024 * 1024):
   }
 }
 
-async function analyzeClipsWithGeminiVision(params: {
-  scenes: VideoBriefScene[];
-  sceneAssets: SceneAsset[];
+async function analyzeClipBatchWithGeminiVision(params: {
+  batchClips: Array<{ scene: VideoBriefScene; videoUrl: string }>;
   format: VideoFormat;
   deliveryMode: DeliveryMode;
   beatDropSec: number | null;
 }): Promise<Map<number, VisionSceneAnalysis>> {
   const results = new Map<number, VisionSceneAnalysis>();
-  const { scenes, sceneAssets, format, deliveryMode, beatDropSec } = params;
-
-  const readyClips = scenes
-    .map((sc) => {
-      const asset = sceneAssets.find((a) => a.sceneNumber === sc.sceneNumber);
-      return asset?.videoUrl ? { scene: sc, videoUrl: asset.videoUrl } : null;
-    })
-    .filter((x): x is { scene: VideoBriefScene; videoUrl: string } => Boolean(x))
-    .slice(0, 4); // Analyze up to first 4 clips to stay fast & within Vercel Hobby 60s limit
-
-  if (readyClips.length === 0) return results;
+  const { batchClips, format, deliveryMode, beatDropSec } = params;
+  if (batchClips.length === 0) return results;
 
   const inlineClips = await Promise.all(
-    readyClips.map(async (item) => ({
+    batchClips.map(async (item) => ({
       ...item,
       base64: await fetchVideoInlineBase64(item.videoUrl),
     }))
@@ -235,6 +226,56 @@ Rules:
   return results;
 }
 
+async function analyzeClipsWithGeminiVision(params: {
+  scenes: VideoBriefScene[];
+  sceneAssets: SceneAsset[];
+  format: VideoFormat;
+  deliveryMode: DeliveryMode;
+  beatDropSec: number | null;
+}): Promise<Map<number, VisionSceneAnalysis>> {
+  const results = new Map<number, VisionSceneAnalysis>();
+  const { scenes, sceneAssets, format, deliveryMode, beatDropSec } = params;
+
+  const readyClips = scenes
+    .map((sc) => {
+      const asset = sceneAssets.find((a) => a.sceneNumber === sc.sceneNumber);
+      return asset?.videoUrl ? { scene: sc, videoUrl: asset.videoUrl } : null;
+    })
+    .filter((x): x is { scene: VideoBriefScene; videoUrl: string } => Boolean(x))
+    .slice(0, 6); // Analyze up to all 6 clips (split into 2 parallel batches when > 3 clips)
+
+  if (readyClips.length === 0) return results;
+
+  const batches: Array<Array<{ scene: VideoBriefScene; videoUrl: string }>> = [];
+  if (readyClips.length <= 3) {
+    batches.push(readyClips);
+  } else {
+    const mid = Math.ceil(readyClips.length / 2);
+    batches.push(readyClips.slice(0, mid), readyClips.slice(mid));
+  }
+
+  const settled = await Promise.allSettled(
+    batches.map((batchClips) =>
+      analyzeClipBatchWithGeminiVision({
+        batchClips,
+        format,
+        deliveryMode,
+        beatDropSec,
+      })
+    )
+  );
+
+  for (const outcome of settled) {
+    if (outcome.status === "fulfilled") {
+      for (const [sceneNum, analysis] of outcome.value.entries()) {
+        results.set(sceneNum, analysis);
+      }
+    }
+  }
+
+  return results;
+}
+
 export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDirectorResult> {
   const smartPreset = getAutoEditPresetForBrief({
     format: input.format,
@@ -286,17 +327,19 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
   let usedVisionLayer = false;
   const usedDedicatedKey = Boolean(process.env.GEMINI_EDITOR_API_KEY?.trim());
 
-  try {
-    visionMap = await analyzeClipsWithGeminiVision({
-      scenes: input.scenes,
-      sceneAssets: input.sceneAssets,
-      format: input.format,
-      deliveryMode: input.deliveryMode,
-      beatDropSec,
-    });
-    usedVisionLayer = visionMap.size > 0;
-  } catch (err) {
-    console.warn("[Agent06-AutoDirector] Vision layer fallback to Layer 1:", err);
+  if (!input.skipVision) {
+    try {
+      visionMap = await analyzeClipsWithGeminiVision({
+        scenes: input.scenes,
+        sceneAssets: input.sceneAssets,
+        format: input.format,
+        deliveryMode: input.deliveryMode,
+        beatDropSec,
+      });
+      usedVisionLayer = visionMap.size > 0;
+    } catch (err) {
+      console.warn("[Agent06-AutoDirector] Vision layer fallback to Layer 1:", err);
+    }
   }
 
   // 3. Build per-scene trim & overlay configs

@@ -1,7 +1,22 @@
 import { readListing } from "./read-listing.js";
 
 const button = document.querySelector("#capture");
+const openSidePanelBtn = document.querySelector("#open-sidepanel");
 const status = document.querySelector("#status");
+
+openSidePanelBtn?.addEventListener("click", async () => {
+  try {
+    const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (active?.windowId !== undefined && chrome.sidePanel?.open) {
+      await chrome.sidePanel.open({ windowId: active.windowId });
+      window.close();
+    } else {
+      status.textContent = "Trình duyệt chưa hỗ trợ Chrome Side Panel.";
+    }
+  } catch (error) {
+    status.textContent = error instanceof Error ? error.message : "Không thể mở Side Panel.";
+  }
+});
 const studioOrigins = new Set(["https://ai-agent-aki.vercel.app", "http://localhost:3000"]);
 const imageHosts = [
   "shopee.vn", "susercontent.com", "shopeemobile.com", "tiktokcdn.com",
@@ -83,11 +98,12 @@ button.addEventListener("click", async () => {
     if (!result?.name) {
       throw new Error("Chưa đọc được tên sản phẩm. Hãy mở trang chi tiết, đợi tải xong rồi thử lại.");
     }
-    const { imageUrls, ...listing } = result;
+    const { imageUrls, specImageUrls = [], ...listing } = result;
     const images = (await Promise.all(imageUrls.map(readImage))).filter(Boolean).slice(0, 3);
+    const specImages = (await Promise.all(specImageUrls.map(readImage))).filter(Boolean).slice(0, 2);
     await chrome.scripting.executeScript({
       target: { tabId: dashboard.id },
-      args: [{ ...listing, images, capturedAt: Date.now() }, new URL(dashboard.url).origin],
+      args: [{ ...listing, images, specImages, capturedAt: Date.now() }, new URL(dashboard.url).origin],
       func: (listing, origin) => {
         if (location.origin !== origin || location.pathname !== "/") throw new Error("Tab Studio đã đổi trang.");
         sessionStorage.setItem("xu-studio:product-capture", JSON.stringify(listing));

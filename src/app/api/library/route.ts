@@ -26,6 +26,13 @@ export async function GET() {
       const readySceneVideos = (latestAsset?.sceneAssets ?? []).filter(
         (s) => s.status === "done" && s.videoUrl
       );
+      const masterUrl = latestAsset?.masterTryOnImageUrl || null;
+      const extraTryOnHistoryCount = (latestAsset?.tryOnHistory ?? []).filter(
+        (h) => h.imageUrl && h.imageUrl !== masterUrl
+      ).length;
+      const rawCleanupCount = latestAsset?.finalMp4Url
+        ? readySceneVideos.length + extraTryOnHistoryCount
+        : 0;
 
       return {
         productId: p.id,
@@ -38,6 +45,7 @@ export async function GET() {
         finalMp4Url: latestAsset?.finalMp4Url ?? null,
         voiceoverAudioUrl: latestAsset?.voiceoverAudioUrl ?? null,
         readySceneCount: readySceneVideos.length,
+        rawCleanupCount,
         sceneVideoUrls: readySceneVideos.map((s) => ({
           sceneNumber: s.sceneNumber,
           videoUrl: s.videoUrl!,

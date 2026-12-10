@@ -1,10 +1,17 @@
 <!doctype html>
 <html lang="vi">
   <meta charset="utf-8">
-  <title>Nhập sản phẩm</title>
-  <body style="width: 280px; padding: 12px; font: 14px system-ui">
-    <button id="capture" type="button">Đọc trang sản phẩm đang mở</button>
-    <p id="status" role="status">Mở Dashboard Studio và trang sản phẩm trong cùng trình duyệt.</p>
+  <title>Xu Studio Extension</title>
+  <body style="width: 290px; padding: 12px; font: 13px system-ui; display: flex; flex-direction: column; gap: 8px;">
+    <button id="capture" type="button" style="padding: 8px 10px; border-radius: 8px; border: 1px solid #d4d4d8; background: #18181b; color: #fff; font-weight: 600; cursor: pointer;">
+      Đọc trang sản phẩm đang mở
+    </button>
+    <button id="open-sidepanel" type="button" style="padding: 8px 10px; border-radius: 8px; border: 0; background: #7c3aed; color: #fff; font-weight: 600; cursor: pointer;">
+      Mở Side Panel Flow Sidekick (0 token)
+    </button>
+    <p id="status" role="status" style="margin: 4px 0 0; color: #52525b; font-size: 12px;">
+      Mở Dashboard Studio &amp; trang sản phẩm để nhập, hoặc mở Side Panel khi dùng Google Flow / Whisk.
+    </p>
     <script type="module" src="popup.js"></script>
   </body>
 </html>

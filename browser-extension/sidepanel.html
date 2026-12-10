@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Xu Flow Sidekick</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 14px;
+        font: 13px/1.45 system-ui, -apple-system, sans-serif;
+        background: #130f26;
+        color: #f3ecff;
+      }
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding-bottom: 10px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+        margin-bottom: 12px;
+      }
+      .title { font-weight: 700; font-size: 14px; color: #fff; }
+      .sub { font-size: 11px; color: #c4b5fd; }
+      .card {
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 12px;
+        padding: 10px;
+        margin-bottom: 10px;
+      }
+      .card.done {
+        border-color: rgba(52, 211, 153, 0.45);
+        background: rgba(16, 185, 129, 0.08);
+      }
+      .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .btn-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+      button {
+        cursor: pointer;
+        border: 0;
+        border-radius: 8px;
+        padding: 6px 10px;
+        font-size: 11px;
+        font-weight: 600;
+        color: #fff;
+        background: #7c3aed;
+      }
+      button:hover { background: #6d28d9; }
+      button.secondary {
+        background: rgba(255, 255, 255, 0.12);
+        color: #f3ecff;
+      }
+      button.secondary:hover { background: rgba(255, 255, 255, 0.2); }
+      button.emerald { background: #059669; }
+      button.emerald:hover { background: #047857; }
+      .badge {
+        display: inline-block;
+        font-size: 10px;
+        padding: 2px 6px;
+        border-radius: 999px;
+        background: rgba(167, 139, 250, 0.2);
+        color: #ddd6fe;
+      }
+      .thumb {
+        width: 44px;
+        height: 58px;
+        object-fit: cover;
+        border-radius: 6px;
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        flex-shrink: 0;
+      }
+      .toast {
+        position: fixed;
+        bottom: 12px;
+        left: 12px;
+        right: 12px;
+        background: #10b981;
+        color: #052e16;
+        font-weight: 700;
+        font-size: 12px;
+        padding: 8px 10px;
+        border-radius: 10px;
+        text-align: center;
+        display: none;
+      }
+      .empty {
+        text-align: center;
+        padding: 28px 12px;
+        color: #c4b5fd;
+        border: 1px dashed rgba(255, 255, 255, 0.2);
+        border-radius: 12px;
+      }
+      label.check {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        font-weight: 700;
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="header">
+      <div>
+        <div class="title">Xu Flow Sidekick</div>
+        <div class="sub">Chrome Side Panel · 0 Token · Hỗ trợ Flow / Whisk</div>
+      </div>
+    </div>
+    <div id="root"></div>
+    <div id="toast" class="toast"></div>
+    <script type="module" src="sidepanel.js"></script>
+  </body>
+</html>
+

@@ -1,11 +1,14 @@
-# Nhập sản phẩm vào Xu Studio
+# Xu Studio — Nhập sản phẩm & Flow Sidekick (0 Token)
 
-1. Trong Chrome hoặc Edge, mở trang quản lý tiện ích, bật **Chế độ nhà phát triển**, chọn **Tải tiện ích đã giải nén** và trỏ đến thư mục `browser-extension`.
-2. Mở Dashboard Studio và trang chi tiết sản phẩm Shopee, TikTok Shop hoặc Facebook Marketplace trong cùng trình duyệt.
-3. Trên tab sản phẩm, bấm biểu tượng **Xu Studio — Nhập sản phẩm** rồi chọn **Đọc trang sản phẩm đang mở**.
-4. Quay lại Dashboard, mở **Tạo chiến dịch mới**. Có thể dán link gốc hoặc link affiliate để giữ đường dẫn đó. Bấm **Đọc dữ liệu đã gửi**, kiểm tra tên và URL đã đọc, rồi bấm **Điền vào form**.
-5. Kiểm tra nhóm hàng, giá, thông số và ảnh. Bổ sung ảnh thủ công nếu ảnh trên trang không tải được. Chọn **Lưu & Phân tích ngay** để chạy Agent 02.
+## Cài đặt / Cập nhật tiện ích
+1. Trong Chrome hoặc Edge, mở `chrome://extensions`, bật **Chế độ nhà phát triển**, chọn **Tải tiện ích đã giải nén** (hoặc bấm nút **Tải lại / Reload** nếu đã cài trước đó) và trỏ tới thư mục `browser-extension`.
 
-Dữ liệu chờ nhập nằm trong phiên của tab Dashboard và có thể đọc trong 30 phút. Tiện ích sử dụng dữ liệu sản phẩm và ảnh được trang cung cấp. Nguồn ảnh giới hạn ở các CDN của sàn đã cấu hình. Các trường trống có thể bổ sung trực tiếp trong form.
+## Chế độ 1 — Nhập sản phẩm từ Shopee / TikTok Shop / Facebook Marketplace
+1. Mở Dashboard Studio (`https://ai-agent-aki.vercel.app/` hoặc `http://localhost:3000`) và trang chi tiết sản phẩm trong cùng trình duyệt.
+2. Trên tab sản phẩm, bấm icon Extension → chọn **Đọc trang sản phẩm đang mở**.
+3. Quay lại Dashboard, mở **Tạo chiến dịch mới** → bấm **Đọc dữ liệu đã gửi** → **Điền vào form** → chọn **Lưu & Phân tích (Thường)** hoặc **Tạo & Chạy nhanh (Autopilot)**.
 
-Địa chỉ Dashboard được cấu hình cho production và môi trường dev tại `http://localhost:3000`.
+## Chế độ 2 — Xu Flow Sidekick (Chrome Side Panel cho Google Flow / Whisk)
+1. Trong **Studio → Bước 4 (Video Veo 3)**, bấm nút **Gửi sang Extension Side Panel**.
+2. Chuyển sang tab **Google Flow / Whisk / Gemini**, bấm icon Extension → chọn **Mở Side Panel Flow Sidekick**.
+3. Thanh Side Panel sẽ ghim gọn bên phải màn hình (không tự đóng khi click vào ô nhập prompt): hỗ trợ **1-click Copy Image Prompt**, **1-click Copy Veo 3 Prompt**, **Tải nhanh ảnh Keyframe / Master Try-on**, và đánh dấu tích xanh tiến độ từng cảnh `SC-01..06`.

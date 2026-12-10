@@ -194,6 +194,8 @@ export interface VisualEditorStudioProps {
   onBeforeExport?: () => Promise<void>;
   onApplySmartAudioPreset: () => void;
   onFinalSaved: (finalMp4Url: string | null) => void;
+  autoExportTrigger?: number;
+  autoSaveToCloudAfterExport?: boolean;
 }
 
 const COLOR_PRESET_OPTIONS = COLOR_PRESET_DEFS;
@@ -950,6 +952,8 @@ export function VisualEditorStudio({
   onBeforeExport,
   onApplySmartAudioPreset,
   onFinalSaved,
+  autoExportTrigger = 0,
+  autoSaveToCloudAfterExport = false,
 }: VisualEditorStudioProps) {
   const [ordered, setOrdered] = useState<PipelineSceneInput[]>(() => {
     const savedList = savedVisualConfig?.orderedScenes;
@@ -2197,7 +2201,14 @@ export function VisualEditorStudio({
       const objectUrl = URL.createObjectURL(blob);
       setLocalOutputBlob(blob);
       setLocalOutputUrl(objectUrl);
-      setProgressText("Hoàn tất! Video 9:16 sẵn sàng tải xuống hoặc lưu R2.");
+
+      if (autoSaveToCloudAfterExport) {
+        setProgressText("Đã xuất MP4 xong! Đang tự động lưu lên Cloud R2...");
+        await uploadRenderedBlobToCloud(blob);
+        setProgressText("Hoàn tất! Video 9:16 đã xuất & tự động lưu lên Cloud R2.");
+      } else {
+        setProgressText("Hoàn tất! Video 9:16 sẵn sàng tải xuống hoặc lưu R2.");
+      }
     } catch (e) {
       if (e instanceof FFmpegJobCancelledError) {
         setProgressText("Đã hủy render. Bạn có thể chỉnh lại và bấm Xuất MP4.");
@@ -2223,16 +2234,13 @@ export function VisualEditorStudio({
     await activeJobRef.current.cancel();
   }
 
-  async function handleSaveToCloud() {
-    if (!localOutputBlob) return;
+  async function uploadRenderedBlobToCloud(blob: Blob) {
     setUploadingBlob(true);
     setError(null);
     try {
-      const file = new File(
-        [localOutputBlob],
-        `final-tiktok-${briefId}.mp4`,
-        { type: "video/mp4" }
-      );
+      const file = new File([blob], `final-tiktok-${briefId}.mp4`, {
+        type: "video/mp4",
+      });
       const url = await uploadFileToServer(file, "final");
       const res = await fetch("/api/producer/final", {
         method: "POST",
@@ -2247,6 +2255,25 @@ export function VisualEditorStudio({
       setUploadingBlob(false);
     }
   }
+
+  async function handleSaveToCloud() {
+    if (!localOutputBlob) return;
+    await uploadRenderedBlobToCloud(localOutputBlob);
+  }
+
+  const lastHandledAutoExportRef = useRef<number>(0);
+  useEffect(() => {
+    if (
+      autoExportTrigger > 0 &&
+      autoExportTrigger !== lastHandledAutoExportRef.current
+    ) {
+      lastHandledAutoExportRef.current = autoExportTrigger;
+      const timer = setTimeout(() => {
+        void handleExport();
+      }, 220);
+      return () => clearTimeout(timer);
+    }
+  }, [autoExportTrigger]);
 
   async function handleDeleteSavedFinal() {
     setDeletingFinal(true);

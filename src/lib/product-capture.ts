@@ -11,6 +11,9 @@ export const productCaptureSchema = z.object({
   images: z.array(z.string().max(1_140_000).regex(
     /^data:image\/(?:jpeg|png|webp|avif);base64,[A-Za-z0-9+/]+=*$/
   )).max(3),
+  specImages: z.array(z.string().max(1_140_000).regex(
+    /^data:image\/(?:jpeg|png|webp|avif);base64,[A-Za-z0-9+/]+=*$/
+  )).max(2).optional().default([]),
   capturedAt: z.number().min(0),
 });
 

@@ -99,6 +99,7 @@ export interface StylingAccessoryItem {
   affiliateUrl?: string | null;
   imageUrl?: string | null;
   priceNote?: string | null;
+  wardrobeItemId?: number | null;
 }
 
 export function detectMarketplacePlatform(url?: string | null): MarketplacePlatform {
@@ -348,6 +349,7 @@ export interface TryOnQaReport {
   criteriaDetails?: TryOnQaCriteriaDetails;
   issues: string[];
   verdict: string;
+  fullFixedPrompt?: string | null;
 }
 
 export type SceneVideoStatus =

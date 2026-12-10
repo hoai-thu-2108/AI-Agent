@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { desc } from "drizzle-orm";
 import { getDb } from "@/db";
-import { products, videoBriefs, videoAssets } from "@/db/schema";
+import { kocWardrobe, products, videoBriefs, videoAssets } from "@/db/schema";
 import { analyzeProductWithVision } from "@/lib/ai/product-analyst";
+import { matchStylingWithWardrobe } from "@/lib/wardrobe-match";
 import {
   detectMarketplacePlatform,
   type ProductCategory,
@@ -117,7 +118,7 @@ export async function POST(request: Request) {
 
     const initialColor =
       analysis?.availableColors?.[0] || analysis?.colorPalette?.[0] || null;
-    const initialStyling: StylingAccessoryItem[] = (
+    const rawInitialStyling: StylingAccessoryItem[] = (
       analysis?.recommendedStyling ?? []
     ).map((item, idx) => ({
       id: `style-${Date.now()}-${idx}`,
@@ -132,6 +133,13 @@ export async function POST(request: Request) {
     }));
 
     const db = getDb();
+    const wardrobeItems = await db.select().from(kocWardrobe).catch(() => []);
+    const initialStyling = matchStylingWithWardrobe(
+      rawInitialStyling,
+      wardrobeItems,
+      platform
+    );
+
     const [created] = await db
       .insert(products)
       .values({

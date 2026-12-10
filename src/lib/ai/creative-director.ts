@@ -587,3 +587,152 @@ ${getVeoPromptCraftSkill(params.category, {
     beatSyncCue: params.scene.beatSyncCue?.trim() || matchedSlice?.beatSyncCue || undefined,
   };
 }
+
+const BriefRepairSchema = z.object({
+  hook3s: z.string().describe("Hook 3s đã sửa hết lỗi văn mẫu AI / sai chỉ số KOC"),
+  cta: z.string().describe("CTA cuối video đã sửa hết lỗi văn mẫu AI"),
+  voiceoverScript: z
+    .string()
+    .describe("Lời thoại/voiceover tổng đã sửa sạch (để trống nếu visual_music_only)"),
+  patchedScenes: z
+    .array(
+      z.object({
+        sceneNumber: z.number().int().min(1).max(6),
+        shotType: z.string(),
+        voice: z.string(),
+        onScreenText: z.string(),
+        imagePrompt: z.string(),
+        veoVideoPrompt: z.string(),
+      })
+    )
+    .describe("Chỉ trả về các cảnh có lỗi cần sửa; giữ nguyên cảnh đã đạt chuẩn"),
+  repairSummaryVi: z
+    .string()
+    .describe("Tóm tắt 1 câu tiếng Việt những lỗi đã sửa"),
+});
+
+/**
+ * Self-Healing Script Critic (Agent 03b)
+ * Repairs ONLY the issues flagged by Skill 07 (script-critic) so token usage stays minimal (~1.5k-2.5k).
+ */
+export async function repairBriefIssues(params: {
+  productName: string;
+  kocName: string;
+  kocHeightCm?: number | null;
+  kocWeightKg?: number | null;
+  deliveryMode: DeliveryMode;
+  asmrPreset?: AsmrPreset | null;
+  hook3s: string;
+  cta: string;
+  voiceoverScript: string;
+  scenes: VideoBriefScene[];
+  hardFailures: string[];
+  suggestions: string[];
+}): Promise<{
+  hook3s: string;
+  cta: string;
+  voiceoverScript: string;
+  scenes: VideoBriefScene[];
+  repairedSceneNumbers: number[];
+  repairSummaryVi: string;
+}> {
+  const google = getGoogleProvider("creative");
+  const heightCm = params.kocHeightCm || 167;
+  const weightKg = params.kocWeightKg || 48;
+  const heightText = `${Math.floor(heightCm / 100)}m${String(heightCm % 100).padStart(2, "0")}`;
+
+  const compactScenes = params.scenes.map((s) => ({
+    sceneNumber: s.sceneNumber,
+    title: s.title,
+    durationSec: s.durationSec,
+    speakingMode: s.speakingMode || "silent_broll",
+    shotType: s.shotType,
+    voice: s.voice || "",
+    onScreenText: s.onScreenText || "",
+    imagePrompt: s.imagePrompt,
+    veoVideoPrompt: s.veoVideoPrompt,
+  }));
+
+  const { object } = await runWithModelFallback(
+    AI_MODELS.creative,
+    (modelId, signal) =>
+      generateObject({
+        model: google(modelId),
+        maxRetries: 0,
+        abortSignal: signal,
+        schema: BriefRepairSchema,
+        prompt: `You are Agent 03b — Precision Script Repair Editor for Vietnamese KOC "${params.kocName}" (${heightText} / ${weightKg}kg, giọng Hà Nội tự nhiên anti-hype).
+Your ONLY job is to fix the exact Quality Gate issues listed below while preserving the original concept, product accuracy, and clean scenes.
+
+=== CONTEXT ===
+- Product: ${params.productName}
+- Delivery Mode: ${params.deliveryMode}
+- ASMR Preset: ${params.asmrPreset || "none"}
+- KOC Real Stats Lock: ${heightText} / ${weightKg}kg (NEVER mention 1m5x, "nấm lùn", "chân ngắn").
+
+=== QUALITY GATE ISSUES TO FIX ===
+Hard Failures (MUST FIX 100%):
+${params.hardFailures.length > 0 ? params.hardFailures.map((f, i) => `${i + 1}. ${f}`).join("\n") : "(None)"}
+
+Suggestions (FIX IF APPLICABLE):
+${params.suggestions.length > 0 ? params.suggestions.map((s, i) => `${i + 1}. ${s}`).join("\n") : "(None)"}
+
+=== CURRENT BRIEF ===
+- hook3s: "${params.hook3s}"
+- cta: "${params.cta}"
+- voiceoverScript: "${params.voiceoverScript}"
+- scenes: ${JSON.stringify(compactScenes)}
+
+=== STRICT REPAIR RULES ===
+1. Anti-AI Copy: Remove ALL clichés ("xin chào mọi người", "hôm nay mình sẽ giới thiệu", "siêu phẩm", "không thể bỏ qua", "lựa chọn hoàn hảo", "nhanh tay sở hữu", "tuyệt vời nhất"). Use natural casual Hanoi Gen-Z Vietnamese.
+2. If deliveryMode is "veo_talking_head":
+   - Every scene with speakingMode="veo_lip_sync" MUST have **18–24 pure Vietnamese words** (hard cap 26 words, minimum 14 words).
+   - ZERO English words or abbreviations in spoken \`voice\` (replace "2xx/5xx" → "hai trăm mấy/năm trăm mấy", "ko" → "không", "ce" → "chị em", "OOTD" → "bộ đồ", "freesize" → "một cỡ", "basic" → "đơn giản", "mix & match" → "phối đồ", "hack dáng" → "tôn dáng", "KOC" → "mình").
+   - Every speaking scene MUST have chest-up medium close-up framing in \`shotType\` and \`imagePrompt\` (e.g. "vertical 9:16 eye-level medium close-up (chest-up framing)"). Remove any "full-body" / "head-to-toe" / "toàn thân" from lip-sync scenes.
+   - Sync the exact repaired Vietnamese line into \`veoVideoPrompt\` as \`Dialogue (Vietnamese): "<exact repaired voice>"\` and ensure \`[VOICE DNA LOCK\` is present.
+3. If deliveryMode is "visual_music_only":
+   - \`voiceoverScript\` and every scene \`voice\` MUST be empty "".
+   - Ensure Scene 1 has concise \`onScreenText\` (3–10 words).
+4. Keep \`imagePrompt\` and \`veoVideoPrompt\` rich and faithful to the original scene (only patch the broken constraints; do NOT shorten or strip product/background/styling locks).
+5. In \`patchedScenes\`, return ONLY scenes that actually changed.`,
+      }),
+    { label: "Agent03b-ScriptRepair", perModelTimeoutMs: 22_000 }
+  );
+
+  const patchMap = new Map(object.patchedScenes.map((p) => [p.sceneNumber, p]));
+  const mergedScenes: VideoBriefScene[] = params.scenes.map((scene) => {
+    const patch = patchMap.get(scene.sceneNumber);
+    if (!patch) return scene;
+    return {
+      ...scene,
+      shotType: patch.shotType.trim() || scene.shotType,
+      voice:
+        params.deliveryMode === "visual_music_only"
+          ? ""
+          : patch.voice.trim(),
+      onScreenText: patch.onScreenText.trim(),
+      imagePrompt: patch.imagePrompt.trim() || scene.imagePrompt,
+      veoVideoPrompt: patch.veoVideoPrompt.trim() || scene.veoVideoPrompt,
+    };
+  });
+
+  const finalVoiceoverScript =
+    params.deliveryMode === "visual_music_only"
+      ? ""
+      : params.deliveryMode === "veo_talking_head"
+        ? mergedScenes
+            .filter((s) => s.speakingMode === "veo_lip_sync" && s.voice?.trim())
+            .map((s) => s.voice!.trim())
+            .join(" ")
+        : object.voiceoverScript.trim() || params.voiceoverScript;
+
+  return {
+    hook3s: object.hook3s.trim() || params.hook3s,
+    cta: object.cta.trim() || params.cta,
+    voiceoverScript: finalVoiceoverScript,
+    scenes: mergedScenes,
+    repairedSceneNumbers: object.patchedScenes.map((p) => p.sceneNumber),
+    repairSummaryVi:
+      object.repairSummaryVi.trim() || "Đã tự động sửa các lỗi kịch bản theo Quality Gate.",
+  };
+}

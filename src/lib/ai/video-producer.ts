@@ -83,6 +83,11 @@ const TryOnQaSchema = z.object({
   verdict: z
     .string()
     .describe("Kết luận ngắn gọn bằng tiếng Việt: nên duyệt hay tạo lại"),
+  fullFixedPrompt: z
+    .string()
+    .describe(
+      "Nếu overallScore < 85 hoặc có bất kỳ lỗi nào: viết 1 FULL FIXED PROMPT tiếng Anh hoàn chỉnh (ready-to-paste vào Google Flow / Whisk) để tạo lại TỪ ĐẦU bằng Ảnh KOC gốc + Ảnh sản phẩm gốc (tuyệt đối KHÔNG sửa đè lên ảnh lỗi), đã vá chặt toàn bộ các điểm sai lệch về mặt KOC, họa tiết, form dáng, màu sắc và đồ phối. Để chuỗi rỗng nếu ảnh đã đạt chuẩn >= 85 không có lỗi."
+    ),
 });
 
 async function fetchStylingReferenceImages(
@@ -376,7 +381,8 @@ ${params.productAnalysis.patternAndDesignLock.map((i) => `- ${i}`).join("\n")}${
 ${getQaDefectRubricSkill(params.productCategory || "clothing", hasStylingItems)}
 
 Hãy chấm điểm trung thực (0-100) cho độ giống KOC (kocIdentityMatch), độ khớp họa tiết/đường may (patternAndPrintMatch), phom dáng (silhouetteAndCutMatch), màu sắc (colorAccuracy)${hasStylingItems ? ", và độ khớp đồ phối & phụ kiện (stylingAndAccessoriesMatch)" : ""}.
-Điền đầy đủ "criteriaDetails" gồm score, reason (tiếng Việt nếu score < 100, chuỗi rỗng nếu 100) và fixPrompt (tiếng Anh ngắn gọn để ghép thẳng vào prompt tạo lại nếu score < 100, chuỗi rỗng nếu 100).`,
+Điền đầy đủ "criteriaDetails" gồm score, reason (tiếng Việt nếu score < 100, chuỗi rỗng nếu 100) và fixPrompt (tiếng Anh ngắn gọn để ghép thẳng vào prompt tạo lại nếu score < 100, chuỗi rỗng nếu 100).
+ĐẶC BIỆT (Cách 1 — Full Fixed Prompt): Nếu overallScore < 85 hoặc có lỗi, hãy viết "fullFixedPrompt" là một prompt tiếng Anh ĐẦY ĐỦ, hoàn chỉnh, copy dán thẳng vào Google Flow / Whisk cùng Ảnh KOC gốc + Ảnh sản phẩm gốc để tạo lại từ đầu (KHÔNG dùng ảnh Try-on lỗi làm tham chiếu), khóa chặt Product Lock ("${params.productAnalysis.englishProductLockPrompt}") và nhấn mạnh sửa chính xác từng lỗi vừa phát hiện.`,
               },
               {
                 type: "image",
@@ -481,6 +487,7 @@ Hãy chấm điểm trung thực (0-100) cho độ giống KOC (kocIdentityMatch
     criteriaDetails: normalizedDetails,
     issues: object.issues,
     verdict: object.verdict,
+    fullFixedPrompt: object.fullFixedPrompt?.trim() || null,
   };
 }
 

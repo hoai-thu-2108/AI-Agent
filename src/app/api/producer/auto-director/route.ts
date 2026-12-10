@@ -9,7 +9,7 @@ export const maxDuration = 60;
 
 export async function POST(req: Request) {
   try {
-    const body = (await req.json()) as { briefId?: number };
+    const body = (await req.json()) as { briefId?: number; skipVision?: boolean };
     const briefId = Number(body?.briefId);
     if (!Number.isFinite(briefId) || briefId <= 0) {
       return NextResponse.json({ error: "Thiếu briefId hợp lệ." }, { status: 400 });
@@ -84,6 +84,7 @@ export async function POST(req: Request) {
       recentBgmUrls,
       currentRevision: existingConfig?.revision ?? 0,
       existingV2: existingConfig?.v2,
+      skipVision: Boolean(body?.skipVision),
     });
 
     // Persist selected BGM back to brief if resolved
