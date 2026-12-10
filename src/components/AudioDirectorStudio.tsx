@@ -9,7 +9,6 @@ import {
   Loader2,
   Lock,
   Mic,
-  Music,
   Play,
   RotateCcw,
   Scissors,
@@ -186,7 +185,6 @@ export function AudioDirectorStudio({
   const [savingToR2, setSavingToR2] = useState(false);
   const [newTrackTitle, setNewTrackTitle] = useState("");
   const [newTrackMood, setNewTrackMood] = useState(MOOD_TAGS[0]);
-  const [deletingTrackId, setDeletingTrackId] = useState<number | null>(null);
 
   // Mục 8: 8s/15s Chorus Trimmer
   const [showChorusTool, setShowChorusTool] = useState(false);
@@ -647,20 +645,6 @@ export function AudioDirectorStudio({
       audioBeatMap: beatMap,
     });
     setStatusMsg(`Đã nạp nhạc R2: ${track.title}${beatMap ? ` (${beatMap.bpm} BPM · Drop ${beatMap.beatDropSec}s)` : ""}`);
-  }
-
-  async function handleDeleteLibraryTrack(trackId: number) {
-    setDeletingTrackId(trackId);
-    setError(null);
-    try {
-      const res = await fetch(`/api/bgm?id=${trackId}`, { method: "DELETE" });
-      if (!res.ok) throw new Error("Xóa track khỏi Kho Nhạc thất bại.");
-      setBgmLibrary((prev) => prev.filter((t) => t.id !== trackId));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Lỗi xóa track.");
-    } finally {
-      setDeletingTrackId(null);
-    }
   }
 
   function handleAdjustBeatDrop(nextSec: number) {
