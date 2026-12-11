@@ -201,6 +201,13 @@ export async function POST(request: Request) {
       if (!productImageUrl) {
         return NextResponse.json({ error: "Không tìm thấy ảnh tham chiếu của sản phẩm." }, { status: 400 });
       }
+      const existingSceneAsset = asset?.sceneAssets.find(
+        (entry) => entry.sceneNumber === body.sceneNumber
+      );
+      const preferHighQuality = Boolean(
+        existingSceneAsset?.qaReport && !existingSceneAsset.qaReport.passed
+      );
+
       angleImageUrl = await generateSceneAngleImage({
         masterTryOnUrl: referenceUrl,
         kocFaceUrl: koc.faceImageUrl,
@@ -215,6 +222,7 @@ export async function POST(request: Request) {
         backgroundImageUrl: isLookbook ? null : brief.backgroundImageUrl,
         backgroundLabel: brief.backgroundLabel,
         scene,
+        preferHighQuality,
       });
     }
 

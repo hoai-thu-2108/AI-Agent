@@ -8,6 +8,11 @@ import {
   runWithModelFallback,
 } from "./clients";
 import { getQaDefectRubricSkill, getTryOnPromptCraftSkill } from "./skills";
+import {
+  generateCloudflareFluxImage,
+  isCloudflareImageConfigured,
+  type CloudflareFluxReferenceImage,
+} from "./cloudflare-image";
 import { fetchMediaAsBase64, uploadMediaBuffer } from "@/lib/storage";
 import { getScenarioMeta } from "@/lib/concept-library";
 import type {
@@ -190,7 +195,6 @@ export async function generateMasterTryOnImage(params: {
   previousQaIssues?: string[];
   regenerationNotes?: string;
 }): Promise<string> {
-  const ai = getGenAiClient();
   const scenarioMeta = getScenarioMeta(params.scenario);
   const stylingItems = params.stylingItems ?? [];
 
@@ -267,42 +271,128 @@ ${settingRuleNum}. CONSISTENT SETTING & LIGHTING (${params.backgroundLabel || sc
    Vertical 9:16 framing, sharp focus on garment texture and patterns, full-body shot from head to toe.
    ${getTryOnPromptCraftSkill(params.productCategory || "clothing")}${feedbackBlock}`;
 
-  const response = await ai.models.generateContent({
-    model: AI_MODELS.image,
-    contents: [
+  // 1) Primary: Cloudflare Workers AI FLUX.2 (flux-2-klein-9b default; flux-2-dev on QA repair)
+  let cloudflareError: string | null = null;
+  if (isCloudflareImageConfigured()) {
+    const cfRefs: CloudflareFluxReferenceImage[] = [
       {
-        role: "user",
-        parts: [
-          { text: prompt },
-          { inlineData: { data: kocBody.data, mimeType: kocBody.mimeType } },
-          { inlineData: { data: kocFace.data, mimeType: kocFace.mimeType } },
-          ...extraImgs.map((img) => ({
-            inlineData: { data: img.data, mimeType: img.mimeType },
-          })),
-          ...productImages.map((img) => ({
-            inlineData: { data: img.data, mimeType: img.mimeType },
-          })),
-          ...stylingRefs.map((ref) => ({
-            inlineData: { data: ref.media.data, mimeType: ref.media.mimeType },
-          })),
-          ...(bgImage
-            ? [{ inlineData: { data: bgImage.data, mimeType: bgImage.mimeType } }]
-            : []),
-        ],
+        data: kocBody.data,
+        mimeType: kocBody.mimeType,
+        role: "Fixed KOC full-body reference (exact person, height, body proportions)",
       },
-    ],
-    config: {
-      responseModalities: ["TEXT", "IMAGE"],
-    },
-  });
+      {
+        data: kocFace.data,
+        mimeType: kocFace.mimeType,
+        role: "Fixed KOC face reference (exact eyes, nose, lips, skin tone, hair)",
+      },
+    ];
+    if (productImages[0]) {
+      cfRefs.push({
+        data: productImages[0].data,
+        mimeType: productImages[0].mimeType,
+        role: "REAL hero fashion product to dress the KOC in (preserve 100% exact pattern, color, cut, details)",
+      });
+    }
+    if (bgImage) {
+      cfRefs.push({
+        data: bgImage.data,
+        mimeType: bgImage.mimeType,
+        role: `LOCKED room/background reference (${params.backgroundLabel || "KOC Room"}) — preserve exact walls, floor, furniture & natural light`,
+      });
+    } else if (productImages[1]) {
+      cfRefs.push({
+        data: productImages[1].data,
+        mimeType: productImages[1].mimeType,
+        role: "Secondary angle/detail photo of the same hero fashion product",
+      });
+    } else if (stylingRefs[0]) {
+      cfRefs.push({
+        data: stylingRefs[0].media.data,
+        mimeType: stylingRefs[0].media.mimeType,
+        role: `Paired styling accessory reference (${stylingRefs[0].item.name})`,
+      });
+    }
 
-  const { buffer, mimeType } = extractInlineImageFromGenAiResponse(response);
-  return uploadMediaBuffer({
-    buffer,
-    filename: "master-tryon.png",
-    folder: "tryon",
-    contentType: mimeType,
-  });
+    const isQaRepair = Boolean(
+      (params.previousQaIssues && params.previousQaIssues.length > 0) ||
+        params.regenerationNotes?.trim()
+    );
+
+    try {
+      const cfResult = await generateCloudflareFluxImage({
+        prompt,
+        referenceImages: cfRefs,
+        width: 768,
+        height: 1344,
+        preferHighQuality: isQaRepair,
+        label: "Agent04a-MasterTryOn",
+      });
+      console.info(
+        `[Agent04a-MasterTryOn] Generated via Cloudflare ${cfResult.model} (${cfRefs.length} refs)`
+      );
+      const ext = cfResult.mimeType.includes("png") ? "png" : "jpg";
+      return uploadMediaBuffer({
+        buffer: cfResult.buffer,
+        filename: `master-tryon.${ext}`,
+        folder: "tryon",
+        contentType: cfResult.mimeType,
+      });
+    } catch (err) {
+      cloudflareError = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `[Agent04a-MasterTryOn] Cloudflare FLUX.2 failed (${cloudflareError.slice(0, 180)}), falling back to Gemini ${AI_MODELS.image}...`
+      );
+    }
+  }
+
+  // 2) Fallback: Gemini Image (gemini-3.1-flash-image)
+  try {
+    const ai = getGenAiClient();
+    const response = await ai.models.generateContent({
+      model: AI_MODELS.image,
+      contents: [
+        {
+          role: "user",
+          parts: [
+            { text: prompt },
+            { inlineData: { data: kocBody.data, mimeType: kocBody.mimeType } },
+            { inlineData: { data: kocFace.data, mimeType: kocFace.mimeType } },
+            ...extraImgs.map((img) => ({
+              inlineData: { data: img.data, mimeType: img.mimeType },
+            })),
+            ...productImages.map((img) => ({
+              inlineData: { data: img.data, mimeType: img.mimeType },
+            })),
+            ...stylingRefs.map((ref) => ({
+              inlineData: { data: ref.media.data, mimeType: ref.media.mimeType },
+            })),
+            ...(bgImage
+              ? [{ inlineData: { data: bgImage.data, mimeType: bgImage.mimeType } }]
+              : []),
+          ],
+        },
+      ],
+      config: {
+        responseModalities: ["TEXT", "IMAGE"],
+      },
+    });
+
+    const { buffer, mimeType } = extractInlineImageFromGenAiResponse(response);
+    return uploadMediaBuffer({
+      buffer,
+      filename: "master-tryon.png",
+      folder: "tryon",
+      contentType: mimeType,
+    });
+  } catch (geminiErr) {
+    if (cloudflareError) {
+      const geminiMsg = geminiErr instanceof Error ? geminiErr.message : String(geminiErr);
+      throw new Error(
+        `Không thể tạo ảnh Master Try-on tự động (Cloudflare FLUX.2: ${cloudflareError}; Gemini fallback: ${geminiMsg.slice(0, 140)}). Bạn có thể Copy Prompt sang Google Flow / Whisk rồi Upload ảnh thủ công.`
+      );
+    }
+    throw geminiErr;
+  }
 }
 
 /**
@@ -514,8 +604,8 @@ export async function generateSceneAngleImage(params: {
   backgroundImageUrl?: string | null;
   backgroundLabel?: string | null;
   scene: VideoBriefScene;
+  preferHighQuality?: boolean;
 }): Promise<string> {
-  const ai = getGenAiClient();
   const scenarioMeta = getScenarioMeta(params.scenario);
   const stylingItems = params.stylingItems ?? [];
 
@@ -580,47 +670,153 @@ STRICT IDENTITY & GARMENT LOCKS:
 - Hero Product Lock: ${params.productAnalysis.englishProductLockPrompt}${focusStr}${stylingLockStr}
 - Never simplify, blur, or hallucinate any pattern or seam. Photorealistic 9:16 vertical shot.`;
 
-  const response = await ai.models.generateContent({
-    model: AI_MODELS.image,
-    contents: [
-      {
-        role: "user",
-        parts: [
-          { text: prompt },
+  // 1) Primary: Cloudflare Workers AI FLUX.2 (flux-2-klein-9b default; flux-2-dev on QA repair)
+  let cloudflareError: string | null = null;
+  if (isCloudflareImageConfigured()) {
+    const cfRefs: CloudflareFluxReferenceImage[] = params.lookbookBodyUrl
+      ? [
           {
-            inlineData: {
-              data: masterTryOn.data,
-              mimeType: masterTryOn.mimeType,
-            },
+            data: masterTryOn.data,
+            mimeType: masterTryOn.mimeType,
+            role: "Room Anchor / Locked background geometry, camera axis, and natural lighting ONLY (ignore any outfit/person in this image)",
           },
-          { inlineData: { data: kocFace.data, mimeType: kocFace.mimeType } },
-          ...extraImgs.map((img) => ({
-            inlineData: { data: img.data, mimeType: img.mimeType },
-          })),
           {
-            inlineData: {
-              data: productImg.data,
-              mimeType: productImg.mimeType,
-            },
+            data: kocFace.data,
+            mimeType: kocFace.mimeType,
+            role: "Fixed KOC Xu original face reference (exact facial identity & hair)",
+          },
+          ...(extraImgs[0]
+            ? [
+                {
+                  data: extraImgs[0].data,
+                  mimeType: extraImgs[0].mimeType,
+                  role: "Fixed KOC Xu full-body proportions reference (1m67 / 48kg)",
+                },
+              ]
+            : []),
+          {
+            data: productImg.data,
+            mimeType: productImg.mimeType,
+            role: "THE ONLY OUTFIT for this Look — preserve exact garments, colors, prints, textures, and accessories 100%",
+          },
+        ]
+      : [
+          {
+            data: masterTryOn.data,
+            mimeType: masterTryOn.mimeType,
+            role: "Master Try-on reference (lock person, outfit, paired styling, and room continuity — change pose & camera framing as instructed)",
+          },
+          {
+            data: kocFace.data,
+            mimeType: kocFace.mimeType,
+            role: "Fixed KOC face reference (exact facial identity)",
+          },
+          {
+            data: productImg.data,
+            mimeType: productImg.mimeType,
+            role: "Original hero product reference (exact garment pattern, stitching, cut, and color)",
           },
           ...(bgImage
-            ? [{ inlineData: { data: bgImage.data, mimeType: bgImage.mimeType } }]
-            : []),
-        ],
-      },
-    ],
-    config: {
-      responseModalities: ["TEXT", "IMAGE"],
-    },
-  });
+            ? [
+                {
+                  data: bgImage.data,
+                  mimeType: bgImage.mimeType,
+                  role: `Locked background reference (${params.backgroundLabel || "KOC Room"})`,
+                },
+              ]
+            : extraImgs[0]
+              ? [
+                  {
+                    data: extraImgs[0].data,
+                    mimeType: extraImgs[0].mimeType,
+                    role: "KOC side-angle / 3/4 facial & hair consistency reference",
+                  },
+                ]
+              : []),
+        ];
 
-  const { buffer, mimeType } = extractInlineImageFromGenAiResponse(response);
-  return uploadMediaBuffer({
-    buffer,
-    filename: `scene-${params.scene.sceneNumber}.png`,
-    folder: "angles",
-    contentType: mimeType,
-  });
+    try {
+      const cfResult = await generateCloudflareFluxImage({
+        prompt,
+        referenceImages: cfRefs,
+        width: 768,
+        height: 1344,
+        preferHighQuality: Boolean(params.preferHighQuality),
+        label: params.lookbookBodyUrl
+          ? `Agent04c-Lookbook-SC${params.scene.sceneNumber}`
+          : `Agent04c-Angle-SC${params.scene.sceneNumber}`,
+      });
+      console.info(
+        `[Agent04c-SC${params.scene.sceneNumber}] Generated via Cloudflare ${cfResult.model} (${cfRefs.length} refs)`
+      );
+      const ext = cfResult.mimeType.includes("png") ? "png" : "jpg";
+      return uploadMediaBuffer({
+        buffer: cfResult.buffer,
+        filename: `scene-${params.scene.sceneNumber}.${ext}`,
+        folder: "angles",
+        contentType: cfResult.mimeType,
+      });
+    } catch (err) {
+      cloudflareError = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `[Agent04c-SC${params.scene.sceneNumber}] Cloudflare FLUX.2 failed (${cloudflareError.slice(0, 180)}), falling back to Gemini ${AI_MODELS.image}...`
+      );
+    }
+  }
+
+  // 2) Fallback: Gemini Image (gemini-3.1-flash-image)
+  try {
+    const ai = getGenAiClient();
+    const response = await ai.models.generateContent({
+      model: AI_MODELS.image,
+      contents: [
+        {
+          role: "user",
+          parts: [
+            { text: prompt },
+            {
+              inlineData: {
+                data: masterTryOn.data,
+                mimeType: masterTryOn.mimeType,
+              },
+            },
+            { inlineData: { data: kocFace.data, mimeType: kocFace.mimeType } },
+            ...extraImgs.map((img) => ({
+              inlineData: { data: img.data, mimeType: img.mimeType },
+            })),
+            {
+              inlineData: {
+                data: productImg.data,
+                mimeType: productImg.mimeType,
+              },
+            },
+            ...(bgImage
+              ? [{ inlineData: { data: bgImage.data, mimeType: bgImage.mimeType } }]
+              : []),
+          ],
+        },
+      ],
+      config: {
+        responseModalities: ["TEXT", "IMAGE"],
+      },
+    });
+
+    const { buffer, mimeType } = extractInlineImageFromGenAiResponse(response);
+    return uploadMediaBuffer({
+      buffer,
+      filename: `scene-${params.scene.sceneNumber}.png`,
+      folder: "angles",
+      contentType: mimeType,
+    });
+  } catch (geminiErr) {
+    if (cloudflareError) {
+      const geminiMsg = geminiErr instanceof Error ? geminiErr.message : String(geminiErr);
+      throw new Error(
+        `Không thể tạo ảnh cảnh #${params.scene.sceneNumber} tự động (Cloudflare FLUX.2: ${cloudflareError}; Gemini fallback: ${geminiMsg.slice(0, 140)}). Bạn có thể Copy Prompt sang Google Flow / Whisk rồi Upload ảnh thủ công.`
+      );
+    }
+    throw geminiErr;
+  }
 }
 
 /**
