@@ -259,7 +259,7 @@ async function executeAutoEditRender(
   const { fetchFile: rawFetchFile } = await import("@ffmpeg/util");
   // Prevent Chrome ERR_CACHE_OPERATION_NOT_SUPPORTED when <video> 206 partial-range cache collides with full fetch()
   const fetchFile = async (
-    input: string | File | Blob | Uint8Array
+    input: string | File | Blob
   ): Promise<Uint8Array> => {
     if (typeof input === "string" && /^https?:\/\//i.test(input)) {
       try {
@@ -2595,7 +2595,7 @@ export async function extractAudioFromVideoFile(mp4File: File): Promise<File> {
   const { fetchFile: rawFetchFile } = await import("@ffmpeg/util");
   // Prevent Chrome ERR_CACHE_OPERATION_NOT_SUPPORTED when <video> 206 partial-range cache collides with full fetch()
   const fetchFile = async (
-    input: string | File | Blob | Uint8Array
+    input: string | File | Blob
   ): Promise<Uint8Array> => {
     if (typeof input === "string" && /^https?:\/\//i.test(input)) {
       try {
@@ -2664,7 +2664,7 @@ export async function trimAudioChorus(
   const { fetchFile: rawFetchFile } = await import("@ffmpeg/util");
   // Prevent Chrome ERR_CACHE_OPERATION_NOT_SUPPORTED when <video> 206 partial-range cache collides with full fetch()
   const fetchFile = async (
-    input: string | File | Blob | Uint8Array
+    input: string | File | Blob
   ): Promise<Uint8Array> => {
     if (typeof input === "string" && /^https?:\/\//i.test(input)) {
       try {
