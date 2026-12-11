@@ -24,10 +24,16 @@ const SLOT_OPTIONS: Array<{ id: StylingSlot; label: string }> = [
   { id: "bottom", label: "Quần / Chân váy phối" },
 ];
 
+type WardrobeItemWithUsage = KocWardrobeItem & {
+  usedCampaignCount?: number;
+  usedCampaigns?: Array<{ id: number; name: string }>;
+};
+
 export function WardrobeClient() {
-  const [items, setItems] = useState<KocWardrobeItem[]>([]);
+  const [items, setItems] = useState<WardrobeItemWithUsage[]>([]);
   const [loading, setLoading] = useState(true);
   const [slotFilter, setSlotFilter] = useState<StylingSlot | "all">("all");
+  const [usageFilter, setUsageFilter] = useState<"all" | "used" | "unused">("all");
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -86,7 +92,7 @@ export function WardrobeClient() {
     try {
       const res = await fetch("/api/wardrobe");
       const data = (await res.json()) as {
-        items?: KocWardrobeItem[];
+        items?: WardrobeItemWithUsage[];
         error?: string;
       };
       if (data.error) throw new Error(data.error);
@@ -190,14 +196,27 @@ export function WardrobeClient() {
     }
   }
 
-  const filtered = (
-    slotFilter === "all" ? items : items.filter((it) => it.slot === slotFilter)
-  ).slice().sort((a, b) =>
-    (a.name || "").localeCompare(b.name || "", "vi", {
-      numeric: true,
-      sensitivity: "base",
+  const slotFiltered =
+    slotFilter === "all" ? items : items.filter((it) => it.slot === slotFilter);
+  const usedCountInSlot = slotFiltered.filter(
+    (it) => (it.usedCampaignCount ?? 0) > 0
+  ).length;
+  const unusedCountInSlot = slotFiltered.length - usedCountInSlot;
+
+  const filtered = slotFiltered
+    .filter((it) => {
+      const isUsed = (it.usedCampaignCount ?? 0) > 0;
+      if (usageFilter === "used") return isUsed;
+      if (usageFilter === "unused") return !isUsed;
+      return true;
     })
-  );
+    .slice()
+    .sort((a, b) =>
+      (a.name || "").localeCompare(b.name || "", "vi", {
+        numeric: true,
+        sensitivity: "base",
+      })
+    );
 
   return (
     <div className="space-y-6">
@@ -377,35 +396,77 @@ export function WardrobeClient() {
       </form>
 
       {/* Filter Pills */}
-      <div className="flex flex-wrap gap-1.5">
-        <button
-          type="button"
-          onClick={() => setSlotFilter("all")}
-          className={`rounded-full px-3 py-1.5 text-xs font-semibold ${
-            slotFilter === "all"
-              ? "bg-zinc-900 text-white"
-              : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
-          }`}
-        >
-          Tất cả ({items.length})
-        </button>
-        {SLOT_OPTIONS.map((opt) => {
-          const count = items.filter((i) => i.slot === opt.id).length;
-          return (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => setSlotFilter(opt.id)}
-              className={`rounded-full px-3 py-1.5 text-xs font-semibold ${
-                slotFilter === opt.id
-                  ? "bg-violet-600 text-white"
-                  : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
-              }`}
-            >
-              {opt.label} ({count})
-            </button>
-          );
-        })}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSlotFilter("all")}
+            className={`rounded-full px-3 py-1.5 text-xs font-semibold ${
+              slotFilter === "all"
+                ? "bg-zinc-900 text-white"
+                : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+            }`}
+          >
+            Tất cả ({items.length})
+          </button>
+          {SLOT_OPTIONS.map((opt) => {
+            const count = items.filter((i) => i.slot === opt.id).length;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setSlotFilter(opt.id)}
+                className={`rounded-full px-3 py-1.5 text-xs font-semibold ${
+                  slotFilter === opt.id
+                    ? "bg-violet-600 text-white"
+                    : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                }`}
+              >
+                {opt.label} ({count})
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Usage Status Filter (Đã dùng / Chưa dùng làm video) */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 text-[11px] font-semibold text-zinc-500">
+            Trạng thái video:
+          </span>
+          <button
+            type="button"
+            onClick={() => setUsageFilter("all")}
+            className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+              usageFilter === "all"
+                ? "bg-zinc-800 text-white"
+                : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+            }`}
+          >
+            Tất cả ({slotFiltered.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setUsageFilter("unused")}
+            className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+              usageFilter === "unused"
+                ? "bg-amber-500 text-white"
+                : "border border-amber-200 bg-amber-50/70 text-amber-800 hover:bg-amber-100/70"
+            }`}
+          >
+            Chưa dùng ({unusedCountInSlot})
+          </button>
+          <button
+            type="button"
+            onClick={() => setUsageFilter("used")}
+            className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+              usageFilter === "used"
+                ? "bg-emerald-600 text-white"
+                : "border border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100/70"
+            }`}
+          >
+            Đã dùng ({usedCountInSlot})
+          </button>
+        </div>
       </div>
 
       {/* Wardrobe List */}
@@ -438,15 +499,35 @@ export function WardrobeClient() {
                   </div>
                 )}
                 <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
                     <span className="rounded bg-violet-50 px-2 py-0.5 text-[10px] font-bold text-violet-700 uppercase">
                       {SLOT_OPTIONS.find((s) => s.id === item.slot)?.label || item.slot}
                     </span>
-                    {item.priceNote && (
-                      <span className="text-[11px] font-semibold text-zinc-600">
-                        {item.priceNote}
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {item.priceNote && (
+                        <span className="text-[11px] font-semibold text-zinc-600">
+                          {item.priceNote}
+                        </span>
+                      )}
+                      {(item.usedCampaignCount ?? 0) > 0 && (
+                        <span
+                          title={
+                            item.usedCampaigns?.length
+                              ? `Đã dùng trong: ${item.usedCampaigns.map((c) => c.name).join(" • ")}`
+                              : "Đã được dùng làm video"
+                          }
+                          className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700"
+                        >
+                          <CheckCircle2 className="h-3 w-3" />
+                          <span>
+                            Đã dùng
+                            {(item.usedCampaignCount ?? 0) > 1
+                              ? ` (${item.usedCampaignCount})`
+                              : ""}
+                          </span>
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <h3 className="line-clamp-2 text-sm font-bold text-zinc-900">
                     {item.name}

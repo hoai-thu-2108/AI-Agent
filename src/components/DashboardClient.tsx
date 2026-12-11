@@ -76,7 +76,17 @@ export function DashboardClient() {
   // Create form state
   const [showForm, setShowForm] = useState(false);
   const [showLookbookForm, setShowLookbookForm] = useState(false);
-  const [wardrobeItems, setWardrobeItems] = useState<KocWardrobeItem[]>([]);
+  const [wardrobeItems, setWardrobeItems] = useState<
+    Array<
+      KocWardrobeItem & {
+        usedCampaignCount?: number;
+        usedCampaigns?: Array<{ id: number; name: string }>;
+      }
+    >
+  >([]);
+  const [lookbookUsageFilter, setLookbookUsageFilter] = useState<
+    "all" | "unused" | "used"
+  >("all");
   const [bgmTracks, setBgmTracks] = useState<
     Array<{
       id: number;
@@ -1146,81 +1156,143 @@ export function DashboardClient() {
                 để tải ảnh set đồ lên trước.
               </div>
             ) : (
-              <div className="grid max-h-[360px] gap-3 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
-                {wardrobeItems.map((item) => {
-                  const orderIndex = selectedWardrobeIds.indexOf(item.id);
-                  const isSelected = orderIndex !== -1;
-                  return (
-                    <div
-                      key={item.id}
-                      onClick={() => toggleWardrobeSelection(item.id)}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-zinc-500">
+                    Lọc trạng thái:
+                  </span>
+                  {(
+                    [
+                      { id: "all", label: `Tất cả (${wardrobeItems.length})` },
+                      {
+                        id: "unused",
+                        label: `Chưa dùng (${wardrobeItems.filter((w) => (w.usedCampaignCount ?? 0) === 0).length})`,
+                      },
+                      {
+                        id: "used",
+                        label: `Đã dùng (${wardrobeItems.filter((w) => (w.usedCampaignCount ?? 0) > 0).length})`,
+                      },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setLookbookUsageFilter(opt.id)}
                       className={cn(
-                        "cursor-pointer rounded-xl border p-2.5 transition",
-                        isSelected
-                          ? "border-fuchsia-500 bg-fuchsia-50/70 ring-1 ring-fuchsia-400"
-                          : "border-zinc-200 bg-white hover:border-zinc-300"
+                        "rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition",
+                        lookbookUsageFilter === opt.id
+                          ? opt.id === "used"
+                            ? "bg-emerald-600 text-white"
+                            : opt.id === "unused"
+                              ? "bg-amber-500 text-white"
+                              : "bg-zinc-900 text-white"
+                          : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
                       )}
                     >
-                      <div className="flex items-start gap-2.5">
-                        {item.imageUrl ? (
-                          <img
-                            src={item.imageUrl}
-                            alt={item.name}
-                            className="h-16 w-14 shrink-0 rounded-lg border border-zinc-200 object-cover"
-                          />
-                        ) : (
-                          <div className="flex h-16 w-14 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-400">
-                            <Film className="h-4 w-4" />
-                          </div>
-                        )}
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex items-center justify-between gap-1">
-                            <span
-                              className={cn(
-                                "rounded px-1.5 py-0.5 text-[10px] font-bold",
-                                item.slot === "full_set"
-                                  ? "bg-emerald-100 text-emerald-800"
-                                  : "bg-amber-100 text-amber-800"
-                              )}
-                            >
-                              {item.slot === "full_set" ? "Nguyên Set" : item.slot}
-                            </span>
-                            {isSelected && (
-                              <span className="rounded-full bg-fuchsia-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                                Look {orderIndex + 1}
-                              </span>
-                            )}
-                          </div>
-                          <div className="line-clamp-2 text-xs font-bold text-zinc-900">
-                            {item.name}
-                          </div>
-                          {item.imageUrl && (
-                            <button
-                              type="button"
-                              disabled={splittingWardrobeId !== null}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleSplitWardrobeSetInDashboard(item.id);
-                              }}
-                              className="inline-flex items-center gap-1 rounded border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-60"
-                            >
-                              {splittingWardrobeId === item.id ? (
-                                <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                              ) : (
-                                <Sparkles className="h-2.5 w-2.5" />
-                              )}
-                              <span>
-                                {splittingWardrobeId === item.id
-                                  ? "Đang tách..."
-                                  : "AI Tách / Khóa Set"}
-                              </span>
-                            </button>
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid max-h-[360px] gap-3 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
+                  {wardrobeItems
+                    .filter((item) => {
+                      const isUsed = (item.usedCampaignCount ?? 0) > 0;
+                      if (lookbookUsageFilter === "used") return isUsed;
+                      if (lookbookUsageFilter === "unused") return !isUsed;
+                      return true;
+                    })
+                    .map((item) => {
+                      const orderIndex = selectedWardrobeIds.indexOf(item.id);
+                      const isSelected = orderIndex !== -1;
+                      return (
+                        <div
+                          key={item.id}
+                          onClick={() => toggleWardrobeSelection(item.id)}
+                          className={cn(
+                            "cursor-pointer rounded-xl border p-2.5 transition",
+                            isSelected
+                              ? "border-fuchsia-500 bg-fuchsia-50/70 ring-1 ring-fuchsia-400"
+                              : "border-zinc-200 bg-white hover:border-zinc-300"
                           )}
+                        >
+                          <div className="flex items-start gap-2.5">
+                            {item.imageUrl ? (
+                              <img
+                                src={item.imageUrl}
+                                alt={item.name}
+                                className="h-16 w-14 shrink-0 rounded-lg border border-zinc-200 object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-16 w-14 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-400">
+                                <Film className="h-4 w-4" />
+                              </div>
+                            )}
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center justify-between gap-1">
+                                <span
+                                  className={cn(
+                                    "rounded px-1.5 py-0.5 text-[10px] font-bold",
+                                    item.slot === "full_set"
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : "bg-amber-100 text-amber-800"
+                                  )}
+                                >
+                                  {item.slot === "full_set" ? "Nguyên Set" : item.slot}
+                                </span>
+                                <div className="flex items-center gap-1">
+                                  {(item.usedCampaignCount ?? 0) > 0 && (
+                                    <span
+                                      title={
+                                        item.usedCampaigns?.length
+                                          ? `Đã dùng trong: ${item.usedCampaigns.map((c) => c.name).join(" • ")}`
+                                          : "Đã được dùng làm video"
+                                      }
+                                      className="rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700"
+                                    >
+                                      Đã dùng
+                                      {(item.usedCampaignCount ?? 0) > 1
+                                        ? ` (${item.usedCampaignCount})`
+                                        : ""}
+                                    </span>
+                                  )}
+                                  {isSelected && (
+                                    <span className="rounded-full bg-fuchsia-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                                      Look {orderIndex + 1}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="line-clamp-2 text-xs font-bold text-zinc-900">
+                                {item.name}
+                              </div>
+                              {item.imageUrl && (
+                                <button
+                                  type="button"
+                                  disabled={splittingWardrobeId !== null}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleSplitWardrobeSetInDashboard(item.id);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-60"
+                                >
+                                  {splittingWardrobeId === item.id ? (
+                                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                  ) : (
+                                    <Sparkles className="h-2.5 w-2.5" />
+                                  )}
+                                  <span>
+                                    {splittingWardrobeId === item.id
+                                      ? "Đang tách..."
+                                      : "AI Tách / Khóa Set"}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    </div>
-                  );
-                })}
+                      );
+                    })}
+                </div>
               </div>
             )}
           </div>

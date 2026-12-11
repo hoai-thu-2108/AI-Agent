@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { desc } from "drizzle-orm";
 import { getDb } from "@/db";
-import { kocWardrobe } from "@/db/schema";
+import { kocWardrobe, products, videoBriefs } from "@/db/schema";
 import { analyzeStylingItemWithVision } from "@/lib/ai/product-analyst";
 import {
   detectMarketplacePlatform,
@@ -29,16 +29,88 @@ function sanitizeSlot(slot?: string): StylingSlot {
 export async function GET() {
   try {
     const db = getDb();
-    const rawItems = await db
-      .select()
-      .from(kocWardrobe)
-      .orderBy(desc(kocWardrobe.createdAt));
-    const items = [...rawItems].sort((a, b) =>
-      (a.name || "").localeCompare(b.name || "", "vi", {
-        numeric: true,
-        sensitivity: "base",
-      })
-    );
+    const [rawItems, activeProducts, activeBriefs] = await Promise.all([
+      db.select().from(kocWardrobe).orderBy(desc(kocWardrobe.createdAt)),
+      db
+        .select({
+          id: products.id,
+          name: products.name,
+          stylingItems: products.stylingItems,
+          analysis: products.analysis,
+        })
+        .from(products),
+      db
+        .select({
+          productId: videoBriefs.productId,
+          scenes: videoBriefs.scenes,
+        })
+        .from(videoBriefs),
+    ]);
+
+    // Track which wardrobe items are used in existing (non-deleted) campaigns
+    const productNameById = new Map<number, string>();
+    const usageByWardrobeId = new Map<number, Map<number, string>>();
+
+    const markUsed = (wardrobeId: number, productId: number, productName: string) => {
+      if (!Number.isFinite(wardrobeId)) return;
+      let campMap = usageByWardrobeId.get(wardrobeId);
+      if (!campMap) {
+        campMap = new Map<number, string>();
+        usageByWardrobeId.set(wardrobeId, campMap);
+      }
+      campMap.set(productId, productName);
+    };
+
+    for (const prod of activeProducts) {
+      productNameById.set(prod.id, prod.name);
+
+      const styling = Array.isArray(prod.stylingItems) ? prod.stylingItems : [];
+      for (const st of styling) {
+        if (typeof st?.wardrobeItemId === "number") {
+          markUsed(st.wardrobeItemId, prod.id, prod.name);
+        }
+      }
+
+      const lbIds = prod.analysis?.lookbookConfig?.wardrobeItemIds;
+      if (Array.isArray(lbIds)) {
+        for (const wid of lbIds) {
+          if (typeof wid === "number") {
+            markUsed(wid, prod.id, prod.name);
+          }
+        }
+      }
+    }
+
+    for (const br of activeBriefs) {
+      const prodName = productNameById.get(br.productId);
+      if (!prodName) continue;
+      const scenes = Array.isArray(br.scenes) ? br.scenes : [];
+      for (const sc of scenes) {
+        if (typeof sc?.assignedWardrobeItemId === "number") {
+          markUsed(sc.assignedWardrobeItemId, br.productId, prodName);
+        }
+      }
+    }
+
+    const items = [...rawItems]
+      .sort((a, b) =>
+        (a.name || "").localeCompare(b.name || "", "vi", {
+          numeric: true,
+          sensitivity: "base",
+        })
+      )
+      .map((item) => {
+        const campMap = usageByWardrobeId.get(item.id);
+        const usedCampaigns = campMap
+          ? Array.from(campMap.entries()).map(([id, name]) => ({ id, name }))
+          : [];
+        return {
+          ...item,
+          usedCampaignCount: usedCampaigns.length,
+          usedCampaigns,
+        };
+      });
+
     return NextResponse.json({ items });
   } catch (error) {
     const message =
