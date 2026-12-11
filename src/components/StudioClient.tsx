@@ -2845,6 +2845,8 @@ export function StudioClient({ productId }: { productId: number }) {
                       productId: product.id,
                       briefId: activeBrief.id,
                       lookbookConfig: cfg,
+                      makeupPresetId,
+                      hairPresetId,
                     }),
                   });
                   const raw = await res.text();
@@ -4352,8 +4354,8 @@ export function StudioClient({ productId }: { productId: number }) {
               activeAsset={activeAsset}
               lookbookConfig={resolveLookbookConfig(product)!}
               stylingItems={product.stylingItems ?? []}
-              makeupPresetId={activeBrief.makeupPresetId || makeupPresetId}
-              hairPresetId={activeBrief.hairPresetId || hairPresetId}
+              makeupPresetId={makeupPresetId || activeBrief.makeupPresetId || "daily_clean"}
+              hairPresetId={hairPresetId || activeBrief.hairPresetId || "straight_wispy"}
               nailPresetId={
                 resolveLookbookConfig(product)?.nailPresetId ||
                 nailPresetId ||

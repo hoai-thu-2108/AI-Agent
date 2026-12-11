@@ -883,10 +883,11 @@ export function LookbookStep3ImagesPanel({
       `=== NON-NEGOTIABLE 100% EXACT KOC FACE IDENTITY, HAIR, MAKEUP & NAILS LOCK (HIGHEST PRIORITY) ===`,
       `- EXACT FACE LOCK (ZERO DRIFT): The woman in the output MUST be a 100% IDENTICAL, unmistakable match to Reference 1 (KOC Face Lock) and Reference 2 (${koc?.heightCm || 167}cm / ${koc?.weightKg || 48}kg). Preserve verbatim her EXACT eye shape, eyelid fold, eyebrow arch, nose bridge & tip, lip shape & fullness, cheekbone & jawline contour, chin, fair rosy skin undertone, and hairline.`,
       `- STRICTLY FORBIDDEN: Do NOT generate a generic AI Vietnamese face, do NOT alter or beauty-filter her facial bone structure, and STRICTLY IGNORE & DISCARD the head, face, hair, and body of any model shown in Reference 4 (Outfit photo) or Reference 3 (Room Anchor). Transfer ONLY the garments from Reference 4 onto Xu's exact face & body from Reference 1 & 2.`,
-      koc?.characterDna ? `- Character DNA: ${koc.characterDna}` : null,
-      `- Makeup (${makeupMeta?.name}): ${makeupMeta?.englishDirective}`,
-      `- Hairstyle (${hairMeta?.name}): ${hairMeta?.englishDirective}`,
-      `- Nails: ${nailDirective}`,
+      koc?.characterDna ? `- Character DNA (facial bone structure & body proportions ONLY): ${koc.characterDna}` : null,
+      `- REQUIRED MAKEUP & HAIR OVERRIDE (SUPERSEDES ANY BARE-FACE / NO-MAKEUP LOOK IN REFERENCE 1 OR CHARACTER DNA):`,
+      `  * Makeup (${makeupMeta?.name}): ${makeupMeta?.englishDirective}`,
+      `  * Hairstyle (${hairMeta?.name}): ${hairMeta?.englishDirective}`,
+      `  * Nails: ${nailDirective}`,
       ``,
       isIntro
         ? `=== INTRO SCENE DIRECTION (ZERO FLOATING HANGERS) ===\n${introBlock}`
@@ -1130,7 +1131,14 @@ export function LookbookStep3ImagesPanel({
                   title="Chọn kiểu tóc riêng cho Look này (mặc định kế thừa chiến dịch)"
                   className="w-full rounded-lg border border-stone-200 bg-white px-2 py-1 text-[10px] font-medium text-zinc-700 disabled:opacity-50"
                 >
-                  <option value="">Tóc: Kế thừa</option>
+                  <option value="">
+                    Tóc: Theo 2.1 (
+                    {(
+                      KOC_HAIR_PRESETS.find((h) => h.id === hairPresetId) ??
+                      KOC_HAIR_PRESETS[0]
+                    )?.name || "Mặc định"}
+                    )
+                  </option>
                   {KOC_HAIR_PRESETS.map((h) => (
                     <option key={h.id} value={h.id}>
                       Tóc: {h.name}
@@ -1155,7 +1163,9 @@ export function LookbookStep3ImagesPanel({
                   className="w-full rounded-lg border border-stone-200 bg-white px-2 py-1 text-[10px] font-medium text-zinc-700 disabled:opacity-50"
                 >
                   <option value="">
-                    {isIntro ? "Make: Mặt mộc (mặc định)" : "Make: Kế thừa"}
+                    {isIntro
+                      ? "Make: Mặt mộc (mặc định)"
+                      : `Make: Theo 2.1 (${(availableMakeups.find((m) => m.id === makeupPresetId) ?? availableMakeups.find((m) => m.id === "daily_clean") ?? availableMakeups[0])?.name || "Mặc định"})`}
                   </option>
                   {availableMakeups.map((m) => (
                     <option key={m.id} value={m.id}>

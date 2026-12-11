@@ -20,6 +20,9 @@ import {
 } from "@/lib/lookbook-blueprints";
 import { detectIsCollageItem } from "@/lib/wardrobe-crop";
 import {
+  DEFAULT_MAKEUP_PRESETS,
+  KOC_HAIR_PRESETS,
+  filterCleanMakeupPresets,
   getKocDefaultNailPresetId,
   resolveNailPresetDirective,
   type ActingMode,
@@ -204,6 +207,14 @@ export async function POST(request: Request) {
       : "";
 
     const actingDirective = getActingModeVeoDirective(actingMode, templateId);
+    const postRawMakeups = filterCleanMakeupPresets(koc.makeupPresets);
+    const postAvailableMakeups = postRawMakeups.some((m) => m.id === "bare_face")
+      ? postRawMakeups
+      : [DEFAULT_MAKEUP_PRESETS[0], ...postRawMakeups];
+    const activeMakeupMeta =
+      postAvailableMakeups.find((m) => m.id === "daily_clean") ??
+      postAvailableMakeups[0];
+    const activeHairMeta = KOC_HAIR_PRESETS[0];
 
     const google = getGoogleProvider("creative");
     const { object } = await runWithModelFallback(
@@ -219,7 +230,9 @@ Design a high-retention **Multi-Set Try-On Haul / Lookbook** vertical 9:16 story
 
 === KOC, NAILS & FIXED ROOM LOCK ===
 - KOC: ${koc.name} (${heightText} / ${weightKg}kg) — NEVER mention 1m5x or "nấm lùn".
-- Character DNA: ${koc.characterDna}
+- Character DNA (bone structure & proportions ONLY): ${koc.characterDna}
+- REQUIRED Makeup for Look scenes (${activeMakeupMeta?.name}): ${activeMakeupMeta?.englishDirective} (SUPERSEDES any bare-face/no-makeup in Character DNA; Intro scene uses bare face)
+- REQUIRED Hairstyle (${activeHairMeta?.name}): ${activeHairMeta?.englishDirective}
 - Nails Lock: ${nailDirective}
 - Locked Background Room (IDENTICAL across ALL scenes): "${resolvedBgLabel}" — stationary vertical 9:16 camera, exact same walls, dark walnut floor, lighting, and framing across every scene.
 
@@ -529,6 +542,8 @@ export async function PATCH(request: Request) {
       productId?: number;
       briefId?: number;
       lookbookConfig?: Partial<LookbookCampaignConfig>;
+      makeupPresetId?: string | null;
+      hairPresetId?: string | null;
     };
 
     const productId = Number(body.productId);
@@ -625,6 +640,25 @@ export async function PATCH(request: Request) {
     const weightKg = koc.weightKg || 48;
     const heightText = `${Math.floor(heightCm / 100)}m${String(heightCm % 100).padStart(2, "0")}`;
     const nailDirective = resolveNailPresetDirective(nailPresetId);
+    const resolvedMakeupPresetId =
+      body.makeupPresetId !== undefined
+        ? body.makeupPresetId
+        : brief.makeupPresetId || "daily_clean";
+    const resolvedHairPresetId =
+      body.hairPresetId !== undefined
+        ? body.hairPresetId
+        : brief.hairPresetId || "straight_wispy";
+    const rawMakeups = filterCleanMakeupPresets(koc.makeupPresets);
+    const availableMakeups = rawMakeups.some((m) => m.id === "bare_face")
+      ? rawMakeups
+      : [DEFAULT_MAKEUP_PRESETS[0], ...rawMakeups];
+    const activeMakeupMeta =
+      availableMakeups.find((m) => m.id === resolvedMakeupPresetId) ??
+      availableMakeups.find((m) => m.id === "daily_clean") ??
+      availableMakeups[0];
+    const activeHairMeta =
+      KOC_HAIR_PRESETS.find((h) => h.id === resolvedHairPresetId) ??
+      KOC_HAIR_PRESETS[0];
     const resolvedBgLabel = brief.backgroundLabel || "Phòng khách chính (Toàn thân)";
     const totalScenes = stylingSets.length + (includeIntroBundle ? 1 : 0);
     const colorSummary = (product.analysis.colorPalette ?? ["trung tính"]).slice(0, 5).join(", ");
@@ -651,7 +685,9 @@ export async function PATCH(request: Request) {
           schema: LookbookBriefSchema,
           prompt: `You are Agent 03 — Viral TikTok Fashion Lookbook Director for Vietnamese KOC "${koc.name}" (${heightText} / ${weightKg}kg).
 Regenerate the complete **${totalScenes}-scene** vertical 9:16 Lookbook storyboard strictly conforming to Blueprint **${bp.blueprintVersion}** (${bp.creatorHandle}).
-- Character DNA: ${koc.characterDna}
+- Character DNA (bone structure & proportions ONLY): ${koc.characterDna}
+- REQUIRED Makeup for Look scenes (${activeMakeupMeta?.name}): ${activeMakeupMeta?.englishDirective} (SUPERSEDES any bare-face/no-makeup in Character DNA; Intro scene uses bare face)
+- REQUIRED Hairstyle (${activeHairMeta?.name}): ${activeHairMeta?.englishDirective}
 - Nails Lock: ${nailDirective}
 - Locked Room: "${resolvedBgLabel}"
 - Sets (${stylingSets.length}):
@@ -794,6 +830,8 @@ ${introDirective ? `- Intro SC-01:\n${introDirective}` : ""}
         conceptSummary: object.conceptSummary || brief.conceptSummary,
         hook3s: object.hook3s || brief.hook3s,
         cta: object.cta || brief.cta,
+        makeupPresetId: resolvedMakeupPresetId,
+        hairPresetId: resolvedHairPresetId,
         totalDurationSec: Math.round(normalizedScenes.reduce((sum, sc) => sum + sc.durationSec, 0)),
         scenes: normalizedScenes,
       })

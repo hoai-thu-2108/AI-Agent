@@ -10,7 +10,12 @@ import { formatFriendlyAiError } from "@/lib/ai/clients";
 import { isLookbookCampaign } from "@/lib/lookbook-blueprints";
 import { checkWardrobeCropReady } from "@/lib/wardrobe-crop";
 import { deleteMediaUrl } from "@/lib/storage";
-import type { SceneAsset } from "@/types/agent";
+import {
+  DEFAULT_MAKEUP_PRESETS,
+  KOC_HAIR_PRESETS,
+  filterCleanMakeupPresets,
+  type SceneAsset,
+} from "@/types/agent";
 
 export const maxDuration = 60;
 
@@ -133,6 +138,26 @@ export async function POST(request: Request) {
         );
       }
 
+      const rawMakeups = filterCleanMakeupPresets(koc.makeupPresets);
+      const availableMakeups = rawMakeups.some((m) => m.id === "bare_face")
+        ? rawMakeups
+        : [DEFAULT_MAKEUP_PRESETS[0], ...rawMakeups];
+      const effMakeupId =
+        scene.makeupPresetId ||
+        (isIntro ? "bare_face" : brief.makeupPresetId) ||
+        "daily_clean";
+      const effHairId =
+        scene.hairPresetId || brief.hairPresetId || "straight_wispy";
+      const resolvedMakeup =
+        availableMakeups.find((m) => m.id === effMakeupId) ??
+        availableMakeups.find((m) => m.id === "daily_clean") ??
+        availableMakeups[0] ??
+        null;
+      const resolvedHair =
+        KOC_HAIR_PRESETS.find((h) => h.id === effHairId) ??
+        KOC_HAIR_PRESETS[0] ??
+        null;
+
       const qaReport = await evaluateTryOnFidelity({
         tryOnImageUrl: targetAngleUrl,
         kocFaceUrl: koc.faceImageUrl,
@@ -140,6 +165,8 @@ export async function POST(request: Request) {
         productAnalysis: productionAnalysis,
         productCategory: product.category,
         stylingItems,
+        makeupPreset: resolvedMakeup,
+        hairPreset: resolvedHair,
         overrideProductImage,
       });
 
@@ -226,6 +253,26 @@ export async function POST(request: Request) {
         existingSceneAsset?.qaReport && !existingSceneAsset.qaReport.passed
       );
 
+      const rawMakeups = filterCleanMakeupPresets(koc.makeupPresets);
+      const availableMakeups = rawMakeups.some((m) => m.id === "bare_face")
+        ? rawMakeups
+        : [DEFAULT_MAKEUP_PRESETS[0], ...rawMakeups];
+      const effMakeupId =
+        scene.makeupPresetId ||
+        (isIntro ? "bare_face" : brief.makeupPresetId) ||
+        "daily_clean";
+      const effHairId =
+        scene.hairPresetId || brief.hairPresetId || "straight_wispy";
+      const resolvedMakeup =
+        availableMakeups.find((m) => m.id === effMakeupId) ??
+        availableMakeups.find((m) => m.id === "daily_clean") ??
+        availableMakeups[0] ??
+        null;
+      const resolvedHair =
+        KOC_HAIR_PRESETS.find((h) => h.id === effHairId) ??
+        KOC_HAIR_PRESETS[0] ??
+        null;
+
       angleImageUrl = await generateSceneAngleImage({
         masterTryOnUrl: referenceUrl,
         kocFaceUrl: koc.faceImageUrl,
@@ -239,6 +286,8 @@ export async function POST(request: Request) {
         scenario: brief.scenario,
         backgroundImageUrl: isLookbook ? null : brief.backgroundImageUrl,
         backgroundLabel: brief.backgroundLabel,
+        makeupPreset: resolvedMakeup,
+        hairPreset: resolvedHair,
         scene,
         preferHighQuality,
       });

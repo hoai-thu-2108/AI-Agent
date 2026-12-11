@@ -14,6 +14,11 @@ import {
 } from "@/lib/ai/video-producer";
 import { formatFriendlyAiError } from "@/lib/ai/clients";
 import { deleteMediaUrl } from "@/lib/storage";
+import {
+  DEFAULT_MAKEUP_PRESETS,
+  KOC_HAIR_PRESETS,
+  filterCleanMakeupPresets,
+} from "@/types/agent";
 
 export const maxDuration = 60;
 
@@ -113,6 +118,20 @@ export async function POST(request: Request) {
         );
       }
 
+      const rawMakeups = filterCleanMakeupPresets(koc.makeupPresets);
+      const availableMakeups = rawMakeups.some((m) => m.id === "bare_face")
+        ? rawMakeups
+        : [DEFAULT_MAKEUP_PRESETS[0], ...rawMakeups];
+      const resolvedMakeup =
+        availableMakeups.find((m) => m.id === (brief.makeupPresetId || "daily_clean")) ??
+        availableMakeups.find((m) => m.id === "daily_clean") ??
+        availableMakeups[0] ??
+        null;
+      const resolvedHair =
+        KOC_HAIR_PRESETS.find((h) => h.id === (brief.hairPresetId || "straight_wispy")) ??
+        KOC_HAIR_PRESETS[0] ??
+        null;
+
       const qaReport = await evaluateTryOnFidelity({
         tryOnImageUrl: targetUrl,
         kocFaceUrl: koc.faceImageUrl,
@@ -120,6 +139,8 @@ export async function POST(request: Request) {
         productAnalysis: product.analysis,
         productCategory: product.category,
         stylingItems: product.stylingItems ?? [],
+        makeupPreset: resolvedMakeup,
+        hairPreset: resolvedHair,
       });
 
       const updatedHistory: TryOnHistoryItem[] = (
@@ -152,6 +173,20 @@ export async function POST(request: Request) {
       }
       masterTryOnUrl = body.imageUrl;
     } else {
+      const rawMakeups = filterCleanMakeupPresets(koc.makeupPresets);
+      const availableMakeups = rawMakeups.some((m) => m.id === "bare_face")
+        ? rawMakeups
+        : [DEFAULT_MAKEUP_PRESETS[0], ...rawMakeups];
+      const resolvedMakeup =
+        availableMakeups.find((m) => m.id === (brief.makeupPresetId || "daily_clean")) ??
+        availableMakeups.find((m) => m.id === "daily_clean") ??
+        availableMakeups[0] ??
+        null;
+      const resolvedHair =
+        KOC_HAIR_PRESETS.find((h) => h.id === (brief.hairPresetId || "straight_wispy")) ??
+        KOC_HAIR_PRESETS[0] ??
+        null;
+
       masterTryOnUrl = await generateMasterTryOnImage({
         kocFullBodyUrl: koc.fullBodyImageUrl,
         kocFaceUrl: koc.faceImageUrl,
@@ -165,6 +200,8 @@ export async function POST(request: Request) {
         scenario: brief.scenario,
         backgroundImageUrl: brief.backgroundImageUrl,
         backgroundLabel: brief.backgroundLabel,
+        makeupPreset: resolvedMakeup,
+        hairPreset: resolvedHair,
         previousQaIssues: existingAsset?.qaReport?.issues,
         regenerationNotes: body.regenerationNotes,
       });
