@@ -152,7 +152,14 @@ export function WardrobeClient() {
       if (!res.ok || !data.item) {
         throw new Error(data.error || "Thêm món vào Tủ đồ thất bại.");
       }
-      setItems((prev) => [data.item!, ...prev]);
+      setItems((prev) =>
+        [data.item!, ...prev].sort((a, b) =>
+          (a.name || "").localeCompare(b.name || "", "vi", {
+            numeric: true,
+            sensitivity: "base",
+          })
+        )
+      );
       setName("");
       setColorTagsText("");
       setStyleTagsText("");
@@ -183,8 +190,14 @@ export function WardrobeClient() {
     }
   }
 
-  const filtered =
-    slotFilter === "all" ? items : items.filter((it) => it.slot === slotFilter);
+  const filtered = (
+    slotFilter === "all" ? items : items.filter((it) => it.slot === slotFilter)
+  ).slice().sort((a, b) =>
+    (a.name || "").localeCompare(b.name || "", "vi", {
+      numeric: true,
+      sensitivity: "base",
+    })
+  );
 
   return (
     <div className="space-y-6">

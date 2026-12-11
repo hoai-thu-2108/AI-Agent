@@ -34,11 +34,17 @@ export async function GET(
     }
 
     const [koc] = await db.select().from(kocProfiles).limit(1);
-    const wardrobe = await db
+    const rawWardrobe = await db
       .select()
       .from(kocWardrobe)
       .orderBy(desc(kocWardrobe.createdAt))
       .catch(() => []);
+    const wardrobe = [...rawWardrobe].sort((a, b) =>
+      (a.name || "").localeCompare(b.name || "", "vi", {
+        numeric: true,
+        sensitivity: "base",
+      })
+    );
     const briefs = await db
       .select()
       .from(videoBriefs)
@@ -101,7 +107,6 @@ export async function DELETE(
     const wardrobe = await db
       .select()
       .from(kocWardrobe)
-      .orderBy(desc(kocWardrobe.createdAt))
       .catch(() => []);
     const protectedUrls = new Set<string>();
     if (koc) {

@@ -16,9 +16,9 @@
 |---|---|---|---|
 | **Template ID / Version** | `paper_doll_match_cut` · `ref-39@v1` | `doorway_walk_editorial` · `ref-40@v1` | `indoor_haul_detail` · `ref-41@v1` |
 | **Tổng thời lượng thực đo** | `6.70s` | `18.55s` | `18.27s` |
-| **Số Look thực tế trong ref** | **6 Looks** | **7 Looks** | **2 Looks** (+ Hook `0.8s` + Intro cầm đồ `1.8s`) |
-| **Thời lượng / Look trong ref** | `1.0s – 1.5s` (TB `1.12s`, SD `0.19s`) | `2.2s – 3.2s` (TB `2.65s`, SD `0.33s`) | `7.0s – 8.7s` (đa góc: toàn thân + xoay 360° + cận) |
-| **Thời lượng clip Veo 3 chuẩn** | `4s` / cảnh (hậu kỳ cắt gọn `1.5–2.8s` theo beat) | `4s` / cảnh (hậu kỳ cắt `2.4–3.0s` khớp bước vào/ra) | `4s` hoặc `8s` / cảnh (2–3 set ưu tiên `8s` hoặc ghép toàn+cận) |
+| **Số Look thực tế trong ref** | **~31–34 cú cắt siêu nhanh** (bản Xu dùng **5–8 Looks**) | **7 Looks** | **2 Looks** (+ Hook `0.8s` + Intro cầm đồ `1.8s`) |
+| **Thời lượng / Look trong ref** | `0.13s – 0.33s` (TB `0.20s` siêu nhanh; bản Xu làm chậm lại **`1.2s – 1.5s`**, chuẩn **`1.40s`**/Look để kịp nhìn set) | `2.2s – 3.2s` (TB `2.65s`, SD `0.33s`) | `7.0s – 8.7s` (đa góc: toàn thân + xoay 360° + cận) |
+| **Thời lượng clip Veo 3 chuẩn** | `4s` / cảnh (hậu kỳ cắt gọn `1.2–1.5s` theo beat, chậm hơn ref gốc để nhìn rõ đồ) | `4s` / cảnh (hậu kỳ cắt `2.4–3.0s` khớp bước vào/ra) | `4s` hoặc `8s` / cảnh (2–3 set ưu tiên `8s` hoặc ghép toàn+cận) |
 | **Dung sai Timing có căn cứ** | Clip `±0.50s` · Beat cut `±0.25s` (SD `0.19s`) | Clip `±0.50s` · Beat cut `±0.35s` (SD `0.33s`) | Clip `±0.50s` · Beat cut `±0.40s` |
 | **Góc phòng KOC Xu khớp nhất** | `Phòng khách chính (Toàn thân)` | `Lối cửa ra vào (OOTD / Giày)` | `Phòng khách chính (Toàn thân)` hoặc `Lối cửa` |
 | **Chuyển cảnh chuẩn** | 100% Hard `cut` khóa trục tuyệt đối trên beat | 100% Hard `cut` ngay lúc bước khuất cửa trái | Hard `cut` bắt beat drop + bước tiến gần camera |
@@ -26,7 +26,7 @@
 
 ---
 
-## 2. Ma Trận Xếp Hạng Template Theo Số Lượng Set (`2–6` Set)
+## 2. Ma Trận Xếp Hạng Template Theo Số Lượng Set (`2–8` Set)
 
 Dựa trực tiếp vào mật độ Look & nhịp dựng đo được từ 3 video mẫu:
 
@@ -34,7 +34,7 @@ Dựa trực tiếp vào mật độ Look & nhịp dựng đo được từ 3 vi
 |---|---|---|---|---|
 | **2 – 3 set** | **Template 3 · POV Try-On Chic (`ref-41`)** | Template 2 · Bước Từ Cửa (`ref-40`) | Template 1 · Paper-Doll (`ref-39`) | Ref-41 chuyên sâu 2–3 bộ (toàn thân + xoay 360° + bước cận chất liệu), giữ tổng video 14–20s cực hút mắt dù ít set. |
 | **4 set** | **Template 2 · Bước Từ Cửa Editorial (`ref-40`)** | Template 1 · Paper-Doll (`ref-39`) | Template 3 · POV Try-On Chic (`ref-41`) | Nhịp bước vào–dừng–bước ra `~2.65s`/Look của ref-40 cho tổng thời lượng `~11–13s` rất vừa vặn và mượt mắt với 4 bộ. |
-| **5 – 6 set** | **Template 1 · Paper-Doll Match-Cut (`ref-39`)** | Template 2 · Bước Từ Cửa (`ref-40`) | Template 3 · POV Try-On Chic (`ref-41`) | Ref-39 sinh ra cho 5–6 bộ thay đồ liên hoàn trên 1 trục đứng khóa cứng (ref có đúng 6 Look), biến hình bắt beat không bị dài dòng. |
+| **5 – 8 set** | **Template 1 · Paper-Doll Match-Cut (`ref-39`)** | Template 2 · Bước Từ Cửa (`ref-40`) | Template 3 · POV Try-On Chic (`ref-41`) | Ref-39 là mẫu nhiều set nhất (video gốc ~31 cắt nhanh `0.2s`/set); bản Xu giữ đúng phong cách khóa trục giữa nhưng làm chậm nhịp xuống `~1.4s`/Look để kịp nhìn rõ đồ và chạy cực mượt với 5–8 bộ. |
 
 ---
 

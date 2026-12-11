@@ -104,12 +104,13 @@ export async function cropImageUrlOnClient(params: {
   // Fetch via same-origin proxy fallback if CORS blocks direct R2 read
   let blob: Blob;
   try {
-    const res = await fetch(imageUrl, { mode: "cors" });
+    const res = await fetch(imageUrl, { mode: "cors", cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     blob = await res.blob();
   } catch {
     const proxyRes = await fetch(
-      `/api/media/download?url=${encodeURIComponent(imageUrl)}`
+      `/api/media/download?url=${encodeURIComponent(imageUrl)}`,
+      { cache: "no-store" }
     );
     if (!proxyRes.ok) {
       throw new Error("Không thể tải ảnh nguồn để cắt vùng set đồ.");

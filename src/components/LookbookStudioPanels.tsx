@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -208,6 +208,7 @@ export function LookbookStep1SetsPanel({
 
       {editingCropIndex !== null && stylingItems[editingCropIndex] && (
         <LookbookCropModal
+          key={`${stylingItems[editingCropIndex].id || editingCropIndex}-${stylingItems[editingCropIndex].sourceImageUrl || stylingItems[editingCropIndex].imageUrl || ""}`}
           item={stylingItems[editingCropIndex]}
           onClose={() => setEditingCropIndex(null)}
           onSaveApproved={async (updated) => {
@@ -480,15 +481,15 @@ export function LookbookStep2ConfigPanel({
         <label
           className={cn(
             "inline-flex items-center gap-2 text-xs font-medium",
-            regenerateGuard.blocked || lookbookConfig.wardrobeItemIds.length >= 6
+            regenerateGuard.blocked || lookbookConfig.wardrobeItemIds.length >= 8
               ? "cursor-not-allowed text-zinc-400"
               : "cursor-pointer text-zinc-700"
           )}
           title={
             regenerateGuard.blocked
               ? regenerateGuard.messageVi ?? undefined
-              : lookbookConfig.wardrobeItemIds.length >= 6
-                ? "Chiến dịch đang có 6 set đồ (tối đa 5 set nếu bật cảnh Intro)"
+              : lookbookConfig.wardrobeItemIds.length >= 8
+                ? "Chiến dịch đang có 8 set đồ (tối đa 7 set nếu bật cảnh Intro)"
                 : undefined
           }
         >
@@ -497,7 +498,7 @@ export function LookbookStep2ConfigPanel({
             checked={lookbookConfig.includeIntroBundle}
             disabled={
               regenerateGuard.blocked ||
-              lookbookConfig.wardrobeItemIds.length >= 6
+              lookbookConfig.wardrobeItemIds.length >= 8
             }
             onChange={(e) =>
               onChangeLookbookConfig({ includeIntroBundle: e.target.checked })
@@ -505,9 +506,9 @@ export function LookbookStep2ConfigPanel({
             className="h-3.5 w-3.5 rounded accent-fuchsia-600 disabled:opacity-50"
           />
           <span>
-            Bật cảnh SC-01 Intro nhá hàng (mặt mộc, tối đa 5 set)
-            {lookbookConfig.wardrobeItemIds.length >= 6
-              ? " — đang có 6 set nên tự khóa"
+            Bật cảnh SC-01 Intro nhá hàng (mặt mộc, tối đa 7 set)
+            {lookbookConfig.wardrobeItemIds.length >= 8
+              ? " — đang có 8 set nên tự khóa"
               : regenerateGuard.blocked
                 ? " — đã khóa do đang có media"
                 : ""}
@@ -623,6 +624,14 @@ interface LookbookStep3ImagesPanelProps {
   onShowToast: (msg: string) => void;
 }
 
+function getItemCropKey(item: StylingAccessoryItem): string {
+  const src = item.sourceImageUrl || item.imageUrl || "";
+  const cb = item.cropBox
+    ? `${item.cropBox.x},${item.cropBox.y},${item.cropBox.w},${item.cropBox.h}`
+    : "full";
+  return `${item.id || item.wardrobeItemId || ""}|${src}|${cb}|${item.cropApproved ? 1 : 0}`;
+}
+
 export function LookbookStep3ImagesPanel({
   koc,
   activeBrief,
@@ -650,6 +659,51 @@ export function LookbookStep3ImagesPanel({
   const [downloadingCropFor, setDownloadingCropFor] = useState<number | null>(
     null
   );
+  const [croppedPreviews, setCroppedPreviews] = useState<Record<string, string>>(
+    {}
+  );
+  const renderedCropKeysRef = useRef<Set<string>>(new Set());
+
+  // Render cropped set previews automatically so Look cards show the exact cropped outfit until Look image is ready
+  useEffect(() => {
+    let cancelled = false;
+    async function renderApprovedCrops() {
+      for (const item of stylingItems) {
+        if (cancelled) return;
+        const cropCheck = checkWardrobeCropReady(item, stylingItems);
+        const src = item.sourceImageUrl || item.imageUrl;
+        if (!src || !cropCheck.ready) continue;
+        const key = getItemCropKey(item);
+        if (renderedCropKeysRef.current.has(key)) continue;
+        if (!cropCheck.isCollage) {
+          if (!cancelled) {
+            renderedCropKeysRef.current.add(key);
+            setCroppedPreviews((prev) =>
+              prev[key] ? prev : { ...prev, [key]: src }
+            );
+          }
+          continue;
+        }
+        try {
+          const { dataUrl } = await cropImageUrlOnClient({
+            imageUrl: src,
+            cropBox: item.cropBox,
+            maxDimension: 640,
+          });
+          if (!cancelled) {
+            renderedCropKeysRef.current.add(key);
+            setCroppedPreviews((prev) => ({ ...prev, [key]: dataUrl }));
+          }
+        } catch {
+          // Non-fatal: leave uncached so a future render can retry
+        }
+      }
+    }
+    void renderApprovedCrops();
+    return () => {
+      cancelled = true;
+    };
+  }, [stylingItems]);
 
   // Identify Look 1 (first non-intro scene) as the Room Anchor
   const look1Scene =
@@ -1016,6 +1070,11 @@ export function LookbookStep3ImagesPanel({
                   <div className="mt-0.5 text-[11px] text-zinc-500">
                     {scene.shotType}
                   </div>
+                  {!isIntro && assignedItem && (
+                    <div className="mt-0.5 line-clamp-1 text-[10px] font-medium text-fuchsia-700">
+                      Set: {assignedItem.name}
+                    </div>
+                  )}
                 </div>
                 {sa.angleImageUrl && !isIntro && (
                   <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
@@ -1042,19 +1101,41 @@ export function LookbookStep3ImagesPanel({
                 </div>
               )}
 
-              {/* Generated Look Keyframe Preview */}
-              <div className="aspect-[9/16] overflow-hidden rounded-xl border border-stone-200 bg-stone-50">
+              {/* Generated Look Keyframe Preview (shows cropped outfit reference until Look image exists) */}
+              <div className="relative aspect-[9/16] overflow-hidden rounded-xl border border-stone-200 bg-stone-50">
                 {sa.angleImageUrl ? (
                   <img
                     src={sa.angleImageUrl}
                     alt={scene.title}
                     className="h-full w-full object-cover"
                   />
+                ) : !isIntro &&
+                  assignedItem &&
+                  cropCheck.ready &&
+                  croppedPreviews[getItemCropKey(assignedItem)] ? (
+                  <>
+                    <img
+                      src={croppedPreviews[getItemCropKey(assignedItem)]}
+                      alt={`Set mẫu · ${assignedItem.name}`}
+                      className="h-full w-full object-contain bg-white p-1.5"
+                    />
+                    <span className="absolute top-2 left-2 rounded-full bg-zinc-900/75 px-2.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-xs">
+                      Ảnh Set mẫu · Chờ ảnh Look
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setEditingCropItemIdx(itemIdx)}
+                      className="absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-lg bg-white/90 px-2 py-1 text-[10px] font-semibold text-zinc-800 shadow hover:bg-white"
+                    >
+                      <Crop className="h-3 w-3 text-fuchsia-600" />
+                      <span>Sửa crop</span>
+                    </button>
+                  </>
                 ) : (
                   <div className="flex h-full flex-col items-center justify-center p-4 text-center text-xs text-stone-400">
                     <span>
                       {isLook1
-                        ? "Tạo & upload ảnh Look 1 trước để làm Room Anchor"
+                        ? "Duyệt vùng cắt Set hoặc upload ảnh Look 1 để làm Room Anchor"
                         : !roomAnchorUrl
                           ? "Khuyên tạo Look 1 trước để khóa góc phòng"
                           : "Copy Prompt + tải ảnh set rồi Upload ảnh Look"}
@@ -1185,6 +1266,7 @@ export function LookbookStep3ImagesPanel({
 
       {editingCropItemIdx !== null && stylingItems[editingCropItemIdx] && (
         <LookbookCropModal
+          key={`${stylingItems[editingCropItemIdx].id || editingCropItemIdx}-${stylingItems[editingCropItemIdx].sourceImageUrl || stylingItems[editingCropItemIdx].imageUrl || ""}`}
           item={stylingItems[editingCropItemIdx]}
           onClose={() => setEditingCropItemIdx(null)}
           onSaveApproved={async (updated) => {

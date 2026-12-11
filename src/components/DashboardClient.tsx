@@ -32,7 +32,6 @@ import {
   getKocDefaultNailPresetId,
   type ActingMode,
   type AudioBeatMap,
-  type BgmTrackItem,
   type LookbookHookTheme,
   type LookbookIntroStyle,
   type LookbookTemplateId,
@@ -530,7 +529,7 @@ export function DashboardClient() {
   }
 
   function toggleWardrobeSelection(id: number) {
-    const maxCount = 6;
+    const maxCount = lookbookIncludeIntro ? 7 : 8;
     setSelectedWardrobeIds((prev) => {
       const next = prev.includes(id)
         ? prev.filter((x) => x !== id)
@@ -539,7 +538,9 @@ export function DashboardClient() {
           : [...prev, id];
       if (!prev.includes(id) && prev.length >= maxCount) {
         showToast(
-          `Mỗi video Lookbook chọn tối đa ${maxCount} set đồ.`,
+          lookbookIncludeIntro
+            ? `Đang bật cảnh Intro nên chọn tối đa ${maxCount} set đồ (tổng 8 cảnh). Tắt Intro để chọn tối đa 8 set.`
+            : `Mỗi video Lookbook chọn tối đa ${maxCount} set đồ.`,
           "warning"
         );
         return prev;
@@ -1107,7 +1108,7 @@ export function DashboardClient() {
                 <span>Tạo Video Lookbook (Try-on Nhiều Set + Nhạc Trend · 0% Thoại)</span>
               </div>
               <p className="mt-0.5 text-xs text-zinc-500">
-                Chọn 2–6 set đồ từ Tủ đồ của Xu để dựng video biến hình / phối màu kéo view &amp; tương tác mà chưa cần review bán hàng.
+                Chọn 2–8 set đồ từ Tủ đồ của Xu (mặc định sắp xếp A–Z) để dựng video biến hình / phối màu kéo view &amp; tương tác mà chưa cần review bán hàng.
               </p>
             </div>
             <Link
@@ -1123,11 +1124,11 @@ export function DashboardClient() {
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-zinc-900">
-                1. Chọn 2–{6} set đồ trong Tủ đồ của Xu (Đã chọn:{" "}
+                1. Chọn 2–{lookbookIncludeIntro ? 7 : 8} set đồ trong Tủ đồ của Xu (Đã chọn:{" "}
                 <strong className="text-fuchsia-700">{selectedWardrobeIds.length}</strong>)
               </span>
               <span className="text-[11px] text-zinc-500">
-                Mẹo: Ảnh chứa 2–6 bộ hãy bấm <em>AI Tách / Khóa Set</em> trước khi chọn. Chọn đủ ≥ 2 set hệ thống sẽ tự xếp hạng Template &amp; chọn nhạc khớp.
+                Mẹo: Ảnh chứa 2–12 bộ hãy bấm <em>AI Tách / Khóa Set</em> trước khi chọn. Chọn đủ ≥ 2 set hệ thống sẽ tự xếp hạng Template &amp; chọn nhạc khớp.
               </span>
             </div>
 
@@ -1458,11 +1459,19 @@ export function DashboardClient() {
                 <input
                   type="checkbox"
                   checked={lookbookIncludeIntro}
-                  onChange={(e) => setLookbookIncludeIntro(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded accent-fuchsia-600"
+                  disabled={!lookbookIncludeIntro && selectedWardrobeIds.length >= 8}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setLookbookIncludeIntro(checked);
+                    if (checked && selectedWardrobeIds.length > 7) {
+                      setSelectedWardrobeIds((prev) => prev.slice(0, 7));
+                      showToast("Đã giữ 7 set đầu để chừa 1 cảnh cho SC-01 Intro (tổng 8 cảnh).", "warning");
+                    }
+                  }}
+                  className="h-3.5 w-3.5 rounded accent-fuchsia-600 disabled:opacity-50"
                 />
                 <span>
-                  Thêm cảnh SC-01 Intro nhá hàng (mặt mộc, tối đa 6 set)
+                  Thêm cảnh SC-01 Intro nhá hàng (mặt mộc, tối đa 7 set + 1 Intro = 8 cảnh)
                 </span>
               </label>
               {lookbookIncludeIntro && (

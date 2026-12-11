@@ -119,7 +119,7 @@ export async function POST(request: Request) {
         ? "expressive_anti_ai"
         : "template_clone";
 
-    const maxSets = 6;
+    const maxSets = includeIntroBundle ? 7 : 8;
     const selectedIds = rawIds.slice(0, maxSets);
 
     const db = getDb();
@@ -316,7 +316,7 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
       normalizedScenes.push({
         sceneNumber: idx + 1,
         title: rawSc?.title?.trim() || defaultTitle,
-        durationSec: isIntro ? 1.8 : bp.refMeasuredLookSecMean,
+        durationSec: isIntro ? 1.8 : bp.targetLookSec,
         recommendedClipSec: isIntro ? 4 : bp.clipDurationSec,
         purpose: isIntro
           ? `Intro Tease (${introStyle === "rack_touch" ? "Giá chữ A" : "Ôm chồng đồ"})`
@@ -610,6 +610,15 @@ export async function PATCH(request: Request) {
         { status: 400 }
       );
     }
+    if (includeIntroBundle && stylingSets.length >= 8) {
+      return NextResponse.json(
+        {
+          error:
+            "Chiến dịch đang có 8 set đồ — không thể bật thêm cảnh SC-01 Intro (tối đa 8 cảnh tổng).",
+        },
+        { status: 400 }
+      );
+    }
 
     const heightCm = koc.heightCm || 167;
     const weightKg = koc.weightKg || 48;
@@ -712,7 +721,7 @@ ${introDirective ? `- Intro SC-01:\n${introDirective}` : ""}
           (isIntro
             ? `Intro Nhá Hàng (${introStyle === "rack_touch" ? "Giá Treo Chữ A" : "Ôm Chồng Đồ"})`
             : `Look ${lookIndex + 1}: ${assignedSet?.name.slice(0, 38) || `Set ${lookIndex + 1}`}`),
-        durationSec: isIntro ? 1.8 : bp.refMeasuredLookSecMean,
+        durationSec: isIntro ? 1.8 : bp.targetLookSec,
         recommendedClipSec: isIntro ? 4 : bp.clipDurationSec,
         purpose: isIntro
           ? `Intro Tease (${introStyle === "rack_touch" ? "Giá chữ A" : "Ôm chồng đồ"})`

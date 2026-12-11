@@ -11,34 +11,47 @@ import { fetchMediaAsBase64 } from "@/lib/storage";
 export const maxDuration = 60;
 
 const DetectedOutfitSetsSchema = z.object({
-  totalSetsDetected: z.number().optional(),
+  totalSetsDetected: z.number().nullish(),
   sets: z
     .array(
       z.object({
-        cropBox: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).optional(),
+        cropBox: z
+          .object({
+            x: z.number().nullish(),
+            y: z.number().nullish(),
+            w: z.number().nullish(),
+            h: z.number().nullish(),
+          })
+          .nullish(),
         positionLabel: z
           .string()
+          .nullish()
           .describe(
-            "Vị trí bộ đồ trong ảnh bằng tiếng Anh ngắn nếu là ảnh ghép nhiều set (vd: 'TOP-LEFT outfit', 'CENTER outfit', 'BOTTOM-RIGHT outfit'); để 'SINGLE FULL OUTFIT' nếu ảnh chỉ có 1 bộ"
+            "Short English position label if collage (e.g. 'ROW1-COL1 outfit', 'TOP-LEFT outfit'); 'SINGLE FULL OUTFIT' if 1 outfit"
           ),
         nameVi: z
           .string()
+          .nullish()
           .describe(
-            "Tên tiếng Việt ngắn gọn mô tả trọn bộ đồ (vd: 'Set Nâu Kem: Áo len cổ lọ kem + Váy xếp ly nâu + Boots đen')"
+            "Short Vietnamese outfit name (max 65 chars, e.g. 'Set Nâu Kem: Áo len kem + Váy xếp ly nâu + Boots đen')"
           ),
         colorTags: z
           .array(z.string())
-          .describe("2-4 tag màu tiếng Việt chính của bộ đồ (vd: ['nâu', 'kem', 'đen'])"),
+          .nullish()
+          .describe("2-4 main Vietnamese color tags (e.g. ['nâu', 'kem', 'đen'])"),
         styleTags: z
           .array(z.string())
-          .describe("2-3 tag phong cách tiếng Việt (vd: ['hàn quốc', 'đi cafe', 'thu đông'])"),
+          .nullish()
+          .describe("2-3 Vietnamese style tags (e.g. ['hàn quốc', 'đi cafe', 'thu đông'])"),
         englishVisualLock: z
           .string()
+          .nullish()
           .describe(
-            "Detailed English visual lock describing the COMPLETE head-to-toe outfit (top/outerwear + bottom/dress + footwear + bag/accessories + exact colors, textures, lengths, silhouettes) so an image generator can reproduce ONLY this exact set accurately without mixing adjacent outfits."
+            "Concise 30-50 word English visual lock describing the COMPLETE head-to-toe outfit (top/outerwear + bottom/dress + footwear + bag/accessories + exact colors, textures, lengths) so an image generator reproduces ONLY this set."
           ),
       })
-    ),
+    )
+    .min(1),
 });
 
 export async function POST(request: Request) {
@@ -74,7 +87,7 @@ export async function POST(request: Request) {
     }
 
     const media = await fetchMediaAsBase64(item.imageUrl, AbortSignal.timeout(8_000));
-    const budget = AbortSignal.timeout(38_000);
+    const budget = AbortSignal.timeout(48_000);
     const google = getGoogleProvider();
 
     const { object } = await runWithModelFallback(
@@ -82,7 +95,7 @@ export async function POST(request: Request) {
       (modelId, signal) =>
         generateObject({
           model: google(modelId),
-          maxRetries: 0,
+          maxRetries: 1,
           abortSignal: AbortSignal.any([signal, budget]),
           schema: DetectedOutfitSetsSchema,
           messages: [
@@ -92,17 +105,17 @@ export async function POST(request: Request) {
                 {
                   type: "text",
                   text: `You are an expert Vietnamese fashion stylist & lookbook cataloger.
-Inspect this wardrobe photo carefully. It contains either 1 complete fashion outfit OR a collage/grid of 2 to 6 separate outfits.
+Inspect this wardrobe photo carefully. It contains either 1 complete fashion outfit OR a collage/grid of 2 to 12 separate outfits (e.g. 2x2, 2x3, 2x4 = 8 sets, 3x3 = 9 sets).
 
 RULES:
-1. Count the exact number of distinct complete outfits visible in the image (1 to 6).
+1. Count the exact number of distinct complete outfits visible in the image (1 to 12). Do NOT skip any outfit in a multi-row grid.
 2. For EACH distinct outfit, output an entry in "sets" ordered left-to-right, top-to-bottom:
-   - "cropBox": bounding rectangle (x, y, w, h normalized to 0..1000, origin top-left of upright image) enclosing the complete outfit including shoes and accessories, excluding adjacent looks.
-   - "positionLabel": exact location in English (e.g. "TOP-LEFT outfit", "TOP-RIGHT outfit", "BOTTOM-CENTER outfit", or "SINGLE FULL OUTFIT" if only 1 outfit).
-   - "nameVi": concise Vietnamese outfit name highlighting key pieces + colors (max 70 chars, e.g. "Áo vest đen + Chân váy xếp ly nâu caramel + Boots đen").
-   - "colorTags": 2-4 main Vietnamese color tags (e.g. ["đen", "nâu caramel", "kem"]).
-   - "styleTags": 2-3 Vietnamese vibe/occasion tags (e.g. ["hàn quốc", "đi cafe", "tiểu thư"]).
-   - "englishVisualLock": COMPLETE head-to-toe English garment lock starting with "[<positionLabel>] " describing EVERY piece in that outfit (outerwear, top, bottom/dress, shoes/boots, bag, socks/accessories, exact colors, fabrics, cuts, lengths) so an AI Try-on generator dresses the model in ONLY this specific set with zero bleed from neighboring outfits.`,
+   - "cropBox": bounding rectangle {x, y, w, h} normalized to 0..1000 (origin top-left of upright image) enclosing ONLY this complete outfit (including shoes/bag), excluding neighboring outfits.
+   - "positionLabel": short English location (e.g. "ROW1-COL1 outfit", "ROW2-COL4 outfit", or "SINGLE FULL OUTFIT" if only 1 outfit).
+   - "nameVi": concise Vietnamese outfit name highlighting key pieces + colors (max 65 chars).
+   - "colorTags": 2-4 main Vietnamese color tags.
+   - "styleTags": 2-3 Vietnamese vibe/occasion tags.
+   - "englishVisualLock": CONCISE 30-50 word English garment lock starting with "[<positionLabel>] " describing EVERY key piece (outerwear, top, bottom/dress, shoes, bag/accessories, exact colors & lengths) so an AI Try-on generator dresses the model in ONLY this specific set. Keep each entry concise so all outfits fit cleanly in JSON.`,
                 },
                 {
                   type: "image",
@@ -112,12 +125,37 @@ RULES:
             },
           ],
         }),
-      { label: "Wardrobe-AnalyzeSets", perModelTimeoutMs: 18_000 }
+      { label: "Wardrobe-AnalyzeSets", perModelTimeoutMs: 24_000 }
     );
 
-    const detectedSets = object.sets;
-    if (!detectedSets.length || detectedSets.length > 6) {
-      return NextResponse.json({ error: "Chọn ảnh có từ 1 đến 6 set phân biệt." }, { status: 422 });
+    const detectedSets = (object.sets ?? []).slice(0, 12).map((raw, idx) => {
+      const pos = (raw.positionLabel || "").trim() || (object.sets.length > 1 ? `SET ${idx + 1} outfit` : "SINGLE FULL OUTFIT");
+      const nameVi = (raw.nameVi || "").trim() || `Bộ đồ ${idx + 1}`;
+      const colorTags = (raw.colorTags ?? []).map((t) => t.trim()).filter(Boolean).slice(0, 4);
+      const styleTags = (raw.styleTags ?? []).map((t) => t.trim()).filter(Boolean).slice(0, 4);
+      const rawLock = (raw.englishVisualLock || "").trim();
+      const englishVisualLock = rawLock || `[${pos}] Complete fashion outfit: ${nameVi}`;
+      const cb = raw.cropBox;
+      const candidateBox =
+        cb &&
+        typeof cb.x === "number" &&
+        typeof cb.y === "number" &&
+        typeof cb.w === "number" &&
+        typeof cb.h === "number"
+          ? { x: cb.x, y: cb.y, w: cb.w, h: cb.h }
+          : null;
+      return {
+        cropBox: candidateBox,
+        positionLabel: pos,
+        nameVi,
+        colorTags,
+        styleTags,
+        englishVisualLock,
+      };
+    });
+
+    if (!detectedSets.length || detectedSets.length > 12) {
+      return NextResponse.json({ error: "Chọn ảnh có từ 1 đến 12 set phân biệt." }, { status: 422 });
     }
     const isCollage = detectedSets.length > 1;
     function cropFields(set: typeof detectedSets[number]) {

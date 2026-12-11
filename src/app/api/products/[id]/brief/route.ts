@@ -11,7 +11,6 @@ import {
 } from "@/lib/concept-library";
 import {
   ASMR_PRESETS,
-  DEFAULT_MAKEUP_PRESETS,
   DELIVERY_MODES,
   KOC_HAIR_PRESETS,
   filterCleanMakeupPresets,

@@ -28,7 +28,7 @@ export async function POST(request: Request) {
     };
 
     const ids = Array.isArray(body.wardrobeItemIds)
-      ? body.wardrobeItemIds.filter((id) => Number.isInteger(id) && id > 0).slice(0, 6)
+      ? body.wardrobeItemIds.filter((id) => Number.isInteger(id) && id > 0).slice(0, 8)
       : [];
 
     if (ids.length < 2) {

@@ -27,6 +27,8 @@ export interface LookbookBlueprintSpec {
   refMeasuredLookCount: number;
   refMeasuredLookSecMean: number;
   refMeasuredLookSecSd: number;
+  /** Target edit duration per Look for KOC Xu (e.g. ref-39 slowed from 0.20s to 1.40s for outfit readability) */
+  targetLookSec: number;
   /** Grounded tolerances derived from measured SD + Veo 3 / FFmpeg limits */
   clipDurationSec: 4 | 8;
   clipDurationToleranceSec: number;
@@ -62,13 +64,14 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
     creatorHandle: "@mania.cutie",
     titleVi: "Template 1 · Paper-Doll Thay Đồ",
     shortTitleVi: "Paper-Doll Match-Cut",
-    subtitleVi: "Style @mania.cutie (ref-39 · 6 Looks)",
+    subtitleVi: "Style @mania.cutie (ref-39 gốc ~31 cắt 0.2s → bản Xu 1.4s/Look · hợp 5–8 set)",
     descriptionVi:
-      "Khóa chân máy trục giữa 100%, đứng trực diện để đồ tự nhảy thay trên người mượt như búp bê giấy theo beat.",
+      "Khóa chân máy trục giữa 100%, đứng trực diện để đồ tự nhảy thay trên người mượt như búp bê giấy theo beat — giữ đúng style ref-39 nhưng chậm lại ~1.4s/set để người xem kịp nhìn đồ.",
     refMeasuredTotalSec: 6.7,
-    refMeasuredLookCount: 6,
-    refMeasuredLookSecMean: 1.12,
-    refMeasuredLookSecSd: 0.19,
+    refMeasuredLookCount: 31,
+    refMeasuredLookSecMean: 0.2,
+    refMeasuredLookSecSd: 0.06,
+    targetLookSec: 1.4,
     clipDurationSec: 4,
     clipDurationToleranceSec: 0.5,
     beatCutToleranceSec: 0.25,
@@ -102,7 +105,7 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
       },
     ],
     minLooks: 2,
-    maxLooks: 6,
+    maxLooks: 8,
     recommendedRoomRegex: /phòng khách|toàn thân/i,
     bgmRefKeywords: ["ref-39", "ref 39", "mania", "paper", "#34", "34"],
     preferredBpmRange: [118, 134],
@@ -125,13 +128,14 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
     creatorHandle: "@heynew_girl4",
     titleVi: "Template 2 · Bước Từ Cửa Editorial",
     shortTitleVi: "Doorway Walk-In",
-    subtitleVi: "Style @heynew_girl4 (ref-40 · 7 Looks)",
+    subtitleVi: "Style @heynew_girl4 (ref-40 · 7 Looks · 2.65s/Look · hợp 4–7 set)",
     descriptionVi:
       "Bước từ cửa bên trái vào giữa phòng, dừng xoay 3/4 khoe dáng + giày rồi bước ra nối mượt sang Look sau.",
     refMeasuredTotalSec: 18.55,
     refMeasuredLookCount: 7,
     refMeasuredLookSecMean: 2.65,
     refMeasuredLookSecSd: 0.33,
+    targetLookSec: 2.65,
     clipDurationSec: 4,
     clipDurationToleranceSec: 0.5,
     beatCutToleranceSec: 0.35,
@@ -165,7 +169,7 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
       },
     ],
     minLooks: 2,
-    maxLooks: 6,
+    maxLooks: 8,
     recommendedRoomRegex: /cửa|lối|ootd|giày/i,
     bgmRefKeywords: ["ref-40", "ref 40", "heynew", "doorway", "#35", "35"],
     preferredBpmRange: [95, 118],
@@ -195,6 +199,7 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
     refMeasuredLookCount: 2,
     refMeasuredLookSecMean: 7.85,
     refMeasuredLookSecSd: 0.85,
+    targetLookSec: 7.85,
     clipDurationSec: 8,
     clipDurationToleranceSec: 0.5,
     beatCutToleranceSec: 0.4,
@@ -228,7 +233,7 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
       },
     ],
     minLooks: 2,
-    maxLooks: 6,
+    maxLooks: 8,
     recommendedRoomRegex: /phòng khách|toàn thân|cửa/i,
     bgmRefKeywords: ["ref-41", "ref 41", "quinneeeee", "pov", "#36", "36"],
     preferredBpmRange: [92, 115],
@@ -262,7 +267,7 @@ export interface RankedTemplateRecommendation {
 export function rankTemplatesForSetCount(
   setCount: number
 ): RankedTemplateRecommendation[] {
-  const count = Math.max(2, Math.min(6, Math.round(setCount || 2)));
+  const count = Math.max(2, Math.min(8, Math.round(setCount || 2)));
 
   let order: Array<{ id: LookbookTemplateId; reasonVi: string }>;
   if (count <= 3) {
@@ -277,7 +282,7 @@ export function rankTemplatesForSetCount(
       },
       {
         id: "paper_doll_match_cut",
-        reasonVi: `Mẫu ref-39 thiên về thay đồ liên hoàn 5–6 set; với ${count} set video sẽ khá ngắn.`,
+        reasonVi: `Mẫu ref-39 thiên về thay đồ liên hoàn nhiều set (5–8 set); với ${count} set video sẽ khá ngắn.`,
       },
     ];
   } else if (count === 4) {
@@ -288,7 +293,7 @@ export function rankTemplatesForSetCount(
       },
       {
         id: "paper_doll_match_cut",
-        reasonVi: `Thay đồ trục đứng bắt beat mượt cho 4 set, hợp khi muốn khoe rõ bảng màu đối lập.`,
+        reasonVi: `Thay đồ trục đứng bắt beat mượt cho 4 set (~1.4s/Look), hợp khi muốn khoe rõ bảng màu đối lập.`,
       },
       {
         id: "indoor_haul_detail",
@@ -299,11 +304,11 @@ export function rankTemplatesForSetCount(
     order = [
       {
         id: "paper_doll_match_cut",
-        reasonVi: `Với ${count} set, ref-39 (mẫu 6 Look) là chuẩn nhất — khóa trục thay đồ liên hoàn theo beat nhanh, không gây chán.`,
+        reasonVi: `Với ${count} set, ref-39 (mẫu gốc nhiều set nhất ~31 cắt nhanh 0.2s/set) là chuẩn nhất — bản Xu giữ đúng trục đứng khóa cứng nhưng làm chậm nhịp xuống ~1.4s/Look để người xem kịp nhìn rõ từng bộ.`,
       },
       {
         id: "doorway_walk_editorial",
-        reasonVi: `Ref-40 (mẫu 7 Look) cũng chạy rất mượt với ${count} set theo nhịp bước qua cửa (~15–17s).`,
+        reasonVi: `Ref-40 (mẫu gốc 7 Look · 2.65s/Look) cũng chạy rất mượt với ${count} set theo nhịp bước qua cửa (~${Math.round(count * 2.5)}s).`,
       },
       {
         id: "indoor_haul_detail",
@@ -768,7 +773,7 @@ export function evaluateLookbookStoryboardFidelity(params: {
   const cuts = params.audioBeatMap?.recommendedCutsSec ?? [];
   const s3Ratio =
     params.scenes.reduce((acc, sc, idx) => {
-      const targetEditSec = sc.sceneRole === "intro_bundle" ? 1.8 : bp.refMeasuredLookSecMean;
+      const targetEditSec = sc.sceneRole === "intro_bundle" ? 1.8 : bp.targetLookSec;
       const durDiff = Math.abs(sc.durationSec - targetEditSec);
       const durScore =
         durDiff <= bp.clipDurationToleranceSec

@@ -29,10 +29,16 @@ function sanitizeSlot(slot?: string): StylingSlot {
 export async function GET() {
   try {
     const db = getDb();
-    const items = await db
+    const rawItems = await db
       .select()
       .from(kocWardrobe)
       .orderBy(desc(kocWardrobe.createdAt));
+    const items = [...rawItems].sort((a, b) =>
+      (a.name || "").localeCompare(b.name || "", "vi", {
+        numeric: true,
+        sensitivity: "base",
+      })
+    );
     return NextResponse.json({ items });
   } catch (error) {
     const message =
