@@ -1,7 +1,7 @@
 # Đề xuất Tích hợp AI-Agent & Tự động hóa Luồng (Giảm thao tác thủ công)
 
 > **Ngày lập:** 2026-12-10  
-> **Trạng thái:** ✅ Đã chốt toàn bộ thiết kế (Sẵn sàng triển khai 3 Đợt)  
+> **Trạng thái:** ✅ Đã triển khai hoàn tất & Deploy Production (`8f29d09`, `a44a4aa`, `1d406ce`, `d4c64fa`, `2075b6f`)  
 > **Mục tiêu:** Giảm tối đa thao tác lặp lại (click, sửa tay, upload lẻ, alt-tab copy-paste) trên **AI Fashion Creative Studio**, đồng thời giữ nguyên kiểm soát chất lượng của KOC **Xu** và tối ưu hạn mức **Gemini Free Tier (\$0)** + **Cloudflare R2 (< 10 GB)**.
 
 ---
@@ -151,7 +151,11 @@
 
 ## 4. Bản chốt thiết kế cuối cùng & Lộ trình triển khai 3 Đợt (Finalized Spec)
 
-> **Trạng thái:** ✅ Đã chốt toàn bộ thiết kế qua phiên `/grill-me` (2026-12-10).
+> **Trạng thái:** ✅ Đã hoàn tất 100% cả 3 Đợt + 2 mở rộng phát sinh (*Product Ingest Agent* & *Multi-Set Lookbook 3 Template chuẩn*) và deploy lên Production (`https://ai-agent-aki.vercel.app/`).
+
+### Mở rộng bổ sung đã hoàn thành cùng đợt
+11. **Product Ingest Agent (`/api/products/ingest-url` + `/api/upload/from-url`)**: Chỉ đọc trực tiếp link gốc (chặn/login/verify → hiện Toast cảnh báo, không lấy nguồn ngoài), hỗ trợ dán link ảnh trực tiếp & `Ctrl+V` từ clipboard lên R2, nâng cấp Extension đọc thêm `specImages`.
+12. **Multi-Set Lookbook Studio (`/api/products/lookbook` + `/api/wardrobe/analyze-sets`)**: Nút *"Tạo Video Lookbook"* trên Dashboard với **3 Template chuẩn** (`ref-39.mp4` `@mania.cutie`, `ref-40.mp4` `@heynew_girl4`, `ref-41.mp4` `@quinneeeee` kèm 3 bản nhạc R2 `#34`–`#36`) × **4 kiểu Hook** + AI tách 2–6 Look từ ảnh collage trong `/wardrobe`.
 
 ### Đợt 1 — R2 Safety & Quick Wins (Tab 2 & Tab 5)
 1. **Vá lỗi xóa sót R2 (`DELETE /api/products/[id]`):**

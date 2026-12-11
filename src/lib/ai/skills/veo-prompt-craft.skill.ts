@@ -1,4 +1,37 @@
-import type { AsmrPreset, DeliveryMode, ProductCategory } from "@/types/agent";
+import type {
+  ActingMode,
+  AsmrPreset,
+  DeliveryMode,
+  LookbookTemplateId,
+  ProductCategory,
+} from "@/types/agent";
+import { LOOKBOOK_BLUEPRINTS } from "@/lib/lookbook-blueprints";
+
+/**
+ * Comprehensive Anti-AI Expression, Pose & Finger Choreography Bank (#11).
+ * Designed to eliminate robotic AI stares, frozen half-smiles, and stiff hands
+ * across BOTH Lookbook and single-product Review campaigns.
+ */
+export const ANTI_AI_EXPRESSIVE_BANK = `=== ANTI-AI EXPRESSIVE ACTING & FINGER CHOREOGRAPHY BANK (ZERO ROBOTIC AI FACE) ===
+- STRICT ANTI-AI FACE RULE: FORBID constant staring straight into the lens with a frozen identical half-smile. Vary eyes, mouth, head angle, and posture organically across seconds and across scenes:
+  * EYE GAZE VARIATIONS (rotate naturally): brief relaxed eye-close enjoying the moment, playful quick single-eye wink, candid glance off-camera left/right, eyes following own hand movement, looking down at garment/shoes/bag then lifting gaze back up, genuine crescent eye-smile ("mắt cười híp"), bright surprised-delighted widening.
+  * MOUTH & EXPRESSION VARIATIONS (rotate naturally, lips stay closed/silent in B-roll): warm open bright smile, playful subtle pout/chu-mỏ, soft bashful pursed smile ("cười chúm chím"), poised cool chic editorial neutrality ("nghiêm nghị sang"), tiny playful lip-pout ("bĩu môi nhẹ"), confident half-smirk.
+  * BODY & SILHOUETTE VARIATIONS (rotate across scenes): relaxed weight-shift contrapposto, crossed-ankle / crossed-leg pose, 3/4 side profile turn, near-back turn glancing playfully back over shoulder toward camera, casual hand tucked into trouser/skirt pocket, one hand resting lightly on hip, sweeping/tucking hair behind ear, fingertips grazing lapel/hem/belt.
+  * FINGER MICRO-CHOREOGRAPHY (NATURAL FLEXIBLE FINGERS — ZERO STIFF MITTENS): fingers curve softly at varied angles (never glued together flat), thumb and index lightly pinch bag strap or sunglasses temple, ring/pinky relaxed softly curled, gentle fingertip glide along fabric weave/buttons/waistband, smooth unhurried transitions so anatomy stays 100% realistic.`;
+
+export function getActingModeVeoDirective(
+  actingMode?: ActingMode | null,
+  templateId?: LookbookTemplateId | null
+): string {
+  if (actingMode === "template_clone" && templateId && templateId in LOOKBOOK_BLUEPRINTS) {
+    const bp = LOOKBOOK_BLUEPRINTS[templateId];
+    return `=== ACTING MODE: 1:1 VIDEO TEMPLATE CLONE (${bp.blueprintVersion} · ${bp.creatorHandle}) ===
+Strictly replicate the exact gaze transitions, micro-expressions, posture cadence, and finger movements of ${bp.creatorHandle} (${bp.blueprintVersion}):
+${bp.templateCloneDirective}
+Keep finger anatomy 100% relaxed and flexible (zero stiff frozen hands, zero robotic camera-locked stare).`;
+  }
+  return ANTI_AI_EXPRESSIVE_BANK;
+}
 
 export const XU_VOICE_DNA_LOCK = `She speaks directly to the camera in Vietnamese with a clear, warm, natural Northern Vietnamese (Hanoi) accent — youthful 21-year-old female voice, soft-to-medium pitch, friendly conversational tone like chatting with a close friend, calm steady pacing (about 3 words per second), crisp syllable clarity, gentle natural breathing pauses at commas. Recorded close-up indoors in a quiet apartment, clean intimate natural room acoustics, zero studio reverb, zero background music.`;
 

@@ -64,9 +64,12 @@ export async function POST(request: Request) {
       .limit(1);
 
     if (body.action === "approve_images") {
-      if (!existingAsset?.masterTryOnImageUrl) {
+      const hasAnySceneImage = Boolean(
+        existingAsset?.sceneAssets?.some((sa) => Boolean(sa.angleImageUrl))
+      );
+      if (!existingAsset?.masterTryOnImageUrl && !hasAnySceneImage) {
         return NextResponse.json(
-          { error: "Chưa có ảnh Master Try-on để phê duyệt." },
+          { error: "Chưa có ảnh Try-on hoặc ảnh từng Look để phê duyệt." },
           { status: 400 }
         );
       }

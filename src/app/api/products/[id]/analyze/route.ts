@@ -8,6 +8,8 @@ import {
 } from "@/lib/ai/product-analyst";
 import {
   detectMarketplacePlatform,
+  type LookbookCampaignConfig,
+  type ProductAnalysis,
   type StylingAccessoryItem,
 } from "@/types/agent";
 
@@ -152,6 +154,8 @@ export async function PATCH(
       patternAndDesignLock?: string[];
       englishProductLockPrompt?: string;
       specApproved?: boolean;
+      lookbookConfig?: Partial<LookbookCampaignConfig>;
+      analysis?: Partial<ProductAnalysis>;
     };
 
     const db = getDb();
@@ -195,6 +199,16 @@ export async function PATCH(
         : {}),
       ...(typeof body.englishProductLockPrompt === "string"
         ? { englishProductLockPrompt: body.englishProductLockPrompt.trim() }
+        : {}),
+      ...((body.lookbookConfig || body.analysis?.lookbookConfig)
+        ? {
+            lookbookConfig: {
+              ...(product.analysis.lookbookConfig ?? {}),
+              ...(body.analysis?.lookbookConfig ?? {}),
+              ...(body.lookbookConfig ?? {}),
+              isLookbook: true as const,
+            } as LookbookCampaignConfig,
+          }
         : {}),
     };
 

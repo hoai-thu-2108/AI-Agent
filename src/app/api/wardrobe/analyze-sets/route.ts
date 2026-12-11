@@ -5,15 +5,17 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import { kocWardrobe } from "@/db/schema";
 import { AI_MODELS, getGoogleProvider, runWithModelFallback } from "@/lib/ai/clients";
+import { isValidCropBox } from "@/lib/wardrobe-crop";
 import { fetchMediaAsBase64 } from "@/lib/storage";
 
 export const maxDuration = 60;
 
 const DetectedOutfitSetsSchema = z.object({
-  totalSetsDetected: z.number().int().min(1).max(6),
+  totalSetsDetected: z.number().optional(),
   sets: z
     .array(
       z.object({
+        cropBox: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).optional(),
         positionLabel: z
           .string()
           .describe(
@@ -26,11 +28,9 @@ const DetectedOutfitSetsSchema = z.object({
           ),
         colorTags: z
           .array(z.string())
-          .max(4)
           .describe("2-4 tag màu tiếng Việt chính của bộ đồ (vd: ['nâu', 'kem', 'đen'])"),
         styleTags: z
           .array(z.string())
-          .max(4)
           .describe("2-3 tag phong cách tiếng Việt (vd: ['hàn quốc', 'đi cafe', 'thu đông'])"),
         englishVisualLock: z
           .string()
@@ -38,9 +38,7 @@ const DetectedOutfitSetsSchema = z.object({
             "Detailed English visual lock describing the COMPLETE head-to-toe outfit (top/outerwear + bottom/dress + footwear + bag/accessories + exact colors, textures, lengths, silhouettes) so an image generator can reproduce ONLY this exact set accurately without mixing adjacent outfits."
           ),
       })
-    )
-    .min(1)
-    .max(6),
+    ),
 });
 
 export async function POST(request: Request) {
@@ -75,7 +73,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const media = await fetchMediaAsBase64(item.imageUrl);
+    const media = await fetchMediaAsBase64(item.imageUrl, AbortSignal.timeout(8_000));
+    const budget = AbortSignal.timeout(38_000);
     const google = getGoogleProvider();
 
     const { object } = await runWithModelFallback(
@@ -84,7 +83,7 @@ export async function POST(request: Request) {
         generateObject({
           model: google(modelId),
           maxRetries: 0,
-          abortSignal: signal,
+          abortSignal: AbortSignal.any([signal, budget]),
           schema: DetectedOutfitSetsSchema,
           messages: [
             {
@@ -98,6 +97,7 @@ Inspect this wardrobe photo carefully. It contains either 1 complete fashion out
 RULES:
 1. Count the exact number of distinct complete outfits visible in the image (1 to 6).
 2. For EACH distinct outfit, output an entry in "sets" ordered left-to-right, top-to-bottom:
+   - "cropBox": bounding rectangle (x, y, w, h normalized to 0..1000, origin top-left of upright image) enclosing the complete outfit including shoes and accessories, excluding adjacent looks.
    - "positionLabel": exact location in English (e.g. "TOP-LEFT outfit", "TOP-RIGHT outfit", "BOTTOM-CENTER outfit", or "SINGLE FULL OUTFIT" if only 1 outfit).
    - "nameVi": concise Vietnamese outfit name highlighting key pieces + colors (max 70 chars, e.g. "Áo vest đen + Chân váy xếp ly nâu caramel + Boots đen").
    - "colorTags": 2-4 main Vietnamese color tags (e.g. ["đen", "nâu caramel", "kem"]).
@@ -112,24 +112,33 @@ RULES:
             },
           ],
         }),
-      { label: "Wardrobe-AnalyzeSets", perModelTimeoutMs: 25_000 }
+      { label: "Wardrobe-AnalyzeSets", perModelTimeoutMs: 18_000 }
     );
 
     const detectedSets = object.sets;
+    if (!detectedSets.length || detectedSets.length > 6) {
+      return NextResponse.json({ error: "Chọn ảnh có từ 1 đến 6 set phân biệt." }, { status: 422 });
+    }
+    const isCollage = detectedSets.length > 1;
+    function cropFields(set: typeof detectedSets[number]) {
+      const full = { x: 0, y: 0, w: 1000, h: 1000 };
+      return { isCollage, cropApproved: !isCollage, cropBox: isCollage ? (isValidCropBox(set.cropBox) ? set.cropBox : null) : full };
+    }
     const baseName = item.name.replace(/\s*[-–]\s*Look\s*\d+.*$/i, "").trim();
 
     // Update first set onto the existing row
     const first = detectedSets[0];
-    const [updatedFirst] = await db
+    const updateFirst = db
       .update(kocWardrobe)
       .set({
+        ...cropFields(first),
         slot: "full_set",
         name:
           detectedSets.length > 1
             ? `${baseName} · Look 1 (${first.nameVi})`
             : `${baseName}: ${first.nameVi}`,
-        colorTags: first.colorTags,
-        styleTags: first.styleTags,
+        colorTags: first.colorTags.slice(0, 4),
+        styleTags: first.styleTags.slice(0, 4),
         englishVisualLock: first.englishVisualLock,
         updatedAt: new Date(),
       })
@@ -137,25 +146,21 @@ RULES:
       .returning();
 
     // Create additional rows sharing the exact same R2 imageUrl (0 extra storage!)
-    const createdExtras = [];
-    for (let i = 1; i < detectedSets.length; i++) {
-      const s = detectedSets[i];
-      const [created] = await db
-        .insert(kocWardrobe)
-        .values({
-          slot: "full_set",
-          name: `${baseName} · Look ${i + 1} (${s.nameVi})`,
-          colorTags: s.colorTags,
-          styleTags: s.styleTags,
-          englishVisualLock: s.englishVisualLock,
-          imageUrl: item.imageUrl,
-          affiliateUrl: item.affiliateUrl,
-          priceNote: item.priceNote,
-          platform: item.platform,
-        })
-        .returning();
-      createdExtras.push(created);
-    }
+    const extraRows = detectedSets.slice(1).map((set, index) => ({
+      ...cropFields(set),
+      slot: "full_set" as const,
+      name: `${baseName} · Look ${index + 2} (${set.nameVi})`,
+      colorTags: set.colorTags.slice(0, 4),
+      styleTags: set.styleTags.slice(0, 4),
+      englishVisualLock: set.englishVisualLock,
+      imageUrl: item.imageUrl,
+      affiliateUrl: item.affiliateUrl,
+      priceNote: item.priceNote,
+      platform: item.platform,
+    }));
+    const [[updatedFirst], createdExtras] = extraRows.length
+      ? await db.batch([updateFirst, db.insert(kocWardrobe).values(extraRows).returning()])
+      : [await updateFirst, []];
 
     return NextResponse.json({
       totalSetsDetected: detectedSets.length,
@@ -163,6 +168,9 @@ RULES:
       createdItems: createdExtras,
     });
   } catch (error) {
+    if (error instanceof Error && /timeout|timed out|abort/i.test(error.name + error.message)) {
+      return NextResponse.json({ error: "AI tách set quá thời gian. Vui lòng thử lại." }, { status: 504 });
+    }
     const message =
       error instanceof Error
         ? error.message

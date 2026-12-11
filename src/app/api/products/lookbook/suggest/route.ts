@@ -1,0 +1,111 @@
+import { NextResponse } from "next/server";
+import { inArray } from "drizzle-orm";
+import { generateObject } from "ai";
+import { z } from "zod";
+import { getDb } from "@/db";
+import { kocProfiles, kocWardrobe } from "@/db/schema";
+import { AI_MODELS, getGoogleProvider, runWithModelFallback } from "@/lib/ai/clients";
+import { LOOKBOOK_BLUEPRINTS } from "@/lib/lookbook-blueprints";
+import type { LookbookHookTheme, LookbookTemplateId } from "@/types/agent";
+
+export const maxDuration = 30;
+
+const SuggestLookbookMetaSchema = z.object({
+  campaignTitle: z.string(),
+  hookTheme: z
+    .enum(["color_pairing", "tryon_haul_rating", "occasion_styling", "clean_no_text"])
+    .optional()
+    .default("color_pairing"),
+  customHookHint: z.string(),
+  reasonVi: z.string().optional().default(""),
+});
+
+export async function POST(request: Request) {
+  try {
+    const body = (await request.json()) as {
+      wardrobeItemIds?: number[];
+      templateId?: LookbookTemplateId;
+    };
+
+    const ids = Array.isArray(body.wardrobeItemIds)
+      ? body.wardrobeItemIds.filter((id) => Number.isInteger(id) && id > 0).slice(0, 6)
+      : [];
+
+    if (ids.length < 2) {
+      return NextResponse.json(
+        { error: "Hãy chọn ít nhất 2 set đồ để AI gợi ý Hook & Tên chiến dịch." },
+        { status: 400 }
+      );
+    }
+
+    const db = getDb();
+    const [kocRows, wardrobeRows] = await Promise.all([
+      db.select().from(kocProfiles).limit(1),
+      db.select().from(kocWardrobe).where(inArray(kocWardrobe.id, ids)),
+    ]);
+
+    const koc = kocRows[0];
+    const rowMap = new Map(wardrobeRows.map((r) => [r.id, r]));
+    const ordered = ids
+      .map((id) => rowMap.get(id))
+      .filter((r): r is (typeof wardrobeRows)[number] => Boolean(r));
+
+    if (ordered.length < 2) {
+      return NextResponse.json(
+        { error: "Không tìm thấy đủ set đồ đã chọn trong Tủ đồ." },
+        { status: 404 }
+      );
+    }
+
+    const templateId: LookbookTemplateId =
+      body.templateId && body.templateId in LOOKBOOK_BLUEPRINTS
+        ? body.templateId
+        : "paper_doll_match_cut";
+    const bp = LOOKBOOK_BLUEPRINTS[templateId];
+
+    const heightCm = koc?.heightCm || 167;
+    const weightKg = koc?.weightKg || 48;
+    const heightText = `${Math.floor(heightCm / 100)}m${String(heightCm % 100).padStart(2, "0")}`;
+
+    const setsSummary = ordered
+      .map(
+        (s, idx) =>
+          `Look ${idx + 1}: "${s.name}" | Colors: [${s.colorTags.join(", ")}] | Styles: [${s.styleTags.join(", ")}]`
+      )
+      .join("\n");
+
+    const google = getGoogleProvider("creative");
+    const { object } = await runWithModelFallback(
+      AI_MODELS.creative,
+      (modelId, signal) =>
+        generateObject({
+          model: google(modelId),
+          maxRetries: 0,
+          abortSignal: signal,
+          schema: SuggestLookbookMetaSchema,
+          prompt: `Bạn là Creative Director cho KOC thời trang Việt Nam "${koc?.name || "Xu"}" (${heightText} / ${weightKg}kg, phong cách Hà Nội tự nhiên anti-hype).
+Dựa trên ${ordered.length} set đồ Lookbook và Template "${bp.titleVi}" (${bp.blueprintVersion}):
+${setsSummary}
+
+Hãy đề xuất nhanh:
+1. "campaignTitle": Tên chiến dịch Lookbook ngắn gọn, bắt mắt (tối đa 55 ký tự, nêu đúng vibe/màu chủ đạo của các set).
+2. "hookTheme": Chọn 1 kiểu hook phù hợp nhất trong ["color_pairing", "tryon_haul_rating", "occasion_styling", "clean_no_text"].
+3. "customHookHint": 1 câu ý tưởng Hook TikTok 3 giây tự nhiên kiểu Gen-Z Hà Nội (KHÔNG dùng "siêu phẩm", "xin chào mọi người", "không thể bỏ qua"; luôn tôn dáng ${heightText} / ${weightKg}kg).
+4. "reasonVi": 1 câu ngắn giải thích lý do chọn kiểu Hook này.`,
+        }),
+      { label: "Lookbook-SuggestMeta", perModelTimeoutMs: 18_000 }
+    );
+
+    return NextResponse.json({
+      campaignTitle: object.campaignTitle.trim(),
+      hookTheme: object.hookTheme as LookbookHookTheme,
+      customHookHint: object.customHookHint.trim(),
+      reasonVi: object.reasonVi.trim(),
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "AI gợi ý Hook & Tên chiến dịch thất bại.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+

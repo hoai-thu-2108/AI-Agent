@@ -18,6 +18,9 @@ import type { KocBackgroundItem, KocProfile } from "@/db/schema";
 import {
   DEFAULT_MAKEUP_PRESETS,
   KOC_HAIR_PRESETS,
+  KOC_NAIL_DEFAULT_MARKER_ID,
+  KOC_NAIL_PRESETS,
+  getKocDefaultNailPresetId,
   type KocMakeupPreset,
 } from "@/types/agent";
 
@@ -39,6 +42,8 @@ export function KocSetupClient() {
   const [makeupPresets, setMakeupPresets] = useState<KocMakeupPreset[]>(
     DEFAULT_MAKEUP_PRESETS
   );
+  const [defaultNailPresetId, setDefaultNailPresetId] =
+    useState<string>("natural_clean");
   const [characterDna, setCharacterDna] = useState("");
   const [styleNotes, setStyleNotes] = useState("");
   const [voiceStyle, setVoiceStyle] = useState(
@@ -65,10 +70,14 @@ export function KocSetupClient() {
           setFaceImageUrl(data.koc.faceImageUrl);
           setExtraImageUrls(data.koc.extraImageUrls ?? []);
           setHomeBackgrounds(data.koc.homeBackgrounds ?? []);
+          const loadedMakeups = (data.koc.makeupPresets ?? []).filter(
+            (m) => m.id !== KOC_NAIL_DEFAULT_MARKER_ID
+          );
           setMakeupPresets(
-            data.koc.makeupPresets && data.koc.makeupPresets.length > 0
-              ? data.koc.makeupPresets
-              : DEFAULT_MAKEUP_PRESETS
+            loadedMakeups.length > 0 ? loadedMakeups : DEFAULT_MAKEUP_PRESETS
+          );
+          setDefaultNailPresetId(
+            data.koc.defaultNailPresetId || getKocDefaultNailPresetId(data.koc.makeupPresets)
           );
           setCharacterDna(data.koc.characterDna);
           setStyleNotes(data.koc.styleNotes || "");
@@ -201,6 +210,7 @@ export function KocSetupClient() {
           extraImageUrls,
           homeBackgrounds,
           makeupPresets,
+          defaultNailPresetId,
           characterDna,
           styleNotes,
           voiceStyle,
@@ -637,6 +647,34 @@ export function KocSetupClient() {
                 />
               </div>
             ))}
+          </div>
+
+          <div className="space-y-2 border-t border-zinc-200 pt-4">
+            <div className="text-xs font-semibold text-zinc-800">
+              Móng tay (Nails) mặc định của KOC (Phương án A — 0 tốn R2, không loãng ref Flow)
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {KOC_NAIL_PRESETS.map((nail) => {
+                const active = defaultNailPresetId === nail.id;
+                return (
+                  <button
+                    key={nail.id}
+                    type="button"
+                    onClick={() => setDefaultNailPresetId(nail.id)}
+                    className={`rounded-xl border px-3 py-2 text-left text-xs transition ${
+                      active
+                        ? "border-violet-500 bg-violet-50 font-semibold text-violet-900 ring-1 ring-violet-400"
+                        : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300"
+                    }`}
+                  >
+                    <div className="font-semibold">{nail.name}</div>
+                    <div className="mt-0.5 line-clamp-2 text-[10px] font-normal text-zinc-500">
+                      {nail.englishDirective}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 

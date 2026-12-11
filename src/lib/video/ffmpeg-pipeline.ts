@@ -256,7 +256,29 @@ async function executeAutoEditRender(
   params: RenderAutoEditParams,
   ctx: FFmpegJobContext
 ): Promise<Blob> {
-  const { fetchFile } = await import("@ffmpeg/util");
+  const { fetchFile: rawFetchFile } = await import("@ffmpeg/util");
+  // Prevent Chrome ERR_CACHE_OPERATION_NOT_SUPPORTED when <video> 206 partial-range cache collides with full fetch()
+  const fetchFile = async (
+    input: string | File | Blob | Uint8Array
+  ): Promise<Uint8Array> => {
+    if (typeof input === "string" && /^https?:\/\//i.test(input)) {
+      try {
+        const res = await fetch(input, { cache: "no-store", mode: "cors" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return new Uint8Array(await res.arrayBuffer());
+      } catch {
+        const proxyRes = await fetch(
+          `/api/media/download?url=${encodeURIComponent(input)}`,
+          { cache: "no-store" }
+        );
+        if (!proxyRes.ok) {
+          throw new Error(`Không thể tải media từ ${input} (HTTP ${proxyRes.status})`);
+        }
+        return new Uint8Array(await proxyRes.arrayBuffer());
+      }
+    }
+    return rawFetchFile(input);
+  };
   const ffmpeg = ctx.ffmpeg;
   const totalStages = params.scenes.length + 2; // N normalize stages + stitch/mix + finalize
   let currentStageIndex = 0;
@@ -353,30 +375,30 @@ async function executeAutoEditRender(
 
   const effectiveScenes = montagePlan.active
     ? montagePlan.orderedSceneNumbers
-        .map((num) => params.scenes.find((s) => s.sceneNumber === num))
-        .filter((s): s is (typeof params.scenes)[number] => Boolean(s))
-        .map((s) => {
-          const overrideDur = montagePlan.perSceneDurationSec[s.sceneNumber];
-          return typeof overrideDur === "number" && overrideDur > 0
-            ? { ...s, trimDurationSec: String(overrideDur) }
-            : s;
-        })
+      .map((num) => params.scenes.find((s) => s.sceneNumber === num))
+      .filter((s): s is (typeof params.scenes)[number] => Boolean(s))
+      .map((s) => {
+        const overrideDur = montagePlan.perSceneDurationSec[s.sceneNumber];
+        return typeof overrideDur === "number" && overrideDur > 0
+          ? { ...s, trimDurationSec: String(overrideDur) }
+          : s;
+      })
     : params.scenes;
 
   const hasAnyJLCutRequest = Boolean(
     keepNativeAudio &&
-      effectiveScenes.length >= 2 &&
-      params.v2Config?.sceneEffects?.some(
-        (se) => (se.jCutLeadSec ?? 0) > 0.01 || (se.lCutTailSec ?? 0) > 0.01
-      )
+    effectiveScenes.length >= 2 &&
+    params.v2Config?.sceneEffects?.some(
+      (se) => (se.jCutLeadSec ?? 0) > 0.01 || (se.lCutTailSec ?? 0) > 0.01
+    )
   );
   const hasAnyPostStitchSmartEdit = Boolean(
     smartEditingV2?.insertShots?.some((ins) => ins.enabled && ins.sourceUrl.trim()) ||
-      smartEditingV2?.cutaways?.some((c) => c.enabled && c.sourceUrl.trim()) ||
-      smartEditingV2?.brollOverlays?.some((b) => b.enabled && b.sourceUrl.trim()) ||
-      (smartEditingV2?.loopEnding?.enabled &&
-        (smartEditingV2.loopEnding.loopCount ?? 0) >= 2) ||
-      hasAnyJLCutRequest
+    smartEditingV2?.cutaways?.some((c) => c.enabled && c.sourceUrl.trim()) ||
+    smartEditingV2?.brollOverlays?.some((b) => b.enabled && b.sourceUrl.trim()) ||
+    (smartEditingV2?.loopEnding?.enabled &&
+      (smartEditingV2.loopEnding.loopCount ?? 0) >= 2) ||
+    hasAnyJLCutRequest
   );
 
   const normalizedFiles: string[] = [];
@@ -464,35 +486,35 @@ async function executeAutoEditRender(
       // REN02: Local IndexedDB Scene Cache check (reuses normalized scene MP4 when scene EDL hash matches)
       const sceneCacheKey = enableLocalCache
         ? computeSceneCacheKey({
-            url: scene.videoUrl,
-            edlFingerprint: {
-              sceneNumber: scene.sceneNumber,
-              targetW,
-              targetH,
-              targetFps,
-              crf,
-              rateExtraArgs,
-              fitMode: exportOpts?.fitMode ?? "fill",
-              keepNativeAudio,
-              trimStartSec: scene.trimStartSec,
-              trimDurationSec: scene.trimDurationSec,
-              speed: scene.speed,
-              speedProfile: scene.speedProfile,
-              overlayText: scene.overlayText,
-              voiceText: scene.voiceText,
-              colorPreset: params.colorPreset,
-              colorV2: params.v2Config?.colorGrading ?? null,
-              typoV2: params.v2Config?.typography ?? null,
-              sceneV2: sceneV2 ?? null,
-              textTimingMode: params.textTimingMode,
-              textPreset: params.textPreset,
-              textPosition: params.textPosition,
-              enableAutoCaption: params.enableAutoCaption,
-              enableWatermark: params.enableWatermark,
-              watermarkText: params.watermarkText,
-              enableLookBadge: params.enableLookBadge,
-            },
-          })
+          url: scene.videoUrl,
+          edlFingerprint: {
+            sceneNumber: scene.sceneNumber,
+            targetW,
+            targetH,
+            targetFps,
+            crf,
+            rateExtraArgs,
+            fitMode: exportOpts?.fitMode ?? "fill",
+            keepNativeAudio,
+            trimStartSec: scene.trimStartSec,
+            trimDurationSec: scene.trimDurationSec,
+            speed: scene.speed,
+            speedProfile: scene.speedProfile,
+            overlayText: scene.overlayText,
+            voiceText: scene.voiceText,
+            colorPreset: params.colorPreset,
+            colorV2: params.v2Config?.colorGrading ?? null,
+            typoV2: params.v2Config?.typography ?? null,
+            sceneV2: sceneV2 ?? null,
+            textTimingMode: params.textTimingMode,
+            textPreset: params.textPreset,
+            textPosition: params.textPosition,
+            enableAutoCaption: params.enableAutoCaption,
+            enableWatermark: params.enableWatermark,
+            watermarkText: params.watermarkText,
+            enableLookBadge: params.enableLookBadge,
+          },
+        })
         : null;
 
       if (sceneCacheKey && !hasAnyJLCutRequest) {
@@ -635,7 +657,7 @@ async function executeAutoEditRender(
         if (sceneV2?.silenceRemoval?.enabled || sceneV2?.smartJumpCut?.enabled) {
           const rawSilenceIntervals =
             sceneV2.verifiedSilenceIntervals &&
-            sceneV2.verifiedSilenceIntervals.length > 0
+              sceneV2.verifiedSilenceIntervals.length > 0
               ? sceneV2.verifiedSilenceIntervals
               : await detectSilenceIntervalsFromMediaUrl(scene.videoUrl);
           ctx.throwIfCancelled();
@@ -749,7 +771,7 @@ async function executeAutoEditRender(
         if (sceneV2?.freezeFrame?.enabled && isTalkingClip) {
           const rawSilenceIntervals =
             sceneV2.verifiedSilenceIntervals &&
-            sceneV2.verifiedSilenceIntervals.length > 0
+              sceneV2.verifiedSilenceIntervals.length > 0
               ? sceneV2.verifiedSilenceIntervals
               : await detectSilenceIntervalsFromMediaUrl(scene.videoUrl);
           ctx.throwIfCancelled();
@@ -780,10 +802,10 @@ async function executeAutoEditRender(
           ? reframeRes.filter
           : exportOpts?.fitMode && exportOpts.fitMode !== "fill"
             ? buildAspectScaleFilter({
-                targetW,
-                targetH,
-                fitMode: exportOpts.fitMode,
-              })
+              targetW,
+              targetH,
+              fitMode: exportOpts.fitMode,
+            })
             : `scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH}`;
         const stabilizeRes = buildCameraStabilizeFilter(sceneV2?.stabilize);
         const shakeRes = buildCameraShakeFilter({
@@ -1068,12 +1090,12 @@ async function executeAutoEditRender(
       );
       const wordCaptionSteps = useWordCaptions
         ? buildWordCaptionSteps({
-            text: scene.voiceText!,
-            sceneDurSec: baseOutDur,
-            config: typoV2!.wordCaptions!,
-            sceneNumber: scene.sceneNumber,
-            isFirstScene: i === 0,
-          })
+          text: scene.voiceText!,
+          sceneDurSec: baseOutDur,
+          config: typoV2!.wordCaptions!,
+          sceneNumber: scene.sceneNumber,
+          isFirstScene: i === 0,
+        })
         : [];
       const rawCaptionChunks =
         !useWordCaptions && params.enableAutoCaption && scene.voiceText?.trim()
@@ -1081,17 +1103,17 @@ async function executeAutoEditRender(
           : [];
       const captionChunks = freezePlan.active
         ? rawCaptionChunks.map((c) => ({
-            ...c,
-            startSec: mapSceneTimeWithFreeze(c.startSec, freezePlan),
-            endSec: mapSceneTimeWithFreeze(c.endSec, freezePlan),
-          }))
+          ...c,
+          startSec: mapSceneTimeWithFreeze(c.startSec, freezePlan),
+          endSec: mapSceneTimeWithFreeze(c.endSec, freezePlan),
+        }))
         : rawCaptionChunks;
       const mappedWordSteps = freezePlan.active
         ? wordCaptionSteps.map((s) => ({
-            ...s,
-            startSec: mapSceneTimeWithFreeze(s.startSec, freezePlan),
-            endSec: mapSceneTimeWithFreeze(s.endSec, freezePlan),
-          }))
+          ...s,
+          startSec: mapSceneTimeWithFreeze(s.startSec, freezePlan),
+          endSec: mapSceneTimeWithFreeze(s.endSec, freezePlan),
+        }))
         : wordCaptionSteps;
       const hasAnyCaption = captionChunks.length > 0 || mappedWordSteps.length > 0;
       const effectiveHookPos: AutoEditTextPosition =
@@ -1586,16 +1608,16 @@ async function executeAutoEditRender(
       // Immediately release raw clip / precut / Ken Burns source image & temporary PNGs from WASM RAM
       // (Keep rawName until J/L-Cut audio build ONLY when J/L-Cut is requested)
       if (rawName && !hasAnyJLCutRequest) {
-        await ffmpeg.deleteFile(rawName).catch(() => {});
+        await ffmpeg.deleteFile(rawName).catch(() => { });
       }
       if (precutName) {
-        await ffmpeg.deleteFile(precutName).catch(() => {});
+        await ffmpeg.deleteFile(precutName).catch(() => { });
       }
       if (kbImgName) {
-        await ffmpeg.deleteFile(kbImgName).catch(() => {});
+        await ffmpeg.deleteFile(kbImgName).catch(() => { });
       }
       for (const p of sceneTempPngs) {
-        await ffmpeg.deleteFile(p).catch(() => {});
+        await ffmpeg.deleteFile(p).catch(() => { });
       }
 
       // REN02: Store normalized scene MP4 into local IndexedDB cache (0 R2 upload)
@@ -1623,7 +1645,7 @@ async function executeAutoEditRender(
         hasAudio: Boolean(keepNativeAudio && !muteSceneNativeAudio && !useKenBurns),
         isVeoLipSync: Boolean(
           scene.speakingMode === "veo_lip_sync" ||
-            params.briefDeliveryMode === "veo_talking_head"
+          params.briefDeliveryMode === "veo_talking_head"
         ),
         effectiveSpeed: speedFactor,
         jCutLeadSec: sceneV2?.jCutLeadSec ?? 0,
@@ -1640,10 +1662,10 @@ async function executeAutoEditRender(
     const hasAmbienceSource = muteOutput
       ? false
       : Boolean(
-          ambienceCfg?.enabled &&
-            (audioConfig.ambienceFile ||
-              (ambienceCfg.url && ambienceCfg.url.trim().length > 0))
-        );
+        ambienceCfg?.enabled &&
+        (audioConfig.ambienceFile ||
+          (ambienceCfg.url && ambienceCfg.url.trim().length > 0))
+      );
     const bgmBaseVol = Math.max(0, Math.min(1, audioConfig.bgmVolumePct / 100));
     const trackStates = resolveEffectiveTrackStates({
       tracks: audioMixerV2?.tracks,
@@ -1850,10 +1872,10 @@ async function executeAutoEditRender(
 
         const audioTransitionGraph = keepNativeAudio
           ? buildAnchoredTransitionAudioGraph({
-              plan: perCutPlan,
-              sceneCount: normalizedFiles.length,
-              outputLabel: "[anat_xf]",
-            })
+            plan: perCutPlan,
+            sceneCount: normalizedFiles.length,
+            outputLabel: "[anat_xf]",
+          })
           : { filterParts: [], outputLabel: "[anat_xf]" };
         const audioFilterParts = audioTransitionGraph.filterParts;
 
@@ -2071,7 +2093,7 @@ async function executeAutoEditRender(
         // Release raw files kept for J/L-Cut immediately
         for (const m of sceneRawMetas) {
           if (m.rawName) {
-            await ffmpeg.deleteFile(m.rawName).catch(() => {});
+            await ffmpeg.deleteFile(m.rawName).catch(() => { });
           }
         }
       }
@@ -2168,7 +2190,7 @@ async function executeAutoEditRender(
             }
           }
           for (const f of insTempFiles) {
-            await ffmpeg.deleteFile(f).catch(() => {});
+            await ffmpeg.deleteFile(f).catch(() => { });
           }
         }
 
@@ -2265,7 +2287,7 @@ async function executeAutoEditRender(
           }
 
           for (const f of ovTempFiles) {
-            await ffmpeg.deleteFile(f).catch(() => {});
+            await ffmpeg.deleteFile(f).catch(() => { });
           }
         }
       }
@@ -2570,7 +2592,29 @@ async function executeAutoEditRender(
  * Runs through sharedFFmpegQueue (owner: agent_06a) so it never races with Agent 06B renders.
  */
 export async function extractAudioFromVideoFile(mp4File: File): Promise<File> {
-  const { fetchFile } = await import("@ffmpeg/util");
+  const { fetchFile: rawFetchFile } = await import("@ffmpeg/util");
+  // Prevent Chrome ERR_CACHE_OPERATION_NOT_SUPPORTED when <video> 206 partial-range cache collides with full fetch()
+  const fetchFile = async (
+    input: string | File | Blob | Uint8Array
+  ): Promise<Uint8Array> => {
+    if (typeof input === "string" && /^https?:\/\//i.test(input)) {
+      try {
+        const res = await fetch(input, { cache: "no-store", mode: "cors" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return new Uint8Array(await res.arrayBuffer());
+      } catch {
+        const proxyRes = await fetch(
+          `/api/media/download?url=${encodeURIComponent(input)}`,
+          { cache: "no-store" }
+        );
+        if (!proxyRes.ok) {
+          throw new Error(`Không thể tải media từ ${input} (HTTP ${proxyRes.status})`);
+        }
+        return new Uint8Array(await proxyRes.arrayBuffer());
+      }
+    }
+    return rawFetchFile(input);
+  };
   const job = sharedFFmpegQueue.enqueue<File>({
     owner: "agent_06a",
     label: "Tách âm thanh MP3 từ video",
@@ -2617,7 +2661,29 @@ export async function trimAudioChorus(
   startSec: number,
   durationSec: 8 | 15
 ): Promise<Blob> {
-  const { fetchFile } = await import("@ffmpeg/util");
+  const { fetchFile: rawFetchFile } = await import("@ffmpeg/util");
+  // Prevent Chrome ERR_CACHE_OPERATION_NOT_SUPPORTED when <video> 206 partial-range cache collides with full fetch()
+  const fetchFile = async (
+    input: string | File | Blob | Uint8Array
+  ): Promise<Uint8Array> => {
+    if (typeof input === "string" && /^https?:\/\//i.test(input)) {
+      try {
+        const res = await fetch(input, { cache: "no-store", mode: "cors" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return new Uint8Array(await res.arrayBuffer());
+      } catch {
+        const proxyRes = await fetch(
+          `/api/media/download?url=${encodeURIComponent(input)}`,
+          { cache: "no-store" }
+        );
+        if (!proxyRes.ok) {
+          throw new Error(`Không thể tải media từ ${input} (HTTP ${proxyRes.status})`);
+        }
+        return new Uint8Array(await proxyRes.arrayBuffer());
+      }
+    }
+    return rawFetchFile(input);
+  };
   const job = sharedFFmpegQueue.enqueue<Blob>({
     owner: "agent_06a",
     label: `Cắt điệp khúc ${durationSec}s`,

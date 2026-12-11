@@ -54,7 +54,9 @@ export function WardrobeClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ wardrobeItemId: id }),
       });
-      const data = (await res.json()) as {
+      const data = (await res.json().catch(() => {
+        throw new Error(`AI tách set trả phản hồi không hợp lệ (HTTP ${res.status}). Vui lòng thử lại.`);
+      })) as {
         totalSetsDetected?: number;
         error?: string;
       };

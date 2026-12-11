@@ -3,10 +3,14 @@ import {
   ASMR_FOLEY_PROMPTS,
   VIETNAMESE_LIP_SYNC_DIRECTIVE,
   XU_VOICE_DNA_LOCK,
+  getActingModeVeoDirective,
 } from "@/lib/ai/skills/veo-prompt-craft.skill";
 import {
   DEFAULT_MAKEUP_PRESETS,
   KOC_HAIR_PRESETS,
+  KOC_NAIL_DEFAULT_MARKER_ID,
+  resolveNailPresetDirective,
+  type ActingMode,
   type AsmrPreset,
   type DeliveryMode,
   type KocMakeupPreset,
@@ -30,6 +34,8 @@ export interface BuildVeoScenePromptParams {
   makeupPresetId?: string | null;
   makeupPresets?: KocMakeupPreset[];
   hairPresetId?: string | null;
+  nailPresetId?: string | null;
+  actingMode?: ActingMode | null;
   scenario?: string | null;
   backgroundLabel?: string | null;
   backgroundImageUrl?: string | null;
@@ -128,24 +134,57 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
 
   const heightCm = params.kocHeightCm || 167;
   const weightKg = params.kocWeightKg || 48;
-  const availableMakeups = params.makeupPresets?.length
-    ? params.makeupPresets
-    : DEFAULT_MAKEUP_PRESETS;
+  const rawAvailableMakeups = (
+    params.makeupPresets?.length ? params.makeupPresets : DEFAULT_MAKEUP_PRESETS
+  ).filter((m) => m.id !== KOC_NAIL_DEFAULT_MARKER_ID);
+  const availableMakeups = rawAvailableMakeups.some((m) => m.id === "bare_face")
+    ? rawAvailableMakeups
+    : [DEFAULT_MAKEUP_PRESETS[0], ...rawAvailableMakeups];
+  const resolvedMakeupId = scene.makeupPresetId || params.makeupPresetId;
+  const resolvedHairId = scene.hairPresetId || params.hairPresetId;
+  const resolvedNailId =
+    scene.nailPresetId ||
+    params.nailPresetId ||
+    params.productAnalysis?.lookbookConfig?.nailPresetId ||
+    "natural_clean";
   const activeMakeup =
-    availableMakeups.find((m) => m.id === params.makeupPresetId) ??
+    availableMakeups.find((m) => m.id === resolvedMakeupId) ??
+    availableMakeups.find((m) => m.id === "daily_clean") ??
     availableMakeups[0];
   const activeHair =
-    KOC_HAIR_PRESETS.find((h) => h.id === params.hairPresetId) ??
+    KOC_HAIR_PRESETS.find((h) => h.id === resolvedHairId) ??
     KOC_HAIR_PRESETS[0];
+  const nailDirective = resolveNailPresetDirective(resolvedNailId);
+
+  const lookbookConfig = params.productAnalysis?.lookbookConfig ?? null;
+  const isLookbookScene = Boolean(lookbookConfig?.isLookbook);
+  const effectiveActingMode: ActingMode =
+    scene.actingMode ||
+    params.actingMode ||
+    lookbookConfig?.actingMode ||
+    (isLookbookScene ? "template_clone" : "expressive_anti_ai");
 
   const scenarioMeta = getScenarioMeta(params.scenario);
   const environmentLock = params.backgroundImageUrl
     ? `LOCK 100% of the exact room/location from Frame 1 ("${params.backgroundLabel || "Locked background"}") — identical walls, walnut flooring, furniture, decor, and soft directional daylight. ZERO background shift, lighting change, or warping.`
     : `LOCK 100% of the exact environment and lighting from Frame 1 (${scenarioMeta.englishEnvironmentLock}). ZERO background shift or lighting flicker.`;
 
-  const validStyling = (params.stylingItems ?? []).filter(
-    (s) => s.name?.trim() || s.englishVisualLock?.trim()
-  );
+  // For Lookbook scenes, isolate strictly to the assigned Look's outfit item (never leak other Looks)
+  const validStyling = (params.stylingItems ?? [])
+    .filter((s) => s.name?.trim() || s.englishVisualLock?.trim())
+    .filter((s) => {
+      if (!isLookbookScene) return true;
+      if (scene.sceneRole === "intro_bundle") return false;
+      if (typeof scene.assignedWardrobeItemId === "number") {
+        return s.wardrobeItemId === scene.assignedWardrobeItemId;
+      }
+      return true;
+    });
+
+  const activeLookItem =
+    isLookbookScene && typeof scene.assignedWardrobeItemId === "number"
+      ? validStyling[0] ?? null
+      : null;
 
   const rawPrompt = (scene.veoVideoPrompt || "").trim();
   const hasTimeline = hasExplicitSecondBySecondTimeline(rawPrompt);
@@ -219,12 +258,18 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
     `Animate seamlessly FROM the exact attached Frame 1 keyframe image. Preserve 100% visual continuity of the person, hero garment, hemline/silhouette, paired styling items, and room environment across every frame.`,
     ``,
     `=== 1. STRICT HERO PRODUCT & HEMLINE/SILHOUETTE LOCK (100% FIDELITY — ZERO DRIFT) ===`,
-    `- Hero Product: ${params.productName}${params.selectedColor ? ` (EXACT Colorway: ${params.selectedColor})` : ""}`,
-    `- Exact Visual Spec: ${params.productAnalysis?.englishProductLockPrompt || params.productName}`,
-    params.productAnalysis?.exactDimensions || params.productAnalysis?.silhouetteAndFit
+    `- Hero Product: ${activeLookItem ? activeLookItem.name : params.productName}${!isLookbookScene && params.selectedColor ? ` (EXACT Colorway: ${params.selectedColor})` : ""}`,
+    `- Exact Visual Spec: ${
+      scene.sceneRole === "intro_bundle"
+        ? "Casual home base outfit (fitted neutral top + lounge shorts) while showcasing the Lookbook outfits cleanly — ZERO outfit morphing."
+        : activeLookItem?.englishVisualLock ||
+          params.productAnalysis?.englishProductLockPrompt ||
+          params.productName
+    }`,
+    !isLookbookScene && (params.productAnalysis?.exactDimensions || params.productAnalysis?.silhouetteAndFit)
       ? `- True Dimensions & Fit: ${[params.productAnalysis?.exactDimensions, params.productAnalysis?.silhouetteAndFit].filter(Boolean).join(" | ")}`
       : null,
-    params.productAnalysis?.patternAndDesignLock?.length
+    !isLookbookScene && params.productAnalysis?.patternAndDesignLock?.length
       ? `- Immutable Details (Preserve 100%): ${params.productAnalysis.patternAndDesignLock.join("; ")}.`
       : null,
     buildCategoryAntiDriftLock(params.productCategory, clipSec),
@@ -232,7 +277,7 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
       ? `- Scene Highlighted Focus: ${scene.productFocus.join(", ")}`
       : null,
     ``,
-    validStyling.length > 0
+    validStyling.length > 0 && !activeLookItem
       ? [
           `=== 2. PAIRED STYLING & ACCESSORIES LOCK (100% CONTINUITY — ZERO SUBSTITUTION) ===`,
           ...validStyling.map(
@@ -242,12 +287,15 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
           `- STRICT RULE: Keep every paired bag, shoe, inner top, bottom, and accessory 100% identical to Frame 1 (ZERO color swap, ZERO disappearing items, ZERO invented items).`,
         ].join("\n")
       : null,
-    validStyling.length > 0 ? `` : null,
-    `=== 3. KOC IDENTITY, MAKEUP & HAIR LOCK ===`,
+    validStyling.length > 0 && !activeLookItem ? `` : null,
+    `=== 3. KOC IDENTITY, MAKEUP, HAIR & NAILS LOCK ===`,
     `- Subject: The exact 21-year-old Vietnamese woman from Frame 1 (${heightCm}cm / ${weightKg}kg, slender natural proportions, 100% identical face and body).`,
     params.characterDna?.trim() ? `- Character DNA: ${params.characterDna.trim()}` : null,
     `- Makeup (${activeMakeup?.name || "Natural"}): ${activeMakeup?.englishDirective || "Minimal fresh natural makeup"}`,
     `- Hairstyle (${activeHair?.name || "Straight"}): ${activeHair?.englishDirective || "Long straight jet-black hair with wispy see-through bangs"}`,
+    `- Nails: ${nailDirective}`,
+    ``,
+    getActingModeVeoDirective(effectiveActingMode, lookbookConfig?.templateId ?? null),
     ``,
     `=== 4. ENVIRONMENT, LIGHTING & CAMERA LOCK ===`,
     `- Environment: ${environmentLock}`,

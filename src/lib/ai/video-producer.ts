@@ -315,6 +315,8 @@ export async function evaluateTryOnFidelity(params: {
   productAnalysis: ProductAnalysis;
   productCategory?: ProductCategory;
   stylingItems?: StylingAccessoryItem[];
+  /** Optional pre-cropped single-Look outfit image (EXIF-normalized, fail-closed) */
+  overrideProductImage?: { mimeType: string; data: string } | null;
 }): Promise<TryOnQaReport> {
   const google = getGoogleProvider();
   const stylingItems = params.stylingItems ?? [];
@@ -323,8 +325,12 @@ export async function evaluateTryOnFidelity(params: {
   const [tryOnImg, kocFace, productImg, stylingRefs] = await Promise.all([
     fetchMediaAsBase64(params.tryOnImageUrl),
     fetchMediaAsBase64(params.kocFaceUrl),
-    fetchMediaAsBase64(params.productImageUrls[0]),
-    fetchStylingReferenceImages(stylingItems, 3),
+    params.overrideProductImage
+      ? Promise.resolve(params.overrideProductImage)
+      : fetchMediaAsBase64(params.productImageUrls[0]),
+    params.overrideProductImage
+      ? Promise.resolve([])
+      : fetchStylingReferenceImages(stylingItems, 3),
   ]);
 
   const stylingRefIndexById = new Map<string, number>();
@@ -496,6 +502,8 @@ Hãy chấm điểm trung thực (0-100) cho độ giống KOC (kocIdentityMatch
  */
 export async function generateSceneAngleImage(params: {
   masterTryOnUrl: string;
+  lookbookBodyUrl?: string;
+  overrideProductImage?: { data: string; mimeType: string } | null;
   kocFaceUrl: string;
   kocExtraImageUrls?: string[];
   productImageUrl: string;
@@ -516,8 +524,8 @@ export async function generateSceneAngleImage(params: {
     await Promise.all([
       fetchMediaAsBase64(params.masterTryOnUrl),
       fetchMediaAsBase64(params.kocFaceUrl),
-      Promise.all(extraUrls.map((u) => fetchMediaAsBase64(u))),
-      fetchMediaAsBase64(params.productImageUrl),
+      Promise.all((params.lookbookBodyUrl ? [params.lookbookBodyUrl] : extraUrls).map((u) => fetchMediaAsBase64(u))),
+      params.overrideProductImage ?? fetchMediaAsBase64(params.productImageUrl),
       params.backgroundImageUrl
         ? fetchMediaAsBase64(params.backgroundImageUrl)
         : Promise.resolve(null),
@@ -537,7 +545,14 @@ export async function generateSceneAngleImage(params: {
       ? `\n- PAIRED STYLING LOCK (100% CONTINUITY — KEEP IDENTICAL TO MASTER TRY-ON):\n${buildStylingLockLines(stylingItems).join("\n")}\n  Do NOT change any accessory/shoe/bag/inner-top color or shape when changing camera angle.`
       : "";
 
-  const prompt = `MULTI-ANGLE FASHION CONSISTENCY PHOTOGRAPHY (9:16 vertical frame).
+  const prompt = params.lookbookBodyUrl
+    ? `Photorealistic 9:16 Lookbook keyframe. Reference 1 locks only the room geometry, camera axis, and lighting. Ignore any outfit or person in that reference. Reference 2 locks Xu’s original face. Reference 3 locks her full-body proportions. Reference 4 is the ONLY outfit for this Look. Preserve its garments, colors, textures and accessories exactly.
+Identity: ${params.characterDna}
+Outfit: ${params.productAnalysis.englishProductLockPrompt}
+Framing: ${params.scene.shotType}. Camera: ${params.scene.cameraMovement}.
+Pose: ${params.scene.actionDescription}${expressionStr}${microActionsStr}
+${params.scene.imagePrompt}`
+    : `MULTI-ANGLE FASHION CONSISTENCY PHOTOGRAPHY (9:16 vertical frame).
 
 INPUT IMAGES:
 - Image 1: Master Try-on photo (use ONLY to lock the EXACT person, outfit, paired styling, and room/location continuity — DO NOT copy her exact standing pose or camera framing).

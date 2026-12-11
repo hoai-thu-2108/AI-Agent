@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { kocProfiles, type KocBackgroundItem } from "@/db/schema";
-import type { KocMakeupPreset } from "@/types/agent";
+import { KOC_NAIL_PRESETS, type KocMakeupPreset } from "@/types/agent";
 
 export async function GET() {
   try {
@@ -26,6 +26,7 @@ export async function POST(request: Request) {
       homeBackgrounds?: KocBackgroundItem[];
       heightCm?: number;
       weightKg?: number;
+      defaultNailPresetId?: string;
       makeupPresets?: KocMakeupPreset[];
       characterDna?: string;
       styleNotes?: string;
@@ -71,6 +72,7 @@ export async function POST(request: Request) {
           }))
       : undefined;
 
+    const nailId = KOC_NAIL_PRESETS.find(n => n.id === body.defaultNailPresetId)?.id;
     const cleanHeightCm =
       typeof body.heightCm === "number" && body.heightCm >= 130 && body.heightCm <= 210
         ? Math.round(body.heightCm)
@@ -101,6 +103,7 @@ export async function POST(request: Request) {
           ...(cleanMakeupPresets !== undefined
             ? { makeupPresets: cleanMakeupPresets }
             : {}),
+          ...(nailId ? { defaultNailPresetId: nailId } : {}),
           characterDna: body.characterDna.trim(),
           styleNotes: body.styleNotes?.trim() || null,
           voiceStyle: body.voiceStyle?.trim() || null,
@@ -126,6 +129,7 @@ export async function POST(request: Request) {
           ? body.extraImageUrls.slice(0, 2)
           : [],
         homeBackgrounds: cleanHomeBackgrounds ?? [],
+        defaultNailPresetId: nailId ?? null,
         heightCm: cleanHeightCm ?? 167,
         weightKg: cleanWeightKg ?? 48,
         makeupPresets: cleanMakeupPresets ?? [],

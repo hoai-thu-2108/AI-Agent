@@ -1,0 +1,943 @@
+import type {
+  AudioBeatMap,
+  BgmTrackItem,
+  LookbookCampaignConfig,
+  LookbookHookTheme,
+  LookbookIntroStyle,
+  LookbookTemplateId,
+  ProductAnalysis,
+  SceneActionBeat,
+  SceneCameraAxisEnum,
+  SceneFramingEnum,
+  SceneTransitionHint,
+  VideoBriefScene,
+} from "@/types/agent";
+
+export interface LookbookBlueprintSpec {
+  id: LookbookTemplateId;
+  blueprintVersion: string;
+  refSource: string;
+  creatorHandle: string;
+  titleVi: string;
+  shortTitleVi: string;
+  subtitleVi: string;
+  descriptionVi: string;
+  /** Empirical ref metrics from docs/refs/Lookbook_3_Templates_Deep_Analysis.md */
+  refMeasuredTotalSec: number;
+  refMeasuredLookCount: number;
+  refMeasuredLookSecMean: number;
+  refMeasuredLookSecSd: number;
+  /** Grounded tolerances derived from measured SD + Veo 3 / FFmpeg limits */
+  clipDurationSec: 4 | 8;
+  clipDurationToleranceSec: number;
+  beatCutToleranceSec: number;
+  /** Structured storyboard expectations */
+  expectedFraming: SceneFramingEnum;
+  expectedCameraAxis: SceneCameraAxisEnum;
+  expectedTransitionHint: SceneTransitionHint;
+  requiredActionBeats: Array<{
+    beatType: string;
+    startSec: number;
+    endSec: number;
+    labelVi: string;
+    enDirective: string;
+  }>;
+  /** Adaptation rules for 2–6 looks + optional Intro */
+  minLooks: number;
+  maxLooks: number;
+  recommendedRoomRegex: RegExp;
+  bgmRefKeywords: string[];
+  preferredBpmRange: [number, number];
+  preferredMoodKeywords: string[];
+  /** Detailed prompt directive for Agent 03 & Veo 3 */
+  templateCloneDirective: string;
+  postProdSummaryVi: string;
+}
+
+export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSpec> = {
+  paper_doll_match_cut: {
+    id: "paper_doll_match_cut",
+    blueprintVersion: "ref-39@v1",
+    refSource: "docs/refs/ref-39.mp4",
+    creatorHandle: "@mania.cutie",
+    titleVi: "Template 1 · Paper-Doll Thay Đồ",
+    shortTitleVi: "Paper-Doll Match-Cut",
+    subtitleVi: "Style @mania.cutie (ref-39 · 6 Looks)",
+    descriptionVi:
+      "Khóa chân máy trục giữa 100%, đứng trực diện để đồ tự nhảy thay trên người mượt như búp bê giấy theo beat.",
+    refMeasuredTotalSec: 6.7,
+    refMeasuredLookCount: 6,
+    refMeasuredLookSecMean: 1.12,
+    refMeasuredLookSecSd: 0.19,
+    clipDurationSec: 4,
+    clipDurationToleranceSec: 0.5,
+    beatCutToleranceSec: 0.25,
+    expectedFraming: "full_body_centered",
+    expectedCameraAxis: "static_tripod_locked",
+    expectedTransitionHint: "match_cut",
+    requiredActionBeats: [
+      {
+        beatType: "axis_hold",
+        startSec: 0.0,
+        endSec: 1.5,
+        labelVi: "Giữ trục đứng trực diện khoe toàn bộ layering & giày",
+        enDirective:
+          "0.0-1.5s: Hold exact centered straight-on vertical doll stance (X=50%), relaxed shoulders, feet close or gentle V-stance so viewer absorbs complete head-to-toe outfit.",
+      },
+      {
+        beatType: "micro_pose",
+        startSec: 1.5,
+        endSec: 3.0,
+        labelVi: "Nghiêng đầu nhẹ ±5°, chạm nhẹ quai túi/vạt váy, chớp mắt tự nhiên",
+        enDirective:
+          "1.5-3.0s: Subtle ±5° chin tilt, natural blink, cool soft parted-lip expression (NOT fixed wide smile), fingers lightly gripping handbag handle or grazing skirt hem.",
+      },
+      {
+        beatType: "axis_reset",
+        startSec: 3.0,
+        endSec: 4.0,
+        labelVi: "Thu về đúng trục đứng trung tâm cho nhịp match-cut kế tiếp",
+        enDirective:
+          "3.0-4.0s: Smoothly return to exact neutral centered vertical axis (identical head height and floor line) ready for seamless beat match-cut into next outfit.",
+      },
+    ],
+    minLooks: 2,
+    maxLooks: 6,
+    recommendedRoomRegex: /phòng khách|toàn thân/i,
+    bgmRefKeywords: ["ref-39", "ref 39", "mania", "paper", "#34", "34"],
+    preferredBpmRange: [118, 134],
+    preferredMoodKeywords: ["beat", "house", "upbeat", "ootd", "remix", "tươi"],
+    templateCloneDirective: `BLUEPRINT ref-39@v1 — "PAPER-DOLL MATCH-CUT" (@mania.cutie):
+- Framing: full_body_centered (100% locked static tripod, head-to-toe centered X=50%, ~20% headroom, ~12% bottom floor margin).
+- Camera Axis: static_tripod_locked (ZERO pan, ZERO zoom, identical camera distance & floor horizon across EVERY Look).
+- Required 3-beat choreography (4s clip):
+  1) 0.0-1.5s [axis_hold]: Centered straight-on doll stance, arms relaxed gently away from waist, showing full layering, socks, shoes, and bag.
+  2) 1.5-3.0s [micro_pose]: Subtle ±5° head tilt, calm natural blink, relaxed parted lips / cool Korean chic expression, soft relaxed fingers lightly holding bag handle or touching skirt hem.
+  3) 3.0-4.0s [axis_reset]: Return to exact centered neutral stance for crisp beat match-cut.`,
+    postProdSummaryVi:
+      "Hard cut bắt beat, Clean Seoul + Glow nhẹ, Typography tối giản đỉnh khung, Loudness -14 LUFS & Loop Ending",
+  },
+
+  doorway_walk_editorial: {
+    id: "doorway_walk_editorial",
+    blueprintVersion: "ref-40@v1",
+    refSource: "docs/refs/ref-40.mp4",
+    creatorHandle: "@heynew_girl4",
+    titleVi: "Template 2 · Bước Từ Cửa Editorial",
+    shortTitleVi: "Doorway Walk-In",
+    subtitleVi: "Style @heynew_girl4 (ref-40 · 7 Looks)",
+    descriptionVi:
+      "Bước từ cửa bên trái vào giữa phòng, dừng xoay 3/4 khoe dáng + giày rồi bước ra nối mượt sang Look sau.",
+    refMeasuredTotalSec: 18.55,
+    refMeasuredLookCount: 7,
+    refMeasuredLookSecMean: 2.65,
+    refMeasuredLookSecSd: 0.33,
+    clipDurationSec: 4,
+    clipDurationToleranceSec: 0.5,
+    beatCutToleranceSec: 0.35,
+    expectedFraming: "full_body_hallway",
+    expectedCameraAxis: "static_tripod_locked",
+    expectedTransitionHint: "match_cut",
+    requiredActionBeats: [
+      {
+        beatType: "doorway_enter",
+        startSec: 0.0,
+        endSec: 1.3,
+        labelVi: "Bước mượt từ khung cửa bên trái vào trung tâm hành lang",
+        enDirective:
+          "0.0-1.3s: Step smoothly out from the left doorway toward center hallway, natural effortless stride, eyes briefly glancing down toward step then lifting warmly to camera.",
+      },
+      {
+        beatType: "center_pause_3_4",
+        startSec: 1.3,
+        endSec: 2.7,
+        labelVi: "Dừng nhịp giữa khung xoay nhẹ 3/4 khoe dáng, váy/quần & giày",
+        enDirective:
+          "1.3-2.7s: Brief center pause in soft 3/4 turn facing camera, relaxed weight shift, soft warm editorial expression, fingers resting naturally on bag strap or swaying lightly.",
+      },
+      {
+        beatType: "doorway_exit",
+        startSec: 2.7,
+        endSec: 4.0,
+        labelVi: "Xoay người mượt sang trái lộ dáng nghiêng & bước vào cửa nối Look sau",
+        enDirective:
+          "2.7-4.0s: Smooth 90-120° pivot left showing side/back silhouette and skirt sway, eyes shifting toward doorway as KOC walks cleanly back into the left doorway for match-cut.",
+      },
+    ],
+    minLooks: 2,
+    maxLooks: 6,
+    recommendedRoomRegex: /cửa|lối|ootd|giày/i,
+    bgmRefKeywords: ["ref-40", "ref 40", "heynew", "doorway", "#35", "35"],
+    preferredBpmRange: [95, 118],
+    preferredMoodKeywords: ["r&b", "chill", "editorial", "ootd", "nhẹ", "douyin"],
+    templateCloneDirective: `BLUEPRINT ref-40@v1 — "DOORWAY WALK-IN / WALK-OUT EDITORIAL" (@heynew_girl4):
+- Framing: full_body_hallway (clean bright hallway with open left doorway, paneled center door, dark walnut wood floor).
+- Camera Axis: static_tripod_locked (100% locked eye-level tripod across every Look).
+- Required 3-beat choreography (4s clip):
+  1) 0.0-1.3s [doorway_enter]: Smooth walk out from left doorway to center; eyes glance naturally down on first step then lift to camera.
+  2) 1.3-2.7s [center_pause_3_4]: Brief center pause in relaxed 3/4 angle showcasing full outfit drape, socks, shoes, and bag; natural relaxed fingers on bag strap.
+  3) 2.7-4.0s [doorway_exit]: Graceful pivot left showing profile/back hem movement and walk smoothly back through left doorway.`,
+    postProdSummaryVi:
+      "Hard cut khớp nhịp cửa, nhãn Look 1..N mép trái tinh tế, Warm Editorial + Vignette nhẹ, Loudness -14 LUFS",
+  },
+
+  indoor_haul_detail: {
+    id: "indoor_haul_detail",
+    blueprintVersion: "ref-41@v1",
+    refSource: "docs/refs/ref-41.mp4",
+    creatorHandle: "@quinneeeee",
+    titleVi: "Template 3 · POV Try-On Chic",
+    shortTitleVi: "POV Try-On Chic",
+    subtitleVi: "Style @quinneeeee (ref-41 · 2–3 Looks sâu)",
+    descriptionVi:
+      "Tự tin, thời thượng: đánh hông, xoay 360° hất tóc / chỉnh kính mát + bước gần camera khoe cận chất liệu & phụ kiện.",
+    refMeasuredTotalSec: 18.27,
+    refMeasuredLookCount: 2,
+    refMeasuredLookSecMean: 7.85,
+    refMeasuredLookSecSd: 0.85,
+    clipDurationSec: 8,
+    clipDurationToleranceSec: 0.5,
+    beatCutToleranceSec: 0.4,
+    expectedFraming: "full_body_to_closeup",
+    expectedCameraAxis: "static_tripod_step_in",
+    expectedTransitionHint: "beat_drop",
+    requiredActionBeats: [
+      {
+        beatType: "chic_stance",
+        startSec: 0.0,
+        endSec: 2.8,
+        labelVi: "Đứng toàn thân tự tin đánh hông nhẹ, chỉnh kính/chạm quai túi",
+        enDirective:
+          "0.0-2.8s: Confident full-body stance with subtle hip pop and one foot forward showcasing boots/shoes; thumb and index finger lightly adjust sunglasses temple or rest on hip/bag.",
+      },
+      {
+        beatType: "turn_360_hair_flip",
+        startSec: 2.8,
+        endSec: 5.6,
+        labelVi: "Xoay lưng 180–360° hất tóc mượt khoe phom lưng áo & túi",
+        enDirective:
+          "2.8-5.6s: Smooth 180-360° turn with relaxed splayed-finger hair flip showing back fit and handbag, glancing back over shoulder with chic half-smile.",
+      },
+      {
+        beatType: "step_in_detail",
+        startSec: 5.6,
+        endSec: 8.0,
+        labelVi: "Bước tiến gần camera (ngực–đùi) lướt ngón tay khoe chất vải & cúc/thắt lưng",
+        enDirective:
+          "5.6-8.0s: Step confidently closer toward camera (framing transitions into chest-to-thigh detail) while fingertips lightly brush neckline, buttons, or belt before beat-drop cut.",
+      },
+    ],
+    minLooks: 2,
+    maxLooks: 6,
+    recommendedRoomRegex: /phòng khách|toàn thân|cửa/i,
+    bgmRefKeywords: ["ref-41", "ref 41", "quinneeeee", "pov", "#36", "36"],
+    preferredBpmRange: [92, 115],
+    preferredMoodKeywords: ["hip", "club", "beat", "drop", "r&b", "chic", "remix"],
+    templateCloneDirective: `BLUEPRINT ref-41@v1 — "POV OFFICIAL TRY-ON CHIC" (@quinneeeee):
+- Framing: full_body_to_closeup (static eye-level tripod in bright minimalist room; KOC starts full-body then steps closer to chest-to-thigh detail).
+- Camera Axis: static_tripod_step_in (locked camera, subject creates zoom-in energy by stepping closer).
+- Required 3-beat choreography (8s clip):
+  1) 0.0-2.8s [chic_stance]: Confident full-body hip-pop pose, subtle chin-up smirk, thumb+index fingers adjusting sunglasses or bag strap.
+  2) 2.8-5.6s [turn_360_hair_flip]: Fluid 180-360° spin with natural hair flip and over-the-shoulder glance back at camera.
+  3) 5.6-8.0s [step_in_detail]: Step forward toward lens into chest-to-thigh close-up, fingertips brushing buttons/waistband/fabric texture right onto the beat drop.`,
+    postProdSummaryVi:
+      "Header 'POV Try On' 1s đầu, Cut bắt beat drop + Zoom Punch-in nhẹ, Clean Seoul sắc nét, Loudness -14 LUFS",
+  },
+};
+
+export interface RankedTemplateRecommendation {
+  templateId: LookbookTemplateId;
+  rank: 1 | 2 | 3;
+  badgeVi: string;
+  reasonVi: string;
+  blueprint: LookbookBlueprintSpec;
+}
+
+/**
+ * Empirically grounded template ranking by set count (from ref-39/40/41 analysis).
+ * - 2–3 sets: #1 indoor_haul_detail (ref-41), #2 doorway_walk_editorial (ref-40), #3 paper_doll_match_cut (ref-39)
+ * - 4 sets:   #1 doorway_walk_editorial (ref-40), #2 paper_doll_match_cut (ref-39), #3 indoor_haul_detail (ref-41)
+ * - 5–6 sets: #1 paper_doll_match_cut (ref-39), #2 doorway_walk_editorial (ref-40), #3 indoor_haul_detail (ref-41)
+ */
+export function rankTemplatesForSetCount(
+  setCount: number
+): RankedTemplateRecommendation[] {
+  const count = Math.max(2, Math.min(6, Math.round(setCount || 2)));
+
+  let order: Array<{ id: LookbookTemplateId; reasonVi: string }>;
+  if (count <= 3) {
+    order = [
+      {
+        id: "indoor_haul_detail",
+        reasonVi: `Với ${count} set, ref-41 (mẫu 2–3 Look) cho phép diễn sâu toàn thân + xoay 360° + bước cận chất liệu (tổng ~14–18s rất cuốn).`,
+      },
+      {
+        id: "doorway_walk_editorial",
+        reasonVi: `Phù hợp nhịp bước từ cửa thanh lịch (~2.65s/Look), giữ video gọn nhẹ ~9–11s.`,
+      },
+      {
+        id: "paper_doll_match_cut",
+        reasonVi: `Mẫu ref-39 thiên về thay đồ liên hoàn 5–6 set; với ${count} set video sẽ khá ngắn.`,
+      },
+    ];
+  } else if (count === 4) {
+    order = [
+      {
+        id: "doorway_walk_editorial",
+        reasonVi: `4 set khớp nhất với nhịp bước vào–dừng–bước ra (~2.65s/Look) của ref-40, tổng thời lượng ~11–13s cực vừa mắt.`,
+      },
+      {
+        id: "paper_doll_match_cut",
+        reasonVi: `Thay đồ trục đứng bắt beat mượt cho 4 set, hợp khi muốn khoe rõ bảng màu đối lập.`,
+      },
+      {
+        id: "indoor_haul_detail",
+        reasonVi: `Nếu dùng 4 set cần cắt gọn từng góc để tránh video quá dài (>20s).`,
+      },
+    ];
+  } else {
+    order = [
+      {
+        id: "paper_doll_match_cut",
+        reasonVi: `Với ${count} set, ref-39 (mẫu 6 Look) là chuẩn nhất — khóa trục thay đồ liên hoàn theo beat nhanh, không gây chán.`,
+      },
+      {
+        id: "doorway_walk_editorial",
+        reasonVi: `Ref-40 (mẫu 7 Look) cũng chạy rất mượt với ${count} set theo nhịp bước qua cửa (~15–17s).`,
+      },
+      {
+        id: "indoor_haul_detail",
+        reasonVi: `Nhiều góc quay chi tiết nên ${count} set dễ làm video dài và giảm tỷ lệ xem hết.`,
+      },
+    ];
+  }
+
+  return order.map((entry, idx) => ({
+    templateId: entry.id,
+    rank: (idx + 1) as 1 | 2 | 3,
+    badgeVi:
+      idx === 0 ? "Phù hợp nhất #1" : idx === 1 ? "Hợp #2" : "Khá hợp #3",
+    reasonVi: entry.reasonVi,
+    blueprint: LOOKBOOK_BLUEPRINTS[entry.id],
+  }));
+}
+
+/**
+ * 2-tier BGM matching for a Lookbook template:
+ * - Tier 1: Exact ref/template track in /bgm (e.g. ref-39/40/41 or #34/#35/#36)
+ * - Tier 2: Best BPM + mood match (supports `excludeAudioUrl` for "Đổi bài cùng vibe")
+ */
+export function pickTemplateMatchedBgm<T extends Omit<BgmTrackItem, "createdAt">>(
+  tracks: T[],
+  templateId: LookbookTemplateId,
+  excludeAudioUrl?: string | null
+): { track: T | null; tier: "template_exact" | "vibe_match" | "none" } {
+  if (!tracks.length) return { track: null, tier: "none" };
+  const bp = LOOKBOOK_BLUEPRINTS[templateId];
+  const candidates = excludeAudioUrl
+    ? tracks.filter((t) => t.audioUrl !== excludeAudioUrl)
+    : tracks;
+  const pool = candidates.length > 0 ? candidates : tracks;
+
+  // Tier 1: Direct ref/template match (only when not explicitly cycling away from exact track)
+  if (!excludeAudioUrl) {
+    const exact = pool.find((t) => {
+      const hay = `${t.title} ${t.moodTag || ""}`.toLowerCase();
+      return bp.bgmRefKeywords.some((kw) => hay.includes(kw.toLowerCase()));
+    });
+    if (exact) {
+      return { track: exact, tier: "template_exact" };
+    }
+  }
+
+  // Tier 2: Score by BPM range + mood tags + beat drop availability
+  let best = pool[0];
+  let bestScore = -999;
+  const [minBpm, maxBpm] = bp.preferredBpmRange;
+
+  for (const t of pool) {
+    let score = 0;
+    const hay = `${t.title} ${t.moodTag || ""}`.toLowerCase();
+    for (const kw of bp.preferredMoodKeywords) {
+      if (hay.includes(kw)) score += 15;
+    }
+    if (typeof t.bpm === "number" && t.bpm > 0) {
+      if (t.bpm >= minBpm && t.bpm <= maxBpm) score += 30;
+      else if (Math.abs(t.bpm - (minBpm + maxBpm) / 2) <= 20) score += 12;
+    }
+    if (t.beatMapJson?.beatDropSec && t.beatMapJson.beatDropSec > 1.2) {
+      score += 18;
+    }
+    if (t.beatMapJson?.energyCurve === "slow_build_then_drop" || t.beatMapJson?.energyCurve === "steady_upbeat") {
+      score += 12;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = t;
+    }
+  }
+
+  return { track: best, tier: "vibe_match" };
+}
+
+/** Master Intro Bundle Tease prompts — anatomically safe hands (NO floating metal hangers!) */
+export function buildIntroBundlePromptDirective(params: {
+  introStyle: LookbookIntroStyle;
+  setCount: number;
+  colorSummary: string;
+}): string {
+  const { introStyle, setCount, colorSummary } = params;
+  if (introStyle === "rack_touch") {
+    return `INTRO BUNDLE TEASE — STYLE B ("MINIMALIST CLOTHING RACK TOUCH", anatomically 100% natural, ZERO floating hangers):
+- KOC Xu stands relaxed beside a sleek minimalist wooden/matte-white A-frame garment rack inside the exact locked room, wearing a simple casual home base outfit (fitted neutral tee/tank + comfy lounge shorts, bare face).
+- The ${setCount} outfits (${colorSummary}) hang neatly and naturally on thick wooden hangers ALREADY resting solidly on the rack bar (KOC is NOT holding hanger hooks in mid-air).
+- Hand anatomy: KOC gently rests one open relaxed palm/fingertips along the side of the hanging garments or lightly glides fingers across the front sleeve of the first outfit while smiling playfully toward camera.`;
+  }
+
+  return `INTRO BUNDLE TEASE — STYLE A ("FOLDED ARM-BUNDLE HOLD", inspired by ref-41 zero-hanger tease, anatomically 100% natural):
+- KOC Xu stands centered in the exact locked room wearing a simple casual home base outfit (fitted ribbed home top + comfy lounge shorts, fresh bare face).
+- ZERO hangers and ZERO metal hooks: KOC holds a neatly folded/draped stack of the ${setCount} outfits (${colorSummary}) cradled securely across both forearms against her chest/waist so the layered fabric textures and color palette are clearly visible.
+- Hand anatomy: Both hands wrap naturally underneath and around the folded fabric stack with relaxed, anatomically accurate fingers — ZERO floating objects, ZERO awkward finger pinching.`;
+}
+
+/** Deterministic helper: detect whether a product/campaign is a Lookbook campaign */
+export function isLookbookCampaign(product?: {
+  notes?: string | null;
+  analysis?: ProductAnalysis | null;
+} | null): boolean {
+  if (!product) return false;
+  if (product.analysis?.lookbookConfig?.isLookbook) return true;
+  if (typeof product.notes === "string" && product.notes.includes("Chế độ Video Lookbook")) {
+    return true;
+  }
+  return false;
+}
+
+/** Resolve LookbookCampaignConfig with safe legacy fallback for older Lookbook campaigns */
+export function resolveLookbookConfig(
+  product?: {
+    notes?: string | null;
+    analysis?: ProductAnalysis | null;
+    stylingItems?: Array<{ wardrobeItemId?: number | null }> | null;
+  } | null
+): LookbookCampaignConfig | null {
+  if (!product || !isLookbookCampaign(product)) return null;
+  if (product.analysis?.lookbookConfig?.isLookbook) {
+    return product.analysis.lookbookConfig;
+  }
+  // Legacy fallback: infer from notes & stylingItems
+  const notes = product.notes || "";
+  let templateId: LookbookTemplateId = "paper_doll_match_cut";
+  if (/doorway|bước từ cửa|heynew/i.test(notes)) {
+    templateId = "doorway_walk_editorial";
+  } else if (/pov|quinneeeee|xoay 360/i.test(notes)) {
+    templateId = "indoor_haul_detail";
+  }
+  let hookTheme: LookbookHookTheme = "color_pairing";
+  if (/tryon_haul_rating/i.test(notes)) hookTheme = "tryon_haul_rating";
+  else if (/occasion_styling/i.test(notes)) hookTheme = "occasion_styling";
+  else if (/clean_no_text/i.test(notes)) hookTheme = "clean_no_text";
+
+  const wardrobeItemIds = (product.stylingItems ?? [])
+    .map((s) => s.wardrobeItemId)
+    .filter((id): id is number => typeof id === "number" && id > 0);
+
+  return {
+    isLookbook: true,
+    templateId,
+    blueprintVersion: LOOKBOOK_BLUEPRINTS[templateId].blueprintVersion,
+    hookTheme,
+    includeIntroBundle: false,
+    introStyle: "arm_bundle",
+    actingMode: "template_clone",
+    nailPresetId: "auto_ai",
+    wardrobeItemIds,
+  };
+}
+
+// ============================================================================
+// STRICT > 98.00 / 100 STORYBOARD FIDELITY EVALUATOR (STEP 2 ONLY)
+// Agreed contract with Codex:
+// - Evaluates structured per-scene fields (NO free-text keyword grep)
+// - Missing blueprint / required structured fields / beatMap (when required) => UNSCORABLE
+// - 4 Hard Gates (G1..G4): failing any gate => FAIL regardless of score
+// - 6 weighted components (S1..S6) summing to 100.00 (2 decimal places, NO rounding up)
+// - 95.00 is diagnostic tier only; PASS strictly requires allHardGatesPassed && rawScore > 98
+// ============================================================================
+
+export type StoryboardFidelityStatus = "PASS" | "FAIL" | "UNSCORABLE";
+
+export interface StoryboardGateResult {
+  id: "G1" | "G2" | "G3" | "G4";
+  labelVi: string;
+  passed: boolean;
+  reasonVi?: string;
+}
+
+export interface StoryboardComponentScore {
+  id: "S1" | "S2" | "S3" | "S4" | "S5" | "S6";
+  labelVi: string;
+  maxPoints: number;
+  earnedPoints: number;
+  detailVi: string;
+}
+
+export interface LookbookStoryboardFidelityReport {
+  status: StoryboardFidelityStatus;
+  /** Raw score with 2 decimal places (null when UNSCORABLE) */
+  rawScore: number | null;
+  /** Diagnostic band: 'pass_gt_98' | 'near_miss_95_to_98' | 'below_95' | 'gate_failed' | 'unscorable' */
+  diagnosticTier:
+    | "pass_gt_98"
+    | "near_miss_95_to_98"
+    | "below_95"
+    | "gate_failed"
+    | "unscorable";
+  blueprintVersion: string | null;
+  allHardGatesPassed: boolean;
+  gates: StoryboardGateResult[];
+  components: StoryboardComponentScore[];
+  missingFields: string[];
+  summaryVi: string;
+}
+
+function floorTo2(n: number): number {
+  return Math.floor(n * 100 + 1e-9) / 100;
+}
+
+export function scoreLookbookStoryboard(
+  config: LookbookCampaignConfig,
+  brief: Pick<Parameters<typeof evaluateLookbookStoryboardFidelity>[0], "scenes" | "audioBeatMap"> & {
+    bgmTrackUrl?: string | null;
+  }
+): LookbookStoryboardFidelityReport {
+  return evaluateLookbookStoryboardFidelity({
+    templateId: config.templateId,
+    blueprintVersion: config.blueprintVersion,
+    hookTheme: config.hookTheme,
+    includeIntroBundle: config.includeIntroBundle,
+    expectedWardrobeItemIds: config.wardrobeItemIds,
+    scenes: brief.scenes,
+    audioBeatMap: brief.audioBeatMap,
+    requireBeatMap: Boolean(brief.bgmTrackUrl),
+  });
+}
+
+export interface LookbookRegenerateGuardResult {
+  blocked: boolean;
+  reasonsVi: string[];
+  messageVi: string | null;
+}
+
+/**
+ * Fail-closed guard for PATCH /api/products/lookbook:
+ * Prevents regenerating storyboard scenes on a brief that already has images, QA,
+ * video clips, voiceover, final MP4, or approved image gate — avoiding sceneNumber
+ * shifts (e.g. toggling Intro ON/OFF) that would misalign or orphan existing media.
+ */
+export function checkLookbookRegenerateBlocked(asset?: {
+  masterTryOnImageUrl?: string | null;
+  imagesApproved?: boolean | null;
+  qaReport?: unknown;
+  voiceoverAudioUrl?: string | null;
+  finalMp4Url?: string | null;
+  sceneAssets?: Array<{
+    angleImageUrl?: string | null;
+    videoUrl?: string | null;
+    qaReport?: unknown;
+    veoOperationName?: string | null;
+  }> | null;
+} | null): LookbookRegenerateGuardResult {
+  if (!asset) {
+    return { blocked: false, reasonsVi: [], messageVi: null };
+  }
+
+  const reasonsVi: string[] = [];
+  if (asset.imagesApproved) {
+    reasonsVi.push("đã duyệt Bộ Ảnh (imagesApproved)");
+  }
+  const sceneList = asset.sceneAssets ?? [];
+  const imageCount = sceneList.filter((sa) => Boolean(sa.angleImageUrl)).length;
+  const qaCount =
+    sceneList.filter((sa) => Boolean(sa.qaReport)).length +
+    (asset.qaReport ? 1 : 0);
+  const clipCount = sceneList.filter(
+    (sa) => Boolean(sa.videoUrl || sa.veoOperationName)
+  ).length;
+
+  if (imageCount > 0 || asset.masterTryOnImageUrl) {
+    reasonsVi.push(
+      imageCount > 0
+        ? `đã có ${imageCount} ảnh Look/cảnh`
+        : "đã có ảnh Master/Room Anchor"
+    );
+  }
+  if (qaCount > 0) {
+    reasonsVi.push(`đã có ${qaCount} kết quả chấm QA`);
+  }
+  if (clipCount > 0) {
+    reasonsVi.push(`đã có ${clipCount} clip video Veo 3`);
+  }
+  if (asset.voiceoverAudioUrl) {
+    reasonsVi.push("đã có file giọng đọc");
+  }
+  if (asset.finalMp4Url) {
+    reasonsVi.push("đã có video MP4 thành phẩm");
+  }
+
+  if (reasonsVi.length === 0) {
+    return { blocked: false, reasonsVi: [], messageVi: null };
+  }
+
+  return {
+    blocked: true,
+    reasonsVi,
+    messageVi: `Không thể sinh lại Storyboard vì Brief này ${reasonsVi.join(", ")}. Việc sinh lại (đặc biệt khi bật/tắt Intro) sẽ làm lệch số thứ tự cảnh với media đang có. Hãy tạo chiến dịch Lookbook mới nếu muốn đổi Template hoặc Intro.`,
+  };
+}
+
+export function evaluateLookbookStoryboardFidelity(params: {
+  templateId?: LookbookTemplateId | null;
+  blueprintVersion?: string | null;
+  hookTheme?: LookbookHookTheme | null;
+  includeIntroBundle: boolean;
+  expectedWardrobeItemIds: number[];
+  scenes: VideoBriefScene[];
+  audioBeatMap?: AudioBeatMap | null;
+  requireBeatMap?: boolean;
+}): LookbookStoryboardFidelityReport {
+  const missingFields: string[] = [];
+
+  if (!params.templateId || !(params.templateId in LOOKBOOK_BLUEPRINTS)) {
+    missingFields.push("templateId / blueprintVersion");
+  }
+  if (!params.hookTheme) {
+    missingFields.push("hookTheme");
+  }
+  if (!Array.isArray(params.expectedWardrobeItemIds) || params.expectedWardrobeItemIds.length < 2) {
+    missingFields.push("expectedWardrobeItemIds (>= 2)");
+  }
+  if (!Array.isArray(params.scenes) || params.scenes.length === 0) {
+    missingFields.push("scenes");
+  }
+  if (params.requireBeatMap && !params.audioBeatMap?.recommendedCutsSec?.some(t => Number.isFinite(t) && t > 0)) {
+    missingFields.push("audioBeatMap");
+  }
+
+  const bp =
+    params.templateId && params.templateId in LOOKBOOK_BLUEPRINTS
+      ? LOOKBOOK_BLUEPRINTS[params.templateId]
+      : null;
+
+  if (bp && params.blueprintVersion !== bp.blueprintVersion) {
+    missingFields.push(
+      `blueprintVersion mismatch (got ${params.blueprintVersion}, expected ${bp.blueprintVersion})`
+    );
+  }
+
+  // Check required structured fields on each scene (G4)
+  if (Array.isArray(params.scenes) && params.scenes.length > 0) {
+    params.scenes.forEach((sc, idx) => {
+      const tag = `SC-0${sc.sceneNumber || idx + 1}`;
+      if (!Number.isFinite(sc.durationSec) || sc.durationSec <= 0) missingFields.push(`${tag}.durationSec`);
+      if (!sc.transitionHint) missingFields.push(`${tag}.transitionHint`);
+      if (!sc.speakingMode) missingFields.push(`${tag}.speakingMode`);
+      if (!sc.sceneRole) missingFields.push(`${tag}.sceneRole`);
+      if (!sc.framingEnum) missingFields.push(`${tag}.framingEnum`);
+      if (!sc.cameraAxisEnum) missingFields.push(`${tag}.cameraAxisEnum`);
+      if (!Array.isArray(sc.actionBeats) || sc.actionBeats.length === 0) {
+        missingFields.push(`${tag}.actionBeats`);
+      }
+      if (sc.sceneRole === "look_tryon" && typeof sc.assignedWardrobeItemId !== "number") {
+        missingFields.push(`${tag}.assignedWardrobeItemId`);
+      }
+    });
+  }
+
+  if (missingFields.length > 0 || !bp || !params.hookTheme) {
+    return {
+      status: "UNSCORABLE",
+      rawScore: null,
+      diagnosticTier: "unscorable",
+      blueprintVersion: bp?.blueprintVersion ?? null,
+      allHardGatesPassed: false,
+      gates: [
+        {
+          id: "G4",
+          labelVi: "Đầy đủ trường cấu trúc bắt buộc & Blueprint",
+          passed: false,
+          reasonVi: `Thiếu dữ liệu cấu trúc: ${missingFields.slice(0, 6).join(", ")}`,
+        },
+      ],
+      components: [],
+      missingFields,
+      summaryVi: `Chưa đánh giá được (UNSCORABLE): thiếu ${missingFields.length} trường dữ liệu cấu trúc.`,
+    };
+  }
+
+  const expectedCount =
+    params.expectedWardrobeItemIds.length + (params.includeIntroBundle ? 1 : 0);
+  const lookScenes = params.scenes.filter((s) => s.sceneRole === "look_tryon");
+  const introScenes = params.scenes.filter((s) => s.sceneRole === "intro_bundle");
+
+  // --- 4 HARD GATES ---
+  const g1OrderOk =
+    params.scenes.length === expectedCount &&
+    params.scenes.every((s, idx) => s.sceneNumber === idx + 1) &&
+    (params.includeIntroBundle
+      ? params.scenes[0]?.sceneRole === "intro_bundle" && introScenes.length === 1
+      : introScenes.length === 0);
+
+  const expectedIdSet = new Set(params.expectedWardrobeItemIds);
+  const assignedIds = lookScenes.map((s) => s.assignedWardrobeItemId as number);
+  const uniqueAssignedIds = new Set(assignedIds);
+  const g2OutfitIdsOk =
+    lookScenes.length === params.expectedWardrobeItemIds.length &&
+    uniqueAssignedIds.size === params.expectedWardrobeItemIds.length &&
+    assignedIds.every((id, idx) => expectedIdSet.has(id) && id === params.expectedWardrobeItemIds[idx]);
+
+  const g3DeliveryOk = params.scenes.every((sc) => {
+    const silentOk = sc.speakingMode === "silent_broll" && !(sc.voice || "").trim();
+    const cleanTextOk =
+      params.hookTheme !== "clean_no_text" || !(sc.onScreenText || "").trim();
+    return silentOk && cleanTextOk;
+  });
+
+  const gates: StoryboardGateResult[] = [
+    {
+      id: "G1",
+      labelVi: "Đúng số cảnh & thứ tự Intro / Look 1..N",
+      passed: g1OrderOk,
+      reasonVi: g1OrderOk
+        ? undefined
+        : `Kỳ vọng ${expectedCount} cảnh (${params.includeIntroBundle ? "SC-01 Intro + " : ""}${params.expectedWardrobeItemIds.length} Look), nhận ${params.scenes.length} cảnh.`,
+    },
+    {
+      id: "G2",
+      labelVi: "Khớp 1–1 assignedWardrobeItemId, không trùng/lẫn set",
+      passed: g2OutfitIdsOk,
+      reasonVi: g2OutfitIdsOk
+        ? undefined
+        : "Thứ tự hoặc ID set đồ gắn cho các cảnh Look không khớp 1–1 với danh sách đã chọn.",
+    },
+    {
+      id: "G3",
+      labelVi: "Khóa silent_broll, 0% thoại & đúng quy tắc clean_no_text",
+      passed: g3DeliveryOk,
+      reasonVi: g3DeliveryOk
+        ? undefined
+        : "Có cảnh vi phạm chế độ im môi (silent_broll / voice rỗng) hoặc còn chữ khi chọn clean_no_text.",
+    },
+    {
+      id: "G4",
+      labelVi: "Đầy đủ trường cấu trúc bắt buộc & Blueprint",
+      passed: true,
+    },
+  ];
+
+  const allHardGatesPassed = gates.every((g) => g.passed);
+
+  // --- 6 WEIGHTED COMPONENTS (TOTAL = 100.00) ---
+  // S1: Structure & Order (15 pts)
+  const s1Ratio =
+    params.scenes.reduce((acc, sc, idx) => {
+      const expectedRole =
+        params.includeIntroBundle && idx === 0 ? "intro_bundle" : "look_tryon";
+      const roleMatch = sc.sceneRole === expectedRole ? 0.6 : 0;
+      const numMatch = sc.sceneNumber === idx + 1 ? 0.4 : 0;
+      return acc + roleMatch + numMatch;
+    }, 0) / Math.max(1, expectedCount);
+  const s1Points = floorTo2(Math.min(1, s1Ratio) * 15);
+
+  // S2: Framing & Camera Axis (20 pts)
+  const s2Ratio =
+    params.scenes.reduce((acc, sc) => {
+      const expectedFraming: SceneFramingEnum =
+        sc.sceneRole === "intro_bundle" ? "medium_closeup_intro" : bp.expectedFraming;
+      const framingOk =
+        sc.framingEnum === expectedFraming ||
+        (sc.sceneRole === "intro_bundle" && sc.framingEnum === "full_body_centered")
+          ? 0.55
+          : 0;
+      const axisOk = sc.cameraAxisEnum === bp.expectedCameraAxis ? 0.45 : 0;
+      return acc + framingOk + axisOk;
+    }, 0) / params.scenes.length;
+  const s2Points = floorTo2(s2Ratio * 20);
+
+  // S3: Timing vs Blueprint & Beat Map (20 pts)
+  const cuts = params.audioBeatMap?.recommendedCutsSec ?? [];
+  const s3Ratio =
+    params.scenes.reduce((acc, sc, idx) => {
+      const targetEditSec = sc.sceneRole === "intro_bundle" ? 1.8 : bp.refMeasuredLookSecMean;
+      const durDiff = Math.abs(sc.durationSec - targetEditSec);
+      const durScore =
+        durDiff <= bp.clipDurationToleranceSec
+          ? 1
+          : Math.max(0, 1 - (durDiff - bp.clipDurationToleranceSec) / 2);
+
+      let beatScore = 1;
+      if (cuts.length > 0 && idx < params.scenes.length - 1) {
+        const cumulativeEnd = params.scenes
+          .slice(0, idx + 1)
+          .reduce((sum, x) => sum + (x.durationSec || 0), 0);
+        // Check alignment against beat drop or scaled beat cadence within tolerance
+        const nearestCut = cuts.reduce(
+          (best, c) => (Math.abs(c - cumulativeEnd) < Math.abs(best - cumulativeEnd) ? c : best),
+          cuts[0]
+        );
+        const beatDiff = Math.abs(nearestCut - cumulativeEnd);
+        beatScore =
+          beatDiff <= bp.beatCutToleranceSec
+            ? 1
+            : beatDiff <= bp.beatCutToleranceSec * 3
+              ? 0.9
+              : 0.75;
+      }
+
+      const beatsSpanOk = (sc.actionBeats ?? []).every(
+        (b) =>
+          b.startSec >= 0 &&
+          b.endSec > b.startSec &&
+          b.endSec <= (sc.recommendedClipSec ?? bp.clipDurationSec) + bp.clipDurationToleranceSec
+      );
+      return acc + durScore * 0.55 + beatScore * 0.25 + (beatsSpanOk ? 0.2 : 0);
+    }, 0) / params.scenes.length;
+  const s3Points = floorTo2(s3Ratio * 20);
+
+  // S4: Signature Action Beats (25 pts) — structured beatType sequence check
+  const reqBeatTypes = bp.requiredActionBeats.map((b) => b.beatType);
+  const s4Ratio =
+    params.scenes.reduce((acc, sc) => {
+      const beats: SceneActionBeat[] = sc.actionBeats ?? [];
+      if (sc.sceneRole === "intro_bundle") {
+        // Intro requires at least 2 structured beats covering tease + transition
+        return acc + (beats.length >= 2 ? 1 : beats.length === 1 ? 0.5 : 0);
+      }
+      let matched = 0;
+      let lastIdx = -1;
+      for (const required of bp.requiredActionBeats) {
+        const foundIdx = beats.findIndex(
+          (b, i) =>
+            i > lastIdx && b.beatType === required.beatType &&
+            Math.abs(b.startSec - required.startSec) <= bp.beatCutToleranceSec &&
+            Math.abs(b.endSec - required.endSec) <= bp.beatCutToleranceSec
+        );
+        if (foundIdx !== -1) {
+          matched += 1;
+          lastIdx = foundIdx;
+        }
+      }
+      return acc + matched / Math.max(1, reqBeatTypes.length);
+    }, 0) / params.scenes.length;
+  const s4Points = floorTo2(s4Ratio * 25);
+
+  // S5: Hook / Text Overlay / Transition Hint (10 pts)
+  const s5Ratio =
+    params.scenes.reduce((acc, sc) => {
+      const text = (sc.onScreenText || "").trim();
+      const textOk =
+        params.hookTheme === "clean_no_text"
+          ? text.length === 0
+          : text.length > 0 && text.split(/\s+/).length <= 12;
+      const transOk = sc.transitionHint === bp.expectedTransitionHint;
+      return acc + (textOk ? 0.5 : 0) + (transOk ? 0.5 : 0);
+    }, 0) / params.scenes.length;
+  const s5Points = floorTo2(s5Ratio * 10);
+
+  // S6: Outfit ID Lock & Isolation (10 pts)
+  const s6Ratio =
+    lookScenes.length > 0
+      ? lookScenes.reduce((acc, sc, idx) => {
+          const expectedId = params.expectedWardrobeItemIds[idx];
+          const idMatch = sc.assignedWardrobeItemId === expectedId ? 0.7 : 0;
+          const hasImagePrompt = (sc.imagePrompt || "").trim().length >= 30 ? 0.3 : 0;
+          return acc + idMatch + hasImagePrompt;
+        }, 0) / lookScenes.length
+      : 0;
+  const s6Points = floorTo2(s6Ratio * 10);
+
+  const components: StoryboardComponentScore[] = [
+    {
+      id: "S1",
+      labelVi: "Cấu trúc & Thứ tự Look/Intro",
+      maxPoints: 15,
+      earnedPoints: s1Points,
+      detailVi: `${s1Points.toFixed(2)}/15`,
+    },
+    {
+      id: "S2",
+      labelVi: "Khung hình & Trục Camera",
+      maxPoints: 20,
+      earnedPoints: s2Points,
+      detailVi: `${s2Points.toFixed(2)}/20 (${bp.expectedFraming} · ${bp.expectedCameraAxis})`,
+    },
+    {
+      id: "S3",
+      labelVi: "Timing cảnh & Nhịp Beat",
+      maxPoints: 20,
+      earnedPoints: s3Points,
+      detailVi: `${s3Points.toFixed(2)}/20 (dung sai ±${bp.clipDurationToleranceSec}s)`,
+    },
+    {
+      id: "S4",
+      labelVi: "Chuỗi Động tác Đặc trưng (actionBeats)",
+      maxPoints: 25,
+      earnedPoints: s4Points,
+      detailVi: `${s4Points.toFixed(2)}/25 (${reqBeatTypes.join(" → ")})`,
+    },
+    {
+      id: "S5",
+      labelVi: "Hook / Text Overlay & Chuyển cảnh",
+      maxPoints: 10,
+      earnedPoints: s5Points,
+      detailVi: `${s5Points.toFixed(2)}/10 (${params.hookTheme})`,
+    },
+    {
+      id: "S6",
+      labelVi: "Khóa Outfit ID & Cô lập Set",
+      maxPoints: 10,
+      earnedPoints: s6Points,
+      detailVi: `${s6Points.toFixed(2)}/10`,
+    },
+  ];
+
+  const rawScore = floorTo2(
+    components.reduce((sum, c) => sum + c.earnedPoints, 0)
+  );
+
+  // Strict decision rule agreed with Codex:
+  // PASS ONLY IF allHardGatesPassed && rawScore > 98 (strictly > 98.00)
+  const passed = allHardGatesPassed && rawScore > 98;
+  const status: StoryboardFidelityStatus = passed ? "PASS" : "FAIL";
+
+  let diagnosticTier: LookbookStoryboardFidelityReport["diagnosticTier"];
+  if (!allHardGatesPassed) {
+    diagnosticTier = "gate_failed";
+  } else if (rawScore > 98) {
+    diagnosticTier = "pass_gt_98";
+  } else if (rawScore >= 95) {
+    diagnosticTier = "near_miss_95_to_98";
+  } else {
+    diagnosticTier = "below_95";
+  }
+
+  const summaryVi = passed
+    ? `ĐẠT chuẩn Storyboard (${rawScore.toFixed(2)}/100 · >98 · ${bp.blueprintVersion})`
+    : !allHardGatesPassed
+      ? `CHƯA ĐẠT (trượt điều kiện bắt buộc · ${rawScore.toFixed(2)}/100 · ${bp.blueprintVersion})`
+      : rawScore >= 95
+        ? `CHƯA ĐẠT (${rawScore.toFixed(2)}/100 — mốc chẩn đoán ≥95 nhưng chưa vượt >98.00 · cần Repair nhẹ)`
+        : `CHƯA ĐẠT (${rawScore.toFixed(2)}/100 < 95.00 · lệch nhiều so với ${bp.blueprintVersion})`;
+
+  return {
+    status,
+    rawScore,
+    diagnosticTier,
+    blueprintVersion: bp.blueprintVersion,
+    allHardGatesPassed,
+    gates,
+    components,
+    missingFields: [],
+    summaryVi,
+  };
+}

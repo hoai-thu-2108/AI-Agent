@@ -17,6 +17,121 @@ export interface KocHairPreset {
   englishDirective: string;
 }
 
+export interface KocNailPreset {
+  id: string;
+  name: string;
+  englishDirective: string;
+}
+
+export const KOC_NAIL_DEFAULT_MARKER_ID = "__default_nail__";
+
+export const KOC_NAIL_PRESETS: KocNailPreset[] = [
+  {
+    id: "auto_ai",
+    name: "AI tự phối theo set đồ",
+    englishDirective:
+      "Clean salon-manicured short almond nails in a harmonious neutral or muted tone that complements the outfit colorway",
+  },
+  {
+    id: "natural_clean",
+    name: "Móng ngắn sạch tự nhiên",
+    englishDirective:
+      "Short natural clean bare nails with healthy translucent sheen, neat cuticles, zero nail polish",
+  },
+  {
+    id: "sheer_nude_jelly",
+    name: "Nude thạch trong Hàn Quốc",
+    englishDirective:
+      "Short-medium oval nails with sheer Korean milky-pink jelly gel polish, glossy healthy translucent finish",
+  },
+  {
+    id: "almond_french",
+    name: "Hạnh nhân French tip sữa",
+    englishDirective:
+      "Medium almond-shaped nails with sheer rosy nude base and delicate thin milky-white French tips, glossy gel finish",
+  },
+  {
+    id: "milk_tea_cateye",
+    name: "Mắt mèo trà sữa / nâu tây",
+    englishDirective:
+      "Medium almond nails with soft milk-tea caramel velvet cat-eye gel shimmer, subtle warm magnetic glow",
+  },
+  {
+    id: "cherry_red_short",
+    name: "Đỏ cherry ngắn vuông sang",
+    englishDirective:
+      "Short squoval nails painted in glossy deep cherry-wine red gel polish, high-fashion editorial contrast",
+  },
+  {
+    id: "pearl_glazed",
+    name: "Tráng gương ngọc trai",
+    englishDirective:
+      "Short-medium almond nails with sheer glazed donut pearl chrome sheen over milky ivory base",
+  },
+  {
+    id: "mocha_brown_gloss",
+    name: "Nâu mocha bóng thu đông",
+    englishDirective:
+      "Short-medium oval nails in glossy warm espresso-mocha brown gel polish, chic autumn Korean look",
+  },
+];
+
+export function resolveNailPresetDirective(
+  nailPresetId?: string | null
+): string {
+  const found = KOC_NAIL_PRESETS.find((n) => n.id === nailPresetId);
+  return found?.englishDirective ?? KOC_NAIL_PRESETS[1].englishDirective;
+}
+
+export function filterCleanMakeupPresets(
+  makeupPresets?: KocMakeupPreset[] | null
+): KocMakeupPreset[] {
+  const cleaned = (makeupPresets ?? []).filter(
+    (m) => m && m.id !== KOC_NAIL_DEFAULT_MARKER_ID
+  );
+  return cleaned.length > 0 ? cleaned : DEFAULT_MAKEUP_PRESETS;
+}
+
+export function getKocDefaultNailPresetId(
+  makeupPresets?: KocMakeupPreset[] | null,
+  defaultNailPresetId?: string | null
+): string {
+  if (
+    defaultNailPresetId &&
+    KOC_NAIL_PRESETS.some((n) => n.id === defaultNailPresetId)
+  ) {
+    return defaultNailPresetId;
+  }
+  const marker = (makeupPresets ?? []).find(
+    (m) => m.id === KOC_NAIL_DEFAULT_MARKER_ID
+  );
+  if (marker && KOC_NAIL_PRESETS.some((n) => n.id === marker.name)) {
+    return marker.name;
+  }
+  return "natural_clean";
+}
+
+export function withKocDefaultNailPreset(
+  makeupPresets: KocMakeupPreset[],
+  nailPresetId: string
+): KocMakeupPreset[] {
+  const filtered = makeupPresets.filter(
+    (m) => m.id !== KOC_NAIL_DEFAULT_MARKER_ID
+  );
+  const validId = KOC_NAIL_PRESETS.some((n) => n.id === nailPresetId)
+    ? nailPresetId
+    : "natural_clean";
+  return [
+    ...filtered,
+    {
+      id: KOC_NAIL_DEFAULT_MARKER_ID,
+      name: validId,
+      englishDirective: resolveNailPresetDirective(validId),
+      imageUrl: null,
+    },
+  ];
+}
+
 export const KOC_HAIR_PRESETS: KocHairPreset[] = [
   {
     id: "straight_wispy",
@@ -51,6 +166,13 @@ export const KOC_HAIR_PRESETS: KocHairPreset[] = [
 ];
 
 export const DEFAULT_MAKEUP_PRESETS: KocMakeupPreset[] = [
+  {
+    id: "bare_face",
+    name: "Mặt mộc tự nhiên (chưa try-on)",
+    englishDirective:
+      "Completely bare fresh natural face with zero visible makeup, real clean fair-rosy skin texture, natural unlined eyes, natural softly hydrated bare lips (authentic before-transformation look)",
+    imageUrl: null,
+  },
   {
     id: "daily_clean",
     name: "Tự nhiên hằng ngày",
@@ -90,6 +212,14 @@ export type StylingSlot =
   | "accessory"
   | "other";
 
+/** Normalized 0–1000 bounding box on EXIF-normalized source image */
+export interface WardrobeCropBox {
+  x: number; // 0..1000 left
+  y: number; // 0..1000 top
+  w: number; // 1..1000 width
+  h: number; // 1..1000 height
+}
+
 export interface StylingAccessoryItem {
   id: string;
   slot: StylingSlot;
@@ -101,6 +231,14 @@ export interface StylingAccessoryItem {
   imageUrl?: string | null;
   priceNote?: string | null;
   wardrobeItemId?: number | null;
+  /** Source collage image URL when split from multi-outfit image */
+  sourceImageUrl?: string | null;
+  /** True when item comes from a multi-set collage image */
+  isCollage?: boolean;
+  /** EXIF-normalized 0–1000 crop box for this exact set */
+  cropBox?: WardrobeCropBox | null;
+  /** Must be true before Flow/QA/Angle may use a collage item */
+  cropApproved?: boolean;
 }
 
 export function detectMarketplacePlatform(url?: string | null): MarketplacePlatform {
@@ -278,6 +416,55 @@ export const VIDEO_FORMATS: VideoFormatMeta[] = [
   },
 ];
 
+export type LookbookTemplateId =
+  | "paper_doll_match_cut"
+  | "doorway_walk_editorial"
+  | "indoor_haul_detail";
+
+export type LookbookHookTheme =
+  | "color_pairing"
+  | "tryon_haul_rating"
+  | "occasion_styling"
+  | "clean_no_text";
+
+export type LookbookIntroStyle = "arm_bundle" | "rack_touch";
+
+export type ActingMode = "template_clone" | "expressive_anti_ai";
+
+export type SceneRole = "intro_bundle" | "look_tryon";
+
+export type SceneFramingEnum =
+  | "full_body_centered"
+  | "full_body_hallway"
+  | "full_body_to_closeup"
+  | "medium_closeup_intro"
+  | "closeup_detail";
+
+export type SceneCameraAxisEnum =
+  | "static_tripod_locked"
+  | "static_tripod_step_in"
+  | "gentle_handheld";
+
+export interface SceneActionBeat {
+  startSec: number;
+  endSec: number;
+  beatType: string;
+  description?: string;
+}
+
+export interface LookbookCampaignConfig {
+  isLookbook: true;
+  templateId: LookbookTemplateId;
+  blueprintVersion: string;
+  hookTheme: LookbookHookTheme;
+  customHookHint?: string | null;
+  includeIntroBundle: boolean;
+  introStyle: LookbookIntroStyle;
+  actingMode: ActingMode;
+  nailPresetId?: string | null;
+  wardrobeItemIds: number[];
+}
+
 export interface ProductAnalysis {
   summary: string;
   garmentType: string;
@@ -301,6 +488,8 @@ export interface ProductAnalysis {
   }>;
   reviewAngles: string[];
   englishProductLockPrompt: string; // Concise English visual spec used to lock garment fidelity
+  /** Dedicated Lookbook campaign metadata (absent on standard single-product Review campaigns) */
+  lookbookConfig?: LookbookCampaignConfig | null;
 }
 
 export interface VideoBriefScene {
@@ -318,6 +507,18 @@ export interface VideoBriefScene {
   voice?: string; // Vietnamese line for this specific scene (18-24 words for veo_lip_sync, "" for silent/visual-only)
   productFocus?: string[]; // Key product attributes highlighted in this scene
   onScreenText: string; // Optional short text overlay suggestion
+  /** Per-scene look overrides (inherit campaign default when omitted) */
+  hairPresetId?: string | null;
+  makeupPresetId?: string | null;
+  nailPresetId?: string | null;
+  /** Structured Lookbook storyboard fields for >98/100 Blueprint Fidelity evaluation */
+  assignedWardrobeItemId?: number | null;
+  sceneRole?: SceneRole;
+  framingEnum?: SceneFramingEnum;
+  cameraAxisEnum?: SceneCameraAxisEnum;
+  actionBeats?: SceneActionBeat[];
+  /** Acting mode override */
+  actingMode?: ActingMode;
   transitionHint?: SceneTransitionHint; // Recommended edit transition for Auto-Edit Studio
   recommendedClipSec?: 4 | 8; // Recommended Veo 3 clip duration (4s or 8s)
   beatSyncCue?: string; // Concise Vietnamese beat choreography cue for UI
@@ -369,6 +570,8 @@ export interface SceneAsset {
   videoUrl?: string | null;
   mode?: "api" | "manual_pro" | null;
   errorMessage?: string | null;
+  /** Per-Look / Per-Scene AI Vision QA report (persisted in video_assets.sceneAssets JSONB) */
+  qaReport?: TryOnQaReport | null;
 }
 
 export interface SocialPostData {

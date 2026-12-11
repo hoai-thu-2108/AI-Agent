@@ -367,7 +367,7 @@ export async function deleteMediaUrl(url: string): Promise<void> {
 }
 
 export async function fetchMediaAsBase64(
-  url: string
+  url: string, signal?: AbortSignal
 ): Promise<{ data: string; mimeType: string }> {
   if (url.startsWith("/uploads/")) {
     const rel = url.replace(/^\/uploads\//, "");
@@ -385,7 +385,7 @@ export async function fetchMediaAsBase64(
     return { data: buffer.toString("base64"), mimeType };
   }
 
-  const res = await fetch(url);
+  const res = await fetch(url, { signal });
   if (!res.ok) {
     throw new Error(`Không thể tải file media từ ${url} (HTTP ${res.status})`);
   }

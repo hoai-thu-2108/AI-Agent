@@ -52,6 +52,7 @@ export const kocProfiles = pgTable("koc_profiles", {
     .$type<KocMakeupPreset[]>()
     .notNull()
     .default([]),
+  defaultNailPresetId: text("default_nail_preset_id"),
   characterDna: text("character_dna").notNull(),
   styleNotes: text("style_notes"),
   voiceStyle: text("voice_style"),
@@ -174,6 +175,9 @@ export const kocWardrobe = pgTable("koc_wardrobe", {
   colorTags: jsonb("color_tags").$type<string[]>().notNull().default([]),
   styleTags: jsonb("style_tags").$type<string[]>().notNull().default([]),
   englishVisualLock: text("english_visual_lock").notNull(),
+  isCollage: boolean("is_collage"),
+  cropBox: jsonb("crop_box").$type<NonNullable<StylingAccessoryItem["cropBox"]>>(),
+  cropApproved: boolean("crop_approved").notNull().default(false),
   imageUrl: text("image_url"),
   affiliateUrl: text("affiliate_url"),
   priceNote: text("price_note"),

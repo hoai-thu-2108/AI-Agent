@@ -1,5 +1,6 @@
 import { getAutoEditPresetForBrief } from "@/lib/ai/skills/auto-edit-pacing.skill";
 import { AI_MODELS, runWithKeyAndModelFallback } from "./clients";
+import { LOOKBOOK_BLUEPRINTS } from "@/lib/lookbook-blueprints";
 import type {
   AudioBeatMap,
   AutoEditColorPreset,
@@ -7,9 +8,11 @@ import type {
   AutoEditSavedSceneConfig,
   AutoEditSfxMode,
   AutoEditTransitionMode,
+  AutoEditV2Config,
   BgmTrackItem,
   DeliveryMode,
   AsmrPreset,
+  LookbookCampaignConfig,
   SceneAsset,
   VideoBriefScene,
   VideoFormat,
@@ -24,6 +27,7 @@ export interface AutoDirectorInput {
   aestheticStyle?: string | null;
   deliveryMode: DeliveryMode;
   asmrPreset: AsmrPreset;
+  lookbookConfig?: LookbookCampaignConfig | null;
   currentBgmTrackUrl?: string | null;
   currentAudioBeatMap?: AudioBeatMap | null;
   scenes: VideoBriefScene[];
@@ -430,9 +434,127 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
 
   const autoSfxMode: AutoEditSfxMode = isTransform ? "shutter" : smartPreset.autoSfxMode;
 
+  // 4. Build balanced V2 config (5 core groups — Beautiful, Clean & FFmpeg.wasm-safe;
+  //    heavy Masking & multi-layer compositing stay OFF by default to avoid WASM OOM)
+  const lookbookCfg = input.lookbookConfig ?? null;
+  const isCleanNoText = lookbookCfg?.hookTheme === "clean_no_text";
+  const hasSpokenAudio =
+    input.deliveryMode === "veo_talking_head" ||
+    input.deliveryMode === "voiceover_broll";
+
+  const v2EnabledSummaryParts: string[] = [];
+
+  // Group 1: Color Grading + subtle Glow / Vignette
+  const colorGradingV2: AutoEditV2Config["colorGrading"] =
+    lookbookCfg?.templateId === "doorway_walk_editorial"
+      ? {
+          contrast: 1.04,
+          saturation: 1.03,
+          temperatureK: 6750,
+          vignette: { enabled: true, intensityPct: 18 },
+        }
+      : lookbookCfg?.templateId === "indoor_haul_detail"
+        ? {
+            contrast: 1.06,
+            saturation: 1.04,
+            sharpen: 0.25,
+            glow: { enabled: true, intensityPct: 14, radiusSigma: 8 },
+          }
+        : {
+            contrast: 1.03,
+            saturation: 1.03,
+            glow: { enabled: true, intensityPct: 15, radiusSigma: 9 },
+          };
+  v2EnabledSummaryParts.push(
+    lookbookCfg?.templateId === "doorway_walk_editorial"
+      ? "Màu Editorial + Vignette nhẹ"
+      : "Màu Clean + Glow nhẹ"
+  );
+
+  // Group 2: Typography V2 (Safe Area + Fade-Out + Animation + Keyword Highlight when text is active)
+  const typographyV2: AutoEditV2Config["typography"] = isCleanNoText
+    ? { safeArea: { enabled: true, preset: "tiktok_9_16" } }
+    : {
+        safeArea: { enabled: true, preset: "tiktok_9_16" },
+        fadeOut: { enabled: true, durationSec: 0.25 },
+        animation: {
+          enabled: true,
+          mode: lookbookCfg ? "pop_up" : "slide_in_out",
+          direction: "bottom",
+          durationSec: 0.28,
+        },
+        keywordHighlight: {
+          enabled: true,
+          keywords: ["1m67", "48kg", "Look 1", "Look 2", "Look 3", "Look 4", "Look 5", "Look 6"],
+          color: "#fde047",
+        },
+      };
+  v2EnabledSummaryParts.push(
+    isCleanNoText ? "Safe Area 9:16 (0 chữ)" : "Chữ V2 (Safe Area + Animation + Highlight)"
+  );
+
+  // Group 3: Audio Dynamics (Loudness -14 LUFS + smooth Ducking for spoken modes)
+  const audioMixerV2: AutoEditV2Config["audioMixer"] = {
+    loudness: {
+      enabled: true,
+      targetLufs: -14,
+      truePeakDb: -1.5,
+      lra: 11,
+    },
+    ...(hasSpokenAudio
+      ? {
+          ducking: {
+            enabled: true,
+            duckGainPct: 14,
+            brollGainPct: 42,
+            attackSec: 0.25,
+            releaseSec: 0.35,
+            duckAmbience: true,
+          },
+        }
+      : {}),
+  };
+  v2EnabledSummaryParts.push(
+    hasSpokenAudio ? "Audio -14 LUFS + Smooth Ducking" : "Audio -14 LUFS"
+  );
+
+  // Group 4: Smart Editing (subtle Loop Ending for snappy Paper-Doll lookbooks <= 4 scenes)
+  const smartEditingV2: AutoEditV2Config["smartEditing"] | undefined =
+    lookbookCfg?.templateId === "paper_doll_match_cut" && orderedScenes.length <= 4
+      ? {
+          loopEnding: {
+            enabled: true,
+            loopCount: 2,
+            seamCrossfadeSec: 0,
+          },
+        }
+      : undefined;
+  if (smartEditingV2?.loopEnding?.enabled) {
+    v2EnabledSummaryParts.push("Loop Ending mượt");
+  }
+
+  const resolvedV2: AutoEditV2Config = {
+    ...(input.existingV2 ?? {}),
+    deviceProfile: input.existingV2?.deviceProfile ?? "standard",
+    colorGrading: colorGradingV2,
+    typography: typographyV2,
+    audioMixer: {
+      ...(input.existingV2?.audioMixer ?? {}),
+      ...audioMixerV2,
+    },
+    ...(smartEditingV2
+      ? {
+          smartEditing: {
+            ...(input.existingV2?.smartEditing ?? {}),
+            ...smartEditingV2,
+          },
+        }
+      : {}),
+  };
+
   const nextRevision = (input.currentRevision ?? 0) + 1;
   const config: AutoEditSavedConfig = {
-    schemaVersion: input.existingV2 ? 2 : 1,
+    schemaVersion: 2,
     revision: nextRevision,
     audio: {
       bgmTrackUrl: selectedBgmUrl,
@@ -454,26 +576,37 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
       enableWatermark: true,
       watermarkText: "Xu 1m67 Phối Đồ ↓",
       enableBrandLogo: true,
-      enableLookBadge: isTransform ? true : smartPreset.enableLookBadge,
+      enableLookBadge: isCleanNoText
+        ? false
+        : isTransform
+          ? true
+          : smartPreset.enableLookBadge,
       enableAutoCaption: smartPreset.enableAutoCaption,
       transitionMode,
       exportQuality: "1080p",
       colorPreset,
     },
-    ...(input.existingV2 ? { v2: input.existingV2 } : {}),
+    v2: resolvedV2,
     updatedAt: new Date().toISOString(),
   };
 
   const totalSec = round1(
     orderedScenes.reduce((acc, s) => acc + (parseFloat(s.trimDurationSec) || 0), 0)
   );
+  const templateTag = lookbookCfg
+    ? `Template ${LOOKBOOK_BLUEPRINTS[lookbookCfg.templateId].blueprintVersion}`
+    : null;
   const summaryVi = [
     usedVisionLayer
       ? `AI Vision (${usedDedicatedKey ? "Key riêng Agent 06" : "Gemini"}) đã soi trực tiếp ${visionMap.size} clip`
       : "Đã áp cấu hình tự động Lớp 1 (0 token)",
+    templateTag,
+    `V2: ${v2EnabledSummaryParts.join(" + ")}`,
     selectedBgmTitle ? `Nhạc: ${selectedBgmTitle}` : "Chưa có nhạc trong thư viện R2",
     `Tổng thời lượng: ${totalSec}s (${orderedScenes.length} cảnh · ${transitionMode} · 1080p)`,
-  ].join(" · ");
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return {
     config,

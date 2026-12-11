@@ -7,10 +7,21 @@ import {
   generateSceneAngleImage,
 } from "@/lib/ai/video-producer";
 import { formatFriendlyAiError } from "@/lib/ai/clients";
+import { isLookbookCampaign } from "@/lib/lookbook-blueprints";
+import { checkWardrobeCropReady } from "@/lib/wardrobe-crop";
 import { deleteMediaUrl } from "@/lib/storage";
 import type { SceneAsset } from "@/types/agent";
 
 export const maxDuration = 60;
+
+function parseDataUrlBase64(
+  dataUrl?: string | null
+): { mimeType: string; data: string } | null {
+  if (typeof dataUrl !== "string" || dataUrl.length > 2_000_000) return null;
+  const m = dataUrl.match(/^data:(image\/jpeg);base64,([A-Za-z0-9+/]+={0,2})$/);
+  if (!m) return null;
+  return { mimeType: m[1], data: m[2] };
+}
 
 export async function POST(request: Request) {
   try {
@@ -19,6 +30,8 @@ export async function POST(request: Request) {
       briefId?: number;
       sceneNumber?: number;
       manualImageUrl?: string;
+      /** Pre-cropped EXIF-normalized outfit image for Lookbook per-Look QA */
+      croppedOutfitDataUrl?: string | null;
     };
 
     if (!body.briefId || !body.sceneNumber) {
@@ -35,94 +48,180 @@ export async function POST(request: Request) {
       .where(eq(videoBriefs.id, body.briefId))
       .limit(1);
 
-    const [asset] = await db
+    if (!brief) {
+      return NextResponse.json(
+        { error: "Không tìm thấy Video Brief." },
+        { status: 404 }
+      );
+    }
+
+    const [product] = await db
+      .select()
+      .from(products)
+      .where(eq(products.id, brief.productId))
+      .limit(1);
+
+    const isLookbook = isLookbookCampaign(product);
+
+    let [asset] = await db
       .select()
       .from(videoAssets)
       .where(eq(videoAssets.briefId, body.briefId))
       .limit(1);
 
-    if (!brief || !asset) {
+    const scene = brief.scenes.find((s) => s.sceneNumber === body.sceneNumber);
+    if (!scene) {
       return NextResponse.json(
-        { error: "Không tìm thấy Video Brief hoặc Asset." },
+        { error: "Không tìm thấy cảnh yêu cầu." },
         { status: 404 }
       );
     }
 
-    const scene = brief.scenes.find((s) => s.sceneNumber === body.sceneNumber);
-    if (!scene) {
-      return NextResponse.json({ error: "Không tìm thấy cảnh yêu cầu." }, { status: 404 });
+    const isIntro = isLookbook && scene.sceneRole === "intro_bundle";
+    const lookScenes = brief.scenes.filter((entry) => entry.sceneRole !== "intro_bundle");
+    const lookIndex = lookScenes.findIndex((entry) => entry.sceneNumber === scene.sceneNumber);
+    const needsReference = body.action === "qa" || !body.manualImageUrl;
+    let overrideProductImage: ReturnType<typeof parseDataUrlBase64> = null;
+    let productImageUrl: string | undefined = product?.imageUrls[0];
+    let productionAnalysis = product?.analysis;
+    let stylingItems = product?.stylingItems ?? [];
+
+    if (isLookbook && needsReference) {
+      if (isIntro) {
+        return NextResponse.json({ error: "Hãy tạo Intro trong Flow rồi tải ảnh lên. QA theo set chỉ áp dụng cho cảnh Look." }, { status: 400 });
+      }
+      const assignedItem = typeof scene.assignedWardrobeItemId === "number"
+        ? stylingItems.find((item) => item.wardrobeItemId === scene.assignedWardrobeItemId)
+        : stylingItems[lookIndex];
+      if (!assignedItem || !productionAnalysis) {
+        return NextResponse.json({ error: "Không tìm thấy set đồ của cảnh này." }, { status: 400 });
+      }
+      const crop = checkWardrobeCropReady(assignedItem, stylingItems);
+      productImageUrl = assignedItem.sourceImageUrl || assignedItem.imageUrl || undefined;
+      overrideProductImage = crop.isCollage ? parseDataUrlBase64(body.croppedOutfitDataUrl) : null;
+      if (!crop.ready || !productImageUrl || (crop.isCollage && !overrideProductImage)) {
+        return NextResponse.json({
+          error: crop.reasonVi || "Cảnh này cần ảnh riêng hoặc ảnh cắt đã duyệt của đúng set.",
+        }, { status: 400 });
+      }
+      productionAnalysis = {
+        ...productionAnalysis,
+        patternAndDesignLock: [assignedItem.englishVisualLock],
+        englishProductLockPrompt: assignedItem.englishVisualLock,
+      };
+      stylingItems = [];
     }
 
-    // Action QA: Run Vision QA + Full Fixed Prompt on an existing scene angle image (Cách 1)
+    // Action QA: Run Vision QA + Full Fixed Prompt on an existing scene/Look image
     if (body.action === "qa") {
       const targetAngleUrl =
         body.manualImageUrl ||
-        asset.sceneAssets.find((sa) => sa.sceneNumber === body.sceneNumber)
+        asset?.sceneAssets.find((sa) => sa.sceneNumber === body.sceneNumber)
           ?.angleImageUrl ||
         null;
-      if (!targetAngleUrl) {
+      if (!asset || !targetAngleUrl) {
         return NextResponse.json(
-          { error: `Cảnh SC-0${body.sceneNumber} chưa có ảnh góc để kiểm tra QA.` },
+          { error: `Cảnh SC-0${body.sceneNumber} chưa có ảnh để kiểm tra QA.` },
           { status: 400 }
         );
       }
-      const [[product], [koc]] = await Promise.all([
-        db.select().from(products).where(eq(products.id, brief.productId)).limit(1),
-        db.select().from(kocProfiles).limit(1),
-      ]);
-      if (!product?.analysis || !koc) {
+      const [koc] = await db.select().from(kocProfiles).limit(1);
+      if (!product || !productionAnalysis || !koc) {
         return NextResponse.json(
           { error: "Thiếu dữ liệu sản phẩm hoặc hồ sơ KOC." },
           { status: 400 }
         );
       }
+
       const qaReport = await evaluateTryOnFidelity({
         tryOnImageUrl: targetAngleUrl,
         kocFaceUrl: koc.faceImageUrl,
-        productImageUrls: product.imageUrls,
-        productAnalysis: product.analysis,
+        productImageUrls: isLookbook && productImageUrl ? [productImageUrl] : product.imageUrls,
+        productAnalysis: productionAnalysis,
         productCategory: product.category,
-        stylingItems: product.stylingItems ?? [],
+        stylingItems,
+        overrideProductImage,
       });
-      return NextResponse.json({ sceneNumber: body.sceneNumber, qaReport });
+
+      // Persist per-scene QA report into video_assets.sceneAssets JSONB
+      const updatedScenes: SceneAsset[] = brief.scenes.map((s) => {
+        const existing = asset.sceneAssets.find(
+          (sa) => sa.sceneNumber === s.sceneNumber
+        );
+        if (s.sceneNumber !== body.sceneNumber) {
+          return existing ?? { sceneNumber: s.sceneNumber, status: "idle" };
+        }
+        return {
+          ...(existing ?? { sceneNumber: s.sceneNumber, status: "image_ready" }),
+          qaReport,
+        };
+      });
+
+      const [updatedAsset] = await db
+        .update(videoAssets)
+        .set({ sceneAssets: updatedScenes, updatedAt: new Date() })
+        .where(eq(videoAssets.id, asset.id))
+        .returning();
+
+      return NextResponse.json({
+        sceneNumber: body.sceneNumber,
+        qaReport,
+        videoAsset: updatedAsset,
+      });
     }
 
     let angleImageUrl = body.manualImageUrl || null;
 
     if (!angleImageUrl) {
-      if (!asset.masterTryOnImageUrl) {
+      const roomAnchorUrl = asset?.sceneAssets.find(
+        (entry) => entry.sceneNumber === lookScenes[0]?.sceneNumber
+      )?.angleImageUrl;
+      const referenceUrl = isLookbook
+        ? lookIndex === 0 ? brief.backgroundImageUrl : roomAnchorUrl
+        : asset?.masterTryOnImageUrl;
+      if (!referenceUrl) {
         return NextResponse.json(
-          { error: "Hãy tạo và duyệt Ảnh Master Try-on (Bước 2) trước khi tạo các góc quay." },
+          {
+            error: isLookbook
+              ? lookIndex === 0 ? "Hãy chọn ảnh góc phòng trước khi tạo Look 1." : "Hãy tạo hoặc tải ảnh Look 1 trước."
+              : "Hãy tạo và duyệt Ảnh Master Try-on (Bước 2) trước khi tạo các góc quay.",
+          },
           { status: 400 }
         );
       }
-      const [product] = await db
-        .select()
-        .from(products)
-        .where(eq(products.id, brief.productId))
-        .limit(1);
       const [koc] = await db.select().from(kocProfiles).limit(1);
 
-      if (!product?.analysis || !koc) {
+      if (!product || !productionAnalysis || !koc) {
         return NextResponse.json(
           { error: "Thiếu dữ liệu sản phẩm hoặc hồ sơ KOC." },
           { status: 400 }
         );
       }
 
+      if (!productImageUrl) {
+        return NextResponse.json({ error: "Không tìm thấy ảnh tham chiếu của sản phẩm." }, { status: 400 });
+      }
       angleImageUrl = await generateSceneAngleImage({
-        masterTryOnUrl: asset.masterTryOnImageUrl,
+        masterTryOnUrl: referenceUrl,
         kocFaceUrl: koc.faceImageUrl,
-        kocExtraImageUrls: koc.extraImageUrls,
-        productImageUrl: product.imageUrls[0],
+        kocExtraImageUrls: isLookbook ? [] : koc.extraImageUrls,
+        lookbookBodyUrl: isLookbook ? koc.fullBodyImageUrl : undefined,
+        overrideProductImage,
+        productImageUrl,
         characterDna: koc.characterDna,
-        productAnalysis: product.analysis,
-        stylingItems: product.stylingItems ?? [],
+        productAnalysis: productionAnalysis,
+        stylingItems,
         scenario: brief.scenario,
-        backgroundImageUrl: brief.backgroundImageUrl,
+        backgroundImageUrl: isLookbook ? null : brief.backgroundImageUrl,
         backgroundLabel: brief.backgroundLabel,
         scene,
       });
+    }
+
+    if (!asset) {
+      await db.insert(videoAssets).values({ briefId: brief.id })
+        .onConflictDoNothing({ target: videoAssets.briefId });
+      [asset] = await db.select().from(videoAssets).where(eq(videoAssets.briefId, brief.id)).limit(1);
     }
 
     const previousAngleUrl =
@@ -139,21 +238,38 @@ export async function POST(request: Request) {
       return {
         ...(existing ?? { sceneNumber: s.sceneNumber }),
         angleImageUrl,
+        qaReport: null, // Reset stale QA when new image is uploaded
         status: existing?.videoUrl ? "done" : "image_ready",
         errorMessage: null,
       };
     });
 
+    // In Lookbook mode, the first uploaded Look (Look 1) becomes the Room Anchor (`masterTryOnImageUrl`)
+    const isLook1Scene =
+      isLookbook &&
+      scene.sceneRole !== "intro_bundle" &&
+      brief.scenes.find((s) => s.sceneRole !== "intro_bundle")?.sceneNumber ===
+        body.sceneNumber;
+
+    const nextMasterUrl =
+      isLook1Scene
+        ? angleImageUrl
+        : asset.masterTryOnImageUrl;
+
     const [updated] = await db
       .update(videoAssets)
-      .set({ sceneAssets: updatedScenes, updatedAt: new Date() })
+      .set({
+        sceneAssets: updatedScenes,
+        masterTryOnImageUrl: nextMasterUrl,
+        updatedAt: new Date(),
+      })
       .where(eq(videoAssets.id, asset.id))
       .returning();
 
     if (
       previousAngleUrl &&
       previousAngleUrl !== angleImageUrl &&
-      previousAngleUrl !== asset.masterTryOnImageUrl
+      previousAngleUrl !== nextMasterUrl
     ) {
       await deleteMediaUrl(previousAngleUrl).catch(() => {});
     }
@@ -171,4 +287,3 @@ export async function POST(request: Request) {
     );
   }
 }
-

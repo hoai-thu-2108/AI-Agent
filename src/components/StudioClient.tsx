@@ -37,6 +37,15 @@ import {
 import { renderOutfitBoard } from "@/lib/video/outfit-board";
 import { buildFullVeoScenePrompt } from "@/lib/ai/veo-prompt-builder";
 import {
+  isLookbookCampaign,
+  resolveLookbookConfig,
+} from "@/lib/lookbook-blueprints";
+import {
+  LookbookStep1SetsPanel,
+  LookbookStep2ConfigPanel,
+  LookbookStep3ImagesPanel,
+} from "@/components/LookbookStudioPanels";
+import {
   CREATIVE_STYLES,
   VIDEO_SCENARIOS,
   VIRAL_PLAYBOOKS,
@@ -52,12 +61,18 @@ import {
   DEFAULT_MAKEUP_PRESETS,
   DELIVERY_MODES,
   KOC_HAIR_PRESETS,
+  KOC_NAIL_DEFAULT_MARKER_ID,
+  KOC_NAIL_PRESETS,
   VIDEO_FORMATS,
   buildPlatformSearchUrl,
   detectMarketplacePlatform,
+  filterCleanMakeupPresets,
+  getKocDefaultNailPresetId,
+  resolveNailPresetDirective,
   type AsmrPreset,
   type AudioMasterConfig,
   type DeliveryMode,
+  type LookbookCampaignConfig,
   type RecommendedConcept,
   type SceneAsset,
   type SceneSpeakingMode,
@@ -263,9 +278,11 @@ export function StudioClient({ productId }: { productId: number }) {
   });
   const [makeupPresetId, setMakeupPresetId] = useState<string>("daily_clean");
   const [hairPresetId, setHairPresetId] = useState<string>("straight_wispy");
+  const [nailPresetId, setNailPresetId] = useState<string>("natural_clean");
   const [showAdvancedAxes, setShowAdvancedAxes] = useState(false);
   const [customNotes, setCustomNotes] = useState("");
   const [generatingBrief, setGeneratingBrief] = useState(false);
+  const [regeneratingLookbook, setRegeneratingLookbook] = useState(false);
   const [savingBrief, setSavingBrief] = useState(false);
   const [repairingBrief, setRepairingBrief] = useState(false);
   const [autoSocialOnApprove, setAutoSocialOnApprove] = useState(true);
@@ -914,6 +931,8 @@ export function StudioClient({ productId }: { productId: number }) {
         body: JSON.stringify({
           briefId: activeBrief.id,
           ...editBrief,
+          makeupPresetId,
+          hairPresetId,
           ...(nextStatus ? { status: nextStatus } : {}),
         }),
       });
@@ -1191,10 +1210,17 @@ export function StudioClient({ productId }: { productId: number }) {
             : {}),
         }),
       });
-      const json = (await res.json()) as {
-        videoAsset?: VideoAsset;
-        error?: string;
-      };
+      const rawText = await res.text();
+      let json: { videoAsset?: VideoAsset; error?: string } = {};
+      try {
+        json = JSON.parse(rawText);
+      } catch {
+        throw new Error(
+          res.status === 504
+            ? "Máy chủ AI Vision QA bị quá thời gian phản hồi (HTTP 504). Hãy bấm 'Chấm lại' để thử lại."
+            : `Lỗi phản hồi máy chủ (HTTP ${res.status}). Hãy thử lại.`
+        );
+      }
       if (!res.ok || !json.videoAsset) {
         throw new Error(json.error || "Thao tác Try-on thất bại.");
       }
@@ -1217,22 +1243,34 @@ export function StudioClient({ productId }: { productId: number }) {
                 action: "qa",
               }),
             });
-            const qaJson = (await qaRes.json()) as {
-              videoAsset?: VideoAsset;
-              error?: string;
-            };
+            const qaRaw = await qaRes.text();
+            let qaJson: { videoAsset?: VideoAsset; error?: string } = {};
+            try {
+              qaJson = JSON.parse(qaRaw);
+            } catch {
+              const timeoutMsg =
+                qaRes.status === 504
+                  ? "Đã lưu ảnh Try-on, nhưng AI Vision QA bị quá thời gian (HTTP 504). Bạn hãy bấm 'Chấm lại' để thử lại."
+                  : `Đã lưu ảnh Try-on, nhưng AI Vision QA lỗi phản hồi (HTTP ${qaRes.status}). Hãy bấm 'Chấm lại'.`;
+              setError(timeoutMsg);
+              showToast(timeoutMsg);
+              return;
+            }
             if (qaRes.ok && qaJson.videoAsset) {
               upsertAssetInState(qaJson.videoAsset);
               showToast("Đã hoàn tất ảnh Master Try-on & chấm điểm AI QA!");
             } else {
-              showToast(
-                "Đã lưu ảnh Try-on (bạn có thể bấm Chấm lại QA nếu cần)."
-              );
+              const errMsg =
+                qaJson.error ||
+                "Đã lưu ảnh Try-on nhưng chấm QA chưa thành công — bấm 'Chấm lại' để thử lại.";
+              setError(errMsg);
+              showToast(errMsg);
             }
           } catch {
-            showToast(
-              "Đã lưu ảnh Try-on (AI QA đang bận, bạn có thể bấm Chấm lại QA)."
-            );
+            const busyMsg =
+              "Đã lưu ảnh Try-on (AI QA đang bận hoặc mất kết nối — hãy bấm 'Chấm lại').";
+            setError(busyMsg);
+            showToast(busyMsg);
           }
         }
       } else {
@@ -1253,7 +1291,10 @@ export function StudioClient({ productId }: { productId: number }) {
     }
   }
 
-  async function handleQaAngle(sceneNumber: number) {
+  async function handleQaAngle(
+    sceneNumber: number,
+    croppedOutfitDataUrl?: string | null
+  ) {
     if (!activeBrief) return;
     setError(null);
     setAngleQaLoadingScene(sceneNumber);
@@ -1265,23 +1306,37 @@ export function StudioClient({ productId }: { productId: number }) {
           action: "qa",
           briefId: activeBrief.id,
           sceneNumber,
+          croppedOutfitDataUrl: croppedOutfitDataUrl || null,
         }),
       });
-      const json = (await res.json()) as {
+      const rawText = await res.text();
+      let json: {
         qaReport?: TryOnQaReport;
+        videoAsset?: VideoAsset;
         error?: string;
-      };
+      } = {};
+      try {
+        json = JSON.parse(rawText);
+      } catch {
+        throw new Error(
+          `QA ảnh SC-0${sceneNumber} gặp lỗi phản hồi máy chủ (HTTP ${res.status}).`
+        );
+      }
       if (!res.ok || !json.qaReport) {
         throw new Error(json.error || `QA ảnh góc SC-0${sceneNumber} thất bại.`);
       }
+      if (json.videoAsset) {
+        upsertAssetInState(json.videoAsset);
+      }
       setAngleQaReports((prev) => ({ ...prev, [sceneNumber]: json.qaReport! }));
       showToast(
-        `QA ảnh góc SC-0${sceneNumber}: ${json.qaReport.overallScore}/100`
+        `QA ảnh SC-0${sceneNumber}: ${json.qaReport.overallScore}/100`
       );
     } catch (e) {
-      setError(
-        e instanceof Error ? e.message : `Lỗi QA ảnh góc SC-0${sceneNumber}.`
-      );
+      const msg =
+        e instanceof Error ? e.message : `Lỗi QA ảnh góc SC-0${sceneNumber}.`;
+      setError(msg);
+      showToast(msg);
     } finally {
       setAngleQaLoadingScene(null);
     }
@@ -1485,7 +1540,7 @@ export function StudioClient({ productId }: { productId: number }) {
     }
   }
 
-  async function handleGenerateAngle(sceneNumber: number, manualFile?: File) {
+  async function handleGenerateAngle(sceneNumber: number, manualFile?: File, croppedOutfitDataUrl?: string | null) {
     if (!activeBrief) return;
     setError(null);
     setAngleLoadingScene(sceneNumber);
@@ -1501,6 +1556,7 @@ export function StudioClient({ productId }: { productId: number }) {
           briefId: activeBrief.id,
           sceneNumber,
           manualImageUrl,
+          croppedOutfitDataUrl,
         }),
       });
       const json = (await res.json()) as {
@@ -1880,7 +1936,36 @@ export function StudioClient({ productId }: { productId: number }) {
       </div>
 
       {/* ================= STAGE 01: PRODUCT SPEC (AGENT 02) ================= */}
-      {activeTab === "analyst" && (
+      {activeTab === "analyst" && isLookbookCampaign(product) && resolveLookbookConfig(product) && (
+        <LookbookStep1SetsPanel
+          product={product}
+          lookbookConfig={resolveLookbookConfig(product)!}
+          stylingItems={product.stylingItems ?? []}
+          onUpdateStylingItems={async (nextItems) => {
+            const res = await fetch(`/api/products/${product.id}/analyze`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ stylingItems: nextItems }),
+            });
+            const json = (await res.json().catch(() => ({}))) as {
+              product?: Product;
+              error?: string;
+            };
+            if (!res.ok || !json.product) {
+              throw new Error(json.error || "Lưu danh sách Set Lookbook thất bại.");
+            }
+            setData((prev) => (prev ? { ...prev, product: json.product! } : prev));
+            setEditStylingItems(json.product.stylingItems ?? []);
+            showToast("Đã lưu thay đổi danh sách Set Lookbook!");
+          }}
+          onGoToStep2={() => {
+            setActiveTab("director");
+            setDirectorSubTab("storyboard");
+          }}
+        />
+      )}
+
+      {activeTab === "analyst" && !isLookbookCampaign(product) && (
         <div className="grid gap-6 lg:grid-cols-3">
           <div className="space-y-4">
             <div className="studio-card p-4">
@@ -2653,7 +2738,176 @@ export function StudioClient({ productId }: { productId: number }) {
             </button>
           </div>
 
-          {directorSubTab === "concept" && (
+          {directorSubTab === "concept" && isLookbookCampaign(product) && resolveLookbookConfig(product) && (
+            <LookbookStep2ConfigPanel
+              lookbookConfig={resolveLookbookConfig(product)!}
+              scenes={editBrief?.scenes ?? activeBrief?.scenes ?? []}
+              audioBeatMap={activeBrief?.audioBeatMap ?? null}
+              bgmTrackUrl={activeBrief?.bgmTrackUrl ?? null}
+              koc={koc}
+              activeAsset={activeAsset}
+              makeupPresetId={makeupPresetId}
+              hairPresetId={hairPresetId}
+              nailPresetId={
+                resolveLookbookConfig(product)?.nailPresetId ||
+                nailPresetId ||
+                getKocDefaultNailPresetId(koc?.makeupPresets, koc?.defaultNailPresetId)
+              }
+              backgroundLabel={activeBrief?.backgroundLabel}
+              onChangeMakeup={setMakeupPresetId}
+              onChangeHair={setHairPresetId}
+              hasUnsavedHairMakeup={Boolean(
+                activeBrief &&
+                  (hairPresetId !== (activeBrief.hairPresetId || "straight_wispy") ||
+                    makeupPresetId !== (activeBrief.makeupPresetId || "daily_clean"))
+              )}
+              savingHairMakeup={savingBrief}
+              onSaveHairMakeup={async () => {
+                if (!activeBrief) return;
+                setSavingBrief(true);
+                setError(null);
+                try {
+                  const res = await fetch(`/api/products/${product.id}/brief`, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      briefId: activeBrief.id,
+                      hairPresetId,
+                      makeupPresetId,
+                    }),
+                  });
+                  const j = (await res.json().catch(() => ({}))) as {
+                    brief?: VideoBrief;
+                    error?: string;
+                  };
+                  if (!res.ok || !j.brief) {
+                    throw new Error(j.error || "Lưu Tóc & Makeup thất bại.");
+                  }
+                  setData((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          briefs: prev.briefs.map((b) =>
+                            b.id === j.brief!.id ? j.brief! : b
+                          ),
+                        }
+                      : prev
+                  );
+                  showToast("Đã lưu Tóc & Makeup mặc định vào Brief!");
+                } catch (e) {
+                  setError(
+                    e instanceof Error ? e.message : "Lưu Tóc & Makeup thất bại."
+                  );
+                } finally {
+                  setSavingBrief(false);
+                }
+              }}
+              regeneratingStoryboard={regeneratingLookbook}
+              onRegenerateStoryboard={async () => {
+                const cfg = resolveLookbookConfig(product);
+                if (!cfg || !activeBrief) return;
+                setRegeneratingLookbook(true);
+                setError(null);
+                try {
+                  const res = await fetch("/api/products/lookbook", {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      productId: product.id,
+                      briefId: activeBrief.id,
+                      lookbookConfig: cfg,
+                    }),
+                  });
+                  const raw = await res.text();
+                  let j: {
+                    product?: Product;
+                    brief?: VideoBrief;
+                    error?: string;
+                  } = {};
+                  try {
+                    j = JSON.parse(raw);
+                  } catch {
+                    throw new Error(
+                      `Sinh lại Storyboard lỗi phản hồi (HTTP ${res.status}).`
+                    );
+                  }
+                  if (!res.ok || !j.brief) {
+                    throw new Error(
+                      j.error || "Sinh lại Storyboard Lookbook thất bại."
+                    );
+                  }
+                  setData((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          product: j.product ?? prev.product,
+                          briefs: prev.briefs.map((b) =>
+                            b.id === j.brief!.id ? j.brief! : b
+                          ),
+                        }
+                      : prev
+                  );
+                  setEditBrief({
+                    aestheticStyle: j.brief.aestheticStyle,
+                    targetAudience: j.brief.targetAudience,
+                    conceptSummary: j.brief.conceptSummary,
+                    deliveryMode: j.brief.deliveryMode,
+                    asmrPreset: j.brief.asmrPreset,
+                    hook3s: j.brief.hook3s,
+                    cta: j.brief.cta,
+                    voiceoverScript: j.brief.voiceoverScript ?? "",
+                    scenes: j.brief.scenes,
+                  });
+                  showToast("Đã sinh lại Storyboard chuẩn theo Template mới!");
+                } catch (e) {
+                  setError(
+                    e instanceof Error
+                      ? e.message
+                      : "Sinh lại Storyboard thất bại."
+                  );
+                } finally {
+                  setRegeneratingLookbook(false);
+                }
+              }}
+              onChangeNail={(nextNailId) => {
+                setNailPresetId(nextNailId);
+                const cfg = resolveLookbookConfig(product);
+                if (cfg && product.analysis) {
+                  void fetch(`/api/products/${product.id}/analyze`, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      lookbookConfig: { ...cfg, nailPresetId: nextNailId },
+                    }),
+                  }).then(async (r) => {
+                    const j = (await r.json().catch(() => ({}))) as { product?: Product };
+                    if (r.ok && j.product) {
+                      setData((prev) => (prev ? { ...prev, product: j.product! } : prev));
+                      showToast("Đã lưu tùy chọn Nails!");
+                    }
+                  });
+                }
+              }}
+              onChangeLookbookConfig={(patch: Partial<LookbookCampaignConfig>) => {
+                const cfg = resolveLookbookConfig(product);
+                if (!cfg || !product.analysis) return;
+                const nextCfg: LookbookCampaignConfig = { ...cfg, ...patch };
+                void fetch(`/api/products/${product.id}/analyze`, {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ lookbookConfig: nextCfg }),
+                }).then(async (r) => {
+                  const j = (await r.json().catch(() => ({}))) as { product?: Product };
+                  if (r.ok && j.product) {
+                    setData((prev) => (prev ? { ...prev, product: j.product! } : prev));
+                    showToast("Đã lưu cấu hình Lookbook!");
+                  }
+                });
+              }}
+            />
+          )}
+
+          {directorSubTab === "concept" && !isLookbookCampaign(product) && (
             <>
           {/* ZONE 1: AI Recommended Concept Combos */}
           <div className="studio-card space-y-4 p-6">
@@ -3003,16 +3257,32 @@ export function StudioClient({ productId }: { productId: number }) {
             </div>
 
             {/* Makeup (Reference Face) × Hair Style (Text Preset) M×N Picker */}
-            <div className="grid gap-4 rounded-xl border border-stone-200 bg-stone-50/60 p-4 md:grid-cols-2">
+            <div className="space-y-3 rounded-xl border border-stone-200 bg-stone-50/60 p-4">
+              {activeBrief &&
+                (hairPresetId !== (activeBrief.hairPresetId || "straight_wispy") ||
+                  makeupPresetId !== (activeBrief.makeupPresetId || "daily_clean")) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900">
+                    <span>
+                      <strong>Chưa lưu Tóc/Makeup mới vào Brief #{activeBrief.id}:</strong> bấm <strong>Lưu Tóc &amp; Makeup</strong> hoặc bấm <strong>Lưu Brief</strong> ở Tab 2.2 trước khi F5.
+                    </span>
+                    <button
+                      type="button"
+                      disabled={savingBrief}
+                      onClick={() => void handleSaveBriefEdits()}
+                      className="inline-flex items-center gap-1 rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+                    >
+                      <Save className="h-3 w-3" />
+                      <span>Lưu Tóc &amp; Makeup</span>
+                    </button>
+                  </div>
+                )}
+            <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">
                 <div className="text-xs font-bold text-zinc-800">
                   Tone Makeup (Ảnh Mặt Master từ /koc)
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {(koc?.makeupPresets?.length
-                    ? koc.makeupPresets
-                    : DEFAULT_MAKEUP_PRESETS
-                  ).map((m) => {
+                  {filterCleanMakeupPresets(koc?.makeupPresets).map((m) => {
                     const active = makeupPresetId === m.id;
                     return (
                       <button
@@ -3065,6 +3335,34 @@ export function StudioClient({ productId }: { productId: number }) {
                   })}
                 </div>
               </div>
+
+              {/* Nails Preset (Phương án A — áp dụng cả Review cũ & Lookbook) */}
+              <div className="space-y-1.5 border-t border-stone-200 pt-2">
+                <div className="text-[11px] font-semibold text-stone-600">
+                  Móng tay (Nails — Phương án A · 0 tốn R2, không chiếm ảnh ref Flow)
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {KOC_NAIL_PRESETS.map((n) => {
+                    const active = nailPresetId === n.id;
+                    return (
+                      <button
+                        key={n.id}
+                        type="button"
+                        onClick={() => setNailPresetId(n.id)}
+                        className={cn(
+                          "rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-all",
+                          active
+                            ? "border-violet-700 bg-violet-700 text-white"
+                            : "border-stone-300 bg-white text-zinc-700 hover:border-zinc-500"
+                        )}
+                      >
+                        {n.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
             </div>
 
             {showAdvancedAxes && (
@@ -3659,6 +3957,47 @@ export function StudioClient({ productId }: { productId: number }) {
                         <span className="text-sm font-bold text-zinc-900">
                           {scene.title}
                         </span>
+                        {/* Per-Scene Hair & Makeup Override (#15 — áp dụng cả Lookbook & Review cũ) */}
+                        <select
+                          value={scene.hairPresetId || ""}
+                          onChange={(e) =>
+                            updateScene({ hairPresetId: e.target.value || null })
+                          }
+                          title="Kiểu tóc riêng cho cảnh này (để trống = kế thừa chiến dịch)"
+                          className="rounded-md border border-stone-300 bg-white px-2 py-0.5 text-[10px] font-medium text-zinc-700"
+                        >
+                          <option value="">Tóc: Kế thừa</option>
+                          {KOC_HAIR_PRESETS.map((h) => (
+                            <option key={h.id} value={h.id}>
+                              Tóc: {h.name}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={scene.makeupPresetId || ""}
+                          onChange={(e) =>
+                            updateScene({ makeupPresetId: e.target.value || null })
+                          }
+                          title="Makeup riêng cho cảnh này (chọn Mặt mộc cho cảnh chưa try-on / Intro)"
+                          className="rounded-md border border-stone-300 bg-white px-2 py-0.5 text-[10px] font-medium text-zinc-700"
+                        >
+                          <option value="">Makeup: Kế thừa</option>
+                          {(() => {
+                            const list = (
+                              koc?.makeupPresets?.length
+                                ? koc.makeupPresets
+                                : DEFAULT_MAKEUP_PRESETS
+                            ).filter((m) => m.id !== KOC_NAIL_DEFAULT_MARKER_ID);
+                            const withBare = list.some((m) => m.id === "bare_face")
+                              ? list
+                              : [DEFAULT_MAKEUP_PRESETS[0], ...list];
+                            return withBare.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                Make: {m.name}
+                              </option>
+                            ));
+                          })()}
+                        </select>
                         {/* Editable Duration 4s / 8s */}
                         <div className="inline-flex items-center overflow-hidden rounded-md border border-stone-300 bg-white text-[10px] font-bold">
                           {([4, 8] as const).map((sec) => (
@@ -3976,6 +4315,58 @@ export function StudioClient({ productId }: { productId: number }) {
             <div className="studio-card border-dashed p-12 text-center text-sm text-stone-500">
               Hãy tạo Video Brief ở <strong>02 · Creative Studio</strong> trước khi vào Image Studio.
             </div>
+          ) : isLookbookCampaign(product) && resolveLookbookConfig(product) ? (
+            <LookbookStep3ImagesPanel
+              product={product}
+              koc={koc}
+              activeBrief={activeBrief}
+              activeAsset={activeAsset}
+              lookbookConfig={resolveLookbookConfig(product)!}
+              stylingItems={product.stylingItems ?? []}
+              makeupPresetId={activeBrief.makeupPresetId || makeupPresetId}
+              hairPresetId={activeBrief.hairPresetId || hairPresetId}
+              nailPresetId={
+                resolveLookbookConfig(product)?.nailPresetId ||
+                nailPresetId ||
+                getKocDefaultNailPresetId(koc?.makeupPresets)
+              }
+              angleLoadingScene={angleLoadingScene}
+              angleQaLoadingScene={angleQaLoadingScene}
+              angleQaReports={angleQaReports}
+              onUploadSceneImage={async (sceneNumber, file) => {
+                await handleGenerateAngle(sceneNumber, file);
+              }}
+              onGenerateLook={(sceneNumber, crop) => handleGenerateAngle(sceneNumber, undefined, crop)}
+              onRunLookQa={async (sceneNumber, croppedDataUrl) => {
+                await handleQaAngle(sceneNumber, croppedDataUrl);
+              }}
+              onUpdateStylingItems={async (nextItems) => {
+                const res = await fetch(`/api/products/${product.id}/analyze`, {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ stylingItems: nextItems }),
+                });
+                const json = (await res.json().catch(() => ({}))) as {
+                  product?: Product;
+                  error?: string;
+                };
+                if (!res.ok || !json.product) {
+                  throw new Error(json.error || "Lưu vùng cắt (cropBox) thất bại.");
+                }
+                setData((prev) => (prev ? { ...prev, product: json.product! } : prev));
+                setEditStylingItems(json.product.stylingItems ?? []);
+                showToast("Đã duyệt & lưu vùng cắt (cropBox)!");
+              }}
+              onApproveImages={async (approved) => {
+                await handleMasterTryOn("approve_images", approved);
+              }}
+              onCopyText={async (text, msg) => {
+                await copyToClipboard(text);
+                showToast(msg);
+              }}
+              onDownloadUrl={(url, filename) => triggerDownload(url, filename)}
+              onShowToast={showToast}
+            />
           ) : (
             <>
               {/* Sub-Tabs for Stage 03 */}
@@ -4080,10 +4471,9 @@ export function StudioClient({ productId }: { productId: number }) {
                     <button
                       type="button"
                       onClick={async () => {
-                        const availableMakeups =
-                          koc?.makeupPresets?.length
-                            ? koc.makeupPresets
-                            : DEFAULT_MAKEUP_PRESETS;
+                        const availableMakeups = filterCleanMakeupPresets(
+                          koc?.makeupPresets
+                        );
                         const activeMakeup =
                           availableMakeups.find(
                             (m) =>
@@ -4094,6 +4484,14 @@ export function StudioClient({ productId }: { productId: number }) {
                             (h) =>
                               h.id === (activeBrief.hairPresetId || hairPresetId)
                           ) ?? KOC_HAIR_PRESETS[0];
+                        const effectiveNailId =
+                          nailPresetId ||
+                          getKocDefaultNailPresetId(
+                            koc?.makeupPresets,
+                            koc?.defaultNailPresetId
+                          );
+                        const activeNailDirective =
+                          resolveNailPresetDirective(effectiveNailId);
                         const heightCm = koc?.heightCm || 167;
                         const weightKg = koc?.weightKg || 48;
                         const stylingList = (product.stylingItems ?? []).filter(
@@ -4141,9 +4539,10 @@ export function StudioClient({ productId }: { productId: number }) {
                           koc?.characterDna ||
                             `Tall slender Vietnamese female (${heightCm}cm / ${weightKg}kg), gracefully tapered natural slender thighs and lean legs (zero boxy/straight cylindrical legs), completely uniform fair-rosy skin tone and authentic skin micro-texture across face, neck, arms, hands, and legs.`,
                           ``,
-                          `=== MAKEUP & HAIR LOCK ===`,
+                          `=== MAKEUP, HAIR & NAILS LOCK ===`,
                           `- Makeup (${activeMakeup?.name || "Natural"}): ${activeMakeup?.englishDirective || "Fresh natural luminous makeup with real skin texture"}`,
                           `- Hairstyle (${activeHair?.name || "Straight"}): ${activeHair?.englishDirective || "Long straight jet-black hair with wispy see-through bangs"}`,
+                          `- Nails: ${activeNailDirective}`,
                           ``,
                           `=== MAIN PRODUCT LOCK (100% FIDELITY — ZERO ALTERATION) ===`,
                           `- Selected Colorway: ${product.selectedColor || "Exact colorway shown in reference photo"}`,
@@ -4832,7 +5231,7 @@ export function StudioClient({ productId }: { productId: number }) {
                                     `- ${s.name}: ${s.englishVisualLock || s.name}`
                                 );
                               const anglePrompt = [
-                                `Using the attached Master Try-on photo as the exact reference for the KOC, outfit, and environment, generate a NEW 9:16 vertical camera angle & pose keyframe for Scene ${scene.sceneNumber} (${scene.title}):`,
+                                `Using the attached Master Try-on photo AND the attached original KOC Face Lock portrait (for 100% facial identity fidelity across difficult angles) as exact references, generate a NEW 9:16 vertical camera angle & pose keyframe for Scene ${scene.sceneNumber} (${scene.title}):`,
                                 ``,
                                 `=== MANDATORY POSE & FRAMING CHANGE (CRITICAL) ===`,
                                 `- DO NOT repeat the exact standing pose, framing, or camera distance of the Master Try-on photo. Clearly change KOC's pose, body angle, camera framing, and facial expression to match this scene:`,
@@ -5394,6 +5793,14 @@ export function StudioClient({ productId }: { productId: number }) {
                                   makeupPresets: koc?.makeupPresets ?? [],
                                   hairPresetId:
                                     activeBrief.hairPresetId || hairPresetId,
+                                  nailPresetId:
+                                    resolveLookbookConfig(product)?.nailPresetId ||
+                                    nailPresetId ||
+                                    getKocDefaultNailPresetId(koc?.makeupPresets),
+                                  actingMode:
+                                    scene.actingMode ||
+                                    resolveLookbookConfig(product)?.actingMode ||
+                                    undefined,
                                   scenario: activeBrief.scenario,
                                   backgroundLabel: activeBrief.backgroundLabel,
                                   backgroundImageUrl:

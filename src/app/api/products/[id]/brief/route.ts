@@ -14,6 +14,7 @@ import {
   DEFAULT_MAKEUP_PRESETS,
   DELIVERY_MODES,
   KOC_HAIR_PRESETS,
+  filterCleanMakeupPresets,
   type AsmrPreset,
   type AudioBeatMap,
   type DeliveryMode,
@@ -90,10 +91,7 @@ export async function POST(
       ? (body.scenario as VideoScenario)
       : "koc_home";
 
-    const availableMakeups =
-      koc.makeupPresets && koc.makeupPresets.length > 0
-        ? koc.makeupPresets
-        : DEFAULT_MAKEUP_PRESETS;
+    const availableMakeups = filterCleanMakeupPresets(koc.makeupPresets);
     const selectedMakeup =
       availableMakeups.find((m) => m.id === body.makeupPresetId) ??
       availableMakeups[0];

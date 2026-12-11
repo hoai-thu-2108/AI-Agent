@@ -3,6 +3,7 @@ import { desc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { bgmTracks, products, videoAssets, videoBriefs } from "@/db/schema";
 import { runAutoDirector } from "@/lib/ai/auto-director";
+import { resolveLookbookConfig } from "@/lib/lookbook-blueprints";
 import type { BgmTrackItem } from "@/types/agent";
 
 export const maxDuration = 60;
@@ -76,6 +77,7 @@ export async function POST(req: Request) {
       aestheticStyle: brief.aestheticStyle,
       deliveryMode: brief.deliveryMode,
       asmrPreset: brief.asmrPreset,
+      lookbookConfig: resolveLookbookConfig(product),
       currentBgmTrackUrl: existingConfig?.audio?.bgmTrackUrl ?? brief.bgmTrackUrl,
       currentAudioBeatMap: existingConfig?.audio?.audioBeatMap ?? brief.audioBeatMap,
       scenes: brief.scenes || [],
