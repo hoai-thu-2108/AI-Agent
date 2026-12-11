@@ -83,25 +83,25 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
         beatType: "axis_hold",
         startSec: 0.0,
         endSec: 1.5,
-        labelVi: "Giữ trục đứng trực diện khoe toàn bộ layering & giày",
+        labelVi: "Đứng trung tâm X=50% thả lỏng tự nhiên, cười nhẹ & khoe trọn outfit",
         enDirective:
-          "0.0-1.5s: Hold exact centered straight-on vertical doll stance (X=50%), relaxed shoulders, feet close or gentle V-stance so viewer absorbs complete head-to-toe outfit.",
+          "0.0-1.5s: Stand centered on the locked floor axis (X=50%) with a relaxed contrapposto weight shift (one foot slightly forward, soft relaxed shoulders — NEVER a rigid mannequin or passport stance), bright lively eyes and a warm natural closed-lip smile while fingers lightly rest on bag strap, pocket, or skirt hem.",
       },
       {
         beatType: "micro_pose",
         startSec: 1.5,
         endSec: 3.0,
-        labelVi: "Nghiêng đầu nhẹ ±5°, chạm nhẹ quai túi/vạt váy, chớp mắt tự nhiên",
+        labelVi: "Nghiêng đầu ±6°, cười nhẹ tự nhiên, chạm quai túi/vạt váy/vuốt tóc",
         enDirective:
-          "1.5-3.0s: Subtle ±5° chin tilt, natural blink, cool soft parted-lip expression (NOT fixed wide smile), fingers lightly gripping handbag handle or grazing skirt hem.",
+          "1.5-3.0s: Organic ±6° head tilt, natural blink, warm approachable soft smile or playful slight chin lift (NEVER a blank deadpan face), relaxed fingers gracefully grazing bag handle, skirt hem, or tucking a stray hair strand.",
       },
       {
         beatType: "axis_reset",
         startSec: 3.0,
         endSec: 4.0,
-        labelVi: "Thu về đúng trục đứng trung tâm cho nhịp match-cut kế tiếp",
+        labelVi: "Thu nhịp mượt về trục X=50% giữ nụ cười nhẹ cho match-cut kế tiếp",
         enDirective:
-          "3.0-4.0s: Smoothly return to exact neutral centered vertical axis (identical head height and floor line) ready for seamless beat match-cut into next outfit.",
+          "3.0-4.0s: Smoothly glide back to the centered X=50% floor axis (identical camera distance and floor line) while keeping relaxed shoulders and a soft lively smile ready for seamless beat match-cut into next outfit.",
       },
     ],
     minLooks: 2,
@@ -114,9 +114,9 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
 - Framing: full_body_centered (100% locked static tripod, head-to-toe centered X=50%, ~20% headroom, ~12% bottom floor margin).
 - Camera Axis: static_tripod_locked (ZERO pan, ZERO zoom, identical camera distance & floor horizon across EVERY Look).
 - Required 3-beat choreography (4s clip):
-  1) 0.0-1.5s [axis_hold]: Centered straight-on doll stance, arms relaxed gently away from waist, showing full layering, socks, shoes, and bag.
-  2) 1.5-3.0s [micro_pose]: Subtle ±5° head tilt, calm natural blink, relaxed parted lips / cool Korean chic expression, soft relaxed fingers lightly holding bag handle or touching skirt hem.
-  3) 3.0-4.0s [axis_reset]: Return to exact centered neutral stance for crisp beat match-cut.`,
+  1) 0.0-1.5s [axis_hold]: Centered X=50% relaxed contrapposto stance (NEVER stiff straight-on mannequin posture), warm bright eyes & gentle genuine smile, arms relaxed away from waist showing full layering, socks, shoes, and bag.
+  2) 1.5-3.0s [micro_pose]: Organic ±6° head tilt, natural blink, warm approachable smile or playful subtle chin lift (NEVER blank deadpan stare), relaxed fingers lightly holding bag handle, grazing skirt hem, or tucking hair.
+  3) 3.0-4.0s [axis_reset]: Smoothly glide back to centered X=50% stance with relaxed shoulders and soft smile for crisp beat match-cut.`,
     postProdSummaryVi:
       "Hard cut bắt beat, Clean Seoul + Glow nhẹ, Typography tối giản đỉnh khung, Loudness -14 LUFS & Loop Ending",
   },

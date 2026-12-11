@@ -5,7 +5,19 @@
 
   function saveCampaign(payload) {
     if (!payload || !Array.isArray(payload.scenes)) return;
-    chrome.storage.local.set({ [STORAGE_KEY]: payload }).catch(() => {});
+    try {
+      chrome.storage.local
+        .set({ [STORAGE_KEY]: payload })
+        .then(() => {
+          window.postMessage(
+            { type: "XU_STUDIO_SYNC_ACK", briefId: payload.briefId },
+            window.location.origin
+          );
+        })
+        .catch(() => {});
+    } catch {
+      // Extension context may have been reloaded; sidepanel.js will actively pull from localStorage
+    }
   }
 
   // Sync any previously saved campaign on page load

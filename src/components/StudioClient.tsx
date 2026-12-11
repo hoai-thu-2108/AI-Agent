@@ -1274,13 +1274,16 @@ export function StudioClient({ productId }: { productId: number }) {
           }
         }
       } else {
+        if (action === "approve_images" && approved !== false) {
+          setActiveTab("video");
+        }
         showToast(
           action === "qa"
             ? "Đã chấm điểm QA độ khớp sản phẩm!"
             : action === "select_history"
               ? "Đã khôi phục phiên bản ảnh Try-on trước đó!"
-              : approved
-                ? "Đã duyệt Bộ Ảnh! Video Studio (Bước 04) đã mở khóa."
+              : approved !== false
+                ? "Đã duyệt Bộ Ảnh! Đang chuyển sang Bước 04 · Video Studio."
                 : "Đã bỏ duyệt ảnh để chỉnh sửa lại."
         );
       }
@@ -1313,6 +1316,7 @@ export function StudioClient({ productId }: { productId: number }) {
       let json: {
         qaReport?: TryOnQaReport;
         videoAsset?: VideoAsset;
+        brief?: VideoBrief;
         error?: string;
       } = {};
       try {
@@ -1328,9 +1332,27 @@ export function StudioClient({ productId }: { productId: number }) {
       if (json.videoAsset) {
         upsertAssetInState(json.videoAsset);
       }
+      if (json.brief) {
+        const updatedBrief = json.brief;
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                briefs: prev.briefs.map((b) =>
+                  b.id === updatedBrief.id ? updatedBrief : b
+                ),
+              }
+            : prev
+        );
+        setEditBrief((prev) =>
+          prev ? { ...prev, scenes: updatedBrief.scenes } : prev
+        );
+      }
       setAngleQaReports((prev) => ({ ...prev, [sceneNumber]: json.qaReport! }));
       showToast(
-        `QA ảnh SC-0${sceneNumber}: ${json.qaReport.overallScore}/100`
+        json.brief
+          ? `QA ảnh SC-0${sceneNumber}: ${json.qaReport.overallScore}/100 · Đã tự cập nhật Prompt gốc!`
+          : `QA ảnh SC-0${sceneNumber}: ${json.qaReport.overallScore}/100`
       );
     } catch (e) {
       const msg =
@@ -1506,9 +1528,9 @@ export function StudioClient({ productId }: { productId: number }) {
             kocHeightCm: data.koc?.heightCm,
             kocWeightKg: data.koc?.weightKg,
             characterDna: data.koc?.characterDna,
-            makeupPresetId: activeBrief.makeupPresetId,
+            makeupPresetId: sc.makeupPresetId || activeBrief.makeupPresetId,
             makeupPresets: data.koc?.makeupPresets ?? undefined,
-            hairPresetId: activeBrief.hairPresetId,
+            hairPresetId: sc.hairPresetId || activeBrief.hairPresetId,
             scenario: activeBrief.scenario,
             backgroundLabel: activeBrief.backgroundLabel,
             backgroundImageUrl: activeBrief.backgroundImageUrl,
@@ -1567,7 +1589,14 @@ export function StudioClient({ productId }: { productId: number }) {
         throw new Error(json.error || "Tạo góc quay thất bại.");
       }
       upsertAssetInState(json.videoAsset);
-      showToast(`Đã có ảnh góc quay cho Cảnh ${sceneNumber}!`);
+      // Reset stale QA report for this scene when a new image is uploaded or regenerated
+      setAngleQaReports((prev) => {
+        if (!(sceneNumber in prev)) return prev;
+        const next = { ...prev };
+        delete next[sceneNumber];
+        return next;
+      });
+      showToast(`Đã cập nhật ảnh mới cho Cảnh ${sceneNumber} (đã reset điểm QA cũ)!`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi tạo ảnh góc quay.");
     } finally {
@@ -4356,6 +4385,44 @@ export function StudioClient({ productId }: { productId: number }) {
                 setData((prev) => (prev ? { ...prev, product: json.product! } : prev));
                 setEditStylingItems(json.product.stylingItems ?? []);
                 showToast("Đã duyệt & lưu vùng cắt (cropBox)!");
+              }}
+              onUpdateScenePresets={async (sceneNumber, patch) => {
+                const nextScenes = activeBrief.scenes.map((sc) =>
+                  sc.sceneNumber === sceneNumber ? { ...sc, ...patch } : sc
+                );
+                const res = await fetch(`/api/products/${product.id}/brief`, {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    briefId: activeBrief.id,
+                    scenes: nextScenes,
+                  }),
+                });
+                const json = (await res.json().catch(() => ({}))) as {
+                  brief?: VideoBrief;
+                  error?: string;
+                };
+                if (!res.ok || !json.brief) {
+                  const errMsg = json.error || "Lưu Tóc/Makeup cho Look thất bại.";
+                  setError(errMsg);
+                  showToast(errMsg);
+                  return;
+                }
+                const savedBrief = json.brief;
+                setData((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        briefs: prev.briefs.map((b) =>
+                          b.id === savedBrief.id ? savedBrief : b
+                        ),
+                      }
+                    : prev
+                );
+                setEditBrief((prev) =>
+                  prev ? { ...prev, scenes: savedBrief.scenes } : prev
+                );
+                showToast(`Đã lưu Tóc & Makeup cho SC-0${sceneNumber}!`);
               }}
               onApproveImages={async (approved) => {
                 await handleMasterTryOn("approve_images", approved);

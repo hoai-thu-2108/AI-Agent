@@ -618,6 +618,10 @@ interface LookbookStep3ImagesPanelProps {
     croppedOutfitDataUrl?: string | null
   ) => Promise<void>;
   onUpdateStylingItems: (items: StylingAccessoryItem[]) => Promise<void>;
+  onUpdateScenePresets: (
+    sceneNumber: number,
+    patch: { hairPresetId?: string | null; makeupPresetId?: string | null }
+  ) => Promise<void>;
   onApproveImages: (approved: boolean) => Promise<void>;
   onCopyText: (text: string, toastMsg: string) => Promise<void>;
   onDownloadUrl: (url: string, filename: string) => void;
@@ -648,6 +652,7 @@ export function LookbookStep3ImagesPanel({
   onGenerateLook,
   onRunLookQa,
   onUpdateStylingItems,
+  onUpdateScenePresets,
   onApproveImages,
   onCopyText,
   onDownloadUrl,
@@ -657,6 +662,9 @@ export function LookbookStep3ImagesPanel({
     null
   );
   const [downloadingCropFor, setDownloadingCropFor] = useState<number | null>(
+    null
+  );
+  const [savingPresetScene, setSavingPresetScene] = useState<number | null>(
     null
   );
   const [croppedPreviews, setCroppedPreviews] = useState<Record<string, string>>(
@@ -855,12 +863,26 @@ export function LookbookStep3ImagesPanel({
         })
       : null;
 
+    const saForCopy = activeAsset?.sceneAssets.find(
+      (x) => x.sceneNumber === scene.sceneNumber
+    );
+    const activeQaForCopy =
+      angleQaReports[scene.sceneNumber] ?? saForCopy?.qaReport ?? null;
+    const qaUpdatedPrompt =
+      activeQaForCopy?.fullFixedPrompt?.trim() ||
+      (scene.imagePrompt &&
+      assignedItem?.englishVisualLock &&
+      scene.imagePrompt.trim() !== assignedItem.englishVisualLock.trim()
+        ? scene.imagePrompt.trim()
+        : null);
+
     const promptText = [
       `=== GOOGLE FLOW 4-IMAGE REFERENCE CHECKLIST (SC-0${scene.sceneNumber} · ${scene.title}) ===`,
       ...refChecklist,
       ``,
-      `=== STRICT KOC IDENTITY, HAIR, MAKEUP & NAILS LOCK ===`,
-      `- Subject: The exact 21-year-old Vietnamese woman from Reference 1 & 2 (${koc?.heightCm || 167}cm / ${koc?.weightKg || 48}kg). Preserve 100% identical face, eyes, nose, lips, and slender body proportions.`,
+      `=== NON-NEGOTIABLE 100% EXACT KOC FACE IDENTITY, HAIR, MAKEUP & NAILS LOCK (HIGHEST PRIORITY) ===`,
+      `- EXACT FACE LOCK (ZERO DRIFT): The woman in the output MUST be a 100% IDENTICAL, unmistakable match to Reference 1 (KOC Face Lock) and Reference 2 (${koc?.heightCm || 167}cm / ${koc?.weightKg || 48}kg). Preserve verbatim her EXACT eye shape, eyelid fold, eyebrow arch, nose bridge & tip, lip shape & fullness, cheekbone & jawline contour, chin, fair rosy skin undertone, and hairline.`,
+      `- STRICTLY FORBIDDEN: Do NOT generate a generic AI Vietnamese face, do NOT alter or beauty-filter her facial bone structure, and STRICTLY IGNORE & DISCARD the head, face, hair, and body of any model shown in Reference 4 (Outfit photo) or Reference 3 (Room Anchor). Transfer ONLY the garments from Reference 4 onto Xu's exact face & body from Reference 1 & 2.`,
       koc?.characterDna ? `- Character DNA: ${koc.characterDna}` : null,
       `- Makeup (${makeupMeta?.name}): ${makeupMeta?.englishDirective}`,
       `- Hairstyle (${hairMeta?.name}): ${hairMeta?.englishDirective}`,
@@ -869,12 +891,18 @@ export function LookbookStep3ImagesPanel({
       isIntro
         ? `=== INTRO SCENE DIRECTION (ZERO FLOATING HANGERS) ===\n${introBlock}`
         : `=== SINGLE-LOOK OUTFIT LOCK (100% ISOLATED — ZERO BLEED FROM OTHER LOOKS) ===\n- Dress KOC Xu ONLY in Reference 4 ("${assignedItem?.name || scene.title}"):\n- Visual Lock: ${assignedItem?.englishVisualLock || scene.imagePrompt}`,
+      qaUpdatedPrompt
+        ? `\n=== UPDATED SCENE / QA FIX DIRECTIVE (PRIORITY) ===\n${qaUpdatedPrompt}`
+        : null,
       ``,
       `=== FRAMING, POSE & ROOM ANCHOR LOCK ===`,
       `- Shot / Framing: ${scene.shotType} (${scene.framingEnum || "full_body_centered"})`,
       `- Action & Pose: ${scene.actionDescription}`,
       scene.expressionAndGaze
         ? `- Expression & Eye Gaze: ${scene.expressionAndGaze}`
+        : `- Expression & Eye Gaze: Bright lively eyes, warm relaxed closed-lip smile, gentle natural ±5° head tilt (NEVER blank deadpan expression).`,
+      !isIntro
+        ? `- ANTI-STIFFNESS & NATURAL CANDID POSE (CRITICAL — DO NOT CLONE PASSPORT/MANNEQUIN STANCE): Keep Xu's exact facial identity and centered floor spot, but DO NOT copy the stiff straight-on standing pose or blank neutral face from Reference 1 & 2. Pose her NATURALLY like a real candid fashion KOC: relaxed contrapposto weight shift (one foot slightly forward, soft shoulder line), natural asymmetric hand placement (one hand lightly resting on hip/pocket/bag strap/skirt hem or gently tucking hair), bright lively eyes, and a warm effortless closed-lip smile.${isLook1 ? " Look 1 Room Anchor locks ONLY the room architecture, camera tripod distance & lighting — NEVER a stiff frozen body." : ""}`
         : null,
       !isLook1 && roomAnchorUrl
         ? `- ROOM ANCHOR LOCK (CRITICAL): Preserve 100% IDENTICAL walls, dark walnut floor, door/furniture, camera distance, and directional daylight from Reference 3 (Look 1 Room Anchor) so outfit match-cuts seamlessly.`
@@ -1083,6 +1111,60 @@ export function LookbookStep3ImagesPanel({
                 )}
               </div>
 
+              {/* Per-Look Hair & Makeup Override */}
+              <div className="grid grid-cols-2 gap-1.5">
+                <select
+                  value={scene.hairPresetId || ""}
+                  disabled={savingPresetScene === scene.sceneNumber}
+                  onChange={async (e) => {
+                    const nextVal = e.target.value || null;
+                    setSavingPresetScene(scene.sceneNumber);
+                    try {
+                      await onUpdateScenePresets(scene.sceneNumber, {
+                        hairPresetId: nextVal,
+                      });
+                    } finally {
+                      setSavingPresetScene(null);
+                    }
+                  }}
+                  title="Chọn kiểu tóc riêng cho Look này (mặc định kế thừa chiến dịch)"
+                  className="w-full rounded-lg border border-stone-200 bg-white px-2 py-1 text-[10px] font-medium text-zinc-700 disabled:opacity-50"
+                >
+                  <option value="">Tóc: Kế thừa</option>
+                  {KOC_HAIR_PRESETS.map((h) => (
+                    <option key={h.id} value={h.id}>
+                      Tóc: {h.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={scene.makeupPresetId || ""}
+                  disabled={savingPresetScene === scene.sceneNumber}
+                  onChange={async (e) => {
+                    const nextVal = e.target.value || null;
+                    setSavingPresetScene(scene.sceneNumber);
+                    try {
+                      await onUpdateScenePresets(scene.sceneNumber, {
+                        makeupPresetId: nextVal,
+                      });
+                    } finally {
+                      setSavingPresetScene(null);
+                    }
+                  }}
+                  title="Chọn kiểu makeup riêng cho Look này (mặc định kế thừa chiến dịch)"
+                  className="w-full rounded-lg border border-stone-200 bg-white px-2 py-1 text-[10px] font-medium text-zinc-700 disabled:opacity-50"
+                >
+                  <option value="">
+                    {isIntro ? "Make: Mặt mộc (mặc định)" : "Make: Kế thừa"}
+                  </option>
+                  {availableMakeups.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      Make: {m.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               {/* Fail-closed Crop Warning if Collage item not approved */}
               {!isIntro && assignedItem && !cropCheck.ready && (
                 <div className="rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-[11px] text-amber-900">
@@ -1199,6 +1281,7 @@ export function LookbookStep3ImagesPanel({
                     disabled={angleLoadingScene === scene.sceneNumber}
                     onChange={(e) => {
                       const f = e.target.files?.[0];
+                      e.target.value = "";
                       if (f) void onUploadSceneImage(scene.sceneNumber, f);
                     }}
                   />
@@ -1243,19 +1326,24 @@ export function LookbookStep3ImagesPanel({
                     </ul>
                   )}
                   {qa.fullFixedPrompt && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onCopyText(
-                          qa.fullFixedPrompt!,
-                          `Đã copy Full Fixed Prompt sửa lỗi cho SC-0${scene.sceneNumber}!`
-                        )
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg bg-violet-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-violet-700"
-                    >
-                      <ClipboardCopy className="h-3 w-3" />
-                      <span>Copy Prompt sửa lỗi (từ ảnh KOC + Set gốc)</span>
-                    </button>
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-semibold text-emerald-700">
+                        ✓ Đã tự cập nhật Prompt sửa lỗi vào Prompt gốc của SC-0{scene.sceneNumber}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onCopyText(
+                            qa.fullFixedPrompt!,
+                            `Đã copy Full Fixed Prompt sửa lỗi cho SC-0${scene.sceneNumber}!`
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg bg-violet-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-violet-700"
+                      >
+                        <ClipboardCopy className="h-3 w-3" />
+                        <span>Copy Prompt sửa lỗi (từ ảnh KOC + Set gốc)</span>
+                      </button>
+                    </div>
                   )}
                 </div>
               )}

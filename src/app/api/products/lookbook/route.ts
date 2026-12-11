@@ -243,7 +243,8 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
 1. Delivery Mode is **visual_music_only**: ZERO spoken dialogue, lips closed/relaxed natural expression, ZERO BGM inside Veo 3 prompts.
 2. Each Look scene MUST embed ONLY the EXACT \`English Visual Lock\` of its assigned outfit set (ZERO bleed from other Looks).
 3. Set \`durationSec\` = ${bp.clipDurationSec} for EVERY scene and include the exact 3-beat second-by-second timeline matching ${bp.blueprintVersion} in every \`veoVideoPrompt\`.
-4. Keep all Vietnamese text natural, Gen-Z Hanoi anti-hype (NO "siêu phẩm", "xin chào mọi người", "không thể bỏ qua").`,
+4. **LOOK 1 (ROOM ANCHOR) ANTI-STIFFNESS RULE (CRITICAL):** Look 1 anchors ONLY the room architecture, lighting, and tripod camera distance — NEVER a stiff straight-on mannequin/ID-photo pose or blank deadpan face! For Look 1's \`imagePrompt\`, \`actionDescription\`, and \`expressionAndGaze\`, ALWAYS direct KOC Xu into a relaxed, candid contrapposto stance (subtle weight shift on one leg, soft asymmetric hand gesture like lightly resting on hip/bag/hem or tucking hair, gentle ±6° head tilt, bright lively eyes, and a warm genuine closed-lip smile) so Look 1 feels just as natural and alive on video as Looks 2..N.
+5. Keep all Vietnamese text natural, Gen-Z Hanoi anti-hype (NO "siêu phẩm", "xin chào mọi người", "không thể bỏ qua").`,
         }),
       { label: "Agent03-LookbookMultiSet", perModelTimeoutMs: 28_000 }
     );

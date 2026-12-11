@@ -636,11 +636,29 @@ export async function generateSceneAngleImage(params: {
       : "";
 
   const prompt = params.lookbookBodyUrl
-    ? `Photorealistic 9:16 Lookbook keyframe. Reference 1 locks only the room geometry, camera axis, and lighting. Ignore any outfit or person in that reference. Reference 2 locks Xu’s original face. Reference 3 locks her full-body proportions. Reference 4 is the ONLY outfit for this Look. Preserve its garments, colors, textures and accessories exactly.
-Identity: ${params.characterDna}
-Outfit: ${params.productAnalysis.englishProductLockPrompt}
-Framing: ${params.scene.shotType}. Camera: ${params.scene.cameraMovement}.
-Pose: ${params.scene.actionDescription}${expressionStr}${microActionsStr}
+    ? `STRICT FASHION LOOKBOOK VIRTUAL TRY-ON (9:16 vertical portrait, photorealistic editorial photography).
+
+INPUT IMAGES (STRICT ROLE ASSIGNMENT):
+- Reference 1 (image 0): FIXED KOC FACE LOCK PHOTO — HIGHEST PRIORITY. Lock 100% exact facial identity from this photo.
+- Reference 2 (image 1): FIXED KOC FULL-BODY PHOTO — Lock exact 1m67/48kg body proportions, limb length, and natural silhouette.
+- Reference 3 (image 2): SINGLE-LOOK OUTFIT REFERENCE — The ONLY garments & accessories to dress KOC Xu in. STRICTLY IGNORE & DISCARD the head, face, hair, and body of any model appearing in this outfit photo.
+- Reference 4 (image 3): LOCKED ROOM / BACKGROUND ANCHOR — Locks ONLY the room architecture, walls, dark walnut floor, camera distance/axis, and natural lighting. STRICTLY IGNORE any person or outfit appearing in Reference 4.
+
+NON-NEGOTIABLE RULES:
+1. LOCK KOC FACE IDENTITY 100% (ZERO DRIFT — IDENTICAL TO REFERENCE 1):
+   - The woman's face MUST be a 100% IDENTICAL, unmistakable match to Reference 1 (KOC Face Lock).
+   - Preserve verbatim her EXACT eye shape, eyelid fold, eyebrow arch, nose bridge & tip, lip shape & fullness, cheekbone & jawline contour, chin, fair rosy skin undertone, and hairline.
+   - Character DNA: ${params.characterDna}.
+   - STRICTLY FORBIDDEN: Do NOT average or blend her face with a generic AI Vietnamese face, do NOT apply beauty-filter reshaping, and NEVER copy or blend any facial features from the model in Reference 3 (Outfit) or Reference 4 (Room Anchor).
+2. LOCK SINGLE-LOOK OUTFIT 100% (ZERO HALLUCINATION):
+   - Dress KOC Xu ONLY in the exact outfit from Reference 3: ${params.productAnalysis.englishProductLockPrompt}.
+   - Preserve exact colors, prints, fabrics, seams, buttons, neckline, hemline length, shoes, and accessories with ZERO bleed from any other Look.
+3. NATURAL CANDID POSE & LIVELY EXPRESSION (ANTI-STIFFNESS):
+   - Keep her 100% identical facial features from Reference 1, while posing her NATURALLY & EFFORTLESSLY (DO NOT copy a stiff straight-on passport/mannequin stance or blank deadpan stare): relaxed contrapposto weight shift (one foot slightly forward, soft asymmetric shoulders), natural hand placement (lightly resting on hip/pocket/bag strap/skirt hem or tucking hair), subtle ±5° head tilt, bright lively eyes, and a warm genuine closed-lip smile.
+   - Framing: ${params.scene.shotType}. Camera: ${params.scene.cameraMovement}.
+   - Pose & Action: ${params.scene.actionDescription}${expressionStr}${microActionsStr}
+4. LOCK ROOM & LIGHTING 100%:
+   - Place Xu naturally inside the EXACT room from Reference 4 (identical walls, walnut flooring, furniture, camera distance, and directional natural daylight with grounded floor shadows).
 ${params.scene.imagePrompt}`
     : `MULTI-ANGLE FASHION CONSISTENCY PHOTOGRAPHY (9:16 vertical frame).
 
@@ -676,28 +694,28 @@ STRICT IDENTITY & GARMENT LOCKS:
     const cfRefs: CloudflareFluxReferenceImage[] = params.lookbookBodyUrl
       ? [
           {
-            data: masterTryOn.data,
-            mimeType: masterTryOn.mimeType,
-            role: "Room Anchor / Locked background geometry, camera axis, and natural lighting ONLY (ignore any outfit/person in this image)",
-          },
-          {
             data: kocFace.data,
             mimeType: kocFace.mimeType,
-            role: "Fixed KOC Xu original face reference (exact facial identity & hair)",
+            role: "HIGHEST PRIORITY — Fixed KOC Xu original face lock (MUST match 100% identical eyes, nose, lips, jawline, skin tone, and hair)",
           },
           ...(extraImgs[0]
             ? [
                 {
                   data: extraImgs[0].data,
                   mimeType: extraImgs[0].mimeType,
-                  role: "Fixed KOC Xu full-body proportions reference (1m67 / 48kg)",
+                  role: "Fixed KOC Xu full-body proportions reference (1m67 / 48kg slender silhouette)",
                 },
               ]
             : []),
           {
             data: productImg.data,
             mimeType: productImg.mimeType,
-            role: "THE ONLY OUTFIT for this Look — preserve exact garments, colors, prints, textures, and accessories 100%",
+            role: "THE ONLY OUTFIT for this Look — transfer ONLY garments & accessories 100% accurately; STRICTLY DISCARD any model's face/head/hair in this photo",
+          },
+          {
+            data: masterTryOn.data,
+            mimeType: masterTryOn.mimeType,
+            role: "Room Anchor / Locked background geometry, walnut floor, camera distance, and natural lighting ONLY (ignore any person/outfit in this image)",
           },
         ]
       : [
@@ -767,33 +785,55 @@ STRICT IDENTITY & GARMENT LOCKS:
   // 2) Fallback: Gemini Image (gemini-3.1-flash-image)
   try {
     const ai = getGenAiClient();
+    const geminiParts = params.lookbookBodyUrl
+      ? [
+          { text: prompt },
+          { inlineData: { data: kocFace.data, mimeType: kocFace.mimeType } },
+          ...extraImgs.map((img) => ({
+            inlineData: { data: img.data, mimeType: img.mimeType },
+          })),
+          {
+            inlineData: {
+              data: productImg.data,
+              mimeType: productImg.mimeType,
+            },
+          },
+          {
+            inlineData: {
+              data: masterTryOn.data,
+              mimeType: masterTryOn.mimeType,
+            },
+          },
+        ]
+      : [
+          { text: prompt },
+          {
+            inlineData: {
+              data: masterTryOn.data,
+              mimeType: masterTryOn.mimeType,
+            },
+          },
+          { inlineData: { data: kocFace.data, mimeType: kocFace.mimeType } },
+          ...extraImgs.map((img) => ({
+            inlineData: { data: img.data, mimeType: img.mimeType },
+          })),
+          {
+            inlineData: {
+              data: productImg.data,
+              mimeType: productImg.mimeType,
+            },
+          },
+          ...(bgImage
+            ? [{ inlineData: { data: bgImage.data, mimeType: bgImage.mimeType } }]
+            : []),
+        ];
+
     const response = await ai.models.generateContent({
       model: AI_MODELS.image,
       contents: [
         {
           role: "user",
-          parts: [
-            { text: prompt },
-            {
-              inlineData: {
-                data: masterTryOn.data,
-                mimeType: masterTryOn.mimeType,
-              },
-            },
-            { inlineData: { data: kocFace.data, mimeType: kocFace.mimeType } },
-            ...extraImgs.map((img) => ({
-              inlineData: { data: img.data, mimeType: img.mimeType },
-            })),
-            {
-              inlineData: {
-                data: productImg.data,
-                mimeType: productImg.mimeType,
-              },
-            },
-            ...(bgImage
-              ? [{ inlineData: { data: bgImage.data, mimeType: bgImage.mimeType } }]
-              : []),
-          ],
+          parts: geminiParts,
         },
       ],
       config: {

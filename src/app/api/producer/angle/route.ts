@@ -163,10 +163,28 @@ export async function POST(request: Request) {
         .where(eq(videoAssets.id, asset.id))
         .returning();
 
+      // Auto-sync QA fullFixedPrompt back into video_briefs.scenes[i].imagePrompt
+      let updatedBrief = null;
+      const fixedPrompt = qaReport.fullFixedPrompt?.trim();
+      if (fixedPrompt) {
+        const updatedBriefScenes = brief.scenes.map((s) =>
+          s.sceneNumber === body.sceneNumber
+            ? { ...s, imagePrompt: fixedPrompt }
+            : s
+        );
+        const [savedBrief] = await db
+          .update(videoBriefs)
+          .set({ scenes: updatedBriefScenes })
+          .where(eq(videoBriefs.id, brief.id))
+          .returning();
+        updatedBrief = savedBrief ?? null;
+      }
+
       return NextResponse.json({
         sceneNumber: body.sceneNumber,
         qaReport,
         videoAsset: updatedAsset,
+        ...(updatedBrief ? { brief: updatedBrief } : {}),
       });
     }
 

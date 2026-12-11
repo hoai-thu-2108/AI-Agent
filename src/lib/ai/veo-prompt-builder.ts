@@ -88,9 +88,9 @@ function synthesizeSecondBySecondTimeline(params: {
 
   if (clipSec === 4) {
     return [
-      `- 0-1.5s: Start cleanly from Frame 1 posture (${scene.shotType}); initiate gentle movement (${scene.cameraMovement}) with authentic micro-action (${micro1}).`,
-      `- 1.5-3.0s: Execute the primary action smoothly (${scene.actionDescription}), highlighting ${focus} with realistic fabric/hair inertia while keeping exact garment length/hemline locked; eye gaze follows (${gaze}) and natural micro-action (${micro2}).`,
-      `- 3.0-4.0s: Smooth poised recovery with relaxed natural closed-lip smile and steady hold for clean cut.`,
+      `- 0-1.5s: Immediately break stillness within 0.3s from Frame 1 (${scene.shotType}) with a natural eye blink, relaxed shoulder drop, gentle contrapposto weight shift onto one hip, and a warm genuine closed-lip smile brightening her eyes — NEVER hold a frozen mannequin stance or blank deadpan face; initiate (${scene.cameraMovement}) with authentic micro-action (${micro1}).`,
+      `- 1.5-3.0s: Execute the primary action smoothly (${scene.actionDescription}), highlighting ${focus} with realistic fabric/hair inertia while keeping exact garment length/hemline locked; lively expressive gaze (${gaze}) and natural micro-action (${micro2}).`,
+      `- 3.0-4.0s: Smooth poised recovery with relaxed shoulders, soft natural closed-lip smile, and steady hold for clean cut.`,
     ].join("\n");
   }
 
@@ -104,7 +104,7 @@ function synthesizeSecondBySecondTimeline(params: {
   }
 
   return [
-    `- 0-2s: Start seamlessly from Frame 1 posture (${scene.shotType}); camera begins ${scene.cameraMovement}; execute relaxed opening anticipation & micro-action (${micro1}) with natural eye blinking.`,
+    `- 0-2s: Immediately come alive within 0.3s from Frame 1 (${scene.shotType}) with natural eye blinking, subtle breathing, relaxed shoulder drop, gentle weight shift, and a warm approachable smile brightening her eyes (NEVER stiff mannequin posture or blank deadpan stare); camera begins ${scene.cameraMovement} with opening micro-action (${micro1}).`,
     `- 2-4s: Perform the core fashion action smoothly (${scene.actionDescription}), showcasing ${focus} with authentic micro-action (${micro2}) and realistic fabric drape/inertia — strictly keeping garment silhouette and hemline length 100% locked to Frame 1.`,
     `- 4-6s: Follow through into secondary angle/detail reveal with natural gaze transition (${gaze}) and authentic human micro-action (${micro3}) so neither hand freezes statically.`,
     `- 6-8s: Smooth poised recovery settling into the most flattering silhouette stance with a warm, effortless closed-lip smile and steady hold for clean cut.`,
