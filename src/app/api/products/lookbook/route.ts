@@ -211,7 +211,7 @@ export async function POST(request: Request) {
       (modelId, signal) =>
         generateObject({
           model: google(modelId),
-          maxRetries: 1,
+          maxRetries: 0,
           abortSignal: signal,
           schema: LookbookBriefSchema,
           prompt: `You are Agent 03 — Viral TikTok Fashion Lookbook Director for Vietnamese KOC "${koc.name}" (${heightText} / ${weightKg}kg).
@@ -246,7 +246,7 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
 4. **LOOK 1 (ROOM ANCHOR) ANTI-STIFFNESS RULE (CRITICAL):** Look 1 anchors ONLY the room architecture, lighting, and tripod camera distance — NEVER a stiff straight-on mannequin/ID-photo pose or blank deadpan face! For Look 1's \`imagePrompt\`, \`actionDescription\`, and \`expressionAndGaze\`, ALWAYS direct KOC Xu into a relaxed, candid contrapposto stance (subtle weight shift on one leg, soft asymmetric hand gesture like lightly resting on hip/bag/hem or tucking hair, gentle ±6° head tilt, bright lively eyes, and a warm genuine closed-lip smile) so Look 1 feels just as natural and alive on video as Looks 2..N.
 5. Keep all Vietnamese text natural, Gen-Z Hanoi anti-hype (NO "siêu phẩm", "xin chào mọi người", "không thể bỏ qua").`,
         }),
-      { label: "Agent03-LookbookMultiSet", perModelTimeoutMs: 28_000 }
+      { label: "Agent03-LookbookMultiSet", perModelTimeoutMs: 18_000, totalBudgetMs: 45_000 }
     );
 
     // Deterministic structured normalization enforcing 100% Blueprint fields for >98.00/100 fidelity
@@ -646,7 +646,7 @@ export async function PATCH(request: Request) {
       (modelId, signal) =>
         generateObject({
           model: google(modelId),
-          maxRetries: 1,
+          maxRetries: 0,
           abortSignal: signal,
           schema: LookbookBriefSchema,
           prompt: `You are Agent 03 — Viral TikTok Fashion Lookbook Director for Vietnamese KOC "${koc.name}" (${heightText} / ${weightKg}kg).
@@ -662,9 +662,10 @@ ${bp.templateCloneDirective}
 ${actingDirective}
 ${introDirective ? `- Intro SC-01:\n${introDirective}` : ""}
 - Hook Theme: ${HOOK_THEME_DIRECTIVES[hookTheme]}
-- Mode: visual_music_only (0% speech, closed lips, 0% BGM).`,
+- Mode: visual_music_only (0% speech, closed lips, 0% BGM).
+- Keep each scene's \`imagePrompt\` and \`veoVideoPrompt\` concise (2–3 crisp sentences, <= 70 words each) so all ${totalScenes} scenes return fast and cleanly.`,
         }),
-      { label: "Agent03-LookbookRegenerate", perModelTimeoutMs: 28_000 }
+      { label: "Agent03-LookbookRegenerate", perModelTimeoutMs: 18_000, totalBudgetMs: 45_000 }
     );
 
     const expectedWardrobeIds = stylingSets.map((s, idx) => s.wardrobeItemId ?? idx + 1);

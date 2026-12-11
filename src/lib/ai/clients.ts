@@ -173,6 +173,7 @@ export async function runWithModelFallback<T>(
   task: (modelId: string, signal: AbortSignal) => Promise<T>,
   options?: {
     perModelTimeoutMs?: number;
+    totalBudgetMs?: number;
     fallbacks?: string[];
     label?: string;
   }
@@ -181,14 +182,25 @@ export async function runWithModelFallback<T>(
     new Set([primaryModel, ...(options?.fallbacks ?? getTextFallbackModels())])
   );
   const perModelTimeoutMs = options?.perModelTimeoutMs ?? 18_000;
+  // Hard total deadline stays safely under Vercel Hobby's 60s function timeout
+  const totalBudgetMs = options?.totalBudgetMs ?? 46_000;
+  const deadline = Date.now() + totalBudgetMs;
   const label = options?.label ?? "AI";
 
   let lastError: unknown = null;
 
   for (let i = 0; i < candidates.length; i++) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs < 5_000) {
+      console.warn(
+        `[${label}] Total time budget (${totalBudgetMs}ms) exhausted before trying "${candidates[i]}".`
+      );
+      break;
+    }
     const modelId = candidates[i];
+    const attemptTimeoutMs = Math.min(perModelTimeoutMs, remainingMs);
     try {
-      return await task(modelId, AbortSignal.timeout(perModelTimeoutMs));
+      return await task(modelId, AbortSignal.timeout(attemptTimeoutMs));
     } catch (error) {
       lastError = error;
       const hasNext = i < candidates.length - 1;
@@ -257,6 +269,18 @@ export function formatFriendlyAiError(
       status: 503,
       message:
         "Máy chủ Google Gemini đang quá tải tạm thời (503). Vui lòng thử lại sau 1–2 phút.",
+    };
+  }
+
+  if (
+    lower.includes("timeout") ||
+    lower.includes("timed out") ||
+    lower.includes("aborted")
+  ) {
+    return {
+      status: 504,
+      message:
+        "Google Gemini phản hồi quá chậm nên hệ thống tự ngắt để tránh treo. Vui lòng bấm thử lại ngay!",
     };
   }
 
