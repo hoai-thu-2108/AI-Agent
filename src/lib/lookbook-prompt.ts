@@ -1,0 +1,229 @@
+import { buildIntroBundlePromptDirective } from "@/lib/lookbook-blueprints";
+import {
+  DEFAULT_MAKEUP_PRESETS,
+  KOC_HAIR_PRESETS,
+  filterCleanMakeupPresets,
+  resolveNailPresetDirective,
+  type KocMakeupPreset,
+  type LookbookCampaignConfig,
+  type StylingAccessoryItem,
+  type TryOnQaReport,
+  type VideoBriefScene,
+} from "@/types/agent";
+
+export function findAssignedWardrobeItemForScene(
+  scene: VideoBriefScene,
+  scenes: VideoBriefScene[],
+  stylingItems: StylingAccessoryItem[]
+): { item: StylingAccessoryItem | null; index: number } {
+  if (scene.sceneRole === "intro_bundle") {
+    return { item: null, index: -1 };
+  }
+  if (typeof scene.assignedWardrobeItemId === "number") {
+    const idx = stylingItems.findIndex(
+      (s) => s.wardrobeItemId === scene.assignedWardrobeItemId
+    );
+    if (idx !== -1) {
+      return { item: stylingItems[idx], index: idx };
+    }
+  }
+  const lookScenes = scenes.filter((s) => s.sceneRole !== "intro_bundle");
+  const lookIdx = lookScenes.findIndex(
+    (s) => s.sceneNumber === scene.sceneNumber
+  );
+  if (lookIdx >= 0 && stylingItems[lookIdx]) {
+    return { item: stylingItems[lookIdx], index: lookIdx };
+  }
+  return { item: null, index: -1 };
+}
+
+export interface BuildLookbookFlowImagePromptParams {
+  scene: VideoBriefScene;
+  scenes: VideoBriefScene[];
+  assignedItem: StylingAccessoryItem | null;
+  stylingItems: StylingAccessoryItem[];
+  lookbookConfig: LookbookCampaignConfig;
+  kocName?: string | null;
+  kocHeightCm?: number | null;
+  kocWeightKg?: number | null;
+  characterDna?: string | null;
+  makeupPresets?: KocMakeupPreset[] | null;
+  campaignMakeupPresetId?: string | null;
+  campaignHairPresetId?: string | null;
+  campaignNailPresetId?: string | null;
+  backgroundLabel?: string | null;
+  roomAnchorUrl?: string | null;
+  qaReport?: TryOnQaReport | null;
+}
+
+/**
+ * Single Source of Truth for the 6-block 4-reference Lookbook Image Prompt.
+ * Used by BOTH Step 3 Web ("Copy Prompt (4 ref)") and Extension Side Panel payload.
+ */
+export function buildLookbookFlowImagePrompt(
+  params: BuildLookbookFlowImagePromptParams
+): string {
+  const {
+    scene,
+    scenes,
+    assignedItem,
+    stylingItems,
+    lookbookConfig,
+    kocName,
+    kocHeightCm,
+    kocWeightKg,
+    characterDna,
+    makeupPresets,
+    campaignMakeupPresetId,
+    campaignHairPresetId,
+    campaignNailPresetId,
+    backgroundLabel,
+    roomAnchorUrl,
+    qaReport,
+  } = params;
+
+  const isIntro = scene.sceneRole === "intro_bundle";
+  const look1Scene =
+    scenes.find((s) => s.sceneRole !== "intro_bundle") ?? scenes[0];
+  const isLook1 = scene.sceneNumber === look1Scene?.sceneNumber;
+
+  const rawMakeups = filterCleanMakeupPresets(makeupPresets);
+  const availableMakeups = rawMakeups.some((m) => m.id === "bare_face")
+    ? rawMakeups
+    : [DEFAULT_MAKEUP_PRESETS[0], ...rawMakeups];
+
+  const effHairId = scene.hairPresetId || campaignHairPresetId || "straight_wispy";
+  const effMakeupId =
+    scene.makeupPresetId ||
+    (isIntro ? "bare_face" : campaignMakeupPresetId || "daily_clean");
+  const effNailId =
+    scene.nailPresetId ||
+    campaignNailPresetId ||
+    lookbookConfig.nailPresetId ||
+    "natural_clean";
+
+  const hairMeta =
+    KOC_HAIR_PRESETS.find((h) => h.id === effHairId) ?? KOC_HAIR_PRESETS[0];
+  const makeupMeta =
+    availableMakeups.find((m) => m.id === effMakeupId) ??
+    availableMakeups.find((m) => m.id === "daily_clean") ??
+    availableMakeups[0];
+  const nailDirective = resolveNailPresetDirective(effNailId);
+
+  const heightCm = kocHeightCm || 167;
+  const weightKg = kocWeightKg || 48;
+  const resolvedName = kocName || "Xu";
+  const resolvedBg = backgroundLabel || "Locked room";
+
+  const refChecklist = isIntro
+    ? [
+        `1. KOC Face Lock photo (${resolvedName} front portrait)`,
+        `2. KOC Full-Body photo (${heightCm}cm / ${weightKg}kg)`,
+        roomAnchorUrl
+          ? `3. Look 1 Room Anchor photo (LOCKS 100% identical room lighting, walls, walnut floor & camera distance)`
+          : `3. Fixed Room Background photo ("${resolvedBg}")`,
+      ]
+    : [
+        `1. KOC Face Lock photo (${resolvedName} front portrait — 100% facial identity lock)`,
+        `2. KOC Full-Body photo (${heightCm}cm / ${weightKg}kg proportions)`,
+        !isLook1 && roomAnchorUrl
+          ? `3. Look 1 Room Anchor photo (LOCKS 100% identical room architecture, camera distance, floor line & daylight)`
+          : `3. Fixed Room Background photo ("${resolvedBg}")`,
+        `4. Approved cropped outfit photo for ONLY this Look ("${assignedItem?.name || scene.title}")`,
+      ];
+
+  const introBlock = isIntro
+    ? buildIntroBundlePromptDirective({
+        introStyle: lookbookConfig.introStyle,
+        setCount: stylingItems.length,
+        colorSummary: stylingItems
+          .map((s) => s.name)
+          .slice(0, 4)
+          .join(", "),
+      })
+    : null;
+
+  const qaUpdatedPrompt =
+    qaReport?.fullFixedPrompt?.trim() ||
+    (scene.imagePrompt &&
+    assignedItem?.englishVisualLock &&
+    scene.imagePrompt.trim() !== assignedItem.englishVisualLock.trim()
+      ? scene.imagePrompt.trim()
+      : null);
+
+  return [
+    `=== GOOGLE FLOW 4-IMAGE REFERENCE CHECKLIST (SC-0${scene.sceneNumber} · ${scene.title}) ===`,
+    ...refChecklist,
+    ``,
+    `=== NON-NEGOTIABLE 100% EXACT KOC FACE IDENTITY, HAIR, MAKEUP & NAILS LOCK (HIGHEST PRIORITY) ===`,
+    `- EXACT FACE LOCK (ZERO DRIFT): The woman in the output MUST be a 100% IDENTICAL, unmistakable match to Reference 1 (KOC Face Lock) and Reference 2 (${heightCm}cm / ${weightKg}kg). Preserve verbatim her EXACT eye shape, eyelid fold, eyebrow arch, nose bridge & tip, lip shape & fullness, cheekbone & jawline contour, chin, fair rosy skin undertone, and hairline.`,
+    `- STRICTLY FORBIDDEN: Do NOT generate a generic AI Vietnamese face, do NOT alter or beauty-filter her facial bone structure, and STRICTLY IGNORE & DISCARD the head, face, hair, and body of any model shown in Reference 4 (Outfit photo) or Reference 3 (Room Anchor). Transfer ONLY the garments from Reference 4 onto Xu's exact face & body from Reference 1 & 2.`,
+    characterDna
+      ? `- Character DNA (facial bone structure & body proportions ONLY): ${characterDna}`
+      : null,
+    `- REQUIRED MAKEUP & HAIR OVERRIDE (SUPERSEDES ANY BARE-FACE / NO-MAKEUP LOOK IN REFERENCE 1 OR CHARACTER DNA):`,
+    `  * Makeup (${makeupMeta?.name}): ${makeupMeta?.englishDirective}`,
+    `  * Hairstyle (${hairMeta?.name}): ${hairMeta?.englishDirective}`,
+    `  * Nails: ${nailDirective}`,
+    ``,
+    isIntro
+      ? `=== INTRO SCENE DIRECTION (ZERO FLOATING HANGERS) ===\n${introBlock}`
+      : `=== SINGLE-LOOK OUTFIT LOCK (100% ISOLATED — ZERO BLEED FROM OTHER LOOKS) ===\n- Dress KOC Xu ONLY in Reference 4 ("${assignedItem?.name || scene.title}"):\n- Visual Lock: ${assignedItem?.englishVisualLock || scene.imagePrompt}`,
+    qaUpdatedPrompt
+      ? `\n=== UPDATED SCENE / QA FIX DIRECTIVE (PRIORITY) ===\n${qaUpdatedPrompt}`
+      : null,
+    ``,
+    `=== FRAMING, POSE & ROOM ANCHOR LOCK ===`,
+    `- Shot / Framing: ${scene.shotType} (${scene.framingEnum || "full_body_centered"})`,
+    `- Action & Pose: ${scene.actionDescription}`,
+    scene.expressionAndGaze
+      ? `- Expression & Eye Gaze: ${scene.expressionAndGaze}`
+      : `- Expression & Eye Gaze: Bright lively eyes, warm relaxed closed-lip smile, gentle natural ±5° head tilt (NEVER blank deadpan expression).`,
+    !isIntro
+      ? `- ANTI-STIFFNESS & NATURAL CANDID POSE (CRITICAL — DO NOT CLONE PASSPORT/MANNEQUIN STANCE): Keep Xu's exact facial identity and centered floor spot, but DO NOT copy the stiff straight-on standing pose or blank neutral face from Reference 1 & 2. Pose her NATURALLY like a real candid fashion KOC: relaxed contrapposto weight shift (one foot slightly forward, soft shoulder line), natural asymmetric hand placement (one hand lightly resting on hip/pocket/bag strap/skirt hem or gently tucking hair), bright lively eyes, and a warm effortless closed-lip smile.${isLook1 ? " Look 1 Room Anchor locks ONLY the room architecture, camera tripod distance & lighting — NEVER a stiff frozen body." : ""}`
+      : null,
+    !isLook1 && roomAnchorUrl
+      ? `- ROOM ANCHOR LOCK (CRITICAL): Preserve 100% IDENTICAL walls, dark walnut floor, door/furniture, camera distance, and directional daylight from Reference 3 (Look 1 Room Anchor) so outfit match-cuts seamlessly.`
+      : `- ROOM BACKGROUND LOCK (CRITICAL): Place KOC inside the EXACT room from Reference 3 ("${resolvedBg}"), identical walls, walnut flooring, and natural daylight.`,
+    ``,
+    `Photorealistic 9:16 vertical 4K fashion photograph, natural skin micro-texture, realistic fabric creases, grounded floor contact shadows, ZERO text or watermarks.`,
+  ]
+    .filter((l) => l !== null)
+    .join("\n");
+}
+
+export interface BuildRef40IngredientsVeoPromptParams {
+  outfitSummary?: string | null;
+  kocHeightCm?: number | null;
+  kocWeightKg?: number | null;
+  hairDirective?: string | null;
+  roomLabel?: string | null;
+}
+
+/**
+ * Deterministic ~130–145 word cinematic Veo 3 prompt exclusively for
+ * Template 2 (`doorway_walk_editorial` / `ref-40`) using Google Flow's
+ * `Ingredients to Video` mode (6s clip, 2 mandatory + 1 optional reference images).
+ * Zero percentage math, zero "petite", zero long negative rules.
+ */
+export function buildRef40IngredientsVeoPrompt(
+  params: BuildRef40IngredientsVeoPromptParams
+): string {
+  const heightCm = params.kocHeightCm || 167;
+  const weightKg = params.kocWeightKg || 48;
+  const outfitLine = params.outfitSummary?.trim()
+    ? `wearing the exact full outfit from Ingredient 1 (${params.outfitSummary.trim().slice(0, 140)})`
+    : "wearing the exact full outfit, bag, and shoes from Ingredient 1";
+  const roomLine = params.roomLabel?.trim()
+    ? `in a bright minimalist apartment hallway (${params.roomLabel.trim()}) with warm off-white walls, dark walnut wood flooring, and an open doorway on the left`
+    : "in a bright minimalist apartment hallway with warm off-white walls, dark walnut wood flooring, and an open doorway on the left";
+
+  return [
+    `Vertical 9:16 candid fashion lookbook shot on a locked eye-level static tripod ${roomLine}, soft natural morning daylight, true-to-life 35mm perspective.`,
+    `A tall, slender young Vietnamese woman (${heightCm}cm, ${weightKg}kg, long proportional legs) with the exact face from Ingredient 2 and ${outfitLine}.`,
+    `0.0-1.5s: She steps smoothly out from the open left doorway into center hallway with an effortless natural stride, eyes glancing briefly toward her step before lifting warmly to camera.`,
+    `1.5-3.5s: She pauses facing forward in center frame to showcase the outfit silhouette, shifting weight gracefully onto one hip, fingers lightly touching her bag strap or garment hem with a relaxed closed-lip smile and gentle shoulder angle.`,
+    `3.5-5.5s: She pivots smoothly to her left, revealing the back drape and natural fabric movement as she walks calmly back through the left doorway.`,
+    `Quiet natural room tone and soft footsteps only, closed lips, zero speech, zero music.`,
+  ].join(" ");
+}

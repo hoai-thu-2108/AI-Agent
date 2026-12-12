@@ -18,7 +18,7 @@
 | **Tổng thời lượng thực đo** | `6.70s` | `18.55s` | `18.27s` |
 | **Số Look thực tế trong ref** | **~31–34 cú cắt siêu nhanh** (bản Xu dùng **5–8 Looks**) | **7 Looks** | **2 Looks** (+ Hook `0.8s` + Intro cầm đồ `1.8s`) |
 | **Thời lượng / Look trong ref** | `0.13s – 0.33s` (TB `0.20s` siêu nhanh; bản Xu làm chậm lại **`1.2s – 1.5s`**, chuẩn **`1.40s`**/Look để kịp nhìn set) | `2.2s – 3.2s` (TB `2.65s`, SD `0.33s`) | `7.0s – 8.7s` (đa góc: toàn thân + xoay 360° + cận) |
-| **Thời lượng clip Veo 3 chuẩn** | `4s` / cảnh (hậu kỳ cắt gọn `1.2–1.5s` theo beat, chậm hơn ref gốc để nhìn rõ đồ) | `4s` / cảnh (hậu kỳ cắt `2.4–3.0s` khớp bước vào/ra) | `4s` hoặc `8s` / cảnh (2–3 set ưu tiên `8s` hoặc ghép toàn+cận) |
+| **Thời lượng clip Veo 3 chuẩn** | `4s` / cảnh (hậu kỳ cắt gọn `1.2–1.5s` theo beat, chậm hơn ref gốc để nhìn rõ đồ) | `6s` / cảnh (Google Flow **`Ingredients to Video`**, 2 ảnh bắt buộc + 1 ảnh nền tùy chọn, hậu kỳ cắt `5.0–5.8s` bỏ đoạn hành lang trống cuối) | `4s` hoặc `8s` / cảnh (2–3 set ưu tiên `8s` hoặc ghép toàn+cận) |
 | **Dung sai Timing có căn cứ** | Clip `±0.50s` · Beat cut `±0.25s` (SD `0.19s`) | Clip `±0.50s` · Beat cut `±0.35s` (SD `0.33s`) | Clip `±0.50s` · Beat cut `±0.40s` |
 | **Góc phòng KOC Xu khớp nhất** | `Phòng khách chính (Toàn thân)` | `Lối cửa ra vào (OOTD / Giày)` | `Phòng khách chính (Toàn thân)` hoặc `Lối cửa` |
 | **Chuyển cảnh chuẩn** | 100% Hard `cut` khóa trục tuyệt đối trên beat | 100% Hard `cut` ngay lúc bước khuất cửa trái | Hard `cut` bắt beat drop + bước tiến gần camera |
@@ -52,11 +52,15 @@ Dựa trực tiếp vào mật độ Look & nhịp dựng đo được từ 3 vi
 - **Hậu kỳ V2 chuẩn Template 1:** `cut` 100% bắt beat, màu `clean_seoul` + Glow nhẹ `0.15`, Typography tối giản (header trên đỉnh hoặc tắt chữ nếu `clean_no_text`), Audio Loudness `-14 LUFS`, Loop Ending mượt.
 
 ### Template 2: `doorway_walk_editorial` (`ref-40@v1` — `@heynew_girl4`)
+- **Chế độ tạo video thực nghiệm (cập nhật 12/2026):** Dùng **Google Flow `Ingredients to Video`** (KHÔNG dùng *Frames to Video* để tránh mâu thuẫn vật lý khi nhân vật đã đứng giữa phòng ở Frame 1):
+  - **2 ảnh bắt buộc:** `Ingredient 1` = Ảnh Look chính diện Bước 3, `Ingredient 2` = Ảnh Face KOC gốc.
+  - **1 ảnh tùy chọn:** `Ingredient 3` = Ảnh nền phòng trống (nên có **cửa mở thoáng ở mép trái**).
+  - **Prompt chuẩn:** ~130–145 từ tiếng Anh điện ảnh thuận chiều, khóa dáng `167cm / 48kg` cao mảnh chân dài tự nhiên (không dùng số `%`, không dùng từ `"petite"`, không dùng danh sách phủ định dài).
 - **Khung hình & Trục Camera:** `full_body_hallway` + `static_tripod_locked`. Hành lang sáng, cửa mở bên trái khung hình, sàn gỗ óc chó tối màu (trùng khớp góc `Lối cửa ra vào` của KOC Xu).
-- **Nhịp động tác chuẩn (`actionBeats` cho clip Veo 3 `4s`):**
-  - `0.0–1.3s` (`doorway_enter`): Bước tự nhiên từ khung cửa bên trái tiến vào tâm khung hình, sải bước nhẹ thanh lịch, ánh mắt thoáng nhìn xuống bước chân rồi ngước lên camera.
-  - `1.3–2.7s` (`center_pause_3_4`): Dừng nhịp ngắn ở giữa phòng hơi xoay 3/4, khoe rõ độ rủ chân váy/quần, tất cổ cao, giày Mary Jane và túi đeo vai; nụ cười nhẹ tự tin hoặc ánh nhìn editorial ấm áp.
-  - `2.7–4.0s` (`doorway_exit`): Xoay người mượt sang trái (lộ góc nghiêng/lưng váy bay nhẹ) và bước ngược lại vào khung cửa trái để nối mạch sang Look sau.
+- **Nhịp động tác chuẩn (`actionBeats` cho clip Veo 3 `6s`):**
+  - `0.0–1.5s` (`doorway_enter`): Bước tự nhiên từ khung cửa mở bên trái tiến vào tâm hành lang, sải bước nhẹ thanh lịch, ánh mắt thoáng nhìn xuống bước chân rồi ngước lên camera.
+  - `1.5–3.5s` (`center_pause_3_4`): Dừng chính diện giữa phòng khoe phom, chuyển trọng tâm hông, chạm nhẹ quai túi/vạt áo, xoay nhẹ vai với nụ cười khép môi thư thái.
+  - `3.5–5.5s` (`doorway_exit`): Xoay người mượt sang trái khoe dáng lưng & độ rủ vải rồi bước khuất lại vào khung cửa trái để nối mạch sang Look sau (hậu kỳ Auto-Director giữ `5.0–5.8s`, bỏ đoạn hành lang trống cuối `00:06–00:08`).
 - **Biểu cảm & Ngón tay (Ref thực tế):**
   - Mắt chuyển động có hướng: nhìn sàn lúc bước vào → bắt mắt camera lúc dừng → nhìn về phía cửa khi xoay bước ra (xóa hoàn toàn cảm giác "mắt dán ống kính").
   - Tay cầm quai túi đặt nhẹ ngang hông hoặc vung tay tự nhiên theo nhịp bước chân, ngón tay thả lỏng cong nhẹ tự nhiên.

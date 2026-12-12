@@ -18,6 +18,7 @@ import {
   checkLookbookRegenerateBlocked,
   scoreLookbookStoryboard,
 } from "@/lib/lookbook-blueprints";
+import { buildRef40IngredientsVeoPrompt } from "@/lib/lookbook-prompt";
 import { detectIsCollageItem } from "@/lib/wardrobe-crop";
 import {
   DEFAULT_MAKEUP_PRESETS,
@@ -322,15 +323,28 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
             ? `${introDirective} Photorealistic 9:16 vertical 4K fashion photo of KOC Xu (${heightText}/${weightKg}kg) in ${resolvedBgLabel}, fresh bare face, nails: ${nailDirective}.`
             : `Photorealistic 9:16 vertical 4K fashion photo of KOC Xu (${heightText}/${weightKg}kg) wearing ${assignedSet?.englishVisualLock || "outfit"}, framing ${bp.expectedFraming} in locked room ${resolvedBgLabel}, nails: ${nailDirective}.`;
 
-      const resolvedVeoPrompt =
-        rawSc?.veoVideoPrompt && rawSc.veoVideoPrompt.trim().length >= 30
+      const isRef40Look =
+        templateId === "doorway_walk_editorial" && !isIntro;
+      const resolvedVeoPrompt = isRef40Look
+        ? buildRef40IngredientsVeoPrompt({
+            outfitSummary: assignedSet?.englishVisualLock || assignedSet?.name,
+            kocHeightCm: heightCm,
+            kocWeightKg: weightKg,
+            hairDirective: activeHairMeta?.englishDirective,
+            roomLabel: resolvedBgLabel,
+          })
+        : rawSc?.veoVideoPrompt && rawSc.veoVideoPrompt.trim().length >= 30
           ? rawSc.veoVideoPrompt.trim()
           : bp.requiredActionBeats.map((b) => b.enDirective).join("\n");
 
       normalizedScenes.push({
         sceneNumber: idx + 1,
         title: rawSc?.title?.trim() || defaultTitle,
-        durationSec: isIntro ? 1.8 : bp.targetLookSec,
+        durationSec: isIntro
+          ? 1.8
+          : isRef40Look
+            ? bp.clipDurationSec
+            : bp.targetLookSec,
         recommendedClipSec: isIntro ? 4 : bp.clipDurationSec,
         purpose: isIntro
           ? `Intro Tease (${introStyle === "rack_touch" ? "Giá chữ A" : "Ôm chồng đồ"})`
@@ -752,6 +766,20 @@ ${introDirective ? `- Intro SC-01:\n${introDirective}` : ""}
             ? rawText
             : fallbackText;
 
+      const isRef40Look =
+        mergedTemplateId === "doorway_walk_editorial" && !isIntro;
+      const resolvedPatchVeoPrompt = isRef40Look
+        ? buildRef40IngredientsVeoPrompt({
+            outfitSummary: assignedSet?.englishVisualLock || assignedSet?.name,
+            kocHeightCm: heightCm,
+            kocWeightKg: weightKg,
+            hairDirective: activeHairMeta?.englishDirective,
+            roomLabel: resolvedBgLabel,
+          })
+        : rawSc?.veoVideoPrompt && rawSc.veoVideoPrompt.trim().length >= 30
+          ? rawSc.veoVideoPrompt.trim()
+          : bp.requiredActionBeats.map((b) => b.enDirective).join("\n");
+
       normalizedScenes.push({
         sceneNumber: idx + 1,
         title:
@@ -759,7 +787,11 @@ ${introDirective ? `- Intro SC-01:\n${introDirective}` : ""}
           (isIntro
             ? `Intro Nhá Hàng (${introStyle === "rack_touch" ? "Giá Treo Chữ A" : "Ôm Chồng Đồ"})`
             : `Look ${lookIndex + 1}: ${assignedSet?.name.slice(0, 38) || `Set ${lookIndex + 1}`}`),
-        durationSec: isIntro ? 1.8 : bp.targetLookSec,
+        durationSec: isIntro
+          ? 1.8
+          : isRef40Look
+            ? bp.clipDurationSec
+            : bp.targetLookSec,
         recommendedClipSec: isIntro ? 4 : bp.clipDurationSec,
         purpose: isIntro
           ? `Intro Tease (${introStyle === "rack_touch" ? "Giá chữ A" : "Ôm chồng đồ"})`
@@ -783,10 +815,7 @@ ${introDirective ? `- Intro SC-01:\n${introDirective}` : ""}
           rawSc?.imagePrompt && rawSc.imagePrompt.trim().length >= 30
             ? rawSc.imagePrompt.trim()
             : `Photorealistic 9:16 vertical 4K fashion photo of KOC Xu (${heightText}/${weightKg}kg) wearing ${assignedSet?.englishVisualLock || "outfit"} in ${resolvedBgLabel}, nails: ${nailDirective}.`,
-        veoVideoPrompt:
-          rawSc?.veoVideoPrompt && rawSc.veoVideoPrompt.trim().length >= 30
-            ? rawSc.veoVideoPrompt.trim()
-            : bp.requiredActionBeats.map((b) => b.enDirective).join("\n"),
+        veoVideoPrompt: resolvedPatchVeoPrompt,
         transitionHint: bp.expectedTransitionHint,
         makeupPresetId: isIntro ? "bare_face" : null,
         hairPresetId: null,

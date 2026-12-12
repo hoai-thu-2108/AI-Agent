@@ -520,7 +520,7 @@ export interface VideoBriefScene {
   /** Acting mode override */
   actingMode?: ActingMode;
   transitionHint?: SceneTransitionHint; // Recommended edit transition for Auto-Edit Studio
-  recommendedClipSec?: 4 | 8; // Recommended Veo 3 clip duration (4s or 8s)
+  recommendedClipSec?: 4 | 6 | 8; // Recommended Veo 3 clip duration (4s, 6s, or 8s)
   beatSyncCue?: string; // Concise Vietnamese beat choreography cue for UI
   imagePrompt: string; // English prompt for generating this scene's angle image from Master Try-on
   veoVideoPrompt: string; // English prompt for Veo 3 Image-to-Video (locked KOC + garment fidelity)

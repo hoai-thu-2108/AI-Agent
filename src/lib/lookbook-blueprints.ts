@@ -30,7 +30,7 @@ export interface LookbookBlueprintSpec {
   /** Target edit duration per Look for KOC Xu (e.g. ref-39 slowed from 0.20s to 1.40s for outfit readability) */
   targetLookSec: number;
   /** Grounded tolerances derived from measured SD + Veo 3 / FFmpeg limits */
-  clipDurationSec: 4 | 8;
+  clipDurationSec: 4 | 6 | 8;
   clipDurationToleranceSec: number;
   beatCutToleranceSec: number;
   /** Structured storyboard expectations */
@@ -128,15 +128,15 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
     creatorHandle: "@heynew_girl4",
     titleVi: "Template 2 · Bước Từ Cửa Editorial",
     shortTitleVi: "Doorway Walk-In",
-    subtitleVi: "Style @heynew_girl4 (ref-40 · 7 Looks · 2.65s/Look · hợp 4–7 set)",
+    subtitleVi: "Style @heynew_girl4 (ref-40 · Ingredients to Video · 6s/Look · hợp 4–7 set)",
     descriptionVi:
-      "Bước từ cửa bên trái vào giữa phòng, dừng xoay 3/4 khoe dáng + giày rồi bước ra nối mượt sang Look sau.",
+      "Bước từ cửa bên trái vào giữa phòng, dừng chính diện khoe phom + giày rồi quay lưng bước lại vào cửa trái (Google Flow Ingredients to Video · 6s).",
     refMeasuredTotalSec: 18.55,
     refMeasuredLookCount: 7,
     refMeasuredLookSecMean: 2.65,
     refMeasuredLookSecSd: 0.33,
-    targetLookSec: 2.65,
-    clipDurationSec: 4,
+    targetLookSec: 5.5,
+    clipDurationSec: 6,
     clipDurationToleranceSec: 0.5,
     beatCutToleranceSec: 0.35,
     expectedFraming: "full_body_hallway",
@@ -146,26 +146,26 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
       {
         beatType: "doorway_enter",
         startSec: 0.0,
-        endSec: 1.3,
-        labelVi: "Bước mượt từ khung cửa bên trái vào trung tâm hành lang",
+        endSec: 1.5,
+        labelVi: "Bước mượt từ khung cửa mở bên trái ra trung tâm hành lang",
         enDirective:
-          "0.0-1.3s: Step smoothly out from the left doorway toward center hallway, natural effortless stride, eyes briefly glancing down toward step then lifting warmly to camera.",
+          "0.0-1.5s: She steps smoothly out from the open left doorway into center hallway with an effortless natural stride, eyes glancing briefly toward her step before lifting warmly to camera.",
       },
       {
         beatType: "center_pause_3_4",
-        startSec: 1.3,
-        endSec: 2.7,
-        labelVi: "Dừng nhịp giữa khung xoay nhẹ 3/4 khoe dáng, váy/quần & giày",
+        startSec: 1.5,
+        endSec: 3.5,
+        labelVi: "Dừng chính diện giữa phòng khoe phom, chạm nhẹ quai túi/vạt áo, xoay nhẹ vai",
         enDirective:
-          "1.3-2.7s: Brief center pause in soft 3/4 turn facing camera, relaxed weight shift, soft warm editorial expression, fingers resting naturally on bag strap or swaying lightly.",
+          "1.5-3.5s: She pauses facing forward in center frame to showcase the outfit silhouette, shifting weight gracefully onto one hip, fingers lightly touching her bag strap or garment hem with a relaxed closed-lip smile and gentle shoulder angle.",
       },
       {
         beatType: "doorway_exit",
-        startSec: 2.7,
-        endSec: 4.0,
-        labelVi: "Xoay người mượt sang trái lộ dáng nghiêng & bước vào cửa nối Look sau",
+        startSec: 3.5,
+        endSec: 5.5,
+        labelVi: "Xoay mượt sang trái khoe dáng lưng & bước khuất lại vào cửa trái",
         enDirective:
-          "2.7-4.0s: Smooth 90-120° pivot left showing side/back silhouette and skirt sway, eyes shifting toward doorway as KOC walks cleanly back into the left doorway for match-cut.",
+          "3.5-5.5s: She pivots smoothly to her left, revealing the back drape and natural fabric movement as she walks calmly back through the left doorway.",
       },
     ],
     minLooks: 2,
@@ -174,13 +174,13 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
     bgmRefKeywords: ["ref-40", "ref 40", "heynew", "doorway", "#35", "35"],
     preferredBpmRange: [95, 118],
     preferredMoodKeywords: ["r&b", "chill", "editorial", "ootd", "nhẹ", "douyin"],
-    templateCloneDirective: `BLUEPRINT ref-40@v1 — "DOORWAY WALK-IN / WALK-OUT EDITORIAL" (@heynew_girl4):
-- Framing: full_body_hallway (clean bright hallway with open left doorway, paneled center door, dark walnut wood floor).
-- Camera Axis: static_tripod_locked (100% locked eye-level tripod across every Look).
-- Required 3-beat choreography (4s clip):
-  1) 0.0-1.3s [doorway_enter]: Smooth walk out from left doorway to center; eyes glance naturally down on first step then lift to camera.
-  2) 1.3-2.7s [center_pause_3_4]: Brief center pause in relaxed 3/4 angle showcasing full outfit drape, socks, shoes, and bag; natural relaxed fingers on bag strap.
-  3) 2.7-4.0s [doorway_exit]: Graceful pivot left showing profile/back hem movement and walk smoothly back through left doorway.`,
+    templateCloneDirective: `BLUEPRINT ref-40@v1 — "DOORWAY WALK-IN / WALK-OUT EDITORIAL" (@heynew_girl4 · Google Flow Ingredients to Video · 6s):
+- Mode: Google Flow "Ingredients to Video" using Ingredient 1 (Look full-body front photo) and Ingredient 2 (KOC Face Lock photo), plus optional empty hallway background with open doorway on the left.
+- Framing & Perspective: Vertical 9:16 locked eye-level static tripod in a bright minimalist apartment hallway with warm off-white walls, dark walnut wood floor, and open left doorway; true-to-life 35mm perspective, tall slender 167cm/48kg proportions with long natural legs.
+- Required 3-beat choreography (6s clip, ~130-145 words clean cinematic prose):
+  1) 0.0-1.5s [doorway_enter]: Steps smoothly out from the open left doorway into center hallway with an effortless natural stride.
+  2) 1.5-3.5s [center_pause_3_4]: Pauses facing forward in center frame to showcase the outfit silhouette, shifting weight onto one hip, fingers lightly touching bag strap or hem, relaxed closed-lip smile.
+  3) 3.5-5.5s [doorway_exit]: Pivots smoothly left revealing back drape and walks calmly back through the left doorway.`,
     postProdSummaryVi:
       "Hard cut khớp nhịp cửa, nhãn Look 1..N mép trái tinh tế, Warm Editorial + Vignette nhẹ, Loudness -14 LUFS",
   },

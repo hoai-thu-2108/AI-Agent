@@ -17,10 +17,13 @@ import {
 import { cn } from "@/lib/utils";
 import {
   LOOKBOOK_BLUEPRINTS,
-  buildIntroBundlePromptDirective,
   checkLookbookRegenerateBlocked,
   scoreLookbookStoryboard,
 } from "@/lib/lookbook-blueprints";
+import {
+  buildLookbookFlowImagePrompt,
+  findAssignedWardrobeItemForScene,
+} from "@/lib/lookbook-prompt";
 import {
   checkWardrobeCropReady,
   cropImageUrlOnClient,
@@ -31,7 +34,6 @@ import {
   KOC_HAIR_PRESETS,
   KOC_NAIL_DEFAULT_MARKER_ID,
   KOC_NAIL_PRESETS,
-  resolveNailPresetDirective,
   type ActingMode,
   type KocMakeupPreset,
   type LookbookCampaignConfig,
@@ -609,7 +611,9 @@ interface LookbookStep3ImagesPanelProps {
   hairPresetId: string;
   nailPresetId: string;
   angleLoadingScene: number | null;
-  angleQaLoadingScene: number | null;
+  angleQaLoadingScenes: number[];
+  angleQaQueuedScenes: number[];
+  batchQaProgress: { current: number; total: number } | null;
   angleQaReports: Record<number, TryOnQaReport>;
   onUploadSceneImage: (sceneNumber: number, file: File) => Promise<void>;
   onGenerateLook: (sceneNumber: number, crop: string | null) => Promise<void>;
@@ -617,6 +621,10 @@ interface LookbookStep3ImagesPanelProps {
     sceneNumber: number,
     croppedOutfitDataUrl?: string | null
   ) => Promise<void>;
+  onRunBatchLookQa: (
+    tasks: Array<{ sceneNumber: number; croppedOutfitDataUrl?: string | null }>
+  ) => void;
+  onCancelBatchLookQa: () => void;
   onUpdateStylingItems: (items: StylingAccessoryItem[]) => Promise<void>;
   onUpdateScenePresets: (
     sceneNumber: number,
@@ -646,11 +654,15 @@ export function LookbookStep3ImagesPanel({
   hairPresetId,
   nailPresetId,
   angleLoadingScene,
-  angleQaLoadingScene,
+  angleQaLoadingScenes,
+  angleQaQueuedScenes,
+  batchQaProgress,
   angleQaReports,
   onUploadSceneImage,
   onGenerateLook,
   onRunLookQa,
+  onRunBatchLookQa,
+  onCancelBatchLookQa,
   onUpdateStylingItems,
   onUpdateScenePresets,
   onApproveImages,
@@ -667,6 +679,8 @@ export function LookbookStep3ImagesPanel({
   const [savingPresetScene, setSavingPresetScene] = useState<number | null>(
     null
   );
+  const [dragOverScene, setDragOverScene] = useState<number | null>(null);
+  const [preparingBatchQa, setPreparingBatchQa] = useState(false);
   const [croppedPreviews, setCroppedPreviews] = useState<Record<string, string>>(
     {}
   );
@@ -747,23 +761,83 @@ export function LookbookStep3ImagesPanel({
     item: StylingAccessoryItem | null;
     index: number;
   } {
-    if (scene.sceneRole === "intro_bundle") return { item: null, index: -1 };
-    if (typeof scene.assignedWardrobeItemId === "number") {
-      const idx = stylingItems.findIndex(
-        (s) => s.wardrobeItemId === scene.assignedWardrobeItemId
+    return findAssignedWardrobeItemForScene(
+      scene,
+      activeBrief.scenes,
+      stylingItems
+    );
+  }
+
+  const eligibleQaLooks = orderedScenes
+    .map((scene) => {
+      const isIntro = scene.sceneRole === "intro_bundle";
+      const sa = activeAsset?.sceneAssets.find(
+        (x) => x.sceneNumber === scene.sceneNumber
       );
-      if (idx !== -1) return { item: stylingItems[idx], index: idx };
+      const { item: assignedItem } = findAssignedItem(scene);
+      const cropCheck = assignedItem
+        ? checkWardrobeCropReady(assignedItem, stylingItems)
+        : { ready: true, isCollage: false };
+      const hasQa = Boolean(angleQaReports[scene.sceneNumber] ?? sa?.qaReport);
+      return {
+        scene,
+        assignedItem,
+        cropCheck,
+        eligible: !isIntro && Boolean(sa?.angleImageUrl) && cropCheck.ready,
+        hasQa,
+      };
+    })
+    .filter((entry) => entry.eligible);
+
+  const unscoredQaLooks = eligibleQaLooks.filter((entry) => !entry.hasQa);
+  const batchTargetLooks =
+    unscoredQaLooks.length > 0 ? unscoredQaLooks : eligibleQaLooks;
+  const isBatchQaActive =
+    preparingBatchQa ||
+    Boolean(batchQaProgress) ||
+    angleQaLoadingScenes.length > 0 ||
+    angleQaQueuedScenes.length > 0;
+
+  async function handleStartBatchQa() {
+    if (batchTargetLooks.length === 0 || isBatchQaActive) return;
+    setPreparingBatchQa(true);
+    try {
+      const tasks: Array<{
+        sceneNumber: number;
+        croppedOutfitDataUrl?: string | null;
+      }> = [];
+      for (const entry of batchTargetLooks) {
+        let croppedDataUrl: string | null = null;
+        if (entry.assignedItem && entry.cropCheck.isCollage) {
+          const src =
+            entry.assignedItem.sourceImageUrl || entry.assignedItem.imageUrl;
+          if (src) {
+            try {
+              const { dataUrl } = await cropImageUrlOnClient({
+                imageUrl: src,
+                cropBox: entry.assignedItem.cropBox,
+                maxDimension: 1024,
+              });
+              croppedDataUrl = dataUrl;
+            } catch {
+              // Skip failed crop item cleanly
+              continue;
+            }
+          }
+        }
+        tasks.push({
+          sceneNumber: entry.scene.sceneNumber,
+          croppedOutfitDataUrl: croppedDataUrl,
+        });
+      }
+      if (tasks.length === 0) {
+        onShowToast("Không có Look nào sẵn sàng để chấm QA.");
+        return;
+      }
+      onRunBatchLookQa(tasks);
+    } finally {
+      setPreparingBatchQa(false);
     }
-    const lookScenes = activeBrief.scenes.filter(
-      (s) => s.sceneRole !== "intro_bundle"
-    );
-    const lookIdx = lookScenes.findIndex(
-      (s) => s.sceneNumber === scene.sceneNumber
-    );
-    if (lookIdx >= 0 && stylingItems[lookIdx]) {
-      return { item: stylingItems[lookIdx], index: lookIdx };
-    }
-    return { item: null, index: -1 };
   }
 
   async function handleDownloadApprovedCrop(
@@ -810,7 +884,6 @@ export function LookbookStep3ImagesPanel({
     assignedItem: StylingAccessoryItem | null
   ) {
     const isIntro = scene.sceneRole === "intro_bundle";
-    const isLook1 = scene.sceneNumber === look1Scene?.sceneNumber;
 
     if (!isIntro && assignedItem) {
       const cropCheck = checkWardrobeCropReady(assignedItem, stylingItems);
@@ -823,96 +896,30 @@ export function LookbookStep3ImagesPanel({
       }
     }
 
-    const effHairId = scene.hairPresetId || hairPresetId;
-    const effMakeupId =
-      scene.makeupPresetId || (isIntro ? "bare_face" : makeupPresetId);
-    const effNailId = scene.nailPresetId || nailPresetId;
-    const hairMeta =
-      KOC_HAIR_PRESETS.find((h) => h.id === effHairId) ?? KOC_HAIR_PRESETS[0];
-    const makeupMeta =
-      availableMakeups.find((m) => m.id === effMakeupId) ??
-      availableMakeups.find((m) => m.id === "daily_clean") ??
-      availableMakeups[0];
-    const nailDirective = resolveNailPresetDirective(effNailId);
-
-    const refChecklist = isIntro
-      ? [
-          `1. KOC Face Lock photo (${koc?.name || "Xu"} front portrait)`,
-          `2. KOC Full-Body photo (${koc?.heightCm || 167}cm / ${koc?.weightKg || 48}kg)`,
-          roomAnchorUrl
-            ? `3. Look 1 Room Anchor photo (LOCKS 100% identical room lighting, walls, walnut floor & camera distance)`
-            : `3. Fixed Room Background photo ("${activeBrief.backgroundLabel || "Locked room"}")`,
-        ]
-      : [
-          `1. KOC Face Lock photo (${koc?.name || "Xu"} front portrait — 100% facial identity lock)`,
-          `2. KOC Full-Body photo (${koc?.heightCm || 167}cm / ${koc?.weightKg || 48}kg proportions)`,
-          !isLook1 && roomAnchorUrl
-            ? `3. Look 1 Room Anchor photo (LOCKS 100% identical room architecture, camera distance, floor line & daylight)`
-            : `3. Fixed Room Background photo ("${activeBrief.backgroundLabel || "Locked room"}")`,
-          `4. Approved cropped outfit photo for ONLY this Look ("${assignedItem?.name || scene.title}")`,
-        ];
-
-    const introBlock = isIntro
-      ? buildIntroBundlePromptDirective({
-          introStyle: lookbookConfig.introStyle,
-          setCount: stylingItems.length,
-          colorSummary: stylingItems
-            .map((s) => s.name)
-            .slice(0, 4)
-            .join(", "),
-        })
-      : null;
-
     const saForCopy = activeAsset?.sceneAssets.find(
       (x) => x.sceneNumber === scene.sceneNumber
     );
     const activeQaForCopy =
       angleQaReports[scene.sceneNumber] ?? saForCopy?.qaReport ?? null;
-    const qaUpdatedPrompt =
-      activeQaForCopy?.fullFixedPrompt?.trim() ||
-      (scene.imagePrompt &&
-      assignedItem?.englishVisualLock &&
-      scene.imagePrompt.trim() !== assignedItem.englishVisualLock.trim()
-        ? scene.imagePrompt.trim()
-        : null);
 
-    const promptText = [
-      `=== GOOGLE FLOW 4-IMAGE REFERENCE CHECKLIST (SC-0${scene.sceneNumber} · ${scene.title}) ===`,
-      ...refChecklist,
-      ``,
-      `=== NON-NEGOTIABLE 100% EXACT KOC FACE IDENTITY, HAIR, MAKEUP & NAILS LOCK (HIGHEST PRIORITY) ===`,
-      `- EXACT FACE LOCK (ZERO DRIFT): The woman in the output MUST be a 100% IDENTICAL, unmistakable match to Reference 1 (KOC Face Lock) and Reference 2 (${koc?.heightCm || 167}cm / ${koc?.weightKg || 48}kg). Preserve verbatim her EXACT eye shape, eyelid fold, eyebrow arch, nose bridge & tip, lip shape & fullness, cheekbone & jawline contour, chin, fair rosy skin undertone, and hairline.`,
-      `- STRICTLY FORBIDDEN: Do NOT generate a generic AI Vietnamese face, do NOT alter or beauty-filter her facial bone structure, and STRICTLY IGNORE & DISCARD the head, face, hair, and body of any model shown in Reference 4 (Outfit photo) or Reference 3 (Room Anchor). Transfer ONLY the garments from Reference 4 onto Xu's exact face & body from Reference 1 & 2.`,
-      koc?.characterDna ? `- Character DNA (facial bone structure & body proportions ONLY): ${koc.characterDna}` : null,
-      `- REQUIRED MAKEUP & HAIR OVERRIDE (SUPERSEDES ANY BARE-FACE / NO-MAKEUP LOOK IN REFERENCE 1 OR CHARACTER DNA):`,
-      `  * Makeup (${makeupMeta?.name}): ${makeupMeta?.englishDirective}`,
-      `  * Hairstyle (${hairMeta?.name}): ${hairMeta?.englishDirective}`,
-      `  * Nails: ${nailDirective}`,
-      ``,
-      isIntro
-        ? `=== INTRO SCENE DIRECTION (ZERO FLOATING HANGERS) ===\n${introBlock}`
-        : `=== SINGLE-LOOK OUTFIT LOCK (100% ISOLATED — ZERO BLEED FROM OTHER LOOKS) ===\n- Dress KOC Xu ONLY in Reference 4 ("${assignedItem?.name || scene.title}"):\n- Visual Lock: ${assignedItem?.englishVisualLock || scene.imagePrompt}`,
-      qaUpdatedPrompt
-        ? `\n=== UPDATED SCENE / QA FIX DIRECTIVE (PRIORITY) ===\n${qaUpdatedPrompt}`
-        : null,
-      ``,
-      `=== FRAMING, POSE & ROOM ANCHOR LOCK ===`,
-      `- Shot / Framing: ${scene.shotType} (${scene.framingEnum || "full_body_centered"})`,
-      `- Action & Pose: ${scene.actionDescription}`,
-      scene.expressionAndGaze
-        ? `- Expression & Eye Gaze: ${scene.expressionAndGaze}`
-        : `- Expression & Eye Gaze: Bright lively eyes, warm relaxed closed-lip smile, gentle natural ±5° head tilt (NEVER blank deadpan expression).`,
-      !isIntro
-        ? `- ANTI-STIFFNESS & NATURAL CANDID POSE (CRITICAL — DO NOT CLONE PASSPORT/MANNEQUIN STANCE): Keep Xu's exact facial identity and centered floor spot, but DO NOT copy the stiff straight-on standing pose or blank neutral face from Reference 1 & 2. Pose her NATURALLY like a real candid fashion KOC: relaxed contrapposto weight shift (one foot slightly forward, soft shoulder line), natural asymmetric hand placement (one hand lightly resting on hip/pocket/bag strap/skirt hem or gently tucking hair), bright lively eyes, and a warm effortless closed-lip smile.${isLook1 ? " Look 1 Room Anchor locks ONLY the room architecture, camera tripod distance & lighting — NEVER a stiff frozen body." : ""}`
-        : null,
-      !isLook1 && roomAnchorUrl
-        ? `- ROOM ANCHOR LOCK (CRITICAL): Preserve 100% IDENTICAL walls, dark walnut floor, door/furniture, camera distance, and directional daylight from Reference 3 (Look 1 Room Anchor) so outfit match-cuts seamlessly.`
-        : `- ROOM BACKGROUND LOCK (CRITICAL): Place KOC inside the EXACT room from Reference 3 ("${activeBrief.backgroundLabel || "Locked room"}"), identical walls, walnut flooring, and natural daylight.`,
-      ``,
-      `Photorealistic 9:16 vertical 4K fashion photograph, natural skin micro-texture, realistic fabric creases, grounded floor contact shadows, ZERO text or watermarks.`,
-    ]
-      .filter((l) => l !== null)
-      .join("\n");
+    const promptText = buildLookbookFlowImagePrompt({
+      scene,
+      scenes: activeBrief.scenes,
+      assignedItem,
+      stylingItems,
+      lookbookConfig,
+      kocName: koc?.name,
+      kocHeightCm: koc?.heightCm,
+      kocWeightKg: koc?.weightKg,
+      characterDna: koc?.characterDna,
+      makeupPresets: koc?.makeupPresets,
+      campaignMakeupPresetId: makeupPresetId,
+      campaignHairPresetId: hairPresetId,
+      campaignNailPresetId: nailPresetId,
+      backgroundLabel: activeBrief.backgroundLabel,
+      roomAnchorUrl,
+      qaReport: activeQaForCopy,
+    });
 
     await onCopyText(
       promptText,
@@ -975,24 +982,62 @@ export function LookbookStep3ImagesPanel({
             </p>
           </div>
 
-          <button
-            type="button"
-            disabled={uploadedCount === 0}
-            onClick={() => onApproveImages(!activeAsset?.imagesApproved)}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition disabled:opacity-40",
-              activeAsset?.imagesApproved
-                ? "bg-emerald-500 text-white hover:bg-emerald-600"
-                : "bg-gradient-to-r from-violet-500 to-fuchsia-500 text-white hover:brightness-110"
+          <div className="flex flex-wrap items-center gap-2">
+            {eligibleQaLooks.length > 0 && (
+              batchQaProgress ? (
+                <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/20 px-3 py-1.5 text-xs font-bold text-emerald-100">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>
+                    Đang chấm QA {batchQaProgress.current}/{batchQaProgress.total} Look
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onCancelBatchLookQa}
+                    className="ml-1 rounded-md bg-rose-500/80 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-rose-600"
+                  >
+                    Dừng
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isBatchQaActive}
+                  onClick={() => void handleStartBatchQa()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/20 px-3.5 py-2 text-xs font-bold text-emerald-100 transition hover:bg-emerald-500/30 disabled:opacity-45"
+                >
+                  {preparingBatchQa ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {unscoredQaLooks.length > 0
+                      ? `Chấm QA tất cả Look chưa chấm (${unscoredQaLooks.length})`
+                      : `Chấm lại QA tất cả Look (${eligibleQaLooks.length})`}
+                  </span>
+                </button>
+              )
             )}
-          >
-            <CheckCircle2 className="h-4 w-4" />
-            <span>
-              {activeAsset?.imagesApproved
-                ? "Đã duyệt Bộ Ảnh (Mở khóa Bước 4)"
-                : "Duyệt Bộ Ảnh → Mở khóa Bước 4"}
-            </span>
-          </button>
+
+            <button
+              type="button"
+              disabled={uploadedCount === 0}
+              onClick={() => onApproveImages(!activeAsset?.imagesApproved)}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition disabled:opacity-40",
+                activeAsset?.imagesApproved
+                  ? "bg-emerald-500 text-white hover:bg-emerald-600"
+                  : "bg-gradient-to-r from-violet-500 to-fuchsia-500 text-white hover:brightness-110"
+              )}
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              <span>
+                {activeAsset?.imagesApproved
+                  ? "Đã duyệt Bộ Ảnh (Mở khóa Bước 4)"
+                  : "Duyệt Bộ Ảnh → Mở khóa Bước 4"}
+              </span>
+            </button>
+          </div>
         </div>
 
         {/* Quick KOC ref downloads */}
@@ -1051,6 +1096,9 @@ export function LookbookStep3ImagesPanel({
               <span>3*. Look 1 Room Anchor</span>
             </button>
           )}
+          <span className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/20 px-2.5 py-1 font-semibold text-amber-200">
+            4. Ảnh Set riêng ở từng thẻ Look bên dưới
+          </span>
         </div>
       </div>
 
@@ -1193,8 +1241,51 @@ export function LookbookStep3ImagesPanel({
                 </div>
               )}
 
-              {/* Generated Look Keyframe Preview (shows cropped outfit reference until Look image exists) */}
-              <div className="relative aspect-[9/16] overflow-hidden rounded-xl border border-stone-200 bg-stone-50">
+              {/* Generated Look Keyframe Preview (shows cropped outfit reference until Look image exists) — supports Drag & Drop (#11) */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (dragOverScene !== scene.sceneNumber) {
+                    setDragOverScene(scene.sceneNumber);
+                  }
+                }}
+                onDragLeave={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (dragOverScene === scene.sceneNumber) {
+                    setDragOverScene(null);
+                  }
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDragOverScene(null);
+                  const file = e.dataTransfer?.files?.[0];
+                  if (!file) return;
+                  if (!file.type.startsWith("image/")) {
+                    onShowToast(
+                      `File "${file.name}" không phải ảnh (chỉ hỗ trợ JPG/PNG/WebP).`
+                    );
+                    return;
+                  }
+                  void onUploadSceneImage(scene.sceneNumber, file);
+                }}
+                className={cn(
+                  "relative aspect-[9/16] overflow-hidden rounded-xl border bg-stone-50 transition",
+                  dragOverScene === scene.sceneNumber
+                    ? "border-2 border-dashed border-violet-500 ring-2 ring-violet-400/60"
+                    : "border-stone-200"
+                )}
+              >
+                {dragOverScene === scene.sceneNumber && (
+                  <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center bg-violet-950/75 p-4 text-center text-xs font-bold text-white backdrop-blur-[1px]">
+                    <Upload className="mb-2 h-6 w-6 text-violet-300" />
+                    <span>
+                      Thả ảnh vào đây để upload cho SC-0{scene.sceneNumber}
+                    </span>
+                  </div>
+                )}
                 {sa.angleImageUrl ? (
                   <img
                     src={sa.angleImageUrl}
@@ -1248,23 +1339,33 @@ export function LookbookStep3ImagesPanel({
                   <span>Copy Prompt (4 ref)</span>
                 </button>
 
-                {!isIntro && assignedItem?.imageUrl && (
-                  <button
-                    type="button"
-                    disabled={!cropCheck.ready || downloadingCropFor === scene.sceneNumber}
-                    onClick={() =>
-                      handleDownloadApprovedCrop(scene.sceneNumber, assignedItem)
-                    }
-                    title="Tải ảnh set đồ đã duyệt (ảnh crop riêng nếu từ collage)"
-                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
-                  >
-                    {downloadingCropFor === scene.sceneNumber ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Download className="h-3.5 w-3.5" />
-                    )}
-                    <span>Ảnh Set</span>
-                  </button>
+                {!isIntro && assignedItem && (
+                  assignedItem.imageUrl ? (
+                    <button
+                      type="button"
+                      disabled={!cropCheck.ready || downloadingCropFor === scene.sceneNumber}
+                      onClick={() =>
+                        handleDownloadApprovedCrop(scene.sceneNumber, assignedItem)
+                      }
+                      title="Tải ảnh tham chiếu #4 — Ảnh Set đồ đã duyệt (ảnh crop riêng nếu từ collage)"
+                      className="inline-flex items-center gap-1 rounded-lg border-2 border-amber-400 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-40"
+                    >
+                      {downloadingCropFor === scene.sceneNumber ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Download className="h-3.5 w-3.5" />
+                      )}
+                      <span>4. Tải Ảnh Set</span>
+                    </button>
+                  ) : (
+                    <span
+                      title="Set đồ này trong Tủ đồ chưa có ảnh sản phẩm để đính kèm làm ảnh tham chiếu #4"
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] font-bold text-rose-700"
+                    >
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      <span>Thiếu ảnh Set #4</span>
+                    </span>
+                  )
                 )}
 
                 {!isIntro && assignedItem && (
@@ -1297,24 +1398,40 @@ export function LookbookStep3ImagesPanel({
                   />
                 </label>
 
-                {sa.angleImageUrl && !isIntro && (
-                  <button
-                    type="button"
-                    disabled={
-                      angleQaLoadingScene === scene.sceneNumber ||
-                      (!isIntro && !cropCheck.ready)
-                    }
-                    onClick={() => runWithOutfitReference(scene, assignedItem, onRunLookQa)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40"
-                  >
-                    {angleQaLoadingScene === scene.sceneNumber ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <ShieldCheck className="h-3.5 w-3.5" />
-                    )}
-                    <span>Chấm QA</span>
-                  </button>
-                )}
+                {sa.angleImageUrl && !isIntro && (() => {
+                  const isQaRunning = angleQaLoadingScenes.includes(scene.sceneNumber);
+                  const isQaQueued = angleQaQueuedScenes.includes(scene.sceneNumber);
+                  return (
+                    <button
+                      type="button"
+                      disabled={
+                        isQaRunning ||
+                        isQaQueued ||
+                        (!isIntro && !cropCheck.ready)
+                      }
+                      onClick={() => runWithOutfitReference(scene, assignedItem, onRunLookQa)}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold disabled:opacity-60",
+                        isQaQueued
+                          ? "border-amber-300 bg-amber-50 text-amber-800"
+                          : "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                      )}
+                    >
+                      {isQaRunning ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {isQaRunning
+                          ? "Đang chấm QA..."
+                          : isQaQueued
+                            ? "Đang chờ..."
+                            : "Chấm QA"}
+                      </span>
+                    </button>
+                  );
+                })()}
               </div>
 
               {/* Per-Look QA Score Card */}

@@ -1,4 +1,5 @@
 import { getScenarioMeta } from "@/lib/concept-library";
+import { buildRef40IngredientsVeoPrompt } from "@/lib/lookbook-prompt";
 import {
   ASMR_FOLEY_PROMPTS,
   VIETNAMESE_LIP_SYNC_DIRECTIVE,
@@ -187,6 +188,26 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
       : null;
 
   const rawPrompt = (scene.veoVideoPrompt || "").trim();
+
+  // Isolated override ONLY for Template 2 (doorway_walk_editorial / ref-40) Look scenes:
+  // Google Flow "Ingredients to Video" needs a lean ~135-word cinematic prompt with ZERO Frames-to-Video boilerplate.
+  if (
+    isLookbookScene &&
+    lookbookConfig?.templateId === "doorway_walk_editorial" &&
+    scene.sceneRole !== "intro_bundle"
+  ) {
+    if (rawPrompt && /Ingredient\s*1/i.test(rawPrompt) && rawPrompt.length >= 120) {
+      return rawPrompt;
+    }
+    return buildRef40IngredientsVeoPrompt({
+      outfitSummary: activeLookItem?.englishVisualLock || activeLookItem?.name || scene.title,
+      kocHeightCm: heightCm,
+      kocWeightKg: weightKg,
+      hairDirective: activeHair?.englishDirective,
+      roomLabel: params.backgroundLabel,
+    });
+  }
+
   const hasTimeline = hasExplicitSecondBySecondTimeline(rawPrompt);
 
   const timelineSection = hasTimeline

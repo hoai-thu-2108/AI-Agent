@@ -41,6 +41,10 @@ import {
   resolveLookbookConfig,
 } from "@/lib/lookbook-blueprints";
 import {
+  buildLookbookFlowImagePrompt,
+  findAssignedWardrobeItemForScene,
+} from "@/lib/lookbook-prompt";
+import {
   LookbookStep1SetsPanel,
   LookbookStep2ConfigPanel,
   LookbookStep3ImagesPanel,
@@ -306,9 +310,24 @@ export function StudioClient({ productId }: { productId: number }) {
   // Stage 03 & 04: Image Studio & Video Studio
   const [tryOnLoading, setTryOnLoading] = useState(false);
   const [autoQaMasterOnUpload, setAutoQaMasterOnUpload] = useState(true);
-  const [angleQaLoadingScene, setAngleQaLoadingScene] = useState<number | null>(
-    null
+  const [angleQaLoadingScenes, setAngleQaLoadingScenes] = useState<number[]>(
+    []
   );
+  const [angleQaQueuedScenes, setAngleQaQueuedScenes] = useState<number[]>([]);
+  const [batchQaProgress, setBatchQaProgress] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
+  const angleQaQueueRef = useRef<
+    Array<{ sceneNumber: number; croppedOutfitDataUrl?: string | null }>
+  >([]);
+  const qaQueueRunningRef = useRef(false);
+  const cancelBatchQaRef = useRef(false);
+  const [storyboardFreshBanner, setStoryboardFreshBanner] = useState<{
+    timeLabel: string;
+    sceneCount: number;
+    briefId: number;
+  } | null>(null);
   const [angleQaReports, setAngleQaReports] = useState<
     Record<number, TryOnQaReport>
   >({});
@@ -911,6 +930,13 @@ export function StudioClient({ productId }: { productId: number }) {
           : prev
       );
       setSelectedBriefId(json.brief.id);
+      const now = new Date();
+      const timeLabel = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      setStoryboardFreshBanner({
+        timeLabel,
+        sceneCount: json.brief.scenes.length,
+        briefId: json.brief.id,
+      });
       setDirectorSubTab("storyboard");
       showToast("Creative Director đã tạo Video Brief & Storyboard!");
     } catch (e) {
@@ -1300,7 +1326,9 @@ export function StudioClient({ productId }: { productId: number }) {
   ) {
     if (!activeBrief) return;
     setError(null);
-    setAngleQaLoadingScene(sceneNumber);
+    setAngleQaLoadingScenes((prev) =>
+      prev.includes(sceneNumber) ? prev : [...prev, sceneNumber]
+    );
     try {
       const res = await fetch("/api/producer/angle", {
         method: "POST",
@@ -1360,7 +1388,79 @@ export function StudioClient({ productId }: { productId: number }) {
       setError(msg);
       showToast(msg);
     } finally {
-      setAngleQaLoadingScene(null);
+      setAngleQaLoadingScenes((prev) => prev.filter((n) => n !== sceneNumber));
+    }
+  }
+
+  function cancelBatchQa() {
+    cancelBatchQaRef.current = true;
+    angleQaQueueRef.current = [];
+    setAngleQaQueuedScenes([]);
+    showToast("Đã dừng hàng đợi chấm QA sau Look hiện tại.");
+  }
+
+  async function enqueueAngleQa(
+    tasks: Array<{ sceneNumber: number; croppedOutfitDataUrl?: string | null }>,
+    trackBatchProgress = false
+  ) {
+    if (!activeBrief || tasks.length === 0) return;
+
+    // Deduplicate against currently queued or running scenes
+    const existingSet = new Set([
+      ...angleQaQueueRef.current.map((t) => t.sceneNumber),
+      ...angleQaLoadingScenes,
+    ]);
+    const freshTasks = tasks.filter((t) => !existingSet.has(t.sceneNumber));
+    if (freshTasks.length === 0) return;
+
+    angleQaQueueRef.current.push(...freshTasks);
+    setAngleQaQueuedScenes(
+      angleQaQueueRef.current.map((t) => t.sceneNumber)
+    );
+
+    if (qaQueueRunningRef.current) {
+      if (trackBatchProgress) {
+        setBatchQaProgress((prev) =>
+          prev
+            ? { ...prev, total: prev.total + freshTasks.length }
+            : { current: 1, total: freshTasks.length }
+        );
+      }
+      return;
+    }
+
+    qaQueueRunningRef.current = true;
+    cancelBatchQaRef.current = false;
+    let processed = 0;
+    const totalPlanned = trackBatchProgress ? freshTasks.length : 0;
+    if (trackBatchProgress) {
+      setBatchQaProgress({ current: 1, total: totalPlanned });
+    }
+
+    try {
+      while (angleQaQueueRef.current.length > 0 && !cancelBatchQaRef.current) {
+        const nextTask = angleQaQueueRef.current.shift()!;
+        setAngleQaQueuedScenes(
+          angleQaQueueRef.current.map((t) => t.sceneNumber)
+        );
+        processed += 1;
+        if (trackBatchProgress) {
+          setBatchQaProgress((prev) => ({
+            current: processed,
+            total: Math.max(prev?.total ?? totalPlanned, processed + angleQaQueueRef.current.length),
+          }));
+        }
+        await handleQaAngle(
+          nextTask.sceneNumber,
+          nextTask.croppedOutfitDataUrl
+        );
+      }
+    } finally {
+      qaQueueRunningRef.current = false;
+      cancelBatchQaRef.current = false;
+      angleQaQueueRef.current = [];
+      setAngleQaQueuedScenes([]);
+      setBatchQaProgress(null);
     }
   }
 
@@ -1498,6 +1598,19 @@ export function StudioClient({ productId }: { productId: number }) {
 
   function handleSendToExtensionSidePanel() {
     if (!activeBrief || !data?.product) return;
+    const lookbookCfg = resolveLookbookConfig(data.product);
+    const isLookbook = Boolean(lookbookCfg?.isLookbook);
+    const look1SceneForExt = isLookbook
+      ? activeBrief.scenes.find((s) => s.sceneRole !== "intro_bundle") ??
+        activeBrief.scenes[0]
+      : null;
+    const roomAnchorUrlForExt = look1SceneForExt
+      ? activeAsset?.sceneAssets.find(
+          (x) => x.sceneNumber === look1SceneForExt.sceneNumber
+        )?.angleImageUrl || null
+      : null;
+    const stylingList = data.product.stylingItems ?? [];
+
     const payload = {
       productId: data.product.id,
       productName: data.product.name,
@@ -1510,20 +1623,57 @@ export function StudioClient({ productId }: { productId: number }) {
         const sa = activeAsset?.sceneAssets.find(
           (x) => x.sceneNumber === sc.sceneNumber
         );
+        const assignedItemForExt = isLookbook
+          ? findAssignedWardrobeItemForScene(
+              sc,
+              activeBrief.scenes,
+              stylingList
+            ).item
+          : null;
+        const resolvedImagePrompt =
+          isLookbook && lookbookCfg
+            ? buildLookbookFlowImagePrompt({
+                scene: sc,
+                scenes: activeBrief.scenes,
+                assignedItem: assignedItemForExt,
+                stylingItems: stylingList,
+                lookbookConfig: lookbookCfg,
+                kocName: data.koc?.name,
+                kocHeightCm: data.koc?.heightCm,
+                kocWeightKg: data.koc?.weightKg,
+                characterDna: data.koc?.characterDna,
+                makeupPresets: data.koc?.makeupPresets,
+                campaignMakeupPresetId:
+                  makeupPresetId || activeBrief.makeupPresetId || "daily_clean",
+                campaignHairPresetId:
+                  hairPresetId || activeBrief.hairPresetId || "straight_wispy",
+                campaignNailPresetId:
+                  lookbookCfg.nailPresetId ||
+                  nailPresetId ||
+                  getKocDefaultNailPresetId(
+                    data.koc?.makeupPresets,
+                    data.koc?.defaultNailPresetId
+                  ),
+                backgroundLabel: activeBrief.backgroundLabel,
+                roomAnchorUrl: roomAnchorUrlForExt,
+                qaReport: angleQaReports[sc.sceneNumber] ?? sa?.qaReport ?? null,
+              })
+            : sc.imagePrompt;
+
         return {
           sceneNumber: sc.sceneNumber,
           title: sc.title,
           shotType: sc.shotType,
           durationSec: sc.durationSec,
           speakingMode: sc.speakingMode || "silent_broll",
-          imagePrompt: sc.imagePrompt,
+          imagePrompt: resolvedImagePrompt,
           veoVideoPrompt: buildFullVeoScenePrompt({
             scene: sc,
             productName: data.product.name,
             productCategory: data.product.category,
             selectedColor: data.product.selectedColor,
             productAnalysis: data.product.analysis,
-            stylingItems: data.product.stylingItems ?? [],
+            stylingItems: stylingList,
             kocName: data.koc?.name,
             kocHeightCm: data.koc?.heightCm,
             kocWeightKg: data.koc?.weightKg,
@@ -1531,6 +1681,14 @@ export function StudioClient({ productId }: { productId: number }) {
             makeupPresetId: sc.makeupPresetId || activeBrief.makeupPresetId,
             makeupPresets: data.koc?.makeupPresets ?? undefined,
             hairPresetId: sc.hairPresetId || activeBrief.hairPresetId,
+            nailPresetId:
+              lookbookCfg?.nailPresetId ||
+              nailPresetId ||
+              getKocDefaultNailPresetId(
+                data.koc?.makeupPresets,
+                data.koc?.defaultNailPresetId
+              ),
+            actingMode: sc.actingMode || lookbookCfg?.actingMode || undefined,
             scenario: activeBrief.scenario,
             backgroundLabel: activeBrief.backgroundLabel,
             backgroundImageUrl: activeBrief.backgroundImageUrl,
@@ -1989,7 +2147,7 @@ export function StudioClient({ productId }: { productId: number }) {
           }}
           onGoToStep2={() => {
             setActiveTab("director");
-            setDirectorSubTab("storyboard");
+            setDirectorSubTab("concept");
           }}
         />
       )}
@@ -2697,6 +2855,7 @@ export function StudioClient({ productId }: { productId: number }) {
                         onClick={async () => {
                           await handleSaveProductSpec(true);
                           setActiveTab("director");
+                          setDirectorSubTab("concept");
                         }}
                         className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                       >
@@ -2766,6 +2925,32 @@ export function StudioClient({ productId }: { productId: number }) {
               )}
             </button>
           </div>
+
+          {directorSubTab === "concept" && activeBrief && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-indigo-200 bg-indigo-50/80 px-4 py-3 text-xs text-indigo-950">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex h-2 w-2 rounded-full bg-indigo-600" />
+                <span>
+                  Đang hiển thị cấu hình đang dùng cho{" "}
+                  <strong>Brief #{activeBrief.id}</strong> (
+                  {activeBrief.scenes.length} cảnh · Trạng thái:{" "}
+                  <strong>
+                    {activeBrief.status === "approved"
+                      ? "Đã duyệt"
+                      : "Bản nháp"}
+                  </strong>
+                  )
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDirectorSubTab("storyboard")}
+                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-indigo-700"
+              >
+                <span>Xem Storyboard (2.2) →</span>
+              </button>
+            </div>
+          )}
 
           {directorSubTab === "concept" && isLookbookCampaign(product) && resolveLookbookConfig(product) && (
             <LookbookStep2ConfigPanel
@@ -2889,6 +3074,14 @@ export function StudioClient({ productId }: { productId: number }) {
                     voiceoverScript: j.brief.voiceoverScript ?? "",
                     scenes: j.brief.scenes,
                   });
+                  const now = new Date();
+                  const timeLabel = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+                  setStoryboardFreshBanner({
+                    timeLabel,
+                    sceneCount: j.brief.scenes.length,
+                    briefId: j.brief.id,
+                  });
+                  setDirectorSubTab("storyboard");
                   showToast("Đã sinh lại Storyboard chuẩn theo Template mới!");
                 } catch (e) {
                   setError(
@@ -3697,6 +3890,27 @@ export function StudioClient({ productId }: { productId: number }) {
 
           {directorSubTab === "storyboard" && activeBrief && editBrief && (
             <div className="studio-card space-y-5 p-6">
+              {storyboardFreshBanner &&
+                storyboardFreshBanner.briefId === activeBrief.id && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-900">
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                      <span>
+                        ✓ Vừa sinh Storyboard mới lúc{" "}
+                        <strong>{storyboardFreshBanner.timeLabel}</strong> (
+                        {storyboardFreshBanner.sceneCount} cảnh)
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setStoryboardFreshBanner(null)}
+                      className="rounded-md px-2 py-0.5 text-sm font-bold text-emerald-700 hover:bg-emerald-100"
+                      aria-label="Đóng thông báo"
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-base font-bold text-zinc-900">
@@ -3972,8 +4186,20 @@ export function StudioClient({ productId }: { productId: number }) {
                     next[idx] = { ...scene, ...patch };
                     setEditBrief({ ...editBrief, scenes: next });
                   };
-                  const activeClipSec: 4 | 8 =
-                    scene.recommendedClipSec ?? (scene.durationSec <= 5 ? 4 : 8);
+                  const activeClipSec: 4 | 6 | 8 =
+                    scene.recommendedClipSec ??
+                    (scene.durationSec <= 5
+                      ? 4
+                      : scene.durationSec <= 6.5
+                        ? 6
+                        : 8);
+                  const isRef40LookScene =
+                    isLookbookCampaign(product) &&
+                    resolveLookbookConfig(product)?.templateId ===
+                      "doorway_walk_editorial" &&
+                    scene.sceneRole !== "intro_bundle";
+                  const clipSecOptions: ReadonlyArray<4 | 6 | 8> =
+                    isRef40LookScene ? [4, 6, 8] : [4, 8];
 
                   return (
                   <div
@@ -4029,9 +4255,9 @@ export function StudioClient({ productId }: { productId: number }) {
                             ));
                           })()}
                         </select>
-                        {/* Editable Duration 4s / 8s */}
+                        {/* Editable Duration 4s / 6s / 8s */}
                         <div className="inline-flex items-center overflow-hidden rounded-md border border-stone-300 bg-white text-[10px] font-bold">
-                          {([4, 8] as const).map((sec) => (
+                          {clipSecOptions.map((sec) => (
                             <button
                               key={sec}
                               type="button"
@@ -4052,6 +4278,18 @@ export function StudioClient({ productId }: { productId: number }) {
                             </button>
                           ))}
                         </div>
+                        {isRef40LookScene && (
+                          <div className="w-full flex flex-wrap items-center gap-1.5 rounded-lg border border-fuchsia-200 bg-fuchsia-50/70 px-2.5 py-1.5 text-[11px] font-medium text-fuchsia-950">
+                            <span className="rounded bg-fuchsia-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                              ref-40 · Ingredients to Video (6s)
+                            </span>
+                            <span>0.0–1.5s Bước ra cửa</span>
+                            <span className="text-fuchsia-400">·</span>
+                            <span>1.5–3.5s Chính diện khoe phom</span>
+                            <span className="text-fuchsia-400">·</span>
+                            <span>3.5–5.5s Quay lưng bước vào cửa</span>
+                          </div>
+                        )}
                         {scene.purpose && (
                           <span className="rounded-md bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
                             {scene.purpose}
@@ -4362,15 +4600,23 @@ export function StudioClient({ productId }: { productId: number }) {
                 getKocDefaultNailPresetId(koc?.makeupPresets)
               }
               angleLoadingScene={angleLoadingScene}
-              angleQaLoadingScene={angleQaLoadingScene}
+              angleQaLoadingScenes={angleQaLoadingScenes}
+              angleQaQueuedScenes={angleQaQueuedScenes}
+              batchQaProgress={batchQaProgress}
               angleQaReports={angleQaReports}
               onUploadSceneImage={async (sceneNumber, file) => {
                 await handleGenerateAngle(sceneNumber, file);
               }}
               onGenerateLook={(sceneNumber, crop) => handleGenerateAngle(sceneNumber, undefined, crop)}
               onRunLookQa={async (sceneNumber, croppedDataUrl) => {
-                await handleQaAngle(sceneNumber, croppedDataUrl);
+                await enqueueAngleQa([
+                  { sceneNumber, croppedOutfitDataUrl: croppedDataUrl },
+                ]);
               }}
+              onRunBatchLookQa={(tasks) => {
+                void enqueueAngleQa(tasks, true);
+              }}
+              onCancelBatchLookQa={cancelBatchQa}
               onUpdateStylingItems={async (nextItems) => {
                 const res = await fetch(`/api/products/${product.id}/analyze`, {
                   method: "PATCH",
@@ -5363,17 +5609,36 @@ export function StudioClient({ productId }: { productId: number }) {
                             <>
                               <button
                                 type="button"
-                                disabled={angleQaLoadingScene === scene.sceneNumber}
-                                onClick={() => handleQaAngle(scene.sceneNumber)}
+                                disabled={
+                                  angleQaLoadingScenes.includes(
+                                    scene.sceneNumber
+                                  ) ||
+                                  angleQaQueuedScenes.includes(
+                                    scene.sceneNumber
+                                  )
+                                }
+                                onClick={() =>
+                                  void enqueueAngleQa([
+                                    { sceneNumber: scene.sceneNumber },
+                                  ])
+                                }
                                 title="Chấm QA ảnh góc này + sinh Full Fixed Prompt mới (dùng ảnh KOC + SP gốc) nếu có lỗi"
                                 className="inline-flex items-center gap-1 rounded-lg border border-violet-300 bg-violet-50 px-2.5 py-2 text-[11px] font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-60"
                               >
-                                {angleQaLoadingScene === scene.sceneNumber ? (
+                                {angleQaLoadingScenes.includes(
+                                  scene.sceneNumber
+                                ) ? (
                                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                                 ) : (
                                   <ShieldCheck className="h-3.5 w-3.5" />
                                 )}
-                                <span>QA</span>
+                                <span>
+                                  {angleQaQueuedScenes.includes(
+                                    scene.sceneNumber
+                                  )
+                                    ? "Chờ..."
+                                    : "QA"}
+                                </span>
                               </button>
                               <button
                                 type="button"
@@ -5617,6 +5882,65 @@ export function StudioClient({ productId }: { productId: number }) {
                   </div>
                 </div>
 
+                {/* #18: Isolated Google Flow "Ingredients to Video" banner ONLY for ref-40 (doorway_walk_editorial) */}
+                {isLookbookCampaign(product) &&
+                  resolveLookbookConfig(product)?.templateId ===
+                    "doorway_walk_editorial" && (
+                    <div className="space-y-2.5 rounded-2xl border-2 border-fuchsia-300 bg-fuchsia-50/80 p-4 text-xs text-fuchsia-950">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 font-bold">
+                          <Sparkles className="h-4 w-4 text-fuchsia-600" />
+                          <span>
+                            Google Flow: chọn chế độ{" "}
+                            <span className="rounded bg-fuchsia-600 px-1.5 py-0.5 text-white">
+                              Ingredients to Video
+                            </span>{" "}
+                            (riêng Template ref-40 · 6s)
+                          </span>
+                        </div>
+                        <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-fuchsia-800">
+                          Không dùng Frames to Video
+                        </span>
+                      </div>
+                      <p className="text-[11px] leading-relaxed text-fuchsia-900">
+                        Để KOC bước mượt từ cửa bên trái vào giữa phòng (0–1.5s), dừng chính diện khoe phom (1.5–3.5s) rồi quay lưng bước vào cửa trái (3.5–5.5s), hãy chọn <strong>Ingredients to Video</strong> và đính kèm{" "}
+                        <strong>2 ảnh bắt buộc</strong> (<em>1. Ảnh Look chính diện</em> trên từng thẻ bên dưới + <em>2. Ảnh Face KOC gốc</em>) và <strong>1 ảnh tùy chọn</strong> (<em>3. Ảnh nền phòng trống</em> — khuyên chọn góc phòng có <strong>cửa mở thoáng ở mép trái</strong>).
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {koc?.faceImageUrl && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              triggerDownload(
+                                koc.faceImageUrl,
+                                "02-koc-face-lock.jpg"
+                              )
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-400 bg-white px-3 py-1.5 text-[11px] font-bold text-fuchsia-900 hover:bg-fuchsia-100"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>2. Tải Ảnh Face KOC gốc (Bắt buộc)</span>
+                          </button>
+                        )}
+                        {activeBrief.backgroundImageUrl && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              triggerDownload(
+                                activeBrief.backgroundImageUrl!,
+                                "03-empty-room-doorway-left.jpg"
+                              )
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-zinc-800 hover:bg-stone-50"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>3. Tải Ảnh nền phòng trống (Tùy chọn)</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                 {/* Ý 5b: Bảng xem trước ghép cặp Bulk MP4 trước khi upload R2 */}
                 {bulkPreviewItems.length > 0 && (
                   <div className="space-y-3 rounded-2xl border border-violet-200 bg-violet-50/60 p-4">
@@ -5731,9 +6055,18 @@ export function StudioClient({ productId }: { productId: number }) {
 
                     const effectiveImage =
                       sa.angleImageUrl || activeAsset?.masterTryOnImageUrl || null;
-                    const recommendedSec: 4 | 8 =
+                    const recommendedSec: 4 | 6 | 8 =
                       scene.recommendedClipSec ??
-                      (scene.durationSec <= 5 ? 4 : 8);
+                      (scene.durationSec <= 5
+                        ? 4
+                        : scene.durationSec <= 6.5
+                          ? 6
+                          : 8);
+                    const isRef40IngredientsCard =
+                      isLookbookCampaign(product) &&
+                      resolveLookbookConfig(product)?.templateId ===
+                        "doorway_walk_editorial" &&
+                      scene.sceneRole !== "intro_bundle";
 
                     return (
                       <div
@@ -5908,15 +6241,44 @@ export function StudioClient({ productId }: { productId: number }) {
                             </label>
                           </div>
 
-                          <div className="rounded-lg border border-indigo-100 bg-indigo-50/60 px-2.5 py-2 text-[11px] leading-snug text-indigo-950">
-                            <strong>Google Flow (Veo 3):</strong> Chọn{" "}
-                            <strong>
-                              Frames to Video → First Frame = Ảnh Keyframe Cảnh SC-0
-                              {scene.sceneNumber}
-                            </strong>{" "}
-                            (không cần đính kèm lại ảnh KOC/SP gốc) · Thời lượng gợi ý:{" "}
-                            <strong>{recommendedSec}s</strong>.
-                          </div>
+                          {isRef40IngredientsCard ? (
+                            <div className="space-y-1.5 rounded-lg border border-fuchsia-200 bg-fuchsia-50/70 px-2.5 py-2 text-[11px] leading-snug text-fuchsia-950">
+                              <div>
+                                <strong>Google Flow (ref-40):</strong> Chọn{" "}
+                                <strong>Ingredients to Video</strong> · Đính kèm{" "}
+                                <strong>1. Ảnh Look chính diện</strong> +{" "}
+                                <strong>2. Ảnh Face KOC gốc</strong> (+ nền phòng trống tùy chọn) · Thời lượng:{" "}
+                                <strong>{recommendedSec}s</strong>.
+                              </div>
+                              {effectiveImage && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    triggerDownload(
+                                      effectiveImage,
+                                      `01-look-SC0${scene.sceneNumber}-front.jpg`
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-md border border-fuchsia-300 bg-white px-2 py-1 text-[10px] font-bold text-fuchsia-900 hover:bg-fuchsia-100"
+                                >
+                                  <Download className="h-3 w-3" />
+                                  <span>
+                                    1. Tải Ảnh Look chính diện SC-0{scene.sceneNumber}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="rounded-lg border border-indigo-100 bg-indigo-50/60 px-2.5 py-2 text-[11px] leading-snug text-indigo-950">
+                              <strong>Google Flow (Veo 3):</strong> Chọn{" "}
+                              <strong>
+                                Frames to Video → First Frame = Ảnh Keyframe Cảnh SC-0
+                                {scene.sceneNumber}
+                              </strong>{" "}
+                              (không cần đính kèm lại ảnh KOC/SP gốc) · Thời lượng gợi ý:{" "}
+                              <strong>{recommendedSec}s</strong>.
+                            </div>
+                          )}
 
                           {sa.videoUrl && (
                             <button

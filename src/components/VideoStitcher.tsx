@@ -630,6 +630,9 @@ export function VideoStitcher({
   const [autoDirectorMode, setAutoDirectorMode] = useState<"vision" | "quick">(
     "vision"
   );
+  const [trimPace, setTrimPace] = useState<"fast" | "balanced" | "full">(
+    "balanced"
+  );
   const [autoSaveR2AfterExport, setAutoSaveR2AfterExport] = useState(false);
   const [autoExportTrigger, setAutoExportTrigger] = useState(0);
   const [fullPipelineBusy, setFullPipelineBusy] = useState(false);
@@ -698,7 +701,7 @@ export function VideoStitcher({
       let res = await fetch("/api/producer/auto-director", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ briefId, skipVision: useQuickMode }),
+        body: JSON.stringify({ briefId, skipVision: useQuickMode, trimPace }),
       });
 
       // Resilience fallback: if Vision timed out (504/502/503), seamlessly retry in 0-token Quick mode
@@ -711,7 +714,7 @@ export function VideoStitcher({
         res = await fetch("/api/producer/auto-director", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ briefId, skipVision: true }),
+          body: JSON.stringify({ briefId, skipVision: true, trimPace }),
         });
       }
 
@@ -813,6 +816,33 @@ export function VideoStitcher({
             >
               Nhanh (0 token)
             </button>
+          </div>
+
+          <div
+            className="inline-flex items-center rounded-xl border border-white/15 bg-white/5 p-0.5 text-[11px]"
+            title="Chọn nhịp cắt thời lượng mỗi Look cho Auto-Director"
+          >
+            {(
+              [
+                { id: "fast", label: "Nhanh", title: "Cắt gắt bắt beat (1.4–2.5s/Look)" },
+                { id: "balanced", label: "Vừa (~85%)", title: "Khuyên dùng: giữ ~85% clip theo từng Template (ref-39: 1.4–1.8s · ref-40: 5.0–5.8s · ref-41/4s: 3.2–3.6s)" },
+                { id: "full", label: "Gần trọn (~95%)", title: "Giữ gần trọn clip (~95%), chỉ tỉa 0.2s mép đơ" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setTrimPace(opt.id)}
+                title={opt.title}
+                className={`rounded-lg px-2 py-1 font-semibold transition ${
+                  trimPace === opt.id
+                    ? "bg-fuchsia-500 text-white"
+                    : "text-purple-200/75 hover:text-white"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
 
           <label

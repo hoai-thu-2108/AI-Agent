@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { desc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { bgmTracks, products, videoAssets, videoBriefs } from "@/db/schema";
-import { runAutoDirector } from "@/lib/ai/auto-director";
+import { runAutoDirector, type AutoDirectorTrimPace } from "@/lib/ai/auto-director";
 import { resolveLookbookConfig } from "@/lib/lookbook-blueprints";
 import type { BgmTrackItem } from "@/types/agent";
 
@@ -10,7 +10,15 @@ export const maxDuration = 60;
 
 export async function POST(req: Request) {
   try {
-    const body = (await req.json()) as { briefId?: number; skipVision?: boolean };
+    const body = (await req.json()) as {
+      briefId?: number;
+      skipVision?: boolean;
+      trimPace?: AutoDirectorTrimPace;
+    };
+    const trimPace: AutoDirectorTrimPace =
+      body?.trimPace === "fast" || body?.trimPace === "full"
+        ? body.trimPace
+        : "balanced";
     const briefId = Number(body?.briefId);
     if (!Number.isFinite(briefId) || briefId <= 0) {
       return NextResponse.json({ error: "Thiếu briefId hợp lệ." }, { status: 400 });
@@ -68,6 +76,8 @@ export async function POST(req: Request) {
 
     const existingConfig = asset?.autoEditConfig ?? null;
 
+    const resolvedLookbookCfg = resolveLookbookConfig(product);
+
     const result = await runAutoDirector({
       briefId,
       productName: product?.name || "Sản phẩm thời trang",
@@ -77,7 +87,9 @@ export async function POST(req: Request) {
       aestheticStyle: brief.aestheticStyle,
       deliveryMode: brief.deliveryMode,
       asmrPreset: brief.asmrPreset,
-      lookbookConfig: resolveLookbookConfig(product),
+      lookbookConfig: resolvedLookbookCfg,
+      lookbookTemplateId: resolvedLookbookCfg?.templateId ?? null,
+      trimPace,
       currentBgmTrackUrl: existingConfig?.audio?.bgmTrackUrl ?? brief.bgmTrackUrl,
       currentAudioBeatMap: existingConfig?.audio?.audioBeatMap ?? brief.audioBeatMap,
       scenes: brief.scenes || [],

@@ -30,15 +30,18 @@ export async function extractKocCharacterDna(params: {
                 text: `You are an expert AI character consistency director.
 Analyze these two reference photos of our fixed fashion KOC ("${params.name}"):
 1. Full-body reference photo
-2. Close-up face reference photo
-${params.styleNotes ? `Additional user notes: ${params.styleNotes}` : ""}
+2. Close-up bare-face reference photo (100% facial identity anchor)
+${params.styleNotes ? `Additional user notes (IGNORE any makeup words in user notes): ${params.styleNotes}` : ""}
 
-Write a concise, hyper-consistent English "Character DNA" paragraph (80-120 words) that locks:
-- Exact ethnicity, apparent age range, face shape, eyes, eyebrows, nose, lips, skin tone, and makeup style
-- Exact hair color, length, texture, bangs/parting
-- Exact body proportions, posture, and overall visual vibe
+Write a concise, hyper-consistent English "Character DNA" paragraph (80-120 words) that STRICTLY locks:
+- 100% EXACT facial bone structure & immutable landmarks from the bare-face reference photo: ethnicity, apparent age, face shape, eye shape and eyelid fold, natural eyebrow arch, nose bridge and tip, lip shape and fullness, cheekbone and jawline contour, chin, hairline, and natural fair-rosy skin undertone
+- EXACT hair description: hair color, length, texture/straightness, and bangs/parting
+- EXACT body proportions (e.g., tall slender 167cm / 48kg proportions, posture, shoulder/leg ratio)
 
-Do NOT describe the temporary outfit she/he is currently wearing in the reference photo (because the KOC will wear different products).
+CRITICAL EXCLUSIONS (STRICTLY FORBIDDEN):
+- Do NOT describe ANY makeup or lack of makeup! NEVER write "bare-faced", "no-makeup", "minimal makeup", "natural makeup", "lipstick", "lip tint", "blush", "eyeliner", "eyeshadow", "foundation", "mascara", or any cosmetic styling — makeup is injected dynamically per scene and MUST NEVER conflict with Character DNA.
+- Do NOT describe the temporary outfit she/he is currently wearing in the reference photo.
+
 Output ONLY the English Character DNA paragraph, ready to be injected verbatim into image and Veo 3 video prompts.`,
               },
               {
@@ -53,9 +56,55 @@ Output ONLY the English Character DNA paragraph, ready to be injected verbatim i
           },
         ],
       }),
-    { label: "Agent01-KocDNA", perModelTimeoutMs: 18_000 }
+    { label: "Agent01-KocDNA", perModelTimeoutMs: 18_000, totalBudgetMs: 45_000 }
   );
 
   return text.trim();
 }
 
+export async function extractMakeupDirectiveFromImage(params: {
+  name: string;
+  imageUrl: string;
+}): Promise<string> {
+  const google = getGoogleProvider();
+  const img = await fetchMediaAsBase64(params.imageUrl);
+
+  const { text } = await runWithModelFallback(
+    AI_MODELS.text,
+    (modelId, signal) =>
+      generateText({
+        model: google(modelId),
+        maxRetries: 0,
+        abortSignal: signal,
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: `You are a professional beauty & fashion makeup director.
+Analyze ONLY the makeup formula visible in this reference photo (preset label: "${params.name}").
+
+Write ONE crisp, production-ready English makeup directive (35-60 words) describing ONLY the cosmetic application:
+- Base finish (e.g. luminous glass skin, satin-matte, soft dewy)
+- Eyeshadow palette/placement, eyeliner shape/color, lash style, aegyo-sal/shimmer if present
+- Eyebrow grooming/tint, blush color & placement, contour/highlight
+- Lip color, finish (glossy/velvet/matte/gradient tint)
+
+STRICTLY FORBIDDEN:
+- Do NOT describe the model's facial bone structure, ethnicity, age, hair, jewelry, clothing, or background.
+- Output ONLY the single English makeup directive paragraph (no bullets, no quotes, no markdown).`,
+              },
+              {
+                type: "image",
+                image: `data:${img.mimeType};base64,${img.data}`,
+              },
+            ],
+          },
+        ],
+      }),
+    { label: "Agent01-MakeupExtract", perModelTimeoutMs: 18_000, totalBudgetMs: 45_000 }
+  );
+
+  return text.trim().replace(/^["']|["']$/g, "");
+}

@@ -28,6 +28,9 @@ export function KocSetupClient() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [extracting, setExtracting] = useState(false);
+  const [extractingMakeupId, setExtractingMakeupId] = useState<string | null>(
+    null
+  );
   const [uploadingField, setUploadingField] = useState<string | null>(null);
 
   const [name, setName] = useState("KOC Chính");
@@ -189,6 +192,51 @@ export function KocSetupClient() {
       setError(e instanceof Error ? e.message : "Lỗi trích xuất DNA.");
     } finally {
       setExtracting(false);
+    }
+  }
+
+  async function handleExtractMakeup(preset: KocMakeupPreset) {
+    if (!preset.imageUrl) {
+      setError("Hãy upload ảnh mẫu Makeup trước khi trích xuất công thức.");
+      return;
+    }
+    setError(null);
+    setSavedNotice(null);
+    setExtractingMakeupId(preset.id);
+    try {
+      const res = await fetch("/api/koc/extract-makeup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: preset.name,
+          imageUrl: preset.imageUrl,
+        }),
+      });
+      const data = await parseJsonSafely<{
+        englishDirective?: string;
+        error?: string;
+      }>(res);
+      if (!res.ok || !data?.englishDirective) {
+        throw new Error(
+          data?.error || "Không trích xuất được công thức Makeup."
+        );
+      }
+      setMakeupPresets((prev) =>
+        prev.map((m) =>
+          m.id === preset.id
+            ? { ...m, englishDirective: data.englishDirective! }
+            : m
+        )
+      );
+      setSavedNotice(
+        `Đã trích xuất công thức Makeup cho "${preset.name}" — hãy bấm "Lưu Hồ sơ KOC" ở cuối trang để lưu vào DB!`
+      );
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Lỗi trích xuất công thức Makeup."
+      );
+    } finally {
+      setExtractingMakeupId(null);
     }
   }
 
@@ -622,6 +670,26 @@ export function KocSetupClient() {
                     }}
                   />
                 </label>
+
+                {preset.imageUrl && (
+                  <button
+                    type="button"
+                    disabled={extractingMakeupId !== null}
+                    onClick={() => void handleExtractMakeup(preset)}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-violet-300 bg-violet-50 px-2.5 py-1.5 text-[11px] font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-50"
+                  >
+                    {extractingMakeupId === preset.id ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3 w-3" />
+                    )}
+                    <span>
+                      {extractingMakeupId === preset.id
+                        ? "Đang trích xuất..."
+                        : "AI trích xuất công thức Makeup"}
+                    </span>
+                  </button>
+                )}
 
                 <input
                   type="text"

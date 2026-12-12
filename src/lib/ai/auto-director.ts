@@ -13,10 +13,13 @@ import type {
   DeliveryMode,
   AsmrPreset,
   LookbookCampaignConfig,
+  LookbookTemplateId,
   SceneAsset,
   VideoBriefScene,
   VideoFormat,
 } from "@/types/agent";
+
+export type AutoDirectorTrimPace = "fast" | "balanced" | "full";
 
 export interface AutoDirectorInput {
   briefId: number;
@@ -28,6 +31,8 @@ export interface AutoDirectorInput {
   deliveryMode: DeliveryMode;
   asmrPreset: AsmrPreset;
   lookbookConfig?: LookbookCampaignConfig | null;
+  lookbookTemplateId?: LookbookTemplateId | null;
+  trimPace?: AutoDirectorTrimPace;
   currentBgmTrackUrl?: string | null;
   currentAudioBeatMap?: AudioBeatMap | null;
   scenes: VideoBriefScene[];
@@ -145,14 +150,62 @@ async function fetchVideoInlineBase64(url: string, maxBytes = 8 * 1024 * 1024): 
   }
 }
 
+function resolveTargetLookWindow(params: {
+  trimPace: AutoDirectorTrimPace;
+  templateId: LookbookTemplateId | null;
+  scene: VideoBriefScene;
+  isLast: boolean;
+}): { minSec: number; maxSec: number; targetSec: number; defaultStartSec: number } {
+  const { trimPace, templateId, scene, isLast } = params;
+  const clipLen =
+    scene.recommendedClipSec ??
+    (templateId === "doorway_walk_editorial"
+      ? 6
+      : templateId === "indoor_haul_detail" && (scene.durationSec || 0) >= 6
+        ? 8
+        : 4);
+
+  if (trimPace === "fast") {
+    if (templateId === "paper_doll_match_cut") {
+      return { minSec: 1.4, maxSec: 1.9, targetSec: isLast ? 1.8 : 1.5, defaultStartSec: 0 };
+    }
+    return { minSec: 1.4, maxSec: 2.5, targetSec: isLast ? 2.4 : 2.0, defaultStartSec: 0 };
+  }
+
+  if (trimPace === "full") {
+    if (templateId === "doorway_walk_editorial" || clipLen === 6) {
+      return { minSec: 5.2, maxSec: 5.8, targetSec: 5.6, defaultStartSec: 0.2 };
+    }
+    if (clipLen >= 8) {
+      return { minSec: 6.8, maxSec: 7.6, targetSec: 7.4, defaultStartSec: 0.2 };
+    }
+    return { minSec: 3.6, maxSec: 3.8, targetSec: 3.7, defaultStartSec: 0.2 };
+  }
+
+  // Default: "balanced" (~85% of clip, template-aware)
+  if (templateId === "paper_doll_match_cut") {
+    return { minSec: 1.4, maxSec: 1.8, targetSec: isLast ? 1.8 : 1.6, defaultStartSec: 0 };
+  }
+  if (templateId === "doorway_walk_editorial") {
+    // Keep full 3-beat walk-in/pose/walk-out (5.0-5.8s), trim tiny dead start & drop trailing empty hallway 00:06-00:08
+    return { minSec: 5.0, maxSec: 5.8, targetSec: 5.4, defaultStartSec: 0.2 };
+  }
+  if (clipLen >= 8) {
+    return { minSec: 6.0, maxSec: 7.2, targetSec: 6.6, defaultStartSec: 0.2 };
+  }
+  // ref-41 & other 4s Lookbooks (~85% = 3.2-3.6s)
+  return { minSec: 3.2, maxSec: 3.6, targetSec: isLast ? 3.6 : 3.4, defaultStartSec: 0.2 };
+}
+
 async function analyzeClipBatchWithGeminiVision(params: {
   batchClips: Array<{ scene: VideoBriefScene; videoUrl: string }>;
   format: VideoFormat;
   deliveryMode: DeliveryMode;
   beatDropSec: number | null;
+  lookWindowHint: string;
 }): Promise<Map<number, VisionSceneAnalysis>> {
   const results = new Map<number, VisionSceneAnalysis>();
-  const { batchClips, format, deliveryMode, beatDropSec } = params;
+  const { batchClips, format, deliveryMode, beatDropSec, lookWindowHint } = params;
   if (batchClips.length === 0) return results;
 
   const inlineClips = await Promise.all(
@@ -172,10 +225,10 @@ Inspect these ${validClips.length} short 9:16 fashion clips in order and pick th
 Context: format="${format}", deliveryMode="${deliveryMode}", musicBeatDropSec=${beatDropSec ?? "none"}.
 Rules:
 1. For Scene 1 (Intro): find "actionPeakSec" — the exact timestamp (in seconds, e.g. 5.0) where the key transition gesture finishes (hand flick, finger snap, point, or main reveal). Avoid frozen/stiff tail seconds.
-2. For OOTD Look scenes (Scene 2+): pick the liveliest 2.2s–3.2s window ("bestStartSec", "bestDurationSec") with natural expression and zero stiff pause.
+2. For OOTD Look scenes (Scene 2+ or all Look scenes): pick the cleanest ${lookWindowHint} window ("bestStartSec", "bestDurationSec") with natural motion, full outfit visibility, and zero empty/frozen start or tail seconds.
 3. For any speaking/lip-sync scene: keep "bestStartSec": 0 and do not cut mid-speech.
 4. Reply ONLY with valid JSON array (no markdown fences):
-[{"sceneNumber":1,"actionPeakSec":5.0,"bestStartSec":1.4,"bestDurationSec":3.6,"reasonVi":"..."}]`,
+[{"sceneNumber":1,"actionPeakSec":5.0,"bestStartSec":0.2,"bestDurationSec":3.4,"reasonVi":"..."}]`,
     },
   ];
 
@@ -238,9 +291,10 @@ async function analyzeClipsWithGeminiVision(params: {
   format: VideoFormat;
   deliveryMode: DeliveryMode;
   beatDropSec: number | null;
+  lookWindowHint: string;
 }): Promise<Map<number, VisionSceneAnalysis>> {
   const results = new Map<number, VisionSceneAnalysis>();
-  const { scenes, sceneAssets, format, deliveryMode, beatDropSec } = params;
+  const { scenes, sceneAssets, format, deliveryMode, beatDropSec, lookWindowHint } = params;
 
   const readyClips = scenes
     .map((sc) => {
@@ -267,6 +321,7 @@ async function analyzeClipsWithGeminiVision(params: {
         format,
         deliveryMode,
         beatDropSec,
+        lookWindowHint,
       })
     )
   );
@@ -328,6 +383,27 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
       ? round1(selectedBeatMap.beatDropSec)
       : null;
 
+  const trimPace: AutoDirectorTrimPace =
+    input.trimPace === "fast" || input.trimPace === "full"
+      ? input.trimPace
+      : "balanced";
+  const resolvedTemplateId: LookbookTemplateId | null =
+    input.lookbookTemplateId ?? input.lookbookConfig?.templateId ?? null;
+  const sampleLookScene =
+    input.scenes.find((s) => s.sceneRole !== "intro_bundle") ?? input.scenes[0];
+  const sampleWindow = sampleLookScene
+    ? resolveTargetLookWindow({
+        trimPace,
+        templateId: resolvedTemplateId,
+        scene: sampleLookScene,
+        isLast: false,
+      })
+    : { minSec: 3.2, maxSec: 3.6, targetSec: 3.4, defaultStartSec: 0.2 };
+  const lookWindowHint =
+    resolvedTemplateId === "doorway_walk_editorial"
+      ? `${sampleWindow.minSec.toFixed(1)}s–${sampleWindow.maxSec.toFixed(1)}s (keep full doorway enter → center pose → doorway exit; trim only empty leading 0.2–0.3s and drop empty trailing hallway after 5.8s)`
+      : `${sampleWindow.minSec.toFixed(1)}s–${sampleWindow.maxSec.toFixed(1)}s`;
+
   // 2. Layer 2 — Gemini Vision inspection using dedicated GEMINI_EDITOR_API_KEY
   let visionMap = new Map<number, VisionSceneAnalysis>();
   let usedVisionLayer = false;
@@ -342,6 +418,7 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
         format: input.format,
         deliveryMode: input.deliveryMode,
         beatDropSec,
+        lookWindowHint,
       });
       const timeoutPromise = new Promise<Map<number, VisionSceneAnalysis>>(
         (resolve) => setTimeout(() => resolve(new Map()), 28_000)
@@ -365,19 +442,26 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
   input.scenes.forEach((sc, idx) => {
     const isFirst = idx === 0;
     const isLast = idx === input.scenes.length - 1;
+    const isIntroBundle = sc.sceneRole === "intro_bundle";
     const isLipSync = sc.speakingMode === "veo_lip_sync";
     const vis = visionMap.get(sc.sceneNumber);
+    const lookWin = resolveTargetLookWindow({
+      trimPace,
+      templateId: resolvedTemplateId,
+      scene: sc,
+      isLast,
+    });
 
     let trimStart = 0;
-    let trimDur = clamp(sc.durationSec || (isFirst ? 4 : 2.5), 1.8, 8.0);
+    let trimDur = clamp(sc.durationSec || lookWin.targetSec, 1.4, 8.0);
     let reasonVi = "Cắt chuẩn theo nhịp kịch bản";
 
     if (isLipSync) {
       trimStart = 0;
       trimDur = clamp(sc.durationSec || 7.5, 3.0, 8.0);
       reasonVi = "Cảnh nói khớp miệng — giữ nguyên từ 0.0s, tốc độ 1.0x";
-    } else if (isFirst && isTransform && beatDropSec) {
-      trimDur = clamp(beatDropSec, 2.5, 6.0);
+    } else if (isFirst && (isIntroBundle || (!resolvedTemplateId && isTransform)) && beatDropSec) {
+      trimDur = clamp(beatDropSec, 1.8, 6.0);
       if (vis?.actionPeakSec && vis.actionPeakSec > trimDur) {
         trimStart = round1(clamp(vis.actionPeakSec - trimDur, 0, 4.0));
         reasonVi =
@@ -389,13 +473,23 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
       } else {
         reasonVi = `Khớp đúng beat drop ${trimDur}s của nhạc nền`;
       }
-    } else if (isTransform && !isFirst) {
-      const targetLookDur = isLast ? 3.0 : 2.5;
-      trimStart = round1(clamp(vis?.bestStartSec ?? 0, 0, 2.5));
-      trimDur = round1(clamp(vis?.bestDurationSec ?? targetLookDur, 2.0, 3.5));
+    } else if (isTransform || Boolean(resolvedTemplateId)) {
+      const maxStart = resolvedTemplateId === "doorway_walk_editorial" ? 0.6 : 1.5;
+      trimStart = round1(clamp(vis?.bestStartSec ?? lookWin.defaultStartSec, 0, maxStart));
+      trimDur = round1(
+        clamp(vis?.bestDurationSec ?? lookWin.targetSec, lookWin.minSec, lookWin.maxSec)
+      );
+      const paceLabel =
+        trimPace === "fast"
+          ? "Nhanh"
+          : trimPace === "full"
+            ? "Gần trọn (~95%)"
+            : "Vừa (~85%)";
       reasonVi =
         vis?.reasonVi ||
-        `Cắt gọn ${trimDur}s động tác mượt nhất cho OOTD Look ${idx}`;
+        (resolvedTemplateId === "doorway_walk_editorial"
+          ? `Nhịp ${paceLabel} (ref-40): giữ trọn 3 pha bước vào–dừng–ra ${trimDur}s, bỏ hành lang trống cuối`
+          : `Nhịp ${paceLabel}: giữ ${trimDur}s mượt nhất cho Look ${isFirst ? 1 : idx + (isIntroBundle ? 0 : 1)}`);
     } else if (vis) {
       trimStart = round1(clamp(vis.bestStartSec ?? 0, 0, 3.0));
       trimDur = round1(clamp(vis.bestDurationSec ?? trimDur, 2.0, 6.0));
@@ -493,8 +587,17 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
     isCleanNoText ? "Safe Area 9:16 (0 chữ)" : "Chữ V2 (Safe Area + Animation + Highlight)"
   );
 
-  // Group 3: Audio Dynamics (Loudness -14 LUFS + smooth Ducking for spoken modes)
+  // Group 3: Audio Dynamics (Loudness -14 LUFS + smooth BGM fade-out 1.2s + Ducking for spoken modes)
+  const existingTracks = input.existingV2?.audioMixer?.tracks ?? {};
   const audioMixerV2: AutoEditV2Config["audioMixer"] = {
+    tracks: {
+      ...existingTracks,
+      bgm: {
+        gainPct: existingTracks.bgm?.gainPct ?? 100,
+        ...(existingTracks.bgm ?? {}),
+        fadeOutSec: existingTracks.bgm?.fadeOutSec ?? 1.2,
+      },
+    },
     loudness: {
       enabled: true,
       targetLufs: -14,
@@ -515,7 +618,9 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
       : {}),
   };
   v2EnabledSummaryParts.push(
-    hasSpokenAudio ? "Audio -14 LUFS + Smooth Ducking" : "Audio -14 LUFS"
+    hasSpokenAudio
+      ? "Audio -14 LUFS + Ducking + BGM Fade-out 1.2s"
+      : "Audio -14 LUFS + BGM Fade-out 1.2s"
   );
 
   // Group 4: Smart Editing (subtle Loop Ending for snappy Paper-Doll lookbooks <= 4 scenes)
