@@ -64,14 +64,14 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
     creatorHandle: "@mania.cutie",
     titleVi: "Template 1 · Paper-Doll Thay Đồ",
     shortTitleVi: "Paper-Doll Match-Cut",
-    subtitleVi: "Style @mania.cutie (ref-39 gốc ~31 cắt 0.2s → bản Xu 1.4s/Look · hợp 5–8 set)",
+    subtitleVi: "Style @mania.cutie (ref-39 · giữ ≥85% clip ~3.5s/Look · 2 biểu cảm chuyển nhịp · hợp 5–8 set)",
     descriptionVi:
-      "Khóa chân máy trục giữa 100%, đứng trực diện để đồ tự nhảy thay trên người mượt như búp bê giấy theo beat — giữ đúng style ref-39 nhưng chậm lại ~1.4s/set để người xem kịp nhìn đồ.",
+      "Khóa chân máy trục giữa 100%, đứng trực diện thay đồ mượt theo beat — giữ ~3.5s/Look (≥85% clip 4s) với 2 biểu cảm chuyển nhịp & động tác rõ nét để người xem ngắm kỹ từng bộ váy.",
     refMeasuredTotalSec: 6.7,
     refMeasuredLookCount: 31,
     refMeasuredLookSecMean: 0.2,
     refMeasuredLookSecSd: 0.06,
-    targetLookSec: 1.4,
+    targetLookSec: 3.5,
     clipDurationSec: 4,
     clipDurationToleranceSec: 0.5,
     beatCutToleranceSec: 0.25,
@@ -82,26 +82,26 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
       {
         beatType: "axis_hold",
         startSec: 0.0,
-        endSec: 1.5,
-        labelVi: "Đứng trung tâm X=50% thả lỏng tự nhiên, cười nhẹ & khoe trọn outfit",
+        endSec: 1.7,
+        labelVi: "Mở màn tự nhiên (biểu cảm 1 + chỉnh nhẹ túi/váy/tóc hoặc liếc gương)",
         enDirective:
-          "0.0-1.5s: Stand centered on the locked floor axis (X=50%) with a relaxed contrapposto weight shift (one foot slightly forward, soft relaxed shoulders — NEVER a rigid mannequin or passport stance), bright lively eyes and a warm natural closed-lip smile while fingers lightly rest on bag strap, pocket, or skirt hem.",
+          "0.0-1.7s: Stand centered on the locked floor axis (X=50%) with a relaxed contrapposto weight shift — immediately express the scene's opening expression (e.g., fitting-mirror glance, editorial cool neutrality, or curious glance at outfit detail) paired with a light opening micro-action.",
       },
       {
         beatType: "micro_pose",
-        startSec: 1.5,
-        endSec: 3.0,
-        labelVi: "Nghiêng đầu ±6°, cười nhẹ tự nhiên, chạm quai túi/vạt váy/vuốt tóc",
+        startSec: 1.7,
+        endSec: 3.5,
+        labelVi: "Chuyển thái cực biểu cảm 2 + động tác cơ thể/đầu/tay biên độ rõ",
         enDirective:
-          "1.5-3.0s: Organic ±6° head tilt, natural blink, warm approachable soft smile or playful slight chin lift (NEVER a blank deadpan face), relaxed fingers gracefully grazing bag handle, skirt hem, or tucking a stray hair strand.",
+          "1.7-3.5s: Clear expression contrast into the scene's peak expression (e.g., open-tooth smile, playful wink, tiny pout, or confident half-smirk) paired with the scene's primary high-visibility full-body/head/hand action (skirt-hem lift, gentle hip sway, toe-point, or hair sweep).",
       },
       {
         beatType: "axis_reset",
-        startSec: 3.0,
+        startSec: 3.5,
         endSec: 4.0,
-        labelVi: "Thu nhịp mượt về trục X=50% giữ nụ cười nhẹ cho match-cut kế tiếp",
+        labelVi: "0.5s đệm giữ mượt về trục X=50% để cắt sạch ở ~3.5s",
         enDirective:
-          "3.0-4.0s: Smoothly glide back to the centered X=50% floor axis (identical camera distance and floor line) while keeping relaxed shoulders and a soft lively smile ready for seamless beat match-cut into next outfit.",
+          "3.5-4.0s: 0.5s smooth settle back toward the centered X=50% floor axis (identical camera distance and floor line) as a clean cut buffer at ~3.5s.",
       },
     ],
     minLooks: 2,
@@ -110,13 +110,13 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
     bgmRefKeywords: ["ref-39", "ref 39", "mania", "paper", "#34", "34"],
     preferredBpmRange: [118, 134],
     preferredMoodKeywords: ["beat", "house", "upbeat", "ootd", "remix", "tươi"],
-    templateCloneDirective: `BLUEPRINT ref-39@v1 — "PAPER-DOLL MATCH-CUT" (@mania.cutie):
+    templateCloneDirective: `BLUEPRINT ref-39@v1 — "PAPER-DOLL MATCH-CUT" (@mania.cutie · 3.5s/Look ≥85% clip):
 - Framing: full_body_centered (100% locked static tripod, head-to-toe centered X=50%, ~20% headroom, ~12% bottom floor margin).
 - Camera Axis: static_tripod_locked (ZERO pan, ZERO zoom, identical camera distance & floor horizon across EVERY Look).
-- Required 3-beat choreography (4s clip):
-  1) 0.0-1.5s [axis_hold]: Centered X=50% relaxed contrapposto stance (NEVER stiff straight-on mannequin posture), warm bright eyes & gentle genuine smile, arms relaxed away from waist showing full layering, socks, shoes, and bag.
-  2) 1.5-3.0s [micro_pose]: Organic ±6° head tilt, natural blink, warm approachable smile or playful subtle chin lift (NEVER blank deadpan stare), relaxed fingers lightly holding bag handle, grazing skirt hem, or tucking hair.
-  3) 3.0-4.0s [axis_reset]: Smoothly glide back to centered X=50% stance with relaxed shoulders and soft smile for crisp beat match-cut.`,
+- Required 3-beat choreography (4s clip, trimmed to ~3.4-3.5s):
+  1) 0.0-1.7s [axis_hold]: Centered X=50% relaxed contrapposto stance — immediately enter the scene's opening expression + light opening micro-action (NEVER stiff straight-on mannequin posture).
+  2) 1.7-3.5s [micro_pose]: Clear contrast shift into the scene's peak expression + primary high-visibility body/head/hand action (e.g., skirt-hem lift, hip sway, toe-point, hair sweep, playful wink/pout).
+  3) 3.5-4.0s [axis_reset]: Smooth 0.5s buffer settling back toward centered X=50% stance for crisp match-cut at ~3.5s.`,
     postProdSummaryVi:
       "Hard cut bắt beat, Clean Seoul + Glow nhẹ, Typography tối giản đỉnh khung, Loudness -14 LUFS & Loop Ending",
   },
@@ -770,11 +770,15 @@ export function evaluateLookbookStoryboardFidelity(params: {
   const s2Points = floorTo2(s2Ratio * 20);
 
   // S3: Timing vs Blueprint & Beat Map (20 pts)
+  // Backward-compatible for legacy ref-39@v1 campaigns saved with 1.4s targetLookSec
   const cuts = params.audioBeatMap?.recommendedCutsSec ?? [];
   const s3Ratio =
     params.scenes.reduce((acc, sc, idx) => {
       const targetEditSec = sc.sceneRole === "intro_bundle" ? 1.8 : bp.targetLookSec;
-      const durDiff = Math.abs(sc.durationSec - targetEditSec);
+      const durDiff =
+        params.templateId === "paper_doll_match_cut" && sc.sceneRole !== "intro_bundle"
+          ? Math.min(Math.abs(sc.durationSec - targetEditSec), Math.abs(sc.durationSec - 1.4))
+          : Math.abs(sc.durationSec - targetEditSec);
       const durScore =
         durDiff <= bp.clipDurationToleranceSec
           ? 1
@@ -810,7 +814,34 @@ export function evaluateLookbookStoryboardFidelity(params: {
   const s3Points = floorTo2(s3Ratio * 20);
 
   // S4: Signature Action Beats (25 pts) — structured beatType sequence check
+  // Backward-compatible for legacy paper_doll_match_cut (0-1.5 / 1.5-3.0 / 3.0-4.0) AND v2 (0-1.7 / 1.7-3.5 / 3.5-4.0)
   const reqBeatTypes = bp.requiredActionBeats.map((b) => b.beatType);
+  const legacyPaperDollBeats = [
+    { beatType: "axis_hold", startSec: 0.0, endSec: 1.5 },
+    { beatType: "micro_pose", startSec: 1.5, endSec: 3.0 },
+    { beatType: "axis_reset", startSec: 3.0, endSec: 4.0 },
+  ];
+  const scoreBeatsAgainst = (
+    beats: SceneActionBeat[],
+    expected: Array<{ beatType: string; startSec: number; endSec: number }>
+  ): number => {
+    let matched = 0;
+    let lastIdx = -1;
+    for (const required of expected) {
+      const foundIdx = beats.findIndex(
+        (b, i) =>
+          i > lastIdx &&
+          b.beatType === required.beatType &&
+          Math.abs(b.startSec - required.startSec) <= bp.beatCutToleranceSec &&
+          Math.abs(b.endSec - required.endSec) <= bp.beatCutToleranceSec
+      );
+      if (foundIdx !== -1) {
+        matched += 1;
+        lastIdx = foundIdx;
+      }
+    }
+    return matched / Math.max(1, expected.length);
+  };
   const s4Ratio =
     params.scenes.reduce((acc, sc) => {
       const beats: SceneActionBeat[] = sc.actionBeats ?? [];
@@ -818,21 +849,12 @@ export function evaluateLookbookStoryboardFidelity(params: {
         // Intro requires at least 2 structured beats covering tease + transition
         return acc + (beats.length >= 2 ? 1 : beats.length === 1 ? 0.5 : 0);
       }
-      let matched = 0;
-      let lastIdx = -1;
-      for (const required of bp.requiredActionBeats) {
-        const foundIdx = beats.findIndex(
-          (b, i) =>
-            i > lastIdx && b.beatType === required.beatType &&
-            Math.abs(b.startSec - required.startSec) <= bp.beatCutToleranceSec &&
-            Math.abs(b.endSec - required.endSec) <= bp.beatCutToleranceSec
-        );
-        if (foundIdx !== -1) {
-          matched += 1;
-          lastIdx = foundIdx;
-        }
-      }
-      return acc + matched / Math.max(1, reqBeatTypes.length);
+      const primaryScore = scoreBeatsAgainst(beats, bp.requiredActionBeats);
+      const bestScore =
+        params.templateId === "paper_doll_match_cut"
+          ? Math.max(primaryScore, scoreBeatsAgainst(beats, legacyPaperDollBeats))
+          : primaryScore;
+      return acc + bestScore;
     }, 0) / params.scenes.length;
   const s4Points = floorTo2(s4Ratio * 25);
 

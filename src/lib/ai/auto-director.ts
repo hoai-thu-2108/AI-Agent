@@ -167,9 +167,9 @@ function resolveTargetLookWindow(params: {
 
   if (trimPace === "fast") {
     if (templateId === "paper_doll_match_cut") {
-      return { minSec: 1.4, maxSec: 1.9, targetSec: isLast ? 1.8 : 1.5, defaultStartSec: 0 };
+      return { minSec: 1.4, maxSec: 1.9, targetSec: isLast ? 1.8 : 1.5, defaultStartSec: 0.8 };
     }
-    return { minSec: 1.4, maxSec: 2.5, targetSec: isLast ? 2.4 : 2.0, defaultStartSec: 0 };
+    return { minSec: 1.4, maxSec: 2.5, targetSec: isLast ? 2.4 : 2.0, defaultStartSec: 0.4 };
   }
 
   if (trimPace === "full") {
@@ -182,18 +182,18 @@ function resolveTargetLookWindow(params: {
     return { minSec: 3.6, maxSec: 3.8, targetSec: 3.7, defaultStartSec: 0.2 };
   }
 
-  // Default: "balanced" (~85% of clip, template-aware)
+  // Default: "balanced" (keep >= 85% of every 4s / 6s / 8s clip so both expressions play cleanly)
   if (templateId === "paper_doll_match_cut") {
-    return { minSec: 1.4, maxSec: 1.8, targetSec: isLast ? 1.8 : 1.6, defaultStartSec: 0 };
+    return { minSec: 3.2, maxSec: 3.8, targetSec: isLast ? 3.6 : 3.5, defaultStartSec: 0.2 };
   }
   if (templateId === "doorway_walk_editorial") {
     // Keep full 3-beat walk-in/pose/walk-out (5.0-5.8s), trim tiny dead start & drop trailing empty hallway 00:06-00:08
     return { minSec: 5.0, maxSec: 5.8, targetSec: 5.4, defaultStartSec: 0.2 };
   }
   if (clipLen >= 8) {
-    return { minSec: 6.0, maxSec: 7.2, targetSec: 6.6, defaultStartSec: 0.2 };
+    return { minSec: 6.8, maxSec: 7.6, targetSec: 7.2, defaultStartSec: 0.2 };
   }
-  // ref-41 & other 4s Lookbooks (~85% = 3.2-3.6s)
+  // ref-41 & other 4s Lookbooks (>= 85% = 3.2-3.6s)
   return { minSec: 3.2, maxSec: 3.6, targetSec: isLast ? 3.6 : 3.4, defaultStartSec: 0.2 };
 }
 
@@ -676,8 +676,8 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
       orderedScenes,
       textTimingMode: isTransform ? "full_scene" : smartPreset.textTimingMode,
       enableTextFadeIn: true,
-      textPreset: smartPreset.textPreset,
-      textPosition: smartPreset.textPosition,
+      textPreset: lookbookCfg ? "tiktok_pill" : smartPreset.textPreset,
+      textPosition: lookbookCfg ? "top" : smartPreset.textPosition,
       enableWatermark: true,
       watermarkText: "Xu 1m67 Phối Đồ ↓",
       enableBrandLogo: true,

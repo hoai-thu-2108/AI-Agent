@@ -1,5 +1,8 @@
 import { getScenarioMeta } from "@/lib/concept-library";
-import { buildRef40IngredientsVeoPrompt } from "@/lib/lookbook-prompt";
+import {
+  buildRef40IngredientsVeoPrompt,
+  softenGlassSkinDirective,
+} from "@/lib/lookbook-prompt";
 import {
   ASMR_FOLEY_PROMPTS,
   VIETNAMESE_LIP_SYNC_DIRECTIVE,
@@ -260,7 +263,7 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
     );
   } else {
     audioSectionLines.push(
-      `- STRICT CLOSED-LIP LOCK: Her lips remain naturally closed in a relaxed, authentic smile throughout all ${clipSec} seconds — strictly NO talking, NO mouth opening, NO lip movement, NO singing, zero spoken dialogue.`
+      `- SILENT PERFORMANCE LOCK (0% SPEECH, FULL NATURAL EXPRESSION): Strictly NO talking, NO speaking, NO singing, zero spoken dialogue — while facial expressions (bright open smiles, playful pouts, cool chic neutrality, half-smirks, winks, natural micro-movements) follow Section 5's exact acting cue freely without freezing her mouth into one identical smile.`
     );
     audioSectionLines.push(
       asmrText
@@ -271,7 +274,7 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
 
   audioSectionLines.push(
     `- STRICT AUDIO RULE: 0% background music (BGM) — post-production adds music separately.`,
-    `- ANTI-AI REALISM & QUALITY LOCK: Authentic 9:16 vertical smartphone/35mm UGC daylight look, realistic skin micro-texture (ZERO plastic/waxy skin), true fabric creases and grounded floor contact shadows, smooth natural motion, ZERO garment morphing, ZERO hemline/tail length drift, ZERO flickering, ZERO text overlays, ZERO watermarks.`
+    `- ANTI-AI REALISM & SKIN LOCK: Authentic 9:16 vertical smartphone/35mm UGC daylight look, realistic skin micro-texture uniformly matched across face, neck, arms, and legs (ZERO plastic/waxy/porcelain skin, ZERO overexposed bleached whitewash), true fabric creases and grounded floor contact shadows, smooth natural motion, ZERO garment morphing, ZERO hemline/tail length drift, ZERO flickering, ZERO text overlays, ZERO watermarks.`
   );
 
   return [
@@ -312,11 +315,17 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
     `=== 3. KOC IDENTITY, MAKEUP, HAIR & NAILS LOCK ===`,
     `- Subject: The exact 21-year-old Vietnamese woman from Frame 1 (${heightCm}cm / ${weightKg}kg, slender natural proportions, 100% identical face and body).`,
     params.characterDna?.trim() ? `- Character DNA: ${params.characterDna.trim()}` : null,
-    `- Makeup (${activeMakeup?.name || "Natural"}): ${activeMakeup?.englishDirective || "Minimal fresh natural makeup"}`,
+    `- Makeup (${activeMakeup?.name || "Natural"}): ${softenGlassSkinDirective(activeMakeup?.englishDirective) || "Minimal fresh natural makeup"}`,
     `- Hairstyle (${activeHair?.name || "Straight"}): ${activeHair?.englishDirective || "Long straight jet-black hair with wispy see-through bangs"}`,
     `- Nails: ${nailDirective}`,
     ``,
-    getActingModeVeoDirective(effectiveActingMode, lookbookConfig?.templateId ?? null),
+    getActingModeVeoDirective(
+      effectiveActingMode,
+      lookbookConfig?.templateId ?? null,
+      isLookbookScene && effectiveActingMode === "expressive_anti_ai"
+        ? { compactForScene: true, sceneExpression: scene.expressionAndGaze }
+        : undefined
+    ),
     ``,
     `=== 4. ENVIRONMENT, LIGHTING & CAMERA LOCK ===`,
     `- Environment: ${environmentLock}`,

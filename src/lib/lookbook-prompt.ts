@@ -25,6 +25,25 @@ export function stripWardrobePositionTag(text?: string | null): string {
     .trim();
 }
 
+/**
+ * Softens "luminous glass skin" keywords in makeup presets so image/video models
+ * preserve realistic pores & warm skin undertone instead of triggering bleached
+ * porcelain/Douyin beauty-filter whitewash.
+ */
+export function softenGlassSkinDirective(directive?: string | null): string {
+  const raw = (directive ?? "").trim();
+  if (!raw) return "";
+  return raw
+    .replace(
+      /\bluminous\s+glass[- ]skin\s+base\b/gi,
+      "healthy natural dewy skin finish with visible micro-texture (never overexposed, bleached, or porcelain-plastic)"
+    )
+    .replace(
+      /\bglass[- ]skin\b/gi,
+      "healthy natural dewy skin with realistic pores and warm undertone"
+    );
+}
+
 export function buildConciseQaFixDirectives(
   qaReport?: TryOnQaReport | null
 ): string[] {
@@ -206,16 +225,18 @@ export function buildLookbookFlowImagePrompt(
     `=== GOOGLE FLOW 4-IMAGE REFERENCE CHECKLIST (SC-0${scene.sceneNumber} · ${scene.title}) ===`,
     ...refChecklist,
     ``,
-    `=== NON-NEGOTIABLE 100% EXACT KOC FACE IDENTITY, HAIR, MAKEUP & NAILS LOCK (HIGHEST PRIORITY) ===`,
-    `- EXACT FACE LOCK (ZERO DRIFT): The woman in the output MUST be a 100% IDENTICAL, unmistakable match to Reference 1 (KOC Face Lock) and Reference 2 (${heightCm}cm / ${weightKg}kg). Preserve verbatim her EXACT eye shape, eyelid fold, eyebrow arch, nose bridge & tip, lip shape & fullness, cheekbone & jawline contour, chin, fair rosy skin undertone, and hairline.`,
-    `- STRICTLY FORBIDDEN: Do NOT generate a generic AI Vietnamese face, do NOT alter or beauty-filter her facial bone structure, and STRICTLY IGNORE & DISCARD the head, face, identity, hairstyle, and body of any model shown in Reference 4 (Outfit photo) or Reference 3 (Room Anchor). Transfer ONLY the garments, footwear, bags, AND every visible hair accessory (hair clips, bows, floral pins, headbands) & jewelry (rings, necklaces, earrings, bracelets) from Reference 4 onto Xu's exact face, hairstyle & body from Reference 1 & 2.`,
+    `=== NON-NEGOTIABLE 100% EXACT KOC FACE IDENTITY, PROPORTIONS, SKIN, HAIR, MAKEUP & NAILS LOCK (HIGHEST PRIORITY) ===`,
+    `- EXACT FACE LOCK (ZERO DRIFT): The woman in the output MUST be a 100% IDENTICAL, unmistakable match to Reference 1 (KOC Face Lock) and Reference 2 (${heightCm}cm / ${weightKg}kg). Preserve verbatim her EXACT eye shape, eyelid fold, eyebrow arch, nose bridge & tip, lip shape & fullness, cheekbone & jawline contour, chin, and hairline.`,
+    `- EXACT HEAD-TO-BODY & SLENDER FIGURE LOCK (~7.5 HEAD RATIO): Keep a small, delicate head strictly proportional to her tall slender ${heightCm}cm / ${weightKg}kg fashion-model frame (~7.5 head-to-body ratio), delicate narrow shoulders, slender arms, slim cinched waist, and long straight well-proportioned legs — NEVER enlarge her head from the close-up face reference, and NEVER shorten her legs or thicken her frame under ruffled/tiered dresses.`,
+    `- NATURAL REALISTIC SKIN TONE & TEXTURE LOCK: Preserve 100% of Xu's authentic warm-rosy natural skin tone from Reference 1 & Reference 2 UNIFORMLY matched across face, neck, arms, knees, and legs — realistic fine skin micro-texture, natural joint creases, and true room shadows. STRICTLY FORBIDDEN: bleached/overexposed pale whitewash, porcelain/plastic/airbrushed AI skin, Douyin whitening filter, or copying the overly whitened skin tone of any model in Reference 4 (Outfit photo).`,
+    `- STRICTLY FORBIDDEN: Do NOT generate a generic AI Vietnamese face, do NOT alter or beauty-filter her facial bone structure, and STRICTLY IGNORE & DISCARD the head, face, identity, hairstyle, skin tone, and body of any model shown in Reference 4 (Outfit photo) or Reference 3 (Room Anchor). Transfer ONLY the garments, footwear, bags, AND every visible hair accessory (hair clips, bows, floral pins, headbands) & jewelry (rings, necklaces, earrings, bracelets) from Reference 4 onto Xu's exact face, hairstyle & body from Reference 1 & 2.`,
     characterDna
       ? `- Character DNA (facial bone structure & body proportions ONLY): ${characterDna}`
       : null,
     faceRef.isMakeupRef
       ? `- MAKEUP & HAIR LOCK (MATCH REFERENCE 1 MAKEUP + APPLY REQUIRED HAIRSTYLE):`
       : `- REQUIRED MAKEUP & HAIR OVERRIDE (SUPERSEDES ANY BARE-FACE / NO-MAKEUP LOOK IN REFERENCE 1 OR CHARACTER DNA):`,
-    `  * Makeup (${makeupMeta?.name}): ${makeupMeta?.englishDirective}`,
+    `  * Makeup (${makeupMeta?.name}): ${softenGlassSkinDirective(makeupMeta?.englishDirective)}`,
     `  * Hairstyle (${hairMeta?.name}): ${hairMeta?.englishDirective}`,
     `  * Nails: ${nailDirective}`,
     ``,
@@ -233,7 +254,7 @@ export function buildLookbookFlowImagePrompt(
       ? `- Expression & Eye Gaze: ${scene.expressionAndGaze}`
       : `- Expression & Eye Gaze: Bright lively eyes, warm relaxed closed-lip smile, gentle natural ±5° head tilt (NEVER blank deadpan expression).`,
     !isIntro
-      ? `- ANTI-STIFFNESS & NATURAL CANDID POSE (CRITICAL — DO NOT CLONE PASSPORT/MANNEQUIN STANCE): Keep Xu's exact facial identity and centered floor spot, but DO NOT copy the stiff straight-on standing pose or blank neutral face from Reference 1 & 2. Pose her NATURALLY like a real candid fashion KOC: relaxed contrapposto weight shift (one foot slightly forward, soft shoulder line), natural asymmetric hand placement (one hand lightly resting on hip/pocket/bag strap/skirt hem or gently tucking hair), bright lively eyes, and a warm effortless closed-lip smile.${isLook1 ? " Look 1 Room Anchor locks ONLY the room architecture, camera tripod distance & lighting — NEVER a stiff frozen body." : ""}`
+      ? `- ANTI-STIFFNESS & NATURAL CANDID POSE (CRITICAL — DO NOT CLONE PASSPORT/MANNEQUIN STANCE): Keep Xu's exact facial identity and centered floor spot, but DO NOT copy a stiff straight-on standing pose or blank neutral face. Pose her NATURALLY like a real candid fashion KOC: relaxed contrapposto weight shift (one foot slightly forward, soft shoulder line), natural asymmetric hand placement (one hand lightly resting on hip/pocket/bag strap/skirt hem or gently tucking hair), ${scene.expressionAndGaze?.trim() ? "and express THIS scene's exact Expression & Eye Gaze above (NEVER force a generic identical smile across all Looks)" : "bright lively eyes, and a warm effortless smile"}.${isLook1 ? " Look 1 Room Anchor locks ONLY the room architecture, camera tripod distance & lighting — NEVER a stiff frozen body." : ""}`
       : null,
     !isLook1 && roomAnchorUrl
       ? `- ROOM ANCHOR LOCK (CRITICAL): Preserve 100% IDENTICAL walls, dark walnut floor, door/furniture, camera distance, and directional daylight from Reference 3 (Look 1 Room Anchor) so outfit match-cuts seamlessly.`

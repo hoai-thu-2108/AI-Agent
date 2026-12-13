@@ -130,10 +130,10 @@ RULES:
    - "colorTags": 2-4 main Vietnamese color tags.
    - "styleTags": 2-3 Vietnamese vibe/occasion tags.
    - "englishVisualLock": DETAILED 65-85 word English garment lock starting with "[<positionLabel>] " describing EVERY key piece with high visual precision so an AI Try-on generator reproduces ONLY this exact set without guessing:
-     * Dress / Top / Outerwear: exact neckline (square, sweetheart, off-the-shoulder, ruffled collar), straps or sleeve style, bodice details (corset lacing, 3D floral appliqués, bows, buttons, seams), exact color undertone (pure bright white vs warm cream/ivory).
-     * Skirt / Bottom: silhouette, number of ruffle tiers or pleat style, lace/floral embroidery density, hemline length (mid-thigh, above-knee, midi).
-     * Socks & Footwear: sock height, lace trims/bows/stripes/leg warmers, exact shoe silhouette (platform sneakers, chunky loafers, Mary Janes), sole height, laces/buckles/hardware color.
-     * Bags, Hair Accessories & Jewelry (DO NOT MISS): bag shape/color/charm, AND every visible hair accessory (hair clips, ribbon bows, floral hairpins, headbands) and jewelry piece (rings, necklaces/chokers, earrings, bracelets) shown in this outfit.`,
+     * Dress / Top / Outerwear: exact neckline (square, sweetheart, off-the-shoulder, ruffled collar), strap thickness & sleeve style (e.g., thin spaghetti straps vs wide straps, sleeveless, puff sleeves), bodice & surface texture (fine vertical ribbed knit, corset lacing with cinched boned waist, 3D floral appliqués, bodice embroidery, vertical front ruffles vs collar-only ruffles, buttons), exact color undertone separating pure bright white from warm cream/ivory.
+     * Skirt / Bottom: silhouette & structure (structured crisp flared pleats vs soft flowing drape), number of ruffle tiers, lace/floral embroidery density, exact hemline length (mid-thigh, above-knee, midi).
+     * Socks & Footwear: exact sock color (pure white vs cream), height, lace trims/bows/stripes/leg warmers, exact shoe silhouette (platform sneakers, chunky loafers, Mary Janes), sole height, laces/buckles/hardware color.
+     * Bags, Hair Accessories, Eyewear & Jewelry (DO NOT MISS): bag shape, surface finish (explicitly specify unbranded smooth matte leather vs quilted leather to prevent hallucinated designer logos), charm details, AND every visible sunglasses/eyewear, hair accessory (hair clips, ribbon bows, floral hairpins, headbands), and jewelry piece (rings, necklaces/chokers, earrings, bracelets).`,
                 },
                 {
                   type: "image",

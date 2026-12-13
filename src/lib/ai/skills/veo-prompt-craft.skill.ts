@@ -21,7 +21,12 @@ export const ANTI_AI_EXPRESSIVE_BANK = `=== ANTI-AI EXPRESSIVE ACTING & FINGER C
 
 export function getActingModeVeoDirective(
   actingMode?: ActingMode | null,
-  templateId?: LookbookTemplateId | null
+  templateId?: LookbookTemplateId | null,
+  options?: {
+    /** When true, emits a lean 2-line scene-specific directive instead of the 180-word full bank (prevents Veo 3 prompt dilution) */
+    compactForScene?: boolean;
+    sceneExpression?: string | null;
+  }
 ): string {
   if (actingMode === "template_clone" && templateId && templateId in LOOKBOOK_BLUEPRINTS) {
     const bp = LOOKBOOK_BLUEPRINTS[templateId];
@@ -29,6 +34,14 @@ export function getActingModeVeoDirective(
 Strictly replicate the exact gaze transitions, micro-expressions, posture cadence, and finger movements of ${bp.creatorHandle} (${bp.blueprintVersion}):
 ${bp.templateCloneDirective}
 Keep finger anatomy 100% relaxed and flexible (zero stiff frozen hands, zero robotic camera-locked stare).`;
+  }
+  if (options?.compactForScene) {
+    const exprCue = options.sceneExpression?.trim()
+      ? `Target scene expression & gaze: ${options.sceneExpression.trim()}.`
+      : "Follow the exact two-beat expression shift and physical action in Section 5.";
+    return `=== ACTING MODE: EXPRESSIVE ANTI-AI (SCENE-LOCKED — ZERO ROBOTIC FREEZE) ===
+- ${exprCue}
+- Keep fingers softly curved and naturally flexible (zero stiff mittens), eye blinking organic, and strictly avoid holding a frozen identical half-smile across the clip.`;
   }
   return ANTI_AI_EXPRESSIVE_BANK;
 }
@@ -82,25 +95,25 @@ function buildRefMovementLibraryBlock(
 
   const productInteractionBank =
     category === "dress"
-      ? `- Product Interactions (Dress — from 36 refs): controlled 35–55° waist/skirt sway keeping hemline 100% locked (ref-12); subtle forward-lean shoulder/neckline stability check (ref-37); fingertips tracing waistline/corset/pleats (ref-03, 36); sweeping long hair to one side to reveal neckline/back strap (ref-23); natural seated hem-smoothing reflex (ref-24); smooth Self-Zoom stepping closer to show weave/lace (ref-12, 36).`
+      ? `- Product Interactions (Dress — from 39 refs): light two-finger skirt-hem lift & float letting ruffles/pleats sway with exact hemline locked (ref-11, 14, 16); controlled 35–55° waist/skirt turn (ref-12); adjusting off-the-shoulder/neckline edge neatly (ref-20, 21); fingertips tracing waistline/corset/pleats & pausing on lace detail (ref-03, 36); sweeping long hair to one side to reveal neckline/back strap (ref-23); natural seated hem-smoothing reflex (ref-24); smooth Self-Zoom stepping closer to show weave/lace (ref-12, 36).`
       : category === "footwear"
-        ? `- Product Interactions (Footwear — from 36 refs): grounded 2-step walk with crisp floor shadows; seated cafe POV subtle ankle-tilt & heel-lift showing toe box & straps (ref-06, 08); playful single-heel lift back ("co 1 chân sau") revealing chunky sole/heel silhouette (ref-07, 21); light rhythmic toe-tap on walnut floor (ref-37).`
-        : `- Product Interactions (Clothing — from 36 refs): gently pinching/stretching sleeve or hem slightly closer to camera to prove fabric quality (ref-05); smoothing lapel/collar or adjusting cuff/button (ref-17, 20); casual hand-in-pocket contrapposto stance (ref-20, 23); 3/4 turn smoothing side seam to prove true fit & exact length (ref-02, 04).`;
+        ? `- Product Interactions (Footwear — from 39 refs): grounded 2-step walk with crisp floor shadows; playful toe-point & light rhythmic heel-tap on walnut floor (ref-37); seated cafe POV subtle ankle-tilt & heel-lift showing toe box & straps (ref-06, 08); playful single-heel lift back ("co 1 chân sau") revealing chunky sole/heel silhouette (ref-07, 21).`
+        : `- Product Interactions (Clothing — from 39 refs): opening arms 30° to show fit & waist gap (ref-02, 15); gently pinching/stretching sleeve or hem closer to camera to prove fabric quality (ref-05); adjusting collar/cuff/strap once then releasing naturally (ref-17, 20); casual hands-in-pocket contrapposto stance (ref-20, 23); 3/4 turn smoothing side seam & pausing to inspect stitching (ref-02, 04).`;
 
   const expressionBank = isUpbeatOrDanceFriendly
-    ? `- Expressions & Micro-Expressions (Upbeat/Playful — from 36 refs): playful nose-scrunch smile ("nhăn mũi cười", ref-16), subtle single-eye wink (ref-16), bright eye-smile switching to chic poised gaze ("2 thái cực thần thái", ref-37), chin-tilt smirk on beat trigger (ref-11), warm over-shoulder grin (ref-04, 23).`
+    ? `- Expressions & Micro-Expressions (Upbeat/Playful — from 39 refs): playful nose-scrunch smile (ref-16), subtle single-eye wink (ref-16), tiny single-cheek puff or lip-pout, playful side-eye into bright open-tooth smile, sharp focus squint + chin tilt on beat trigger (ref-11, 18), two-contrast shift (cool chic ↔ crescent eye-smile, ref-37), warm over-shoulder grin (ref-04, 23).`
     : isEditorial
-      ? `- Expressions & Micro-Expressions (Editorial/Minimalist — from 36 refs): serene candid side-glance before locking eyes with camera (ref-23, 24), soft relaxed gaze down at fabric detail for 1–2s then warm confident smile (ref-05, 15), chic High-Fashion poise switching to friendly warm smile (ref-37), slow natural eye blink & over-shoulder smile outro (ref-04, 12).`
-      : `- Expressions & Micro-Expressions (Natural UGC — from 36 refs): friendly bestie eye-smile with gentle head tilt (ref-05, 36), brief downward glance at garment detail while touching fabric (ref-15, 24), subtle eyebrow raise on key point, warm relaxed closing smile (ref-04, 23).`;
+      ? `- Expressions & Micro-Expressions (Editorial/Minimalist — from 39 refs): dreamy off-camera gaze locking lens at key beat (ref-04, 23, 24), relaxed parted-lips editorial breath + 6° chin-up tilt, soft gaze down at fabric with gentle lip press then warm confident smile (ref-05, 15), chic High-Fashion poise switching to friendly warm smile (ref-37), slow natural double-blink & over-shoulder smile outro (ref-04, 12).`
+      : `- Expressions & Micro-Expressions (Natural UGC — from 39 refs): realistic situational reactions (considering fit in mirror, discovering a crisp seam/button detail, quiet satisfaction nod after adjusting, smiling then softening naturally, honest hesitant lip press), friendly bestie eye-smile with gentle head tilt (ref-05, 36), subtle eyebrow raise on key point (ref-02, 03, 14).`;
 
   const gestureAndDanceBank = isUpbeatOrDanceFriendly
-    ? `- Gestures, Beat-Synced Groove & Hand-Dance (Veo-Safe — from ref-09, 11, 14, 15, 16, 25, 29):
-     * Body Groove: subtle alternating shoulder bounce, light rhythmic knee-dip / weight-shift groove on beat (ref-09, 17, 29), playful slight side-heel pop or mini step-tap (ref-11, 16, 29) — always slightly asymmetric and natural, NEVER stiff robotic loops.
-     * Hand-Dance & Beat Triggers: crisp index-finger point toward camera on beat-drop (ref-11), light finger-snap at chest (ref-15), graceful open-palm push left/right on micro-beat (ref-29), cute palms framing chin ("pose hoa nở") or light fingertip tap near cheek (ref-16), warm closing wave or gentle hand-toward-lens transition (ref-04, 25, 37), subtle air-kiss outro (ref-07).
-     * Veo 3 Finger-Safety Rule: keep hand-dance motions smooth and moderate speed, never rapidly crossing fingers over face so anatomy stays 100% clean.`
-    : `- Gestures & Silhouette Poses (Editorial / UGC — from ref-02, 04, 05, 12, 17, 20, 23):
-     * Silhouette Poses: one hand casually resting on hip to show waist silhouette (ref-02, 15), relaxed asymmetric contrapposto, smooth 2-step Self-Zoom closer to lens (ref-12), 3/4 turn with over-the-shoulder glance (ref-04, 12), warm friendly mini-wave or subtle nod outro (ref-04, 05).
-     * Conversational / Info Gestures: open-palm relaxed explanation, fingertips lightly indicating collar/waist/fabric while speaking (ref-05, 36).`;
+    ? `- Gestures, Beat-Synced Groove & Hand-Dance (Veo-Safe — from ref-02, 04, 09, 11, 14, 15, 16, 17, 25, 29, 32):
+     * Body Groove: gentle left-to-right hip sway, playful ~10° forward lean, subtle alternating shoulder bounce + micro chin-nod on beat (ref-09, 17, 29), cute inward knee-tilt or playful toe-point/side-heel lift (ref-11, 16, 29) — always slightly asymmetric and natural, NEVER stiff robotic loops.
+     * Hand-Dance & Info Triggers: index-finger pointing upward toward top-frame occasion text (ref-02, 17), crisp index-finger point toward camera on beat-drop (ref-11), light finger-snap at chest (ref-15), graceful open-palm push left/right (ref-29), cute palms framing chin ("pose hoa nở") or fingertip tap near cheek (ref-16), mini finger-heart / thumbs-up (ref-05, 15, 17), warm closing wave or subtle air-kiss outro (ref-04, 07, 25).
+     * Veo 3 Finger-Safety Rule: keep hand motions smooth and moderate speed, never rapidly crossing fingers over face/mouth so anatomy stays 100% clean.`
+    : `- Gestures & Natural Transitions (Editorial / UGC — from ref-02, 04, 05, 12, 17, 20, 23):
+     * Silhouette & Transition Poses: step-and-settle standing leg weight shift, eye-then-head-then-shoulder turn when called, one hand casually resting on hip (ref-02, 15), arms open 30° silhouette reveal, smooth 2-step Self-Zoom closer to lens (ref-12), 3/4 turn with over-the-shoulder glance (ref-04, 12), warm friendly mini-wave or subtle nod outro (ref-04, 05).
+     * Conversational / Talking-Head Gestures: open relaxed palm below chin height near lower frame edge (NEVER crossing mouth), fingertips lightly pausing on collar/waist/seam while inspecting (ref-05, 36).`;
 
   const scenarioMicroActions =
     scenario === "cafe"

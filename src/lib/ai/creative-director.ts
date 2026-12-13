@@ -3,6 +3,11 @@ import { z } from "zod";
 import { AI_MODELS, getGoogleProvider, runWithModelFallback } from "./clients";
 import { getVeoPromptCraftSkill, getViralHookPacingSkill } from "./skills";
 import {
+  assignCampaignChoreographyPlan,
+  formatAssignedChoreographyPromptBlock,
+} from "./expression-choreography-bank";
+import { softenGlassSkinDirective } from "@/lib/lookbook-prompt";
+import {
   getCreativeStyleMeta,
   getScenarioMeta,
   getViralPlaybookMeta,
@@ -282,6 +287,32 @@ export async function generateStructuredVideoBrief(params: {
 
   const perModelTimeoutMs = effectiveSceneCount >= 5 ? 28_000 : 22_000;
 
+  const reviewOutfitText = [
+    params.productName,
+    params.analysis.englishProductLockPrompt,
+    ...(params.stylingItems ?? []).map((s) => `${s.name} ${s.englishVisualLock}`),
+  ].join(" ");
+  const reviewChoreographyPlan = assignCampaignChoreographyPlan({
+    templateId: null,
+    deliveryMode,
+    category: params.category,
+    scenes: Array.from({ length: effectiveSceneCount }, (_, idx) => {
+      const isTalkingScene =
+        deliveryMode === "veo_talking_head" &&
+        (idx === 0 || (effectiveSceneCount >= 3 && idx === effectiveSceneCount - 1));
+      return {
+        sceneNumber: idx + 1,
+        speakingMode: isTalkingScene ? "veo_lip_sync" : "silent_broll",
+        outfitText: reviewOutfitText,
+        isCloseOrMedium: isTalkingScene || idx === 1,
+      };
+    }),
+  });
+  const reviewChoreographyBlock = formatAssignedChoreographyPromptBlock(
+    reviewChoreographyPlan,
+    null
+  );
+
   const { object } = await runWithModelFallback(
     AI_MODELS.creative,
     (modelId, signal) =>
@@ -305,7 +336,7 @@ Nhiệm vụ của bạn là lập một **Multimodal Production Video Brief** h
 - Tên KOC: ${params.kocName}
 - Chỉ số thật KHÓA CỨNG: **${heightText} (${heightCm}cm) – ${weightKg}kg** (CẤM TUYỆT ĐỐI viết sai thành 1m52 / 1m55 / nấm lùn!)
 - Phong cách giọng nói / văn phong KOC: ${params.voiceStyle || "Nữ Hà Nội 21 tuổi tự nhiên, gần gũi, chân thật kiểu review thời trang"}
-- Makeup Preset Lock: ${params.makeupDirective || "Minimal fresh natural makeup"}
+- Makeup Preset Lock: ${softenGlassSkinDirective(params.makeupDirective) || "Minimal fresh natural makeup"}
 - Hair Style Preset Lock: ${params.hairDirective || "Long straight jet-black hair with wispy see-through bangs"}
 - Character DNA (PHẢI giữ nguyên 100% trong mọi imagePrompt và veoVideoPrompt):
 ${params.characterDna}
@@ -350,6 +381,7 @@ ${beatChoreographyBlock}
      * Cảnh 4s: viết rõ \`0-1.5s:\` ... \`1.5-3s:\` ... \`3-4s:\` ... (hoặc \`0-2s:\` ... \`2-4s:\` ...).
 3. ĐA DẠNG TƯ THẾ, HÀNH ĐỘNG & KHÓA NỀN 100%:
 ${UNIVERSAL_POSE_DIVERSITY_BLOCK}
+${reviewChoreographyBlock ? `\n${reviewChoreographyBlock}\n` : ""}
 4. KHÓA BỐI CẢNH THỐNG NHẤT & PHÂN BỔ ĐÚNG ${effectiveSceneCount} CẢNH:
    - Mọi cảnh PHẢI giữ **cùng 1 không gian thống nhất** (${params.backgroundLabel ? `exact locked reference background "${params.backgroundLabel}"` : scenarioMeta.label}), KHÔNG đổi sang phòng/quán khác.
    ${sceneAllocationGuide}

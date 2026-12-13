@@ -13,6 +13,14 @@ import {
 import { AI_MODELS, getGoogleProvider, runWithModelFallback } from "@/lib/ai/clients";
 import { getActingModeVeoDirective } from "@/lib/ai/skills/veo-prompt-craft.skill";
 import {
+  assignCampaignChoreographyPlan,
+  formatAssignedChoreographyPromptBlock,
+} from "@/lib/ai/expression-choreography-bank";
+import {
+  softenGlassSkinDirective,
+  stripWardrobePositionTag,
+} from "@/lib/lookbook-prompt";
+import {
   LOOKBOOK_BLUEPRINTS,
   buildIntroBundlePromptDirective,
   checkLookbookRegenerateBlocked,
@@ -208,6 +216,27 @@ export async function POST(request: Request) {
       : "";
 
     const actingDirective = getActingModeVeoDirective(actingMode, templateId);
+    const choreographyPlan =
+      actingMode === "expressive_anti_ai"
+        ? assignCampaignChoreographyPlan({
+            templateId,
+            deliveryMode: "visual_music_only",
+            category: "dress",
+            scenes: Array.from({ length: totalScenes }, (_, idx) => {
+              const isIntroSc = includeIntroBundle && idx === 0;
+              const sObj = isIntroSc ? null : orderedSets[includeIntroBundle ? idx - 1 : idx];
+              return {
+                sceneNumber: idx + 1,
+                isIntro: isIntroSc,
+                outfitText: sObj ? `${sObj.name} ${sObj.englishVisualLock}` : "",
+              };
+            }),
+          })
+        : [];
+    const choreographyPlanBlock = formatAssignedChoreographyPromptBlock(
+      choreographyPlan,
+      templateId
+    );
     const postRawMakeups = filterCleanMakeupPresets(koc.makeupPresets);
     const postAvailableMakeups = postRawMakeups.some((m) => m.id === "bare_face")
       ? postRawMakeups
@@ -232,7 +261,7 @@ Design a high-retention **Multi-Set Try-On Haul / Lookbook** vertical 9:16 story
 === KOC, NAILS & FIXED ROOM LOCK ===
 - KOC: ${koc.name} (${heightText} / ${weightKg}kg) — NEVER mention 1m5x or "nấm lùn".
 - Character DNA (bone structure & proportions ONLY): ${koc.characterDna}
-- REQUIRED Makeup for Look scenes (${activeMakeupMeta?.name}): ${activeMakeupMeta?.englishDirective} (SUPERSEDES any bare-face/no-makeup in Character DNA; Intro scene uses bare face)
+- REQUIRED Makeup for Look scenes (${activeMakeupMeta?.name}): ${softenGlassSkinDirective(activeMakeupMeta?.englishDirective)} (SUPERSEDES any bare-face/no-makeup in Character DNA; Intro scene uses bare face)
 - REQUIRED Hairstyle (${activeHairMeta?.name}): ${activeHairMeta?.englishDirective}
 - Nails Lock: ${nailDirective}
 - Locked Background Room (IDENTICAL across ALL scenes): "${resolvedBgLabel}" — stationary vertical 9:16 camera, exact same walls, dark walnut floor, lighting, and framing across every scene.
@@ -245,6 +274,7 @@ ${bp.templateCloneDirective}
 
 === ACTING & EXPRESSION DIRECTIVE ===
 ${actingDirective}
+${choreographyPlanBlock ? `\n${choreographyPlanBlock}\n` : ""}
 
 ${introDirective ? `=== INTRO SCENE SC-01 DIRECTIVE (BARE FACE + ZERO FLOATING HANGERS) ===\n${introDirective}\n` : ""}
 === HOOK & STYLE DIRECTIVE ===
@@ -254,10 +284,10 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
 - EXACT Total Scenes: **${totalScenes}** scenes (${includeIntroBundle ? `SC-01 = Intro Bundle Tease (${introStyle}), then SC-02..SC-0${totalScenes} = Look 1..Look ${orderedSets.length}` : `SC-01..SC-0${totalScenes} = Look 1..Look ${orderedSets.length}`}).
 
 === MANDATORY SCENE RULES (STRICT >98% BLUEPRINT COMPLIANCE) ===
-1. Delivery Mode is **visual_music_only**: ZERO spoken dialogue, lips closed/relaxed natural expression, ZERO BGM inside Veo 3 prompts.
+1. Delivery Mode is **visual_music_only**: ZERO spoken dialogue, ZERO talking/singing, ZERO BGM inside Veo 3 prompts — allow natural varied expressions (bright open smiles, playful pouts, cool editorial neutrality, half-smirks, winks) freely per scene.
 2. Each Look scene MUST embed ONLY the EXACT \`English Visual Lock\` of its assigned outfit set (ZERO bleed from other Looks).
-3. Set \`durationSec\` = ${bp.clipDurationSec} for EVERY scene and include the exact 3-beat second-by-second timeline matching ${bp.blueprintVersion} in every \`veoVideoPrompt\`.
-4. **LOOK 1 (ROOM ANCHOR) ANTI-STIFFNESS RULE (CRITICAL):** Look 1 anchors ONLY the room architecture, lighting, and tripod camera distance — NEVER a stiff straight-on mannequin/ID-photo pose or blank deadpan face! For Look 1's \`imagePrompt\`, \`actionDescription\`, and \`expressionAndGaze\`, ALWAYS direct KOC Xu into a relaxed, candid contrapposto stance (subtle weight shift on one leg, soft asymmetric hand gesture like lightly resting on hip/bag/hem or tucking hair, gentle ±6° head tilt, bright lively eyes, and a warm genuine closed-lip smile) so Look 1 feels just as natural and alive on video as Looks 2..N.
+3. Set \`durationSec\` = ${bp.targetLookSec} (target kept duration >=85% of ${bp.clipDurationSec}s clip) for EVERY Look scene and include the exact 3-beat second-by-second timeline matching ${bp.blueprintVersion} in every \`veoVideoPrompt\`.
+4. **LOOK 1 (ROOM ANCHOR) ANTI-STIFFNESS RULE (CRITICAL):** Look 1 anchors ONLY the room architecture, lighting, and tripod camera distance — NEVER a stiff straight-on mannequin/ID-photo pose or blank deadpan face! For Look 1's \`imagePrompt\`, \`actionDescription\`, and \`expressionAndGaze\`, ALWAYS direct KOC Xu into a relaxed, candid contrapposto stance expressing Look 1's assigned unique expression (NOT a generic identical smile across all Looks).
 5. Keep all Vietnamese text natural, Gen-Z Hanoi anti-hype (NO "siêu phẩm", "xin chào mọi người", "không thể bỏ qua").`,
         }),
       { label: "Agent03-LookbookMultiSet", perModelTimeoutMs: 18_000, totalBudgetMs: 45_000 }
@@ -680,11 +710,32 @@ export async function PATCH(request: Request) {
       ? buildIntroBundlePromptDirective({ introStyle, setCount: stylingSets.length, colorSummary })
       : "";
     const actingDirective = getActingModeVeoDirective(actingMode, mergedTemplateId);
+    const patchChoreographyPlan =
+      actingMode === "expressive_anti_ai"
+        ? assignCampaignChoreographyPlan({
+            templateId: mergedTemplateId,
+            deliveryMode: "visual_music_only",
+            category: product.category || "dress",
+            scenes: Array.from({ length: totalScenes }, (_, idx) => {
+              const isIntroSc = includeIntroBundle && idx === 0;
+              const sObj = isIntroSc ? null : stylingSets[includeIntroBundle ? idx - 1 : idx];
+              return {
+                sceneNumber: idx + 1,
+                isIntro: isIntroSc,
+                outfitText: sObj ? `${sObj.name} ${sObj.englishVisualLock}` : "",
+              };
+            }),
+          })
+        : [];
+    const patchChoreographyBlock = formatAssignedChoreographyPromptBlock(
+      patchChoreographyPlan,
+      mergedTemplateId
+    );
 
     const setsManifest = stylingSets
       .map(
         (s, idx) =>
-          `Look ${idx + 1} [wardrobeItemId=${s.wardrobeItemId ?? idx + 1}]: "${s.name}" | English Visual Lock: "${s.englishVisualLock}"`
+          `Look ${idx + 1} [wardrobeItemId=${s.wardrobeItemId ?? idx + 1}]: "${s.name}" | English Visual Lock: "${stripWardrobePositionTag(s.englishVisualLock)}"`
       )
       .join("\n");
 
@@ -700,7 +751,7 @@ export async function PATCH(request: Request) {
           prompt: `You are Agent 03 — Viral TikTok Fashion Lookbook Director for Vietnamese KOC "${koc.name}" (${heightText} / ${weightKg}kg).
 Regenerate the complete **${totalScenes}-scene** vertical 9:16 Lookbook storyboard strictly conforming to Blueprint **${bp.blueprintVersion}** (${bp.creatorHandle}).
 - Character DNA (bone structure & proportions ONLY): ${koc.characterDna}
-- REQUIRED Makeup for Look scenes (${activeMakeupMeta?.name}): ${activeMakeupMeta?.englishDirective} (SUPERSEDES any bare-face/no-makeup in Character DNA; Intro scene uses bare face)
+- REQUIRED Makeup for Look scenes (${activeMakeupMeta?.name}): ${softenGlassSkinDirective(activeMakeupMeta?.englishDirective)} (SUPERSEDES any bare-face/no-makeup in Character DNA; Intro scene uses bare face)
 - REQUIRED Hairstyle (${activeHairMeta?.name}): ${activeHairMeta?.englishDirective}
 - Nails Lock: ${nailDirective}
 - Locked Room: "${resolvedBgLabel}"
@@ -710,9 +761,9 @@ ${setsManifest}
 ${bp.templateCloneDirective}
 - Acting Mode:
 ${actingDirective}
-${introDirective ? `- Intro SC-01:\n${introDirective}` : ""}
+${patchChoreographyBlock ? `\n${patchChoreographyBlock}\n` : ""}${introDirective ? `- Intro SC-01:\n${introDirective}` : ""}
 - Hook Theme: ${HOOK_THEME_DIRECTIVES[hookTheme]}
-- Mode: visual_music_only (0% speech, closed lips, 0% BGM).
+- Mode: visual_music_only (0% speech, natural varied expressions per assigned plan, 0% BGM).
 - Keep each scene's \`imagePrompt\` and \`veoVideoPrompt\` concise (2–3 crisp sentences, <= 70 words each) so all ${totalScenes} scenes return fast and cleanly.`,
         }),
       { label: "Agent03-LookbookRegenerate", perModelTimeoutMs: 18_000, totalBudgetMs: 45_000 }

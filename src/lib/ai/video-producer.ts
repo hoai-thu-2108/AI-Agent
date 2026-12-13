@@ -17,6 +17,7 @@ import { fetchMediaAsBase64, uploadMediaBuffer } from "@/lib/storage";
 import { getScenarioMeta } from "@/lib/concept-library";
 import {
   buildConciseQaFixDirectives,
+  softenGlassSkinDirective,
   stripWardrobePositionTag,
 } from "@/lib/lookbook-prompt";
 import type {
@@ -269,7 +270,7 @@ NON-NEGOTIABLE RULES:
     params.makeupPreset || params.hairPreset
       ? `\n   ${params.faceRefHasMakeup ? "MAKEUP & HAIR LOCK (MATCH IMAGE 2 MAKEUP + APPLY REQUIRED HAIRSTYLE)" : 'MAKEUP & HAIR OVERRIDE (SUPERSEDES ANY DEFAULT "NO-MAKEUP" / BARE FACE IN REFERENCE IMAGES OR CHARACTER DNA)'}:${
           params.makeupPreset
-            ? `\n   - REQUIRED MAKEUP (${params.makeupPreset.name}): ${params.makeupPreset.englishDirective} — ${params.faceRefHasMakeup ? "preserve this exact makeup tone from Image 2 on Xu's identical facial bone structure." : "apply this exact makeup look faithfully on top of Xu's identical facial bone structure."}`
+            ? `\n   - REQUIRED MAKEUP (${params.makeupPreset.name}): ${softenGlassSkinDirective(params.makeupPreset.englishDirective)} — ${params.faceRefHasMakeup ? "preserve this exact makeup tone from Image 2 on Xu's identical facial bone structure." : "apply this exact makeup look faithfully on top of Xu's identical facial bone structure."}`
             : ""
         }${
           params.hairPreset
@@ -527,6 +528,7 @@ ${params.productAnalysis.patternAndDesignLock.map((i) => `- ${stripWardrobePosit
 ${getQaDefectRubricSkill(params.productCategory || "clothing", hasStylingItems)}
 
 Hãy chấm điểm trung thực (0-100) cho độ giống KOC (kocIdentityMatch), độ khớp họa tiết/đường may (patternAndPrintMatch), phom dáng (silhouetteAndCutMatch), màu sắc (colorAccuracy)${hasStylingItems ? ", và độ khớp đồ phối & phụ kiện (stylingAndAccessoriesMatch)" : ""}.
+QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi nào ("reason" là chuỗi rỗng ""), điểm của tiêu chí đó PHẢI nằm trong khoảng 92–100 (tuyệt đối không chấm 80–88 khi không phát hiện sai lệch).
 Điền đầy đủ "criteriaDetails" gồm score, reason (tiếng Việt nếu score < 100, chuỗi rỗng nếu 100) và fixPrompt (tiếng Anh ngắn gọn để ghép thẳng vào prompt tạo lại nếu score < 100, chuỗi rỗng nếu 100 — KHÔNG ghi "Image 1/2/3").
 ĐẶC BIỆT (Cách 1 — Full Fixed Prompt): Nếu overallScore < 85 hoặc có lỗi, hãy viết "fullFixedPrompt" là một prompt tiếng Anh ĐẦY ĐỦ, hoàn chỉnh, copy dán thẳng vào Google Flow / Whisk cùng KOC Face Lock Reference + Original Outfit Reference để tạo lại từ đầu (KHÔNG dùng ảnh Try-on lỗi làm tham chiếu, KHÔNG ghi "Image 1/2/3"), khóa chặt Product Lock ("${stripWardrobePositionTag(params.productAnalysis.englishProductLockPrompt)}")${params.makeupPreset ? `, giữ nguyên Makeup "${params.makeupPreset.name}" (${params.makeupPreset.englishDirective})` : ""}${params.hairPreset ? `, giữ nguyên Kiểu tóc "${params.hairPreset.name}" (${params.hairPreset.englishDirective})` : ""} và nhấn mạnh sửa chính xác từng lỗi vừa phát hiện.`,
               },
@@ -709,14 +711,16 @@ INPUT IMAGES (STRICT ROLE ASSIGNMENT):
 - Reference 4 (image 3): LOCKED ROOM / BACKGROUND ANCHOR — Locks ONLY the room architecture, walls, dark walnut floor, camera distance/axis, and natural lighting. STRICTLY IGNORE any person or outfit appearing in Reference 4.
 
 NON-NEGOTIABLE RULES:
-1. LOCK KOC FACE IDENTITY 100% (ZERO DRIFT — IDENTICAL TO REFERENCE 1):
+1. LOCK KOC FACE IDENTITY, ~7.5-HEAD PROPORTIONS & REALISTIC SKIN TONE 100% (ZERO DRIFT — IDENTICAL TO REFERENCE 1 & 2):
    - The woman's face MUST be a 100% IDENTICAL, unmistakable match to Reference 1 (KOC Face Lock).
-   - Preserve verbatim her EXACT eye shape, eyelid fold, eyebrow arch, nose bridge & tip, lip shape & fullness, cheekbone & jawline contour, chin, fair rosy skin undertone, and hairline.
+   - Preserve verbatim her EXACT eye shape, eyelid fold, eyebrow arch, nose bridge & tip, lip shape & fullness, cheekbone & jawline contour, chin, and hairline.
+   - EXACT HEAD-TO-BODY & SLENDER FIGURE LOCK (~7.5 HEAD RATIO): Keep a small delicate head proportional to her tall slender 167cm / 48kg frame (~7.5 head-to-body ratio), delicate narrow shoulders, slender arms, slim waist, and long straight legs — NEVER enlarge her head or thicken/shorten her frame under ruffled dresses.
+   - NATURAL REALISTIC SKIN TONE & TEXTURE LOCK: Preserve 100% of Xu's authentic warm-rosy natural skin tone from Reference 1 & Reference 2 uniformly across face, neck, arms, knees, and legs with real skin micro-texture and natural joint creases. STRICTLY FORBIDDEN: bleached/overexposed pale whitewash, porcelain/plastic/airbrushed AI skin, Douyin whitening filter, or copying the whitened skin tone of any model in Reference 3 (Outfit).
    - Character DNA (bone structure & proportions ONLY): ${params.characterDna}.${
      params.makeupPreset || params.hairPreset
        ? `\n   - ${params.faceRefHasMakeup ? "MAKEUP & HAIR LOCK (MATCH REFERENCE 1 MAKEUP + APPLY REQUIRED HAIRSTYLE)" : "REQUIRED MAKEUP & HAIR OVERRIDE (SUPERSEDES ANY BARE-FACE / NO-MAKEUP LOOK IN REFERENCE 1 OR CHARACTER DNA)"}:${
            params.makeupPreset
-             ? `\n     * Makeup (${params.makeupPreset.name}): ${params.makeupPreset.englishDirective}`
+             ? `\n     * Makeup (${params.makeupPreset.name}): ${softenGlassSkinDirective(params.makeupPreset.englishDirective)}`
              : ""
          }${
            params.hairPreset
@@ -725,12 +729,12 @@ NON-NEGOTIABLE RULES:
          }`
        : ""
    }
-   - STRICTLY FORBIDDEN: Do NOT average or blend her face with a generic AI Vietnamese face, do NOT apply beauty-filter reshaping, and NEVER copy or blend any facial features from the model in Reference 3 (Outfit) or Reference 4 (Room Anchor).
+   - STRICTLY FORBIDDEN: Do NOT average or blend her face with a generic AI Vietnamese face, do NOT apply beauty-filter reshaping, and NEVER copy or blend any facial features or whitened skin from the model in Reference 3 (Outfit) or Reference 4 (Room Anchor).
 2. LOCK SINGLE-LOOK OUTFIT & ACCESSORIES 100% (ZERO HALLUCINATION):
    - Dress KOC Xu ONLY in the exact outfit from Reference 3: ${cleanProductLock}.
    - Preserve exact colors, prints, lace density, 3D floral appliqués, ruffle tiers, seams, buttons, neckline, sleeve/strap shape, hemline length, sock ruffles/bows, shoes, bags, AND every visible hair accessory (hair clips, bows, floral pins, headbands) & jewelry piece (rings, necklaces, earrings, bracelets) with ZERO bleed from any other Look.
 3. NATURAL CANDID POSE & LIVELY EXPRESSION (ANTI-STIFFNESS):
-   - Keep her 100% identical facial features from Reference 1, while posing her NATURALLY & EFFORTLESSLY (DO NOT copy a stiff straight-on passport/mannequin stance or blank deadpan stare): relaxed contrapposto weight shift (one foot slightly forward, soft asymmetric shoulders), natural hand placement (lightly resting on hip/pocket/bag strap/skirt hem or tucking hair), subtle ±5° head tilt, bright lively eyes, and a warm genuine closed-lip smile.
+   - Keep her 100% identical facial features from Reference 1, while posing her NATURALLY & EFFORTLESSLY (DO NOT copy a stiff straight-on passport/mannequin stance or blank deadpan stare): relaxed contrapposto weight shift (one foot slightly forward, soft asymmetric shoulders), natural hand placement (lightly resting on hip/pocket/bag strap/skirt hem or tucking hair), ${params.scene.expressionAndGaze?.trim() ? "and express THIS scene's exact Expression & Eye Gaze below (NEVER force a generic identical smile across all Looks)" : "subtle ±5° head tilt, bright lively eyes, and a warm genuine smile"}.
    - Framing: ${params.scene.shotType}. Camera: ${params.scene.cameraMovement}.
    - Pose & Action: ${params.scene.actionDescription}${expressionStr}${microActionsStr}
 4. LOCK ROOM & LIGHTING 100%:

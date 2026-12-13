@@ -86,15 +86,15 @@ export function getAutoEditPresetForBrief(params: {
     };
   }
 
-  // Priority 2: Outfit Transformation -> Warm Flash + Speed Ramp + Look Badge + Shutter SFX
+  // Priority 2: Outfit Transformation / Full-Body Lookbook -> Top pill text (never covers bright skirts/dresses)
   if (format === "outfit_transformation") {
     return {
       label: "Biến Hình Warm Flash + Nhãn Look + Shutter SFX",
       reason:
-        "Chuyển cảnh Flash Vàng Cam (ref-36) + SFX tiếng bấm máy + Text Hook 3.5s đầu + Nhãn OOTD LOOK bên trái + Watermark giỏ hàng.",
+        "Chuyển cảnh Flash Vàng Cam (ref-36) + SFX tiếng bấm máy + Text nền Pill vùng tường trên đầu (không che váy sáng màu) + Nhãn OOTD LOOK bên trái + Watermark giỏ hàng.",
       transitionMode: "warm_flash",
-      textPreset: "bold_pop",
-      textPosition: safeHookPosition,
+      textPreset: "tiktok_pill",
+      textPosition: "top",
       textTimingMode: "hook_3_5s",
       enableWatermark: true,
       enableLookBadge: true,
