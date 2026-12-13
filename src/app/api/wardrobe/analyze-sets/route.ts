@@ -86,6 +86,20 @@ export async function POST(request: Request) {
       );
     }
 
+    // Prevent accidental re-splitting when sibling rows already share this collage imageUrl
+    const existingSiblings = await db
+      .select({ id: kocWardrobe.id })
+      .from(kocWardrobe)
+      .where(eq(kocWardrobe.imageUrl, item.imageUrl));
+    if (existingSiblings.length > 1) {
+      return NextResponse.json(
+        {
+          error: `Ảnh này đã được AI tách thành ${existingSiblings.length} Look rồi. Không cần bấm tách lại (nếu muốn tách lại từ đầu, hãy xóa các Look trùng trước).`,
+        },
+        { status: 409 }
+      );
+    }
+
     const media = await fetchMediaAsBase64(item.imageUrl, AbortSignal.timeout(8_000));
     const budget = AbortSignal.timeout(48_000);
     const google = getGoogleProvider();
@@ -162,7 +176,7 @@ RULES:
       const full = { x: 0, y: 0, w: 1000, h: 1000 };
       return { isCollage, cropApproved: !isCollage, cropBox: isCollage ? (isValidCropBox(set.cropBox) ? set.cropBox : null) : full };
     }
-    const baseName = item.name.replace(/\s*[-–]\s*Look\s*\d+.*$/i, "").trim();
+    const baseName = item.name.replace(/\s*[·\-–]\s*Look\s*\d+.*$/i, "").trim();
 
     // Update first set onto the existing row
     const first = detectedSets[0];
