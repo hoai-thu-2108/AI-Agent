@@ -73,6 +73,7 @@ import {
   detectMarketplacePlatform,
   filterCleanMakeupPresets,
   getKocDefaultNailPresetId,
+  resolveKocFaceRef,
   resolveNailPresetDirective,
   type AsmrPreset,
   type AudioMasterConfig,
@@ -1616,6 +1617,22 @@ export function StudioClient({ productId }: { productId: number }) {
         ? "ingredients"
         : "frames";
 
+    const rawExtMakeups = filterCleanMakeupPresets(data.koc?.makeupPresets);
+    const availableExtMakeups = rawExtMakeups.some((m) => m.id === "bare_face")
+      ? rawExtMakeups
+      : [DEFAULT_MAKEUP_PRESETS[0], ...rawExtMakeups];
+    const campaignMakeupIdForExt =
+      makeupPresetId || activeBrief.makeupPresetId || "daily_clean";
+    const campaignMakeupObjForExt =
+      availableExtMakeups.find((m) => m.id === campaignMakeupIdForExt) ??
+      availableExtMakeups.find((m) => m.id === "daily_clean") ??
+      availableExtMakeups[0] ??
+      null;
+    const resolvedFaceRefForExt = resolveKocFaceRef({
+      kocFaceUrl: data.koc?.faceImageUrl,
+      makeupPreset: campaignMakeupObjForExt,
+    });
+
     const payload = {
       mode,
       isLookbook,
@@ -1623,7 +1640,11 @@ export function StudioClient({ productId }: { productId: number }) {
       productId: data.product.id,
       productName: data.product.name,
       briefId: activeBrief.id,
-      kocFaceImageUrl: data.koc?.faceImageUrl || null,
+      kocFaceImageUrl: resolvedFaceRefForExt.url || data.koc?.faceImageUrl || null,
+      kocBareFaceImageUrl: data.koc?.faceImageUrl || null,
+      kocFaceMakeupLabel: resolvedFaceRefForExt.isMakeupRef
+        ? resolvedFaceRefForExt.label
+        : null,
       kocFullBodyImageUrl: data.koc?.fullBodyImageUrl || null,
       roomAnchorUrl: roomAnchorUrlForExt,
       masterTryOnImageUrl: activeAsset?.masterTryOnImageUrl || null,
@@ -5957,21 +5978,50 @@ export function StudioClient({ productId }: { productId: number }) {
                         <strong>2 ảnh bắt buộc</strong> (<em>1. Ảnh Look chính diện</em> trên từng thẻ bên dưới + <em>2. Ảnh Face KOC gốc</em>) và <strong>1 ảnh tùy chọn</strong> (<em>3. Ảnh nền phòng trống</em> — khuyên chọn góc phòng có <strong>cửa mở thoáng ở mép trái</strong>).
                       </p>
                       <div className="flex flex-wrap items-center gap-2">
-                        {koc?.faceImageUrl && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              triggerDownload(
-                                koc.faceImageUrl,
-                                "02-koc-face-lock.jpg"
-                              )
-                            }
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-400 bg-white px-3 py-1.5 text-[11px] font-bold text-fuchsia-900 hover:bg-fuchsia-100"
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                            <span>2. Tải Ảnh Face KOC gốc (Bắt buộc)</span>
-                          </button>
-                        )}
+                        {(() => {
+                          const rawMakeups = filterCleanMakeupPresets(
+                            koc?.makeupPresets
+                          );
+                          const availableMakeups = rawMakeups.some(
+                            (m) => m.id === "bare_face"
+                          )
+                            ? rawMakeups
+                            : [DEFAULT_MAKEUP_PRESETS[0], ...rawMakeups];
+                          const activeMakeupObj =
+                            availableMakeups.find(
+                              (m) =>
+                                m.id ===
+                                (makeupPresetId ||
+                                  activeBrief.makeupPresetId ||
+                                  "daily_clean")
+                            ) ?? null;
+                          const faceRef = resolveKocFaceRef({
+                            kocFaceUrl: koc?.faceImageUrl,
+                            makeupPreset: activeMakeupObj,
+                          });
+                          if (!faceRef.url) return null;
+                          return (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                triggerDownload(
+                                  faceRef.url,
+                                  faceRef.isMakeupRef
+                                    ? `02-koc-face-${activeMakeupObj?.id || "makeup"}.jpg`
+                                    : "02-koc-face-lock.jpg"
+                                )
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-400 bg-white px-3 py-1.5 text-[11px] font-bold text-fuchsia-900 hover:bg-fuchsia-100"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              <span>
+                                {faceRef.isMakeupRef
+                                  ? `2. Tải Ảnh Face KOC (${faceRef.label})`
+                                  : "2. Tải Ảnh Face KOC gốc (Bắt buộc)"}
+                              </span>
+                            </button>
+                          );
+                        })()}
                         {activeBrief.backgroundImageUrl && (
                           <button
                             type="button"

@@ -92,6 +92,36 @@ export function filterCleanMakeupPresets(
   return cleaned.length > 0 ? cleaned : DEFAULT_MAKEUP_PRESETS;
 }
 
+/**
+ * Resolve the best KOC Face reference URL for the active makeup preset.
+ * When the user selected a non-bare-face makeup preset that has its own reference
+ * portrait (`makeupPreset.imageUrl`), use it as Face Ref #1 so image generation,
+ * Chrome Extension, and Vision QA lock both facial bone structure AND target makeup.
+ */
+export function resolveKocFaceRef(params: {
+  kocFaceUrl?: string | null;
+  makeupPreset?: { id?: string; name?: string; imageUrl?: string | null } | null;
+}): {
+  url: string;
+  isMakeupRef: boolean;
+  label: string;
+} {
+  const makeupImg = params.makeupPreset?.imageUrl?.trim();
+  const isBareFace = params.makeupPreset?.id === "bare_face";
+  if (makeupImg && !isBareFace) {
+    return {
+      url: makeupImg,
+      isMakeupRef: true,
+      label: params.makeupPreset?.name || "Makeup Preset",
+    };
+  }
+  return {
+    url: params.kocFaceUrl || "",
+    isMakeupRef: false,
+    label: "Face KOC gốc",
+  };
+}
+
 export function getKocDefaultNailPresetId(
   makeupPresets?: KocMakeupPreset[] | null,
   defaultNailPresetId?: string | null

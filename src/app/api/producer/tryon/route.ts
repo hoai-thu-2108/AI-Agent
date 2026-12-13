@@ -18,6 +18,7 @@ import {
   DEFAULT_MAKEUP_PRESETS,
   KOC_HAIR_PRESETS,
   filterCleanMakeupPresets,
+  resolveKocFaceRef,
 } from "@/types/agent";
 
 export const maxDuration = 60;
@@ -132,9 +133,15 @@ export async function POST(request: Request) {
         KOC_HAIR_PRESETS[0] ??
         null;
 
+      const resolvedFaceRef = resolveKocFaceRef({
+        kocFaceUrl: koc.faceImageUrl,
+        makeupPreset: resolvedMakeup,
+      });
+
       const qaReport = await evaluateTryOnFidelity({
         tryOnImageUrl: targetUrl,
-        kocFaceUrl: koc.faceImageUrl,
+        kocFaceUrl: resolvedFaceRef.url || koc.faceImageUrl,
+        faceRefHasMakeup: resolvedFaceRef.isMakeupRef,
         productImageUrls: product.imageUrls,
         productAnalysis: product.analysis,
         productCategory: product.category,
@@ -187,9 +194,15 @@ export async function POST(request: Request) {
         KOC_HAIR_PRESETS[0] ??
         null;
 
+      const resolvedFaceRef = resolveKocFaceRef({
+        kocFaceUrl: koc.faceImageUrl,
+        makeupPreset: resolvedMakeup,
+      });
+
       masterTryOnUrl = await generateMasterTryOnImage({
         kocFullBodyUrl: koc.fullBodyImageUrl,
-        kocFaceUrl: koc.faceImageUrl,
+        kocFaceUrl: resolvedFaceRef.url || koc.faceImageUrl,
+        faceRefHasMakeup: resolvedFaceRef.isMakeupRef,
         kocExtraImageUrls: koc.extraImageUrls,
         characterDna: koc.characterDna,
         productImageUrls: product.imageUrls,

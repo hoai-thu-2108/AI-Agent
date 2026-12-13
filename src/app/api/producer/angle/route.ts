@@ -14,6 +14,7 @@ import {
   DEFAULT_MAKEUP_PRESETS,
   KOC_HAIR_PRESETS,
   filterCleanMakeupPresets,
+  resolveKocFaceRef,
   type SceneAsset,
 } from "@/types/agent";
 
@@ -158,9 +159,15 @@ export async function POST(request: Request) {
         KOC_HAIR_PRESETS[0] ??
         null;
 
+      const resolvedFaceRef = resolveKocFaceRef({
+        kocFaceUrl: koc.faceImageUrl,
+        makeupPreset: resolvedMakeup,
+      });
+
       const qaReport = await evaluateTryOnFidelity({
         tryOnImageUrl: targetAngleUrl,
-        kocFaceUrl: koc.faceImageUrl,
+        kocFaceUrl: resolvedFaceRef.url || koc.faceImageUrl,
+        faceRefHasMakeup: resolvedFaceRef.isMakeupRef,
         productImageUrls: isLookbook && productImageUrl ? [productImageUrl] : product.imageUrls,
         productAnalysis: productionAnalysis,
         productCategory: product.category,
@@ -191,9 +198,11 @@ export async function POST(request: Request) {
         .returning();
 
       // Auto-sync QA fullFixedPrompt back into video_briefs.scenes[i].imagePrompt
+      // Only for Legacy Review scenes; Lookbook scenes compose the full 4-ref prompt
+      // dynamically from scene + assignedItem + qaReport so we never clobber scene.imagePrompt.
       let updatedBrief = null;
       const fixedPrompt = qaReport.fullFixedPrompt?.trim();
-      if (fixedPrompt) {
+      if (fixedPrompt && !isLookbook) {
         const updatedBriefScenes = brief.scenes.map((s) =>
           s.sceneNumber === body.sceneNumber
             ? { ...s, imagePrompt: fixedPrompt }
@@ -273,9 +282,15 @@ export async function POST(request: Request) {
         KOC_HAIR_PRESETS[0] ??
         null;
 
+      const resolvedFaceRef = resolveKocFaceRef({
+        kocFaceUrl: koc.faceImageUrl,
+        makeupPreset: resolvedMakeup,
+      });
+
       angleImageUrl = await generateSceneAngleImage({
         masterTryOnUrl: referenceUrl,
-        kocFaceUrl: koc.faceImageUrl,
+        kocFaceUrl: resolvedFaceRef.url || koc.faceImageUrl,
+        faceRefHasMakeup: resolvedFaceRef.isMakeupRef,
         kocExtraImageUrls: isLookbook ? [] : koc.extraImageUrls,
         lookbookBodyUrl: isLookbook ? koc.fullBodyImageUrl : undefined,
         overrideProductImage,
@@ -289,6 +304,7 @@ export async function POST(request: Request) {
         makeupPreset: resolvedMakeup,
         hairPreset: resolvedHair,
         scene,
+        previousQaReport: existingSceneAsset?.qaReport ?? null,
         preferHighQuality,
       });
     }

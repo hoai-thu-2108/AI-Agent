@@ -3,6 +3,7 @@ import {
   DEFAULT_MAKEUP_PRESETS,
   KOC_HAIR_PRESETS,
   filterCleanMakeupPresets,
+  resolveKocFaceRef,
   resolveNailPresetDirective,
   type KocMakeupPreset,
   type LookbookCampaignConfig,
@@ -10,6 +11,54 @@ import {
   type TryOnQaReport,
   type VideoBriefScene,
 } from "@/types/agent";
+
+/**
+ * Strip collage grid position tags like "[ROW1-COL1 outfit] " or "[SET 1 outfit] "
+ * once the outfit is already isolated as a single cropped reference image.
+ */
+export function stripWardrobePositionTag(text?: string | null): string {
+  return (text ?? "")
+    .replace(
+      /^\s*\[(?:ROW\d+-COL\d+|TOP-LEFT|TOP-RIGHT|BOTTOM-LEFT|BOTTOM-RIGHT|SET\s*\d+|SINGLE\s+FULL)[^\]]*\]\s*/i,
+      ""
+    )
+    .trim();
+}
+
+export function buildConciseQaFixDirectives(
+  qaReport?: TryOnQaReport | null
+): string[] {
+  if (!qaReport) return [];
+  const lines: string[] = [];
+  const details = qaReport.criteriaDetails;
+  if (details) {
+    const entries: Array<
+      [string, { score: number; reason?: string; fixPrompt: string } | undefined]
+    > = [
+      ["Face / Identity", details.kocIdentity],
+      ["Pattern / Details", details.patternAndPrint],
+      ["Silhouette / Cut", details.silhouetteAndCut],
+      ["Color Accuracy", details.colorAccuracy],
+      ["Styling / Accessories", details.stylingAndAccessories],
+    ];
+    for (const [label, item] of entries) {
+      if (!item || item.score >= 95) continue;
+      const rawDirective = item.fixPrompt?.trim() || item.reason?.trim();
+      if (!rawDirective) continue;
+      // Sanitize any accidental QA-internal "Image 1/2/3" references to index-neutral role labels
+      const cleaned = rawDirective
+        .replace(/\bImage\s*2\b/gi, "KOC Face Lock Reference")
+        .replace(/\bImage\s*3\b/gi, "Original Outfit Reference");
+      lines.push(`- [${label} · ${item.score}%] ${cleaned}`);
+    }
+  }
+  if (lines.length === 0 && qaReport.issues?.length) {
+    for (const iss of qaReport.issues) {
+      if (iss.trim()) lines.push(`- Fix defect: ${iss.trim()}`);
+    }
+  }
+  return lines;
+}
 
 export function findAssignedWardrobeItemForScene(
   scene: VideoBriefScene,
@@ -115,16 +164,21 @@ export function buildLookbookFlowImagePrompt(
   const resolvedName = kocName || "Xu";
   const resolvedBg = backgroundLabel || "Locked room";
 
+  const faceRef = resolveKocFaceRef({
+    kocFaceUrl: "koc-face",
+    makeupPreset: makeupMeta,
+  });
+
   const refChecklist = isIntro
     ? [
-        `1. KOC Face Lock photo (${resolvedName} front portrait)`,
+        `1. KOC Face Lock photo (${resolvedName} front portrait${faceRef.isMakeupRef ? ` — "${faceRef.label}" makeup ref` : " — bare face"})`,
         `2. KOC Full-Body photo (${heightCm}cm / ${weightKg}kg)`,
         roomAnchorUrl
           ? `3. Look 1 Room Anchor photo (LOCKS 100% identical room lighting, walls, walnut floor & camera distance)`
           : `3. Fixed Room Background photo ("${resolvedBg}")`,
       ]
     : [
-        `1. KOC Face Lock photo (${resolvedName} front portrait — 100% facial identity lock)`,
+        `1. KOC Face Lock photo (${resolvedName} front portrait${faceRef.isMakeupRef ? ` — ALREADY wearing "${faceRef.label}" makeup; lock BOTH exact facial structure & makeup tone` : " — 100% facial identity lock"})`,
         `2. KOC Full-Body photo (${heightCm}cm / ${weightKg}kg proportions)`,
         !isLook1 && roomAnchorUrl
           ? `3. Look 1 Room Anchor photo (LOCKS 100% identical room architecture, camera distance, floor line & daylight)`
@@ -143,13 +197,10 @@ export function buildLookbookFlowImagePrompt(
       })
     : null;
 
-  const qaUpdatedPrompt =
-    qaReport?.fullFixedPrompt?.trim() ||
-    (scene.imagePrompt &&
-    assignedItem?.englishVisualLock &&
-    scene.imagePrompt.trim() !== assignedItem.englishVisualLock.trim()
-      ? scene.imagePrompt.trim()
-      : null);
+  const cleanVisualLock =
+    stripWardrobePositionTag(assignedItem?.englishVisualLock) ||
+    stripWardrobePositionTag(scene.imagePrompt);
+  const qaFixLines = buildConciseQaFixDirectives(qaReport);
 
   return [
     `=== GOOGLE FLOW 4-IMAGE REFERENCE CHECKLIST (SC-0${scene.sceneNumber} · ${scene.title}) ===`,
@@ -157,20 +208,22 @@ export function buildLookbookFlowImagePrompt(
     ``,
     `=== NON-NEGOTIABLE 100% EXACT KOC FACE IDENTITY, HAIR, MAKEUP & NAILS LOCK (HIGHEST PRIORITY) ===`,
     `- EXACT FACE LOCK (ZERO DRIFT): The woman in the output MUST be a 100% IDENTICAL, unmistakable match to Reference 1 (KOC Face Lock) and Reference 2 (${heightCm}cm / ${weightKg}kg). Preserve verbatim her EXACT eye shape, eyelid fold, eyebrow arch, nose bridge & tip, lip shape & fullness, cheekbone & jawline contour, chin, fair rosy skin undertone, and hairline.`,
-    `- STRICTLY FORBIDDEN: Do NOT generate a generic AI Vietnamese face, do NOT alter or beauty-filter her facial bone structure, and STRICTLY IGNORE & DISCARD the head, face, hair, and body of any model shown in Reference 4 (Outfit photo) or Reference 3 (Room Anchor). Transfer ONLY the garments from Reference 4 onto Xu's exact face & body from Reference 1 & 2.`,
+    `- STRICTLY FORBIDDEN: Do NOT generate a generic AI Vietnamese face, do NOT alter or beauty-filter her facial bone structure, and STRICTLY IGNORE & DISCARD the head, face, identity, hairstyle, and body of any model shown in Reference 4 (Outfit photo) or Reference 3 (Room Anchor). Transfer ONLY the garments, footwear, bags, AND every visible hair accessory (hair clips, bows, floral pins, headbands) & jewelry (rings, necklaces, earrings, bracelets) from Reference 4 onto Xu's exact face, hairstyle & body from Reference 1 & 2.`,
     characterDna
       ? `- Character DNA (facial bone structure & body proportions ONLY): ${characterDna}`
       : null,
-    `- REQUIRED MAKEUP & HAIR OVERRIDE (SUPERSEDES ANY BARE-FACE / NO-MAKEUP LOOK IN REFERENCE 1 OR CHARACTER DNA):`,
+    faceRef.isMakeupRef
+      ? `- MAKEUP & HAIR LOCK (MATCH REFERENCE 1 MAKEUP + APPLY REQUIRED HAIRSTYLE):`
+      : `- REQUIRED MAKEUP & HAIR OVERRIDE (SUPERSEDES ANY BARE-FACE / NO-MAKEUP LOOK IN REFERENCE 1 OR CHARACTER DNA):`,
     `  * Makeup (${makeupMeta?.name}): ${makeupMeta?.englishDirective}`,
     `  * Hairstyle (${hairMeta?.name}): ${hairMeta?.englishDirective}`,
     `  * Nails: ${nailDirective}`,
     ``,
     isIntro
       ? `=== INTRO SCENE DIRECTION (ZERO FLOATING HANGERS) ===\n${introBlock}`
-      : `=== SINGLE-LOOK OUTFIT LOCK (100% ISOLATED — ZERO BLEED FROM OTHER LOOKS) ===\n- Dress KOC Xu ONLY in Reference 4 ("${assignedItem?.name || scene.title}"):\n- Visual Lock: ${assignedItem?.englishVisualLock || scene.imagePrompt}`,
-    qaUpdatedPrompt
-      ? `\n=== UPDATED SCENE / QA FIX DIRECTIVE (PRIORITY) ===\n${qaUpdatedPrompt}`
+      : `=== SINGLE-LOOK OUTFIT & ACCESSORIES LOCK (100% ISOLATED — ZERO BLEED FROM OTHER LOOKS) ===\n- Dress KOC Xu ONLY in Reference 4 ("${assignedItem?.name || scene.title}"):\n- Visual Lock: ${cleanVisualLock}\n- STRICT DETAIL PRESERVATION: Reproduce EVERY exact dress/garment structure (neckline, straps/sleeves, bodice/corset/3D floral appliqués, ruffle tier count, lace texture, hemline length), exact sock ruffles/bows, exact shoe silhouette/hardware, bag, AND all visible hair accessories (clips/bows/floral pins/headbands) and jewelry (rings/necklaces/earrings/bracelets) shown in Reference 4.`,
+    qaFixLines.length > 0
+      ? `\n=== PRIORITY QA CORRECTIONS (MUST FIX EVERY ITEM BELOW FROM ORIGINAL 4 REFS) ===\n${qaFixLines.join("\n")}`
       : null,
     ``,
     `=== FRAMING, POSE & ROOM ANCHOR LOCK ===`,

@@ -35,6 +35,7 @@ import {
   KOC_HAIR_PRESETS,
   KOC_NAIL_DEFAULT_MARKER_ID,
   KOC_NAIL_PRESETS,
+  resolveKocFaceRef,
   type ActingMode,
   type KocMakeupPreset,
   type LookbookCampaignConfig,
@@ -745,6 +746,15 @@ export function LookbookStep3ImagesPanel({
   const availableMakeups = rawMakeups.some((m) => m.id === "bare_face")
     ? rawMakeups
     : [DEFAULT_MAKEUP_PRESETS[0], ...rawMakeups];
+  const activeCampaignMakeup =
+    availableMakeups.find((m) => m.id === makeupPresetId) ??
+    availableMakeups.find((m) => m.id === "daily_clean") ??
+    availableMakeups[0] ??
+    null;
+  const activeFaceRef = resolveKocFaceRef({
+    kocFaceUrl: koc?.faceImageUrl,
+    makeupPreset: activeCampaignMakeup,
+  });
 
   // Put Look 1 first visually so user creates Room Anchor first
   const orderedScenes = [...activeBrief.scenes].sort((a, b) => {
@@ -1058,16 +1068,48 @@ export function LookbookStep3ImagesPanel({
           <span className="font-semibold text-purple-200/80">
             Ảnh tham chiếu cố định:
           </span>
-          {koc?.faceImageUrl && (
+          {activeFaceRef.url && (
             <button
               type="button"
               onClick={() =>
-                onDownloadUrl(koc.faceImageUrl, "01-koc-face-lock.jpg")
+                onDownloadUrl(
+                  activeFaceRef.url,
+                  activeFaceRef.isMakeupRef
+                    ? `01-koc-face-${activeCampaignMakeup?.id || "makeup"}.jpg`
+                    : "01-koc-face-lock.jpg"
+                )
               }
-              className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 hover:bg-white/20"
+              title={
+                activeFaceRef.isMakeupRef
+                  ? `Đang dùng ảnh mặt KOC theo tone Makeup "${activeFaceRef.label}"`
+                  : "Đang dùng ảnh mặt KOC gốc"
+              }
+              className={cn(
+                "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1",
+                activeFaceRef.isMakeupRef
+                  ? "border-fuchsia-400/50 bg-fuchsia-500/25 font-semibold text-fuchsia-100 hover:bg-fuchsia-500/35"
+                  : "border-white/15 bg-white/10 hover:bg-white/20"
+              )}
             >
               <Download className="h-3 w-3" />
-              <span>1. Face KOC gốc</span>
+              <span>
+                {activeFaceRef.isMakeupRef
+                  ? `1. Face KOC (${activeFaceRef.label})`
+                  : "1. Face KOC gốc"}
+              </span>
+            </button>
+          )}
+          {activeFaceRef.isMakeupRef && koc?.faceImageUrl && (
+            <button
+              type="button"
+              onClick={() =>
+                onDownloadUrl(koc.faceImageUrl, "01-koc-face-bare.jpg")
+              }
+              title="Ảnh mặt mộc gốc (dùng riêng cho cảnh Intro mặt mộc nếu có)"
+              className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2 py-1 text-purple-200/80 hover:bg-white/15"
+            >
+              <Download className="h-3 w-3" />
+              <span>Face mộc (Intro)</span>
             </button>
           )}
           {koc?.fullBodyImageUrl && (
@@ -1129,6 +1171,22 @@ export function LookbookStep3ImagesPanel({
           const cropCheck = assignedItem
             ? checkWardrobeCropReady(assignedItem, stylingItems)
             : { ready: true, isCollage: false };
+          const sceneEffMakeupId =
+            scene.makeupPresetId ||
+            (isIntro ? "bare_face" : makeupPresetId) ||
+            "daily_clean";
+          const sceneMakeupObj =
+            availableMakeups.find((m) => m.id === sceneEffMakeupId) ??
+            activeCampaignMakeup;
+          const sceneFaceRef = resolveKocFaceRef({
+            kocFaceUrl: koc?.faceImageUrl,
+            makeupPreset: sceneMakeupObj,
+          });
+          const hasSceneCustomFaceRef =
+            !isIntro &&
+            Boolean(scene.makeupPresetId) &&
+            Boolean(sceneFaceRef.url) &&
+            sceneFaceRef.url !== activeFaceRef.url;
 
           return (
             <div
@@ -1352,6 +1410,23 @@ export function LookbookStep3ImagesPanel({
                   <span>Copy Prompt (4 ref)</span>
                 </button>
 
+                {hasSceneCustomFaceRef && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onDownloadUrl(
+                        sceneFaceRef.url,
+                        `01-koc-face-SC0${scene.sceneNumber}-${sceneMakeupObj?.id || "custom"}.jpg`
+                      )
+                    }
+                    title={`Tải ảnh Face KOC riêng cho SC-0${scene.sceneNumber} theo tone "${sceneFaceRef.label}"`}
+                    className="inline-flex items-center gap-1 rounded-lg border border-fuchsia-400 bg-fuchsia-50 px-2.5 py-1.5 text-[11px] font-bold text-fuchsia-800 hover:bg-fuchsia-100"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>1*. Face ({sceneFaceRef.label})</span>
+                  </button>
+                )}
+
                 {!isIntro && assignedItem && (
                   assignedItem.imageUrl ? (
                     <button
@@ -1465,23 +1540,18 @@ export function LookbookStep3ImagesPanel({
                       ))}
                     </ul>
                   )}
-                  {qa.fullFixedPrompt && (
+                  {(qa.fullFixedPrompt || qa.issues?.length > 0) && (
                     <div className="space-y-1.5">
                       <div className="text-[10px] font-semibold text-emerald-700">
-                        ✓ Đã tự cập nhật Prompt sửa lỗi vào Prompt gốc của SC-0{scene.sceneNumber}
+                        ✓ Đã tự gắn các điểm cần sửa từ QA vào Prompt 4-ref của SC-0{scene.sceneNumber}
                       </div>
                       <button
                         type="button"
-                        onClick={() =>
-                          onCopyText(
-                            qa.fullFixedPrompt!,
-                            `Đã copy Full Fixed Prompt sửa lỗi cho SC-0${scene.sceneNumber}!`
-                          )
-                        }
+                        onClick={() => handleCopyLookPrompt(scene, assignedItem)}
                         className="inline-flex items-center gap-1 rounded-lg bg-violet-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-violet-700"
                       >
                         <ClipboardCopy className="h-3 w-3" />
-                        <span>Copy Prompt sửa lỗi (từ ảnh KOC + Set gốc)</span>
+                        <span>Copy Prompt 4-ref sửa lỗi (khóa đủ KOC + Phòng + Set)</span>
                       </button>
                     </div>
                   )}

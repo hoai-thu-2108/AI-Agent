@@ -47,7 +47,7 @@ const DetectedOutfitSetsSchema = z.object({
           .string()
           .nullish()
           .describe(
-            "Concise 30-50 word English visual lock describing the COMPLETE head-to-toe outfit (top/outerwear + bottom/dress + footwear + bag/accessories + exact colors, textures, lengths) so an image generator reproduces ONLY this set."
+            "Detailed 65-85 word English visual lock describing the COMPLETE head-to-toe outfit (neckline, straps/sleeves, bodice/waist/corset/buttons/3D flowers, skirt tier count/pleats/hemline length, fabric & lace texture, exact hue, socks/bows/ruffles, footwear shape/sole/hardware, bag, plus ALL visible hair accessories such as clips/bows/floral pins/headbands and jewelry such as rings/necklaces/earrings/bracelets) so an image generator reproduces ONLY this set with 100% fidelity."
           ),
       })
     )
@@ -129,7 +129,11 @@ RULES:
    - "nameVi": concise Vietnamese outfit name highlighting key pieces + colors (max 65 chars).
    - "colorTags": 2-4 main Vietnamese color tags.
    - "styleTags": 2-3 Vietnamese vibe/occasion tags.
-   - "englishVisualLock": CONCISE 30-50 word English garment lock starting with "[<positionLabel>] " describing EVERY key piece (outerwear, top, bottom/dress, shoes, bag/accessories, exact colors & lengths) so an AI Try-on generator dresses the model in ONLY this specific set. Keep each entry concise so all outfits fit cleanly in JSON.`,
+   - "englishVisualLock": DETAILED 65-85 word English garment lock starting with "[<positionLabel>] " describing EVERY key piece with high visual precision so an AI Try-on generator reproduces ONLY this exact set without guessing:
+     * Dress / Top / Outerwear: exact neckline (square, sweetheart, off-the-shoulder, ruffled collar), straps or sleeve style, bodice details (corset lacing, 3D floral appliqués, bows, buttons, seams), exact color undertone (pure bright white vs warm cream/ivory).
+     * Skirt / Bottom: silhouette, number of ruffle tiers or pleat style, lace/floral embroidery density, hemline length (mid-thigh, above-knee, midi).
+     * Socks & Footwear: sock height, lace trims/bows/stripes/leg warmers, exact shoe silhouette (platform sneakers, chunky loafers, Mary Janes), sole height, laces/buckles/hardware color.
+     * Bags, Hair Accessories & Jewelry (DO NOT MISS): bag shape/color/charm, AND every visible hair accessory (hair clips, ribbon bows, floral hairpins, headbands) and jewelry piece (rings, necklaces/chokers, earrings, bracelets) shown in this outfit.`,
                 },
                 {
                   type: "image",

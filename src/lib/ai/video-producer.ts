@@ -15,6 +15,10 @@ import {
 } from "./cloudflare-image";
 import { fetchMediaAsBase64, uploadMediaBuffer } from "@/lib/storage";
 import { getScenarioMeta } from "@/lib/concept-library";
+import {
+  buildConciseQaFixDirectives,
+  stripWardrobePositionTag,
+} from "@/lib/lookbook-prompt";
 import type {
   ProductAnalysis,
   ProductCategory,
@@ -182,6 +186,7 @@ function extractInlineImageFromGenAiResponse(response: unknown): {
 export async function generateMasterTryOnImage(params: {
   kocFullBodyUrl: string;
   kocFaceUrl: string;
+  faceRefHasMakeup?: boolean;
   kocExtraImageUrls?: string[];
   characterDna: string;
   productImageUrls: string[];
@@ -262,9 +267,9 @@ ${extraImgs.length > 0 ? "- Next image: Additional KOC angle reference for facia
 NON-NEGOTIABLE RULES:
 1. LOCK KOC IDENTITY 100%: The person in the output MUST be the exact same KOC from the KOC reference images. Character DNA: ${params.characterDna}. Do NOT alter her/his facial bone structure, eye shape, nose bridge, lip shape, jawline, ethnicity, or body proportions.${
     params.makeupPreset || params.hairPreset
-      ? `\n   MAKEUP & HAIR OVERRIDE (SUPERSEDES ANY DEFAULT "NO-MAKEUP" / BARE FACE IN REFERENCE IMAGES OR CHARACTER DNA):${
+      ? `\n   ${params.faceRefHasMakeup ? "MAKEUP & HAIR LOCK (MATCH IMAGE 2 MAKEUP + APPLY REQUIRED HAIRSTYLE)" : 'MAKEUP & HAIR OVERRIDE (SUPERSEDES ANY DEFAULT "NO-MAKEUP" / BARE FACE IN REFERENCE IMAGES OR CHARACTER DNA)'}:${
           params.makeupPreset
-            ? `\n   - REQUIRED MAKEUP (${params.makeupPreset.name}): ${params.makeupPreset.englishDirective} — apply this exact makeup look faithfully on top of Xu's identical facial bone structure.`
+            ? `\n   - REQUIRED MAKEUP (${params.makeupPreset.name}): ${params.makeupPreset.englishDirective} — ${params.faceRefHasMakeup ? "preserve this exact makeup tone from Image 2 on Xu's identical facial bone structure." : "apply this exact makeup look faithfully on top of Xu's identical facial bone structure."}`
             : ""
         }${
           params.hairPreset
@@ -415,6 +420,8 @@ ${settingRuleNum}. CONSISTENT SETTING & LIGHTING (${params.backgroundLabel || sc
 export async function evaluateTryOnFidelity(params: {
   tryOnImageUrl: string;
   kocFaceUrl: string;
+  /** True when kocFaceUrl is already the selected makeup preset portrait rather than bare face */
+  faceRefHasMakeup?: boolean;
   productImageUrls: string[];
   productAnalysis: ProductAnalysis;
   productCategory?: ProductCategory;
@@ -472,7 +479,11 @@ export async function evaluateTryOnFidelity(params: {
   const makeupHairQaBlock =
     params.makeupPreset || params.hairPreset
       ? `\n\nQUY TẮC BẮT BUỘC VỀ MAKEUP & KIỂU TÓC ĐÃ CHỌN (CỰC KỲ QUAN TRỌNG):
-- Ảnh 2 (chân dung KOC gốc) là ảnh mặt mộc/tự nhiên — CHỈ dùng để đối chiếu CẤU TRÚC XƯƠNG MẶT & ĐƯỜNG NÉT GỐC (hình dáng mắt, sống mũi, khuôn môi, gò má, đường viền hàm, cằm).
+${
+  params.faceRefHasMakeup
+    ? `- Ảnh 2 (chân dung KOC gốc) ĐÃ LÀ ảnh chân dung KOC Xu trang điểm đúng tone "${params.makeupPreset?.name || ""}" — dùng để đối chiếu CẢ cấu trúc xương mặt gốc LẪN độ chuẩn lớp makeup.`
+    : `- Ảnh 2 (chân dung KOC gốc) là ảnh mặt mộc/tự nhiên — CHỈ dùng để đối chiếu CẤU TRÚC XƯƠNG MẶT & ĐƯỜNG NÉT GỐC (hình dáng mắt, sống mũi, khuôn môi, gò má, đường viền hàm, cằm).`
+}
 ${
   params.makeupPreset
     ? `- Tone Makeup NGƯỜI DÙNG ĐÃ CHỦ ĐỘNG CHỌN cho ảnh này: "${params.makeupPreset.name}" (${params.makeupPreset.englishDirective}).`
@@ -482,8 +493,12 @@ ${
     ? `\n- Kiểu Tóc NGƯỜI DÙNG ĐÃ CHỦ ĐỘNG CHỌN cho ảnh này: "${params.hairPreset.name}" (${params.hairPreset.englishDirective}).`
     : ""
 }
-- TUYỆT ĐỐI KHÔNG TRỪ ĐIỂM "kocIdentityMatch" chỉ vì lớp trang điểm (son đậm/tây, kẻ mắt, đánh khối, má hồng, chân mày) hoặc kiểu tóc khác với ảnh mặt mộc gốc ở Ảnh 2! Chỉ trừ điểm "kocIdentityMatch" nếu biến dạng cấu trúc gương mặt thành người khác.
-- Khi viết "fullFixedPrompt": BẮT BUỘC giữ nguyên tone Makeup ("${params.makeupPreset?.englishDirective || ""}") và Kiểu Tóc ("${params.hairPreset?.englishDirective || ""}") mà người dùng đã chọn — TUYỆT ĐỐI KHÔNG viết quay về mặt mộc/no-makeup nếu người dùng chọn tone makeup khác!`
+${
+  params.faceRefHasMakeup
+    ? `- ĐỐI CHIẾU MAKEUP & KIỂU TÓC: Ảnh 2 ĐÃ có sẵn đúng tone makeup "${params.makeupPreset?.name || ""}" — hãy đối chiếu CẢ cấu trúc xương mặt gốc LẪN độ khớp lớp makeup. TUYỆT ĐỐI KHÔNG trừ điểm "kocIdentityMatch" chỉ vì kiểu tóc khác với Ảnh 2 nếu kiểu tóc đã khớp Kiểu Tóc người dùng chọn.`
+    : `- TUYỆT ĐỐI KHÔNG TRỪ ĐIỂM "kocIdentityMatch" chỉ vì lớp trang điểm (son đậm/tây, kẻ mắt, đánh khối, má hồng, chân mày) hoặc kiểu tóc khác với ảnh mặt mộc gốc ở Ảnh 2! Chỉ trừ điểm "kocIdentityMatch" nếu biến dạng cấu trúc gương mặt thành người khác.`
+}
+- Khi viết "fixPrompt" và "fullFixedPrompt": TUYỆT ĐỐI KHÔNG dùng số thứ tự nội bộ "Image 1 / Image 2 / Image 3" (hãy gọi rõ vai trò là "KOC Face Lock Reference" và "Original Outfit Reference"), và BẮT BUỘC giữ nguyên tone Makeup ("${params.makeupPreset?.englishDirective || ""}") và Kiểu Tóc ("${params.hairPreset?.englishDirective || ""}") mà người dùng đã chọn!`
       : "";
 
   const { object } = await runWithModelFallback(
@@ -503,17 +518,17 @@ ${
                 text: `Bạn là hệ thống QA kiểm định chất lượng ảnh Try-on thời trang.
 Hãy đối chiếu thật khắt khe ${totalImages} ảnh sau:
 - Ảnh 1: Ảnh KOC mặc thử (Try-on output)
-- Ảnh 2: Ảnh chân dung KOC gốc (chỉ dùng khóa cấu trúc xương mặt & đường nét gốc)
+- Ảnh 2: ${params.faceRefHasMakeup ? `Ảnh chân dung KOC gốc đã trang điểm đúng tone "${params.makeupPreset?.name || ""}" (khóa cấu trúc xương mặt & độ chuẩn makeup)` : "Ảnh chân dung KOC gốc (chỉ dùng khóa cấu trúc xương mặt & đường nét gốc)"}
 - Ảnh 3: Ảnh sản phẩm chính gốc${stylingImageLines}
 
-Danh sách chi tiết sản phẩm chính BẮT BUỘC PHẢI KHỚP:
-${params.productAnalysis.patternAndDesignLock.map((i) => `- ${i}`).join("\n")}${stylingChecklistBlock}${makeupHairQaBlock}
+Danh sách chi tiết sản phẩm chính BẮT BUỘC PHẢI KHỚP (bao gồm cả phụ kiện tóc như kẹp tóc/nơ/hoa cài/băng đô và trang sức như nhẫn/vòng cổ/khuyên tai nếu có trong ảnh gốc):
+${params.productAnalysis.patternAndDesignLock.map((i) => `- ${stripWardrobePositionTag(i)}`).join("\n")}${stylingChecklistBlock}${makeupHairQaBlock}
 
 ${getQaDefectRubricSkill(params.productCategory || "clothing", hasStylingItems)}
 
 Hãy chấm điểm trung thực (0-100) cho độ giống KOC (kocIdentityMatch), độ khớp họa tiết/đường may (patternAndPrintMatch), phom dáng (silhouetteAndCutMatch), màu sắc (colorAccuracy)${hasStylingItems ? ", và độ khớp đồ phối & phụ kiện (stylingAndAccessoriesMatch)" : ""}.
-Điền đầy đủ "criteriaDetails" gồm score, reason (tiếng Việt nếu score < 100, chuỗi rỗng nếu 100) và fixPrompt (tiếng Anh ngắn gọn để ghép thẳng vào prompt tạo lại nếu score < 100, chuỗi rỗng nếu 100).
-ĐẶC BIỆT (Cách 1 — Full Fixed Prompt): Nếu overallScore < 85 hoặc có lỗi, hãy viết "fullFixedPrompt" là một prompt tiếng Anh ĐẦY ĐỦ, hoàn chỉnh, copy dán thẳng vào Google Flow / Whisk cùng Ảnh KOC gốc + Ảnh sản phẩm gốc để tạo lại từ đầu (KHÔNG dùng ảnh Try-on lỗi làm tham chiếu), khóa chặt Product Lock ("${params.productAnalysis.englishProductLockPrompt}")${params.makeupPreset ? `, giữ nguyên Makeup "${params.makeupPreset.name}" (${params.makeupPreset.englishDirective})` : ""}${params.hairPreset ? `, giữ nguyên Kiểu tóc "${params.hairPreset.name}" (${params.hairPreset.englishDirective})` : ""} và nhấn mạnh sửa chính xác từng lỗi vừa phát hiện.`,
+Điền đầy đủ "criteriaDetails" gồm score, reason (tiếng Việt nếu score < 100, chuỗi rỗng nếu 100) và fixPrompt (tiếng Anh ngắn gọn để ghép thẳng vào prompt tạo lại nếu score < 100, chuỗi rỗng nếu 100 — KHÔNG ghi "Image 1/2/3").
+ĐẶC BIỆT (Cách 1 — Full Fixed Prompt): Nếu overallScore < 85 hoặc có lỗi, hãy viết "fullFixedPrompt" là một prompt tiếng Anh ĐẦY ĐỦ, hoàn chỉnh, copy dán thẳng vào Google Flow / Whisk cùng KOC Face Lock Reference + Original Outfit Reference để tạo lại từ đầu (KHÔNG dùng ảnh Try-on lỗi làm tham chiếu, KHÔNG ghi "Image 1/2/3"), khóa chặt Product Lock ("${stripWardrobePositionTag(params.productAnalysis.englishProductLockPrompt)}")${params.makeupPreset ? `, giữ nguyên Makeup "${params.makeupPreset.name}" (${params.makeupPreset.englishDirective})` : ""}${params.hairPreset ? `, giữ nguyên Kiểu tóc "${params.hairPreset.name}" (${params.hairPreset.englishDirective})` : ""} và nhấn mạnh sửa chính xác từng lỗi vừa phát hiện.`,
               },
               {
                 type: "image",
@@ -630,6 +645,7 @@ export async function generateSceneAngleImage(params: {
   lookbookBodyUrl?: string;
   overrideProductImage?: { data: string; mimeType: string } | null;
   kocFaceUrl: string;
+  faceRefHasMakeup?: boolean;
   kocExtraImageUrls?: string[];
   productImageUrl: string;
   characterDna: string;
@@ -641,6 +657,8 @@ export async function generateSceneAngleImage(params: {
   makeupPreset?: { id: string; name: string; englishDirective: string } | null;
   hairPreset?: { id: string; name: string; englishDirective: string } | null;
   scene: VideoBriefScene;
+  /** Previous QA report for this Look/scene so AI regeneration fixes exact defects */
+  previousQaReport?: TryOnQaReport | null;
   preferHighQuality?: boolean;
 }): Promise<string> {
   const scenarioMeta = getScenarioMeta(params.scenario);
@@ -672,13 +690,22 @@ export async function generateSceneAngleImage(params: {
       ? `\n- PAIRED STYLING LOCK (100% CONTINUITY — KEEP IDENTICAL TO MASTER TRY-ON):\n${buildStylingLockLines(stylingItems).join("\n")}\n  Do NOT change any accessory/shoe/bag/inner-top color or shape when changing camera angle.`
       : "";
 
+  const cleanProductLock = stripWardrobePositionTag(
+    params.productAnalysis.englishProductLockPrompt
+  );
+  const previousQaFixLines = buildConciseQaFixDirectives(params.previousQaReport);
+  const previousQaFixBlock =
+    previousQaFixLines.length > 0
+      ? `\n5. PRIORITY QA CORRECTIONS (MUST FIX ALL DEFECTS FROM PREVIOUS ATTEMPT):\n${previousQaFixLines.join("\n")}`
+      : "";
+
   const prompt = params.lookbookBodyUrl
     ? `STRICT FASHION LOOKBOOK VIRTUAL TRY-ON (9:16 vertical portrait, photorealistic editorial photography).
 
 INPUT IMAGES (STRICT ROLE ASSIGNMENT):
-- Reference 1 (image 0): FIXED KOC FACE LOCK PHOTO — HIGHEST PRIORITY. Lock 100% exact facial identity from this photo.
+- Reference 1 (image 0): FIXED KOC FACE LOCK PHOTO — HIGHEST PRIORITY. Lock 100% exact facial identity${params.faceRefHasMakeup ? " AND the exact makeup look" : ""} from this photo.
 - Reference 2 (image 1): FIXED KOC FULL-BODY PHOTO — Lock exact 1m67/48kg body proportions, limb length, and natural silhouette.
-- Reference 3 (image 2): SINGLE-LOOK OUTFIT REFERENCE — The ONLY garments & accessories to dress KOC Xu in. STRICTLY IGNORE & DISCARD the head, face, hair, and body of any model appearing in this outfit photo.
+- Reference 3 (image 2): SINGLE-LOOK OUTFIT REFERENCE — The ONLY garments, footwear, bags, hair accessories (clips/bows/floral pins/headbands), and jewelry (rings/necklaces/earrings/bracelets) to dress KOC Xu in. STRICTLY IGNORE & DISCARD the face, identity, hairstyle, and body of any model appearing in this outfit photo (but KEEP all hair accessories and jewelry shown on the outfit).
 - Reference 4 (image 3): LOCKED ROOM / BACKGROUND ANCHOR — Locks ONLY the room architecture, walls, dark walnut floor, camera distance/axis, and natural lighting. STRICTLY IGNORE any person or outfit appearing in Reference 4.
 
 NON-NEGOTIABLE RULES:
@@ -687,7 +714,7 @@ NON-NEGOTIABLE RULES:
    - Preserve verbatim her EXACT eye shape, eyelid fold, eyebrow arch, nose bridge & tip, lip shape & fullness, cheekbone & jawline contour, chin, fair rosy skin undertone, and hairline.
    - Character DNA (bone structure & proportions ONLY): ${params.characterDna}.${
      params.makeupPreset || params.hairPreset
-       ? `\n   - REQUIRED MAKEUP & HAIR OVERRIDE (SUPERSEDES ANY BARE-FACE / NO-MAKEUP LOOK IN REFERENCE 1 OR CHARACTER DNA):${
+       ? `\n   - ${params.faceRefHasMakeup ? "MAKEUP & HAIR LOCK (MATCH REFERENCE 1 MAKEUP + APPLY REQUIRED HAIRSTYLE)" : "REQUIRED MAKEUP & HAIR OVERRIDE (SUPERSEDES ANY BARE-FACE / NO-MAKEUP LOOK IN REFERENCE 1 OR CHARACTER DNA)"}:${
            params.makeupPreset
              ? `\n     * Makeup (${params.makeupPreset.name}): ${params.makeupPreset.englishDirective}`
              : ""
@@ -699,15 +726,15 @@ NON-NEGOTIABLE RULES:
        : ""
    }
    - STRICTLY FORBIDDEN: Do NOT average or blend her face with a generic AI Vietnamese face, do NOT apply beauty-filter reshaping, and NEVER copy or blend any facial features from the model in Reference 3 (Outfit) or Reference 4 (Room Anchor).
-2. LOCK SINGLE-LOOK OUTFIT 100% (ZERO HALLUCINATION):
-   - Dress KOC Xu ONLY in the exact outfit from Reference 3: ${params.productAnalysis.englishProductLockPrompt}.
-   - Preserve exact colors, prints, fabrics, seams, buttons, neckline, hemline length, shoes, and accessories with ZERO bleed from any other Look.
+2. LOCK SINGLE-LOOK OUTFIT & ACCESSORIES 100% (ZERO HALLUCINATION):
+   - Dress KOC Xu ONLY in the exact outfit from Reference 3: ${cleanProductLock}.
+   - Preserve exact colors, prints, lace density, 3D floral appliqués, ruffle tiers, seams, buttons, neckline, sleeve/strap shape, hemline length, sock ruffles/bows, shoes, bags, AND every visible hair accessory (hair clips, bows, floral pins, headbands) & jewelry piece (rings, necklaces, earrings, bracelets) with ZERO bleed from any other Look.
 3. NATURAL CANDID POSE & LIVELY EXPRESSION (ANTI-STIFFNESS):
    - Keep her 100% identical facial features from Reference 1, while posing her NATURALLY & EFFORTLESSLY (DO NOT copy a stiff straight-on passport/mannequin stance or blank deadpan stare): relaxed contrapposto weight shift (one foot slightly forward, soft asymmetric shoulders), natural hand placement (lightly resting on hip/pocket/bag strap/skirt hem or tucking hair), subtle ±5° head tilt, bright lively eyes, and a warm genuine closed-lip smile.
    - Framing: ${params.scene.shotType}. Camera: ${params.scene.cameraMovement}.
    - Pose & Action: ${params.scene.actionDescription}${expressionStr}${microActionsStr}
 4. LOCK ROOM & LIGHTING 100%:
-   - Place Xu naturally inside the EXACT room from Reference 4 (identical walls, walnut flooring, furniture, camera distance, and directional natural daylight with grounded floor shadows).
+   - Place Xu naturally inside the EXACT room from Reference 4 (identical walls, walnut flooring, furniture, camera distance, and directional natural daylight with grounded floor shadows).${previousQaFixBlock}
 ${params.scene.imagePrompt}`
     : `MULTI-ANGLE FASHION CONSISTENCY PHOTOGRAPHY (9:16 vertical frame).
 

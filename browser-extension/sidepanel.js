@@ -260,9 +260,24 @@ async function render(allowAutoPull = true) {
     if (campaign.kocFaceImageUrl) {
       const btn = document.createElement("button");
       btn.className = "secondary";
-      btn.textContent = "1. Face KOC";
+      btn.textContent = campaign.kocFaceMakeupLabel
+        ? `1. Face KOC (${campaign.kocFaceMakeupLabel})`
+        : "1. Face KOC";
       btn.addEventListener("click", () =>
         downloadImage(campaign.kocFaceImageUrl, "01-koc-face-lock.jpg")
+      );
+      globalAssetsRow.appendChild(btn);
+    }
+    if (
+      campaign.kocFaceMakeupLabel &&
+      campaign.kocBareFaceImageUrl &&
+      campaign.kocBareFaceImageUrl !== campaign.kocFaceImageUrl
+    ) {
+      const btn = document.createElement("button");
+      btn.className = "secondary";
+      btn.textContent = "Face mộc (Intro)";
+      btn.addEventListener("click", () =>
+        downloadImage(campaign.kocBareFaceImageUrl, "01-koc-face-bare.jpg")
       );
       globalAssetsRow.appendChild(btn);
     }
@@ -306,7 +321,9 @@ async function render(allowAutoPull = true) {
     if (isIngredientsVideo && campaign.kocFaceImageUrl) {
       const btn = document.createElement("button");
       btn.className = "amber";
-      btn.textContent = "2. Face KOC gốc";
+      btn.textContent = campaign.kocFaceMakeupLabel
+        ? `2. Face KOC (${campaign.kocFaceMakeupLabel})`
+        : "2. Face KOC gốc";
       btn.addEventListener("click", () =>
         downloadImage(campaign.kocFaceImageUrl, "02-koc-face-lock.jpg")
       );
