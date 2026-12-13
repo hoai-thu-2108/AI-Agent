@@ -102,6 +102,7 @@ import type {
 } from "@/db/schema";
 import { AudioDirectorStudio } from "./AudioDirectorStudio";
 import { VideoStitcher } from "./VideoStitcher";
+import { PreEditedTextStudio } from "./PreEditedTextStudio";
 
 interface StudioPayload {
   product: Product;
@@ -195,7 +196,7 @@ export function StudioClient({ productId }: { productId: number }) {
   const [activeTab, setActiveTab] = useState<StudioTab>("analyst");
   const [directorSubTab, setDirectorSubTab] = useState<"concept" | "storyboard">("concept");
   const [imagesSubTab, setImagesSubTab] = useState<"master" | "angles">("master");
-  const [videoSubTab, setVideoSubTab] = useState<"veo" | "stitcher">("veo");
+  const [videoSubTab, setVideoSubTab] = useState<"veo" | "stitcher" | "text_overlay">("veo");
   const hasMountedScrollRef = useRef(false);
   const [selectedBriefId, setSelectedBriefId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -5902,6 +5903,18 @@ export function StudioClient({ productId }: { productId: number }) {
                     </span>
                   )}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setVideoSubTab("text_overlay")}
+                  className={cn(
+                    "flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition",
+                    videoSubTab === "text_overlay"
+                      ? "bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white shadow-sm"
+                      : "text-slate-600 hover:bg-purple-50 hover:text-violet-900"
+                  )}
+                >
+                  <span>4.3 · AI Chèn Chữ &amp; Logo (Video cắt sẵn)</span>
+                </button>
               </div>
 
               {videoSubTab === "veo" && (
@@ -6471,6 +6484,23 @@ export function StudioClient({ productId }: { productId: number }) {
                 }}
               />
               )}
+
+              <div className={videoSubTab === "text_overlay" ? "" : "hidden"}>
+                <PreEditedTextStudio
+                  key={`text-overlay-${activeBrief.id}`}
+                  briefId={activeBrief.id}
+                  productName={product.name}
+                  briefFormat={activeBrief.format}
+                  briefScenario={activeBrief.scenario}
+                  existingSceneTitles={activeBrief.scenes.map((s) => s.title)}
+                  savedFinalMp4Url={activeAsset?.finalMp4Url}
+                  onFinalSaved={(url) => {
+                    if (activeAsset) {
+                      upsertAssetInState({ ...activeAsset, finalMp4Url: url });
+                    }
+                  }}
+                />
+              </div>
             </>
           )}
         </div>
