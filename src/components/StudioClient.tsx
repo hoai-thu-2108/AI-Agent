@@ -44,6 +44,7 @@ import {
   buildLookbookFlowImagePrompt,
   findAssignedWardrobeItemForScene,
 } from "@/lib/lookbook-prompt";
+import { checkWardrobeCropReady } from "@/lib/wardrobe-crop";
 import {
   LookbookStep1SetsPanel,
   LookbookStep2ConfigPanel,
@@ -1596,7 +1597,7 @@ export function StudioClient({ productId }: { productId: number }) {
     }
   }
 
-  function handleSendToExtensionSidePanel() {
+  function handleSendToExtensionSidePanel(mode: "images" | "video" = "video") {
     if (!activeBrief || !data?.product) return;
     const lookbookCfg = resolveLookbookConfig(data.product);
     const isLookbook = Boolean(lookbookCfg?.isLookbook);
@@ -1610,11 +1611,21 @@ export function StudioClient({ productId }: { productId: number }) {
         )?.angleImageUrl || null
       : null;
     const stylingList = data.product.stylingItems ?? [];
+    const flowVideoMode =
+      isLookbook && lookbookCfg?.templateId === "doorway_walk_editorial"
+        ? "ingredients"
+        : "frames";
 
     const payload = {
+      mode,
+      isLookbook,
+      flowVideoMode,
       productId: data.product.id,
       productName: data.product.name,
       briefId: activeBrief.id,
+      kocFaceImageUrl: data.koc?.faceImageUrl || null,
+      kocFullBodyImageUrl: data.koc?.fullBodyImageUrl || null,
+      roomAnchorUrl: roomAnchorUrlForExt,
       masterTryOnImageUrl: activeAsset?.masterTryOnImageUrl || null,
       backgroundImageUrl: activeBrief.backgroundImageUrl || null,
       backgroundLabel: activeBrief.backgroundLabel || null,
@@ -1630,35 +1641,81 @@ export function StudioClient({ productId }: { productId: number }) {
               stylingList
             ).item
           : null;
+        const isIntro = sc.sceneRole === "intro_bundle";
+        const isLook1 = Boolean(
+          look1SceneForExt && sc.sceneNumber === look1SceneForExt.sceneNumber
+        );
+        const outfitImageUrl =
+          assignedItemForExt?.sourceImageUrl ||
+          assignedItemForExt?.imageUrl ||
+          null;
+        const outfitCropCheck = assignedItemForExt
+          ? checkWardrobeCropReady(assignedItemForExt, stylingList)
+          : { ready: true, isCollage: false };
         const resolvedImagePrompt =
-          isLookbook && lookbookCfg
-            ? buildLookbookFlowImagePrompt({
+          mode === "images"
+            ? isLookbook && lookbookCfg
+              ? buildLookbookFlowImagePrompt({
+                  scene: sc,
+                  scenes: activeBrief.scenes,
+                  assignedItem: assignedItemForExt,
+                  stylingItems: stylingList,
+                  lookbookConfig: lookbookCfg,
+                  kocName: data.koc?.name,
+                  kocHeightCm: data.koc?.heightCm,
+                  kocWeightKg: data.koc?.weightKg,
+                  characterDna: data.koc?.characterDna,
+                  makeupPresets: data.koc?.makeupPresets,
+                  campaignMakeupPresetId:
+                    makeupPresetId || activeBrief.makeupPresetId || "daily_clean",
+                  campaignHairPresetId:
+                    hairPresetId || activeBrief.hairPresetId || "straight_wispy",
+                  campaignNailPresetId:
+                    lookbookCfg.nailPresetId ||
+                    nailPresetId ||
+                    getKocDefaultNailPresetId(
+                      data.koc?.makeupPresets,
+                      data.koc?.defaultNailPresetId
+                    ),
+                  backgroundLabel: activeBrief.backgroundLabel,
+                  roomAnchorUrl: roomAnchorUrlForExt,
+                  qaReport: angleQaReports[sc.sceneNumber] ?? sa?.qaReport ?? null,
+                })
+              : sc.imagePrompt
+            : null;
+
+        const resolvedVeoPrompt =
+          mode === "video"
+            ? buildFullVeoScenePrompt({
                 scene: sc,
-                scenes: activeBrief.scenes,
-                assignedItem: assignedItemForExt,
+                productName: data.product.name,
+                productCategory: data.product.category,
+                selectedColor: data.product.selectedColor,
+                productAnalysis: data.product.analysis,
                 stylingItems: stylingList,
-                lookbookConfig: lookbookCfg,
                 kocName: data.koc?.name,
                 kocHeightCm: data.koc?.heightCm,
                 kocWeightKg: data.koc?.weightKg,
                 characterDna: data.koc?.characterDna,
-                makeupPresets: data.koc?.makeupPresets,
-                campaignMakeupPresetId:
-                  makeupPresetId || activeBrief.makeupPresetId || "daily_clean",
-                campaignHairPresetId:
-                  hairPresetId || activeBrief.hairPresetId || "straight_wispy",
-                campaignNailPresetId:
-                  lookbookCfg.nailPresetId ||
+                makeupPresetId: sc.makeupPresetId || activeBrief.makeupPresetId,
+                makeupPresets: data.koc?.makeupPresets ?? undefined,
+                hairPresetId: sc.hairPresetId || activeBrief.hairPresetId,
+                nailPresetId:
+                  lookbookCfg?.nailPresetId ||
                   nailPresetId ||
                   getKocDefaultNailPresetId(
                     data.koc?.makeupPresets,
                     data.koc?.defaultNailPresetId
                   ),
+                actingMode: sc.actingMode || lookbookCfg?.actingMode || undefined,
+                scenario: activeBrief.scenario,
                 backgroundLabel: activeBrief.backgroundLabel,
-                roomAnchorUrl: roomAnchorUrlForExt,
-                qaReport: angleQaReports[sc.sceneNumber] ?? sa?.qaReport ?? null,
+                backgroundImageUrl: activeBrief.backgroundImageUrl,
+                aestheticStyle: activeBrief.aestheticStyle,
+                deliveryMode: activeBrief.deliveryMode,
+                briefAsmrPreset: activeBrief.asmrPreset,
               })
-            : sc.imagePrompt;
+            : null;
 
         return {
           sceneNumber: sc.sceneNumber,
@@ -1666,38 +1723,21 @@ export function StudioClient({ productId }: { productId: number }) {
           shotType: sc.shotType,
           durationSec: sc.durationSec,
           speakingMode: sc.speakingMode || "silent_broll",
+          isIntro,
+          isLook1,
+          outfitName: assignedItemForExt?.name || null,
+          outfitImageUrl,
+          outfitCropBox:
+            outfitCropCheck.isCollage && outfitCropCheck.ready
+              ? assignedItemForExt?.cropBox || null
+              : null,
+          outfitIsCollage: outfitCropCheck.isCollage,
+          outfitCropApproved: outfitCropCheck.ready,
           imagePrompt: resolvedImagePrompt,
-          veoVideoPrompt: buildFullVeoScenePrompt({
-            scene: sc,
-            productName: data.product.name,
-            productCategory: data.product.category,
-            selectedColor: data.product.selectedColor,
-            productAnalysis: data.product.analysis,
-            stylingItems: stylingList,
-            kocName: data.koc?.name,
-            kocHeightCm: data.koc?.heightCm,
-            kocWeightKg: data.koc?.weightKg,
-            characterDna: data.koc?.characterDna,
-            makeupPresetId: sc.makeupPresetId || activeBrief.makeupPresetId,
-            makeupPresets: data.koc?.makeupPresets ?? undefined,
-            hairPresetId: sc.hairPresetId || activeBrief.hairPresetId,
-            nailPresetId:
-              lookbookCfg?.nailPresetId ||
-              nailPresetId ||
-              getKocDefaultNailPresetId(
-                data.koc?.makeupPresets,
-                data.koc?.defaultNailPresetId
-              ),
-            actingMode: sc.actingMode || lookbookCfg?.actingMode || undefined,
-            scenario: activeBrief.scenario,
-            backgroundLabel: activeBrief.backgroundLabel,
-            backgroundImageUrl: activeBrief.backgroundImageUrl,
-            aestheticStyle: activeBrief.aestheticStyle,
-            deliveryMode: activeBrief.deliveryMode,
-            briefAsmrPreset: activeBrief.asmrPreset,
-          }),
+          veoVideoPrompt: resolvedVeoPrompt,
           angleImageUrl:
-            sa?.angleImageUrl || activeAsset?.masterTryOnImageUrl || null,
+            sa?.angleImageUrl ||
+            (mode === "video" ? activeAsset?.masterTryOnImageUrl || null : null),
         };
       }),
     };
@@ -1711,9 +1751,9 @@ export function StudioClient({ productId }: { productId: number }) {
         window.location.origin
       );
       showToast(
-        "Đã gửi bộ Prompt & Ảnh SC-01..0" +
-          activeBrief.scenes.length +
-          " sang Extension Xu Flow Sidekick (0 token)!"
+        mode === "images"
+          ? `Đã gửi bộ Prompt Ảnh 4-ref & Ảnh Set SC-01..0${activeBrief.scenes.length} sang Extension Side Panel (Chế độ Tạo Ảnh)!`
+          : `Đã gửi bộ Prompt Video Veo 3 & Keyframe SC-01..0${activeBrief.scenes.length} sang Extension Side Panel (Chế độ Tạo Video)!`
       );
     } catch {
       setError("Không thể đồng bộ sang Extension.");
@@ -4680,6 +4720,7 @@ export function StudioClient({ productId }: { productId: number }) {
                 showToast(msg);
               }}
               onDownloadUrl={(url, filename) => triggerDownload(url, filename)}
+              onSendToExtensionImages={() => handleSendToExtensionSidePanel("images")}
               onShowToast={showToast}
             />
           ) : (
@@ -4734,6 +4775,15 @@ export function StudioClient({ productId }: { productId: number }) {
                     {(activeAsset?.sceneAssets ?? []).filter((s) => Boolean(s.angleImageUrl)).length}/
                     {activeBrief.scenes.length} cảnh
                   </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSendToExtensionSidePanel("images")}
+                  title="Gửi bộ Prompt Ảnh & ảnh tham chiếu sang Chrome Side Panel (Chế độ Tạo Ảnh)"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3.5 py-2.5 text-xs font-bold text-indigo-800 transition hover:bg-indigo-100"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>Gửi Extension (Tạo Ảnh)</span>
                 </button>
               </div>
 
@@ -5848,12 +5898,12 @@ export function StudioClient({ productId }: { productId: number }) {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={handleSendToExtensionSidePanel}
+                      onClick={() => handleSendToExtensionSidePanel("video")}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-violet-300 bg-violet-50 px-3.5 py-2 text-xs font-semibold text-violet-800 hover:bg-violet-100"
-                      title="Đồng bộ danh sách SC-01..06 sang Chrome Side Panel của Xu Flow Sidekick (0 token)"
+                      title="Đồng bộ danh sách Prompt Video Veo 3 & ảnh Keyframe SC-01..08 sang Chrome Side Panel (Chế độ Tạo Video)"
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
-                      <span>Gửi sang Extension Side Panel</span>
+                      <span>Gửi Extension (Tạo Video)</span>
                     </button>
                     <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-zinc-800">
                       {bulkMatching ? (

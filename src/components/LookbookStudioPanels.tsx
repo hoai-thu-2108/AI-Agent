@@ -8,6 +8,7 @@ import {
   ClipboardCopy,
   Crop,
   Download,
+  ExternalLink,
   Film,
   Loader2,
   ShieldCheck,
@@ -633,6 +634,7 @@ interface LookbookStep3ImagesPanelProps {
   onApproveImages: (approved: boolean) => Promise<void>;
   onCopyText: (text: string, toastMsg: string) => Promise<void>;
   onDownloadUrl: (url: string, filename: string) => void;
+  onSendToExtensionImages: () => void;
   onShowToast: (msg: string) => void;
 }
 
@@ -668,6 +670,7 @@ export function LookbookStep3ImagesPanel({
   onApproveImages,
   onCopyText,
   onDownloadUrl,
+  onSendToExtensionImages,
   onShowToast,
 }: LookbookStep3ImagesPanelProps) {
   const [editingCropItemIdx, setEditingCropItemIdx] = useState<number | null>(
@@ -983,6 +986,16 @@ export function LookbookStep3ImagesPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onSendToExtensionImages}
+              title="Gửi toàn bộ Prompt tạo ảnh 4-ref + bộ ảnh tham chiếu (Face, Toàn thân, Phòng, Ảnh Set từng Look) sang Chrome Side Panel mà không cần duyệt bộ ảnh trước"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/50 bg-indigo-500/25 px-3.5 py-2 text-xs font-bold text-indigo-100 transition hover:bg-indigo-500/40"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>Gửi Extension (Tạo Ảnh)</span>
+            </button>
+
             {eligibleQaLooks.length > 0 && (
               batchQaProgress ? (
                 <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/20 px-3 py-1.5 text-xs font-bold text-emerald-100">

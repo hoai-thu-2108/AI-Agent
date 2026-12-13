@@ -10,6 +10,16 @@ const STUDIO_TAB_PATTERNS = [
 const root = document.getElementById("root");
 const toastEl = document.getElementById("toast");
 let toastTimer = null;
+const croppedThumbCache = new Map();
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 /**
  * Actively pulls the latest campaign payload from any open Studio tab's localStorage.
@@ -56,17 +66,24 @@ async function pullFromStudioTabs(showFeedback = false) {
       if (!existing || (newest.syncedAt || 0) >= (existing.syncedAt || 0)) {
         await chrome.storage.local.set({ [STORAGE_KEY]: newest });
         if (showFeedback) {
-          showToast(`Đã đồng bộ Brief #${newest.briefId} (${newest.scenes.length} cảnh)!`);
+          const modeLabel = newest.mode === "images" ? "Tạo Ảnh" : "Tạo Video";
+          showToast(
+            `Đã đồng bộ Brief #${newest.briefId} · ${modeLabel} (${newest.scenes.length} cảnh)!`
+          );
         }
         return newest;
       }
     }
     if (showFeedback) {
-      showToast("Chưa thấy dữ liệu mới — hãy bấm 'Gửi sang Extension' ở Bước 4 trong Studio.");
+      showToast(
+        "Chưa thấy dữ liệu mới — hãy bấm 'Gửi Extension' ở Bước 3 (Tạo Ảnh) hoặc Bước 4 (Tạo Video) trong Studio."
+      );
     }
     return null;
   } catch {
-    if (showFeedback) showToast("Không thể đọc tab Studio — hãy refresh tab Studio rồi thử lại.");
+    if (showFeedback) {
+      showToast("Không thể đọc tab Studio — hãy refresh tab Studio rồi thử lại.");
+    }
     return null;
   }
 }
@@ -77,7 +94,7 @@ function showToast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     toastEl.style.display = "none";
-  }, 2000);
+  }, 2400);
 }
 
 async function copyText(text, label) {
@@ -92,8 +109,91 @@ async function copyText(text, label) {
 function downloadImage(url, filename) {
   if (!url) return;
   chrome.downloads.download({ url, filename }, () => {
+    if (chrome.runtime.lastError) {
+      showToast(`Lỗi tải ${filename}: ${chrome.runtime.lastError.message}`);
+      return;
+    }
     showToast(`Đang tải ${filename}...`);
   });
+}
+
+/**
+ * Crops a collage image using normalized 0..1000 EXIF-oriented coordinates into a JPEG dataURL.
+ * Uses dataURL instead of short-lived blob URLs so Chrome "Save As" dialogs never expire.
+ */
+async function cropImageToDataUrl(url, cropBox, maxDimension = 0) {
+  const res = await fetch(url, { cache: "no-store" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const blob = await res.blob();
+  const bitmap = await createImageBitmap(blob, { imageOrientation: "from-image" });
+
+  try {
+    const sx = Math.max(0, Math.round((cropBox.x / 1000) * bitmap.width));
+    const sy = Math.max(0, Math.round((cropBox.y / 1000) * bitmap.height));
+    const sw = Math.max(
+      1,
+      Math.min(bitmap.width - sx, Math.round((cropBox.w / 1000) * bitmap.width))
+    );
+    const sh = Math.max(
+      1,
+      Math.min(bitmap.height - sy, Math.round((cropBox.h / 1000) * bitmap.height))
+    );
+
+    let outW = sw;
+    let outH = sh;
+    if (maxDimension > 0 && Math.max(sw, sh) > maxDimension) {
+      const scale = maxDimension / Math.max(sw, sh);
+      outW = Math.max(1, Math.round(sw * scale));
+      outH = Math.max(1, Math.round(sh * scale));
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.width = outW;
+    canvas.height = outH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas unavailable");
+    ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, outW, outH);
+    return canvas.toDataURL("image/jpeg", maxDimension > 0 ? 0.85 : 0.92);
+  } finally {
+    bitmap.close?.();
+  }
+}
+
+function isValidCropBoxClient(cropBox) {
+  return Boolean(
+    cropBox &&
+      typeof cropBox.x === "number" &&
+      typeof cropBox.y === "number" &&
+      typeof cropBox.w === "number" &&
+      typeof cropBox.h === "number" &&
+      cropBox.w >= 40 &&
+      cropBox.h >= 40
+  );
+}
+
+/**
+ * Crops a collage outfit image right inside the Side Panel and downloads as a JPEG dataURL.
+ */
+async function downloadCroppedOutfit(url, cropBox, filename) {
+  if (!url) return;
+  if (!isValidCropBoxClient(cropBox)) {
+    showToast("Thiếu tọa độ crop hợp lệ — hãy duyệt vùng cắt trên tab Studio.");
+    return;
+  }
+  try {
+    showToast(`Đang cắt & tải ${filename}...`);
+    const dataUrl = await cropImageToDataUrl(url, cropBox, 0);
+    chrome.downloads.download({ url: dataUrl, filename }, () => {
+      if (chrome.runtime.lastError) {
+        showToast(`Lỗi tải ảnh crop: ${chrome.runtime.lastError.message}`);
+        return;
+      }
+      showToast(`Đã tải ảnh crop ${filename}!`);
+    });
+  } catch (err) {
+    console.error("Crop download error:", err);
+    showToast("Lỗi cắt ảnh tự động — hãy tải ảnh Set ở tab Studio.");
+  }
 }
 
 async function render(allowAutoPull = true) {
@@ -111,7 +211,7 @@ async function render(allowAutoPull = true) {
     root.innerHTML = `
       <div class="empty">
         <div style="font-weight:700;color:#fff;margin-bottom:6px">Chưa có chiến dịch nào được gửi</div>
-        <div>Mở trang <strong>Studio → Bước 4 (Video Veo 3)</strong> rồi bấm nút <strong>"Gửi sang Extension Side Panel"</strong> để đồng bộ SC-01..06 tại đây.</div>
+        <div>Mở <strong>Studio → Bước 3 (Tạo Ảnh)</strong> hoặc <strong>Bước 4 (Tạo Video Veo 3)</strong> rồi bấm nút <strong>"Gửi Extension"</strong> để đồng bộ đúng bộ Prompt &amp; Ảnh tham chiếu tại đây.</div>
         <div style="margin-top:10px">
           <button id="pull-now-btn" style="width:100%">🔄 Đồng bộ ngay từ tab Studio đang mở</button>
         </div>
@@ -125,7 +225,11 @@ async function render(allowAutoPull = true) {
     return;
   }
 
-  const doneKey = `${DONE_KEY_PREFIX}${campaign.briefId}`;
+  const mode = campaign.mode === "images" ? "images" : "video";
+  const isImageMode = mode === "images";
+  const isIngredientsVideo = !isImageMode && campaign.flowVideoMode === "ingredients";
+
+  const doneKey = `${DONE_KEY_PREFIX}${campaign.briefId}:${mode}`;
   const doneStore = await chrome.storage.local.get(doneKey);
   const doneMap = doneStore[doneKey] || {};
 
@@ -133,33 +237,103 @@ async function render(allowAutoPull = true) {
 
   root.innerHTML = "";
 
-  // Campaign Header Card
+  // Campaign Header Card (escaped HTML for safe rendering)
   const headerCard = document.createElement("div");
   headerCard.className = "card";
   headerCard.innerHTML = `
-    <div style="font-weight:700;color:#fff;font-size:13px">${campaign.productName || "Chiến dịch Xu Studio"}</div>
-    <div class="sub" style="margin-top:2px">Brief #${campaign.briefId} · Tiến độ: <strong>${doneCount}/${campaign.scenes.length}</strong> cảnh xong</div>
+    <div class="mode-pill ${mode}">
+      ${isImageMode ? "📸 BƯỚC 3 · CHẾ ĐỘ TẠO ẢNH 4-REF" : "🎬 BƯỚC 4 · CHẾ ĐỘ TẠO VIDEO VEO 3"}
+    </div>
+    <div style="font-weight:700;color:#fff;font-size:13px">${escapeHtml(campaign.productName || "Chiến dịch Xu Studio")}</div>
+    <div class="sub" style="margin-top:2px">Brief #${escapeHtml(campaign.briefId)} · Tiến độ ${isImageMode ? "tạo ảnh" : "tạo video"}: <strong>${doneCount}/${campaign.scenes.length}</strong> cảnh xong</div>
+    ${
+      isIngredientsVideo
+        ? `<div class="notice"><strong>Template ref-40 · Ingredients to Video:</strong> Trên Google Flow chọn chế độ <strong>Ingredients to Video</strong> và nạp 2 ảnh bắt buộc (1. Ảnh Look chính diện từng thẻ + 2. Face KOC gốc bên dưới) + tuỳ chọn 3. Phòng trống.</div>`
+        : ""
+    }
     <div class="btn-row" id="global-assets"></div>
   `;
+
   const globalAssetsRow = headerCard.querySelector("#global-assets");
-  if (campaign.masterTryOnImageUrl) {
-    const btn = document.createElement("button");
-    btn.className = "secondary";
-    btn.textContent = "Tải Master Try-on";
-    btn.addEventListener("click", () =>
-      downloadImage(campaign.masterTryOnImageUrl, `brief-${campaign.briefId}-master.jpg`)
-    );
-    globalAssetsRow.appendChild(btn);
+
+  if (isImageMode) {
+    if (campaign.kocFaceImageUrl) {
+      const btn = document.createElement("button");
+      btn.className = "secondary";
+      btn.textContent = "1. Face KOC";
+      btn.addEventListener("click", () =>
+        downloadImage(campaign.kocFaceImageUrl, "01-koc-face-lock.jpg")
+      );
+      globalAssetsRow.appendChild(btn);
+    }
+    if (campaign.kocFullBodyImageUrl) {
+      const btn = document.createElement("button");
+      btn.className = "secondary";
+      btn.textContent = "2. Toàn thân KOC";
+      btn.addEventListener("click", () =>
+        downloadImage(campaign.kocFullBodyImageUrl, "02-koc-fullbody.jpg")
+      );
+      globalAssetsRow.appendChild(btn);
+    }
+    if (campaign.backgroundImageUrl) {
+      const btn = document.createElement("button");
+      btn.className = "secondary";
+      btn.textContent = "3. Phòng cố định";
+      btn.addEventListener("click", () =>
+        downloadImage(campaign.backgroundImageUrl, "03-room-background.jpg")
+      );
+      globalAssetsRow.appendChild(btn);
+    }
+    if (campaign.roomAnchorUrl) {
+      const btn = document.createElement("button");
+      btn.className = "emerald";
+      btn.textContent = "3*. Look 1 Anchor";
+      btn.addEventListener("click", () =>
+        downloadImage(campaign.roomAnchorUrl, "03-look1-room-anchor.jpg")
+      );
+      globalAssetsRow.appendChild(btn);
+    }
+    if (!campaign.isLookbook && campaign.masterTryOnImageUrl) {
+      const btn = document.createElement("button");
+      btn.className = "emerald";
+      btn.textContent = "Tải Master Try-on";
+      btn.addEventListener("click", () =>
+        downloadImage(campaign.masterTryOnImageUrl, `brief-${campaign.briefId}-master.jpg`)
+      );
+      globalAssetsRow.appendChild(btn);
+    }
+  } else {
+    if (isIngredientsVideo && campaign.kocFaceImageUrl) {
+      const btn = document.createElement("button");
+      btn.className = "amber";
+      btn.textContent = "2. Face KOC gốc";
+      btn.addEventListener("click", () =>
+        downloadImage(campaign.kocFaceImageUrl, "02-koc-face-lock.jpg")
+      );
+      globalAssetsRow.appendChild(btn);
+    }
+    if (campaign.backgroundImageUrl) {
+      const btn = document.createElement("button");
+      btn.className = "secondary";
+      btn.textContent = isIngredientsVideo
+        ? "3. Phòng trống (tuỳ chọn)"
+        : `Tải Nền (${campaign.backgroundLabel || "Cố định"})`;
+      btn.addEventListener("click", () =>
+        downloadImage(campaign.backgroundImageUrl, `brief-${campaign.briefId}-bg.jpg`)
+      );
+      globalAssetsRow.appendChild(btn);
+    }
+    if (!campaign.isLookbook && campaign.masterTryOnImageUrl) {
+      const btn = document.createElement("button");
+      btn.className = "secondary";
+      btn.textContent = "Tải Master Try-on";
+      btn.addEventListener("click", () =>
+        downloadImage(campaign.masterTryOnImageUrl, `brief-${campaign.briefId}-master.jpg`)
+      );
+      globalAssetsRow.appendChild(btn);
+    }
   }
-  if (campaign.backgroundImageUrl) {
-    const btn = document.createElement("button");
-    btn.className = "secondary";
-    btn.textContent = `Tải Nền (${campaign.backgroundLabel || "Cố định"})`;
-    btn.addEventListener("click", () =>
-      downloadImage(campaign.backgroundImageUrl, `brief-${campaign.briefId}-bg.jpg`)
-    );
-    globalAssetsRow.appendChild(btn);
-  }
+
   const syncBtn = document.createElement("button");
   syncBtn.className = "secondary";
   syncBtn.textContent = "🔄 Đồng bộ mới nhất";
@@ -201,50 +375,129 @@ async function render(allowAutoPull = true) {
     const meta = document.createElement("div");
     meta.className = "sub";
     meta.style.marginTop = "3px";
-    meta.innerHTML = `<span class="badge">${sc.durationSec || 8}s</span> <span class="badge">${sc.speakingMode === "veo_lip_sync" ? "Nói Lip-Sync" : "B-roll"}</span>`;
+    if (isImageMode) {
+      const badges = [];
+      if (sc.isLook1) badges.push(`<span class="badge">Room Anchor · Tạo trước</span>`);
+      if (sc.isIntro) badges.push(`<span class="badge">Intro · Mặt mộc</span>`);
+      if (!sc.isIntro && sc.outfitName) {
+        badges.push(
+          `<span class="badge">${escapeHtml(String(sc.outfitName).slice(0, 36))}</span>`
+        );
+      }
+      meta.innerHTML = badges.join(" ");
+    } else {
+      meta.innerHTML = `<span class="badge">${escapeHtml(sc.durationSec || 6)}s</span> <span class="badge">${
+        isIngredientsVideo
+          ? "Ingredients to Video"
+          : sc.speakingMode === "veo_lip_sync"
+            ? "Nói Lip-Sync"
+            : "Frames to Video"
+      }</span>`;
+    }
 
     left.appendChild(label);
     left.appendChild(meta);
     topRow.appendChild(left);
 
-    if (sc.angleImageUrl) {
+    const shouldCropThumb = Boolean(
+      isImageMode &&
+        !sc.angleImageUrl &&
+        !sc.isIntro &&
+        sc.outfitImageUrl &&
+        sc.outfitIsCollage &&
+        sc.outfitCropApproved &&
+        isValidCropBoxClient(sc.outfitCropBox)
+    );
+    const thumbUrl = isImageMode
+      ? sc.angleImageUrl || sc.outfitImageUrl
+      : sc.angleImageUrl;
+    if (thumbUrl) {
       const img = document.createElement("img");
-      img.src = sc.angleImageUrl;
       img.className = "thumb";
       img.alt = `SC-0${sc.sceneNumber}`;
+      if (shouldCropThumb) {
+        const cacheKey = `${sc.outfitImageUrl}|${sc.outfitCropBox.x},${sc.outfitCropBox.y},${sc.outfitCropBox.w},${sc.outfitCropBox.h}`;
+        const cached = croppedThumbCache.get(cacheKey);
+        if (cached) {
+          img.src = cached;
+        } else {
+          img.src = thumbUrl;
+          void cropImageToDataUrl(sc.outfitImageUrl, sc.outfitCropBox, 180)
+            .then((croppedUrl) => {
+              croppedThumbCache.set(cacheKey, croppedUrl);
+              if (img.isConnected) img.src = croppedUrl;
+            })
+            .catch(() => {});
+        }
+      } else {
+        img.src = thumbUrl;
+      }
       topRow.appendChild(img);
     }
 
     const actions = document.createElement("div");
     actions.className = "btn-row";
 
-    if (sc.imagePrompt) {
-      const btnImgPrompt = document.createElement("button");
-      btnImgPrompt.className = "secondary";
-      btnImgPrompt.textContent = "Copy Image Prompt";
-      btnImgPrompt.addEventListener("click", () =>
-        copyText(sc.imagePrompt, `Image Prompt SC-0${sc.sceneNumber}`)
+    if (isImageMode) {
+      const cropBlocked = Boolean(
+        !sc.isIntro &&
+          sc.outfitIsCollage &&
+          (!sc.outfitCropApproved || !isValidCropBoxClient(sc.outfitCropBox))
       );
-      actions.appendChild(btnImgPrompt);
-    }
+      if (sc.imagePrompt) {
+        const btnImgPrompt = document.createElement("button");
+        btnImgPrompt.textContent = "Copy Prompt Ảnh (4 ref)";
+        btnImgPrompt.disabled = cropBlocked;
+        btnImgPrompt.addEventListener("click", () =>
+          copyText(sc.imagePrompt, `Prompt Ảnh SC-0${sc.sceneNumber}`)
+        );
+        actions.appendChild(btnImgPrompt);
+      }
 
-    if (sc.veoVideoPrompt) {
-      const btnVeoPrompt = document.createElement("button");
-      btnVeoPrompt.textContent = "Copy Veo 3 Prompt";
-      btnVeoPrompt.addEventListener("click", () =>
-        copyText(sc.veoVideoPrompt, `Veo 3 Prompt SC-0${sc.sceneNumber}`)
-      );
-      actions.appendChild(btnVeoPrompt);
-    }
+      if (!sc.isIntro && sc.outfitImageUrl) {
+        const btnSetDl = document.createElement("button");
+        btnSetDl.className = cropBlocked ? "secondary" : "amber";
+        btnSetDl.disabled = cropBlocked;
+        btnSetDl.textContent = cropBlocked
+          ? "⚠ Chưa duyệt crop"
+          : "4. Tải Ảnh Set";
+        btnSetDl.addEventListener("click", () => {
+          if (sc.outfitIsCollage) {
+            void downloadCroppedOutfit(
+              sc.outfitImageUrl,
+              sc.outfitCropBox,
+              `04-SC0${sc.sceneNumber}-outfit-crop.jpg`
+            );
+          } else {
+            downloadImage(
+              sc.outfitImageUrl,
+              `04-SC0${sc.sceneNumber}-outfit.jpg`
+            );
+          }
+        });
+        actions.appendChild(btnSetDl);
+      }
+    } else {
+      if (sc.veoVideoPrompt) {
+        const btnVeoPrompt = document.createElement("button");
+        btnVeoPrompt.textContent = "Copy Veo 3 Prompt";
+        btnVeoPrompt.addEventListener("click", () =>
+          copyText(sc.veoVideoPrompt, `Veo 3 Prompt SC-0${sc.sceneNumber}`)
+        );
+        actions.appendChild(btnVeoPrompt);
+      }
 
-    if (sc.angleImageUrl) {
-      const btnDl = document.createElement("button");
-      btnDl.className = "emerald";
-      btnDl.textContent = "Tải ảnh Keyframe";
-      btnDl.addEventListener("click", () =>
-        downloadImage(sc.angleImageUrl, `SC-0${sc.sceneNumber}-frame.jpg`)
-      );
-      actions.appendChild(btnDl);
+      if (sc.angleImageUrl) {
+        const btnDl = document.createElement("button");
+        btnDl.className = "emerald";
+        btnDl.textContent = isIngredientsVideo
+          ? "1. Tải ảnh Look"
+          : "Tải ảnh Keyframe";
+        btnDl.addEventListener("click", () =>
+          downloadImage(sc.angleImageUrl, `SC-0${sc.sceneNumber}-frame.jpg`)
+        );
+        actions.appendChild(btnDl);
+      }
     }
 
     card.appendChild(topRow);
@@ -260,4 +513,3 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 render(true);
-
