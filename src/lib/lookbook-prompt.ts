@@ -247,8 +247,11 @@ export function buildLookbookFlowImagePrompt(
       ? `\n=== PRIORITY QA CORRECTIONS (MUST FIX EVERY ITEM BELOW FROM ORIGINAL 4 REFS) ===\n${qaFixLines.join("\n")}`
       : null,
     ``,
-    `=== FRAMING, POSE & ROOM ANCHOR LOCK ===`,
+    `=== FRAMING, CAMERA DISTANCE, POSE & ROOM ANCHOR LOCK ===`,
     `- Shot / Framing: ${scene.shotType} (${scene.framingEnum || "full_body_centered"})`,
+    isIntro && scene.framingEnum === "medium_closeup_intro"
+      ? `- CAMERA DISTANCE & FRAME SCALE LOCK (CRITICAL — DO NOT ZOOM TOO CLOSE): Place KOC at a relaxed natural 35mm medium/3-4 tripod distance leaving generous ~18–20% clean empty wall headroom above her head and comfortable breathing room on both sides — NEVER crop or zoom tightly onto her face.`
+      : `- CAMERA DISTANCE & FRAME SCALE LOCK (CRITICAL — DO NOT ZOOM TOO CLOSE): Place KOC slightly stepped back at a natural 35mm eye-level tripod distance so her full head-to-toe figure occupies ~65–68% of the vertical 9:16 frame height, leaving generous ~18–20% clean empty wall headroom above her head and ~12–15% visible floor margin below her shoes — NEVER crop/zoom so tightly that her shoes touch the bottom edge or her body fills >75% of frame height.`,
     `- Action & Pose: ${scene.actionDescription}`,
     scene.expressionAndGaze
       ? `- Expression & Eye Gaze: ${scene.expressionAndGaze}`

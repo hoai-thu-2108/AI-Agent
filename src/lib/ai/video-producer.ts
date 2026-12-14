@@ -754,6 +754,7 @@ NON-NEGOTIABLE RULES:
 3. NATURAL CANDID POSE & LIVELY EXPRESSION (ANTI-STIFFNESS):
    - Keep her 100% identical facial features from Reference 1, while posing her NATURALLY & EFFORTLESSLY (DO NOT copy a stiff straight-on passport/mannequin stance or blank deadpan stare): relaxed contrapposto weight shift (one foot slightly forward, soft asymmetric shoulders), natural hand placement (lightly resting on hip/pocket/bag strap/skirt hem or tucking hair), ${params.scene.expressionAndGaze?.trim() ? "and express THIS scene's exact Expression & Eye Gaze below (NEVER force a generic identical smile across all Looks)" : "subtle ±5° head tilt, bright lively eyes, and a warm genuine smile"}.
    - Framing: ${params.scene.shotType}. Camera: ${params.scene.cameraMovement}.
+   - CAMERA DISTANCE & FRAME SCALE LOCK: Step KOC slightly back at natural 35mm tripod distance so her full head-to-toe figure occupies ~65–68% of the vertical 9:16 frame height (generous ~18–20% clean empty wall headroom above head, ~12–15% visible floor margin below shoes — NEVER zoom in so closely that she fills >75% of the frame).
    - Pose & Action: ${params.scene.actionDescription}${expressionStr}${microActionsStr}
 4. LOCK ROOM & LIGHTING 100%:
    - Place Xu naturally inside the EXACT room from Reference 4 (identical walls, walnut flooring, furniture, camera distance, and directional natural daylight with grounded floor shadows).${previousQaFixBlock}
