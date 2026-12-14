@@ -285,20 +285,28 @@ export function PreEditedTextStudio({
       setVideoDurationSec(detected.durationSec);
       setVideoDimensions({ w: detected.width, h: detected.height });
 
+      // Build immediate fallback segments (reusing existingSceneTitles from Step 2 when available)
+      // and save them BEFORE calling AI so a Gemini timeout NEVER discards detected scene cuts.
+      const fallbackSegments: PreEditedSegmentItem[] = detected.segments.map((seg, idx) => {
+        const presetTitle = existingSceneTitles[idx]?.trim();
+        return {
+          id: makeSegId(),
+          startSec: seg.startSec,
+          endSec: seg.endSec,
+          text:
+            presetTitle || (idx === 0 ? "OOTD 1m67 48kg" : `Look ${idx}`),
+          position: "top",
+          lookBadge: idx === 0 ? "" : `OOTD | LOOK ${idx}`,
+          enabled: true,
+          thumbnailDataUrl: seg.thumbnailDataUrl,
+          reasonVi: presetTitle
+            ? "Đã tách cảnh tự động & điền sẵn tiêu đề từ Bước 2."
+            : "Đã bắt mốc chuyển cảnh tự động.",
+        };
+      });
+      setSegments(fallbackSegments);
+
       if (onlyDetectCuts) {
-        setSegments(
-          detected.segments.map((seg, idx) => ({
-            id: makeSegId(),
-            startSec: seg.startSec,
-            endSec: seg.endSec,
-            text: idx === 0 ? "OOTD 1m67 48kg" : `Look ${idx}`,
-            position: "top",
-            lookBadge: idx === 0 ? "" : `OOTD | LOOK ${idx}`,
-            enabled: true,
-            thumbnailDataUrl: seg.thumbnailDataUrl,
-            reasonVi: "Đã bắt mốc chuyển cảnh tự động.",
-          }))
-        );
         setAiSummary(
           `Đã tách ${detected.segments.length} phân cảnh theo nhịp cắt (${formatSec(detected.durationSec)}).`
         );
@@ -347,13 +355,15 @@ export function PreEditedTextStudio({
       } catch {
         throw new Error(
           res.status === 504
-            ? "AI phản hồi quá thời gian (HTTP 504). Hãy bấm thử lại — dữ liệu phân cảnh đã sẵn sàng."
-            : `Lỗi máy chủ (HTTP ${res.status}).`
+            ? `Đã giữ nguyên ${detected.segments.length} phân cảnh vừa tách — AI phản hồi quá thời gian (HTTP 504), hãy bấm "AI viết lại chữ" để thử lại.`
+            : `Đã giữ nguyên ${detected.segments.length} phân cảnh vừa tách — lỗi máy chủ (HTTP ${res.status}), hãy bấm "AI viết lại chữ".`
         );
       }
 
       if (!res.ok) {
-        throw new Error(data.error || `Lỗi phân tích chữ (HTTP ${res.status}).`);
+        throw new Error(
+          `Đã giữ nguyên ${detected.segments.length} phân cảnh vừa tách — ${data.error || `AI đang bận (HTTP ${res.status})`}. Bạn có thể sửa trực tiếp hoặc bấm "AI viết lại chữ".`
+        );
       }
 
       if (data.recommendedTextPreset) {
@@ -368,18 +378,15 @@ export function PreEditedTextStudio({
       );
 
       setSegments(
-        detected.segments.map((seg, idx) => {
-          const ai = aiMap.get(seg.index) ?? data.segments?.[idx];
+        fallbackSegments.map((seg, idx) => {
+          const origSeg = detected.segments[idx];
+          const ai = aiMap.get(origSeg.index) ?? data.segments?.[idx];
           return {
-            id: makeSegId(),
-            startSec: seg.startSec,
-            endSec: seg.endSec,
-            text: ai?.text || (idx === 0 ? "OOTD 1m67 48kg" : `Look ${idx}`),
-            position: ai?.position || "top",
-            lookBadge: ai?.lookBadge ?? "",
-            enabled: true,
-            thumbnailDataUrl: seg.thumbnailDataUrl,
-            reasonVi: ai?.reasonVi || "",
+            ...seg,
+            text: ai?.text || seg.text,
+            position: ai?.position || seg.position,
+            lookBadge: ai?.lookBadge ?? seg.lookBadge,
+            reasonVi: ai?.reasonVi || seg.reasonVi,
           };
         })
       );

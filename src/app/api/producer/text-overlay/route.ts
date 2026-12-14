@@ -52,7 +52,17 @@ const textOverlayResponseSchema = z.object({
     .default([]),
 });
 
-function isFallbackableOverlayError(error: unknown): boolean {
+function isQuotaOrRateLimitError(error: unknown): boolean {
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    msg.includes("429") ||
+    msg.includes("resource_exhausted") ||
+    msg.includes("rate limit") ||
+    msg.includes("quota")
+  );
+}
+
+function isModelLevelFallbackError(error: unknown): boolean {
   const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
   return (
     msg.includes("high demand") ||
@@ -61,15 +71,12 @@ function isFallbackableOverlayError(error: unknown): boolean {
     msg.includes("503") ||
     msg.includes("502") ||
     msg.includes("500") ||
-    msg.includes("429") ||
     msg.includes("404") ||
     msg.includes("not found") ||
-    msg.includes("resource_exhausted") ||
-    msg.includes("rate limit") ||
-    msg.includes("quota") ||
     msg.includes("timeout") ||
     msg.includes("timed out") ||
-    msg.includes("abort")
+    msg.includes("abort") ||
+    msg.includes("no object generated")
   );
 }
 
@@ -171,8 +178,8 @@ QUY TẮC VIẾT CHỮ CHUẨN TIKTOK KÊNH XU:
     const modelCandidates = Array.from(
       new Set([AI_MODELS.text, ...getTextFallbackModels()])
     );
-    const perModelTimeoutMs = 18_000;
-    const totalBudgetMs = 42_000;
+    // 9s for first 2 heavier models + 12s for 2 fast lite models (9+9+12+12 = 42s <= 45s budget < 60s Vercel Hobby cap)
+    const totalBudgetMs = 45_000;
     const deadline = Date.now() + totalBudgetMs;
 
     let result: z.infer<typeof textOverlayResponseSchema> | null = null;
@@ -180,9 +187,12 @@ QUY TẮC VIẾT CHỮ CHUẨN TIKTOK KÊNH XU:
 
     outer: for (let mIdx = 0; mIdx < modelCandidates.length; mIdx++) {
       const modelId = modelCandidates[mIdx];
+      const isLiteModel = modelId.toLowerCase().includes("lite");
+      const perModelTimeoutMs = isLiteModel ? 12_000 : 9_000;
+
       for (let kIdx = 0; kIdx < keyPool.length; kIdx++) {
         const remainingMs = deadline - Date.now();
-        if (remainingMs < 5_000) {
+        if (remainingMs < 3_500) {
           console.warn(
             `[text-overlay-director] Total time budget (${totalBudgetMs}ms) exhausted.`
           );
@@ -208,14 +218,27 @@ QUY TẮC VIẾT CHỮ CHUẨN TIKTOK KÊNH XU:
           break outer;
         } catch (err) {
           lastError = err;
-          const hasMoreAttempts =
-            kIdx < keyPool.length - 1 || mIdx < modelCandidates.length - 1;
-          if (!hasMoreAttempts || !isFallbackableOverlayError(err)) {
-            throw err;
+          const isQuota = isQuotaOrRateLimitError(err);
+          const isModelErr = isModelLevelFallbackError(err);
+          const errSnippet = err instanceof Error ? err.message.slice(0, 120) : String(err);
+
+          // Rotate API key ONLY for per-key quota/rate-limit (429) errors
+          if (isQuota && kIdx < keyPool.length - 1) {
+            console.warn(
+              `[text-overlay-director] Key#${kIdx + 1} / "${modelId}" quota/429 (${errSnippet}). Rotating key...`
+            );
+            continue;
           }
-          console.warn(
-            `[text-overlay-director] Key#${kIdx + 1} / "${modelId}" failed (${err instanceof Error ? err.message.slice(0, 120) : String(err)}). Rotating...`
-          );
+
+          // For 503 High Demand / Timeout / 404 / No object generated (or last key on 429), jump straight to next model
+          if ((isModelErr || isQuota) && mIdx < modelCandidates.length - 1) {
+            console.warn(
+              `[text-overlay-director] Model "${modelId}" failed (${errSnippet}). Jumping directly to next model...`
+            );
+            break;
+          }
+
+          throw err;
         }
       }
     }
