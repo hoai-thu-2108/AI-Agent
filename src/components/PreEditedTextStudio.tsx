@@ -52,6 +52,77 @@ interface PreEditedSegmentItem extends PreEditedTextSegmentInput {
   reasonVi: string;
 }
 
+function TimeSecInput({
+  value,
+  min,
+  onCommit,
+  ariaLabel,
+}: {
+  value: number;
+  min: number;
+  onCommit: (nextVal: number) => void;
+  ariaLabel: string;
+}) {
+  const [draft, setDraft] = useState<string>(String(value));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(String(value));
+    }
+  }, [value, focused]);
+
+  const commitDraft = (raw: string) => {
+    const normalized = raw.trim().replace(",", ".");
+    if (!normalized) {
+      setDraft(String(value));
+      return;
+    }
+    const parsed = Number(normalized);
+    if (!Number.isFinite(parsed)) {
+      setDraft(String(value));
+      return;
+    }
+    const clamped = Math.round(Math.max(min, parsed) * 100) / 100;
+    onCommit(clamped);
+    setDraft(String(clamped));
+  };
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      aria-label={ariaLabel}
+      value={draft}
+      onFocus={(e) => {
+        setFocused(true);
+        e.currentTarget.select();
+      }}
+      onChange={(e) => {
+        const next = e.target.value;
+        // Allow completely empty string "" or partial decimal like "3." / "3," while typing
+        if (/^[0-9]*[.,]?[0-9]*$/.test(next)) {
+          setDraft(next);
+        }
+      }}
+      onBlur={() => {
+        setFocused(false);
+        commitDraft(draft);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.currentTarget.blur();
+        } else if (e.key === "Escape") {
+          setDraft(String(value));
+          setFocused(false);
+          e.currentTarget.blur();
+        }
+      }}
+      className="w-16 rounded-md border border-white/15 bg-black/35 px-1.5 py-0.5 text-[11px] text-white focus:border-fuchsia-400 focus:outline-none"
+    />
+  );
+}
+
 export interface PreEditedTextStudioProps {
   briefId: number;
   productName: string;
@@ -1129,36 +1200,29 @@ export function PreEditedTextStudio({
                                 <span className="font-bold text-white">
                                   Cảnh #{idx + 1}
                                 </span>
-                                <input
-                                  type="number"
-                                  step="0.1"
-                                  min="0"
+                                <TimeSecInput
+                                  ariaLabel={`Giây bắt đầu cảnh ${idx + 1}`}
                                   value={seg.startSec}
-                                  onChange={(e) =>
+                                  min={0}
+                                  onCommit={(nextStart) =>
                                     updateSegment(seg.id, {
-                                      startSec: Math.max(
-                                        0,
-                                        Number(e.target.value) || 0
-                                      ),
+                                      startSec: nextStart,
+                                      ...(nextStart >= seg.endSec - 0.15
+                                        ? { endSec: Math.round((nextStart + 0.5) * 100) / 100 }
+                                        : {}),
                                     })
                                   }
-                                  className="w-16 rounded-md border border-white/15 bg-black/35 px-1.5 py-0.5 text-[11px] text-white"
                                 />
                                 <span className="text-purple-200/60">→</span>
-                                <input
-                                  type="number"
-                                  step="0.1"
-                                  min="0.1"
+                                <TimeSecInput
+                                  ariaLabel={`Giây kết thúc cảnh ${idx + 1}`}
                                   value={seg.endSec}
-                                  onChange={(e) =>
+                                  min={Math.round((seg.startSec + 0.2) * 100) / 100}
+                                  onCommit={(nextEnd) =>
                                     updateSegment(seg.id, {
-                                      endSec: Math.max(
-                                        seg.startSec + 0.2,
-                                        Number(e.target.value) || seg.startSec + 0.5
-                                      ),
+                                      endSec: nextEnd,
                                     })
                                   }
-                                  className="w-16 rounded-md border border-white/15 bg-black/35 px-1.5 py-0.5 text-[11px] text-white"
                                 />
                                 <span className="text-[10px] text-purple-200/60">
                                   ({Math.max(0.1, seg.endSec - seg.startSec).toFixed(1)}s)
