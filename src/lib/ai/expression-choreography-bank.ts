@@ -619,11 +619,33 @@ function inferVibeFromText(text: string): OutfitVibe {
   return "coquette";
 }
 
+function seededOrRandomRng(seed?: number): () => number {
+  if (typeof seed !== "number") {
+    return () => Math.random();
+  }
+  // Simple deterministic LCG when a test passes an explicit seed
+  let state = (Math.abs(Math.floor(seed)) || 1) % 2147483647;
+  return () => {
+    state = (state * 48271) % 2147483647;
+    return (state - 1) / 2147483646;
+  };
+}
+
+function shuffleWithRng<T>(items: T[], rng: () => number): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
 /**
- * Deterministic 0-token "draw-without-replacement" choreography planner (Part 10.2 & 10.3).
- * Assigns distinct opening + peak expressions and distinct primary/secondary actions per scene
- * so no signature expression or action repeats across scenes in the same campaign, while
- * alternating movement axis (`hands_props` vs `body_legs`) and mouth tone between consecutive scenes.
+ * Deterministic-when-seeded, truly randomized-in-production "draw-without-replacement"
+ * choreography planner (Part 10.2 & 10.3).
+ * Uses Fisher-Yates shuffle on every new campaign so consecutive campaigns with the same
+ * Look count never repeat the same sequence of poses or expressions, while keeping every
+ * movement natural, unhurried, and 100% human (zero theatrical/robotic AI feel).
  */
 export function assignCampaignChoreographyPlan(params: {
   templateId?: LookbookTemplateId | null;
@@ -639,6 +661,10 @@ export function assignCampaignChoreographyPlan(params: {
   seed?: number;
 }): AssignedSceneChoreography[] {
   const scope: LookbookTemplateId | "review" = params.templateId ?? "review";
+  const rng = seededOrRandomRng(params.seed);
+  const shuffledExpressions = shuffleWithRng(UNIFIED_EXPRESSION_BANK, rng);
+  const shuffledActions = shuffleWithRng(UNIFIED_ACTION_BANK, rng);
+
   const usedOpeningExpIds = new Set<string>();
   const usedPeakExpIds = new Set<string>();
   const usedActIds = new Set<string>();
@@ -654,9 +680,8 @@ export function assignCampaignChoreographyPlan(params: {
     allowMicroFace: boolean;
     avoidMouthTones: MouthTone[];
     avoidIds?: Set<string>;
-    offset: number;
   }): ExpressionBankItem => {
-    const basePool = UNIFIED_EXPRESSION_BANK.filter(
+    const basePool = shuffledExpressions.filter(
       (e) =>
         e.allowedTemplates.includes(scope) &&
         e.allowedDeliveryModes.includes(opts.deliveryMode) &&
@@ -665,7 +690,7 @@ export function assignCampaignChoreographyPlan(params: {
     const safePool =
       basePool.length > 0
         ? basePool
-        : UNIFIED_EXPRESSION_BANK.filter((e) => !e.isMicroFace);
+        : shuffledExpressions.filter((e) => !e.isMicroFace);
 
     const roleUsedSet = opts.role === "peak" ? usedPeakExpIds : usedOpeningExpIds;
     const isFreshForBoth = (e: ExpressionBankItem) =>
@@ -675,12 +700,6 @@ export function assignCampaignChoreographyPlan(params: {
     const isFreshForRole = (e: ExpressionBankItem) =>
       !roleUsedSet.has(e.id) && !(opts.avoidIds && opts.avoidIds.has(e.id));
 
-    // Tiered preference:
-    // 1. Fresh across BOTH opening & peak + vibe + distinct mouth
-    // 2. Fresh across BOTH + distinct mouth
-    // 3. Fresh for this role (guarantees 0 duplicate peak expressions up to pool size = 14+) + distinct mouth
-    // 4. Fresh for this role
-    // 5. Distinct mouth fallback
     const tier1 = safePool.filter(
       (e) =>
         isFreshForBoth(e) &&
@@ -713,7 +732,7 @@ export function assignCampaignChoreographyPlan(params: {
                 ? tier5
                 : safePool;
 
-    const picked = chosenPool[opts.offset % chosenPool.length] ?? safePool[0];
+    const picked = chosenPool[0] ?? safePool[0];
     roleUsedSet.add(picked.id);
     return picked;
   };
@@ -724,9 +743,8 @@ export function assignCampaignChoreographyPlan(params: {
     outfitText: string;
     preferredAxis: ChoreographyAxis | null;
     avoidIds?: Set<string>;
-    offset: number;
   }): ActionBankItem => {
-    const basePool = UNIFIED_ACTION_BANK.filter(
+    const basePool = shuffledActions.filter(
       (a) =>
         a.allowedTemplates.includes(scope) &&
         a.allowedDeliveryModes.includes(opts.deliveryMode) &&
@@ -736,7 +754,7 @@ export function assignCampaignChoreographyPlan(params: {
     const safePool =
       basePool.length > 0
         ? basePool
-        : UNIFIED_ACTION_BANK.filter(
+        : shuffledActions.filter(
             (a) =>
               a.allowedDeliveryModes.includes(opts.deliveryMode) &&
               !a.requiredPropRegex
@@ -770,12 +788,10 @@ export function assignCampaignChoreographyPlan(params: {
               ? tier4
               : safePool;
 
-    const picked = chosenPool[opts.offset % chosenPool.length] ?? safePool[0];
+    const picked = chosenPool[0] ?? safePool[0];
     usedActIds.add(picked.id);
     return picked;
   };
-
-  const baseSeed = Math.abs(Math.floor(params.seed ?? params.scenes.length * 7));
 
   params.scenes.forEach((sc, idx) => {
     const outfitText = sc.outfitText || "";
@@ -814,7 +830,6 @@ export function assignCampaignChoreographyPlan(params: {
       vibe,
       allowMicroFace,
       avoidMouthTones: prevPeakMouth ? [prevPeakMouth] : [],
-      offset: baseSeed + idx,
     });
 
     const peakExp = pickExpression({
@@ -826,7 +841,6 @@ export function assignCampaignChoreographyPlan(params: {
         ? [openingExp.mouthTone, prevPeakMouth]
         : [openingExp.mouthTone],
       avoidIds: new Set([openingExp.id]),
-      offset: baseSeed + idx + 3,
     });
 
     const primaryAct = pickAction({
@@ -834,7 +848,6 @@ export function assignCampaignChoreographyPlan(params: {
       vibe,
       outfitText,
       preferredAxis,
-      offset: baseSeed + idx,
     });
 
     const needsSecondary =
@@ -851,7 +864,6 @@ export function assignCampaignChoreographyPlan(params: {
           preferredAxis:
             primaryAct.axis === "body_legs" ? "hands_props" : "body_legs",
           avoidIds: new Set([primaryAct.id]),
-          offset: baseSeed + idx + 5,
         })
       : null;
 
@@ -877,23 +889,51 @@ export function assignCampaignChoreographyPlan(params: {
  */
 export function formatAssignedChoreographyPromptBlock(
   assignments: AssignedSceneChoreography[],
-  templateId?: LookbookTemplateId | null
+  templateId?: LookbookTemplateId | null,
+  introStyle?: "arm_bundle" | "rack_touch" | null
 ): string {
   if (assignments.length === 0) return "";
   const isPaperDoll = templateId === "paper_doll_match_cut";
+  const isHaulDetail = templateId === "indoor_haul_detail";
+  let lookCounter = 0;
+
   const rows = assignments.map((a) => {
     if (a.isIntro) {
-      return `- SC-0${a.sceneNumber} [INTRO]: Opening (${a.openingExpression.id}): ${a.openingExpression.enDirective} -> Closing (${a.peakExpression.id}): ${a.peakExpression.enDirective}.`;
+      const introMotion =
+        introStyle === "rack_touch"
+          ? "Wearing cozy home pajamas (bare face), one hand rests lightly along the hanging garments on the A-frame rack while the free arm bends smoothly up to waist/chest level and sweeps gracefully outward to the side with soft relaxed fingers presenting the outfits"
+          : "Wearing cozy home pajamas (bare face), one forearm carries the draped outfit bundle while the free arm starts relaxed, bends smoothly up to align horizontally with the draped clothes, then sweeps gracefully outward in a soft arc to the side with relaxed fingers presenting the outfits";
+      return `- SC-0${a.sceneNumber} [INTRO — PAJAMA HOME LOOK + ARM-SWEEP REVEAL]: ${introMotion} | Opening (${a.openingExpression.id}): ${a.openingExpression.enDirective} -> Closing (${a.peakExpression.id}): ${a.peakExpression.enDirective}.`;
     }
+    lookCounter += 1;
     const secStr = a.secondaryAction
       ? ` | Supporting Action (${a.secondaryAction.id}): ${a.secondaryAction.enDirective}`
       : "";
-    return isPaperDoll
-      ? `- SC-0${a.sceneNumber}: [0.0-1.7s Opening] ${a.openingExpression.enDirective}${a.secondaryAction ? ` + ${a.secondaryAction.enDirective}` : ""} -> [1.7-3.5s Contrast Peak] ${a.peakExpression.enDirective} + PRIMARY FULL-BODY ACTION (${a.primaryAction.id}): ${a.primaryAction.enDirective} -> [3.5-4.0s] Smooth settle for cut.`
-      : `- SC-0${a.sceneNumber}: Opening Expression (${a.openingExpression.id}): ${a.openingExpression.enDirective} -> Peak Expression (${a.peakExpression.id}): ${a.peakExpression.enDirective} | Primary Action (${a.primaryAction.id}): ${a.primaryAction.enDirective}${secStr}.`;
+    if (isPaperDoll) {
+      return `- SC-0${a.sceneNumber}: [0.0-1.7s Opening] ${a.openingExpression.enDirective}${a.secondaryAction ? ` + ${a.secondaryAction.enDirective}` : ""} -> [1.7-3.5s Contrast Peak] ${a.peakExpression.enDirective} + PRIMARY FULL-BODY ACTION (${a.primaryAction.id}): ${a.primaryAction.enDirective} -> [3.5-4.0s] Smooth settle for cut.`;
+    }
+    if (isHaulDetail) {
+      // 3 distinct variations (% 3) so up to 3 Looks in ref-41 NEVER repeat identical 360-spin + step-in
+      const variantIdx = (lookCounter - 1) % 3;
+      const midVariation =
+        variantIdx === 0
+          ? "fluid 360-degree turn with soft natural hair movement"
+          : variantIdx === 1
+            ? "poised 3/4 side-angle silhouette turn glancing playfully back over shoulder (NO full 360 spin)"
+            : "gentle hip sway sweeping long hair over one shoulder to reveal neckline/collarbones (NO 360 spin)";
+      const closeVariation =
+        variantIdx === 0
+          ? "relaxed 1-step Self-Zoom closer to lens lightly grazing sleeve/fabric texture"
+          : variantIdx === 1
+            ? "slight playful forward lean + natural toe-point/skirt drape reveal showcasing full outfit & footwear"
+            : "subtle confident step-in pausing fingertips on waistline/accessory detail with warm eye contact";
+      return `- SC-0${a.sceneNumber}: [0.0-2.8s] ${a.openingExpression.enDirective} + ${a.primaryAction.enDirective} -> [2.8-5.5s] ${midVariation} -> [5.5-8.0s] ${a.peakExpression.enDirective} + ${closeVariation}${secStr}.`;
+    }
+    return `- SC-0${a.sceneNumber}: Opening Expression (${a.openingExpression.id}): ${a.openingExpression.enDirective} -> Peak Expression (${a.peakExpression.id}): ${a.peakExpression.enDirective} | Primary Action (${a.primaryAction.id}): ${a.primaryAction.enDirective}${secStr}.`;
   });
 
-  return `=== ASSIGNED NON-REPEATING EXPRESSION & ACTION PLAN (DRAW-WITHOUT-REPLACEMENT — FOLLOW STRICTLY PER SCENE) ===
-Each scene below has been pre-assigned unique expressions and physical actions matching its exact outfit props, vibe, and framing. DO NOT repeat the same expression or signature action across scenes, and reflect the scene's opening expression directly in its \`imagePrompt\` & \`expressionAndGaze\`:
+  return `=== ASSIGNED RANDOMIZED NON-REPEATING EXPRESSION & ACTION PLAN (100% NATURAL HUMAN REALISM FIRST) ===
+PRIORITY RULE: Every pose, gaze transition, and hand motion MUST look genuinely candid, unhurried, and 100% real-human (slight natural asymmetry, relaxed wrists/shoulders, eyes moving slightly before head turns — NEVER stiff, theatrical, or robotic AI acting).
+Reflect each scene's distinct starting pose & opening expression directly in BOTH its \`imagePrompt\` (so Start Frames are already varied!) AND its \`veoVideoPrompt\`. NEVER repeat the same movement or expression across scenes:
 ${rows.join("\n")}`;
 }

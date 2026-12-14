@@ -393,16 +393,16 @@ export function buildIntroBundlePromptDirective(params: {
 }): string {
   const { introStyle, setCount, colorSummary } = params;
   if (introStyle === "rack_touch") {
-    return `INTRO BUNDLE TEASE — STYLE B ("MINIMALIST CLOTHING RACK TOUCH", anatomically 100% natural, ZERO floating hangers):
-- KOC Xu stands relaxed beside a sleek minimalist wooden/matte-white A-frame garment rack inside the exact locked room, wearing a simple casual home base outfit (fitted neutral tee/tank + comfy lounge shorts, bare face).
+    return `INTRO BUNDLE TEASE — STYLE B ("PAJAMA HOME LOOK + MINIMALIST RACK TOUCH", anatomically 100% natural, ZERO floating hangers):
+- REQUIRED HOME PAJAMA OUTFIT (BEFORE TRANSFORMATION): KOC Xu wears a cute, cozy home pajama set (soft pastel cotton/modal short-sleeve button-up pajama top + matching comfy pajama shorts, fresh bare face with zero heavy makeup, relaxed home barefoot/house-slippers vibe) standing beside a sleek minimalist wooden/matte-white A-frame garment rack inside the exact locked room.
 - The ${setCount} outfits (${colorSummary}) hang neatly and naturally on thick wooden hangers ALREADY resting solidly on the rack bar (KOC is NOT holding hanger hooks in mid-air).
-- Hand anatomy: KOC gently rests one open relaxed palm/fingertips along the side of the hanging garments or lightly glides fingers across the front sleeve of the first outfit while smiling playfully toward camera.`;
+- Natural Hand & Arm Motion (4s): One hand rests lightly along the hanging garments while the free arm bends gently up near waist/chest level and sweeps gracefully outward to the side with soft relaxed fingers (natural welcoming presentation gesture, zero robotic stiffness).`;
   }
 
-  return `INTRO BUNDLE TEASE — STYLE A ("FOLDED ARM-BUNDLE HOLD", inspired by ref-41 zero-hanger tease, anatomically 100% natural):
-- KOC Xu stands centered in the exact locked room wearing a simple casual home base outfit (fitted ribbed home top + comfy lounge shorts, fresh bare face).
-- ZERO hangers and ZERO metal hooks: KOC holds a neatly folded/draped stack of the ${setCount} outfits (${colorSummary}) cradled securely across both forearms against her chest/waist so the layered fabric textures and color palette are clearly visible.
-- Hand anatomy: Both hands wrap naturally underneath and around the folded fabric stack with relaxed, anatomically accurate fingers — ZERO floating objects, ZERO awkward finger pinching.`;
+  return `INTRO BUNDLE TEASE — STYLE A ("PAJAMA HOME LOOK + FOREARM-DRAPED BUNDLE & ARM-SWEEP GESTURE", anatomically 100% natural, ZERO hangers):
+- REQUIRED HOME PAJAMA OUTFIT (BEFORE TRANSFORMATION): KOC Xu wears a cute, cozy home pajama set (soft pastel cream/light-pink cotton-modal pajama top + matching comfy pajama shorts, fresh bare face with zero heavy makeup, natural home vibe) standing relaxed in the exact locked room.
+- ZERO hangers and ZERO metal hooks: The neatly folded/draped stack of ${setCount} outfits (${colorSummary}) is draped securely over ONE forearm/bent arm at waist-to-chest height so the layered fabric textures and color palette are clearly visible.
+- Natural Arm-Sweep Presentation Gesture (4s): Her OTHER free arm starts relaxed down at her side, bends smoothly up to align horizontally with the draped clothes on her opposite forearm, then opens/sweeps gracefully outward in a soft natural arc to the side with relaxed, softly curved fingers (inviting "let's try these on" gesture — unhurried, 100% real-human cadence, ZERO stiff mittens or theatrical AI motion).`;
 }
 
 /** Deterministic helper: detect whether a product/campaign is a Lookbook campaign */

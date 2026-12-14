@@ -423,6 +423,8 @@ export async function evaluateTryOnFidelity(params: {
   kocFaceUrl: string;
   /** True when kocFaceUrl is already the selected makeup preset portrait rather than bare face */
   faceRefHasMakeup?: boolean;
+  /** True when evaluating a Lookbook Intro (bare-face pajama + arm-bundle/rack + locked room) */
+  isIntroBundle?: boolean;
   productImageUrls: string[];
   productAnalysis: ProductAnalysis;
   productCategory?: ProductCategory;
@@ -516,7 +518,23 @@ ${
             content: [
               {
                 type: "text",
-                text: `Bạn là hệ thống QA kiểm định chất lượng ảnh Try-on thời trang.
+                text: params.isIntroBundle
+                  ? `Bạn là hệ thống QA kiểm định chất lượng ảnh **Intro Mặt Mộc Lookbook** (Before biến hình).
+Hãy đối chiếu thật kỹ 3 ảnh sau:
+- Ảnh 1: Ảnh Intro KOC Xu (output cần chấm điểm)
+- Ảnh 2: Ảnh chân dung mặt mộc gốc KOC Xu (khóa cấu trúc xương mặt, mặt mộc tự nhiên & màu da thật)
+- Ảnh 3: Ảnh Phòng cố định / Look 1 Room Anchor (khóa góc máy, tường, sàn gỗ óc chó & ánh sáng)
+
+Chấm điểm trung thực (0-100) cho 4 tiêu chí theo đúng chuẩn Intro Lookbook:
+1. kocIdentityMatch: Độ giống khuôn mặt mộc gốc KOC Xu (Ảnh 2), đúng mặt mộc tự nhiên không trang điểm đậm, màu da ấm hồng thật (không trắng bệch/mịn nhựa AI) và tỷ lệ đầu nhỏ ~7.5 đầu trên dáng 1m67/48kg.
+2. patternAndPrintMatch: KOC mặc đúng bộ đồ ngủ/pijama ở nhà thoải mái + chồng quần áo vắt gọn trên cẳng tay hoặc giá treo chữ A tự nhiên, TUYỆT ĐỐI KHÔNG có móc treo bay lơ lửng, không lỗi bàn tay/ngón tay.
+3. silhouetteAndCutMatch: Dáng người mảnh mai tự nhiên 1m67/48kg, tư thế cánh tay/bàn tay và tỷ lệ cơ thể chuẩn giải phẫu, không đứng đơ kiểu tượng sáp.
+4. colorAccuracy: Khớp 100% kiến trúc phòng khách, tường kem, sàn gỗ óc chó, góc máy và ánh sáng tự nhiên của Ảnh 3 (Room Anchor / Phòng cố định).
+
+QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi nào ("reason" là chuỗi rỗng ""), điểm của tiêu chí đó PHẢI nằm trong khoảng 92–100 (tuyệt đối không chấm 80–88 khi không phát hiện sai lệch).
+Điền đầy đủ "criteriaDetails" gồm score, reason (tiếng Việt nếu score < 100, chuỗi rỗng nếu 100) và fixPrompt (tiếng Anh ngắn gọn KHÔNG ghi "Image 1/2/3").
+Nếu overallScore < 85 hoặc có lỗi, viết "fullFixedPrompt" tiếng Anh ngắn gọn sửa đúng các lỗi vừa phát hiện (không dùng "Image 1/2/3").`
+                  : `Bạn là hệ thống QA kiểm định chất lượng ảnh Try-on thời trang.
 Hãy đối chiếu thật khắt khe ${totalImages} ảnh sau:
 - Ảnh 1: Ảnh KOC mặc thử (Try-on output)
 - Ảnh 2: ${params.faceRefHasMakeup ? `Ảnh chân dung KOC gốc đã trang điểm đúng tone "${params.makeupPreset?.name || ""}" (khóa cấu trúc xương mặt & độ chuẩn makeup)` : "Ảnh chân dung KOC gốc (chỉ dùng khóa cấu trúc xương mặt & đường nét gốc)"}

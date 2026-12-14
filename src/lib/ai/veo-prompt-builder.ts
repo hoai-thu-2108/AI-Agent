@@ -285,7 +285,7 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
     `- Hero Product: ${activeLookItem ? activeLookItem.name : params.productName}${!isLookbookScene && params.selectedColor ? ` (EXACT Colorway: ${params.selectedColor})` : ""}`,
     `- Exact Visual Spec: ${
       scene.sceneRole === "intro_bundle"
-        ? "Casual home base outfit (fitted neutral top + lounge shorts) while showcasing the Lookbook outfits cleanly — ZERO outfit morphing."
+        ? "Cozy home pajama set (soft pastel cotton/modal pajama top + matching comfy pajama shorts, bare face) while showcasing the Lookbook outfits cleanly — ZERO outfit morphing."
         : activeLookItem?.englishVisualLock ||
           params.productAnalysis?.englishProductLockPrompt ||
           params.productName

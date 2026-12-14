@@ -6,10 +6,15 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 /**
- * Automatically resizes & compresses large client images (max 1600px, JPEG 0.86)
- * before uploading to R2, saving ~80-90% storage and speeding up Gemini Vision.
+ * Automatically resizes & compresses large client images before uploading to R2.
+ * Preserves sharp Full-HD+ resolution (2160px, JPEG 0.93, high-quality smoothing)
+ * for generated Look/Try-on keyframes (`angles`/`tryon`) so web previews and Veo 3
+ * inputs stay crisp, while keeping reference photos lightweight (1600px, JPEG 0.88).
  */
-async function compressImageFileIfNeeded(file: File): Promise<File> {
+async function compressImageFileIfNeeded(
+  file: File,
+  folder: "koc" | "products" | "tryon" | "angles" | "videos" | "final"
+): Promise<File> {
   if (
     typeof window === "undefined" ||
     !file.type.startsWith("image/") ||
@@ -19,8 +24,10 @@ async function compressImageFileIfNeeded(file: File): Promise<File> {
     return file;
   }
 
-  const MAX_DIM = 1600;
-  const MIN_COMPRESS_BYTES = 350 * 1024; // 350 KB
+  const isHighResRender = folder === "angles" || folder === "tryon";
+  const MAX_DIM = isHighResRender ? 2160 : 1600;
+  const QUALITY = isHighResRender ? 0.93 : 0.88;
+  const MIN_COMPRESS_BYTES = isHighResRender ? 700 * 1024 : 350 * 1024;
 
   try {
     const objectUrl = URL.createObjectURL(file);
@@ -49,12 +56,14 @@ async function compressImageFileIfNeeded(file: File): Promise<File> {
     const ctx = canvas.getContext("2d");
     if (!ctx) return file;
 
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
     ctx.fillStyle = "#FFFFFF";
     ctx.fillRect(0, 0, width, height);
     ctx.drawImage(img, 0, 0, width, height);
 
     const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, "image/jpeg", 0.86)
+      canvas.toBlob(resolve, "image/jpeg", QUALITY)
     );
     if (!blob || blob.size >= file.size) {
       return file;
@@ -74,7 +83,7 @@ export async function uploadFileToServer(
   rawFile: File,
   folder: "koc" | "products" | "tryon" | "angles" | "videos" | "final"
 ): Promise<string> {
-  const file = await compressImageFileIfNeeded(rawFile);
+  const file = await compressImageFileIfNeeded(rawFile, folder);
   const contentType = file.type || "application/octet-stream";
 
   // 1. Try Cloudflare R2 Presigned Direct Upload first (bypasses Vercel 4.5MB limit & enforces 9GB hard cap!)

@@ -796,7 +796,7 @@ export function LookbookStep3ImagesPanel({
         scene,
         assignedItem,
         cropCheck,
-        eligible: !isIntro && Boolean(sa?.angleImageUrl) && cropCheck.ready,
+        eligible: Boolean(sa?.angleImageUrl) && (isIntro || cropCheck.ready),
         hasQa,
       };
     })
@@ -1486,7 +1486,7 @@ export function LookbookStep3ImagesPanel({
                   />
                 </label>
 
-                {sa.angleImageUrl && !isIntro && (() => {
+                {sa.angleImageUrl && (() => {
                   const isQaRunning = angleQaLoadingScenes.includes(scene.sceneNumber);
                   const isQaQueued = angleQaQueuedScenes.includes(scene.sceneNumber);
                   return (
@@ -1515,7 +1515,9 @@ export function LookbookStep3ImagesPanel({
                           ? "Đang chấm QA..."
                           : isQaQueued
                             ? "Đang chờ..."
-                            : "Chấm QA"}
+                            : isIntro
+                              ? "Chấm QA Intro"
+                              : "Chấm QA"}
                       </span>
                     </button>
                   );

@@ -235,7 +235,8 @@ export async function POST(request: Request) {
         : [];
     const choreographyPlanBlock = formatAssignedChoreographyPromptBlock(
       choreographyPlan,
-      templateId
+      templateId,
+      introStyle
     );
     const postRawMakeups = filterCleanMakeupPresets(koc.makeupPresets);
     const postAvailableMakeups = postRawMakeups.some((m) => m.id === "bare_face")
@@ -729,7 +730,8 @@ export async function PATCH(request: Request) {
         : [];
     const patchChoreographyBlock = formatAssignedChoreographyPromptBlock(
       patchChoreographyPlan,
-      mergedTemplateId
+      mergedTemplateId,
+      introStyle
     );
 
     const setsManifest = stylingSets

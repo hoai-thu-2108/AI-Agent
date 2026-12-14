@@ -94,28 +94,43 @@ export async function POST(request: Request) {
 
     if (isLookbook && needsReference) {
       if (isIntro) {
-        return NextResponse.json({ error: "Hãy tạo Intro trong Flow rồi tải ảnh lên. QA theo set chỉ áp dụng cho cảnh Look." }, { status: 400 });
+        if (body.action !== "qa") {
+          return NextResponse.json({ error: "Hãy tạo Intro trong Flow rồi tải ảnh lên." }, { status: 400 });
+        }
+        // For Intro QA, compare strictly against Look 1 Room Anchor (if available) or fixed room background
+        const look1AnchorForIntro = asset?.sceneAssets.find(
+          (entry) => entry.sceneNumber === lookScenes[0]?.sceneNumber
+        )?.angleImageUrl;
+        productImageUrl = look1AnchorForIntro || brief.backgroundImageUrl || undefined;
+        if (!productImageUrl || !productionAnalysis) {
+          return NextResponse.json(
+            { error: "Thiếu ảnh Phòng cố định hoặc Look 1 Room Anchor để chấm QA cho Intro." },
+            { status: 400 }
+          );
+        }
+        stylingItems = [];
+      } else {
+        const assignedItem = typeof scene.assignedWardrobeItemId === "number"
+          ? stylingItems.find((item) => item.wardrobeItemId === scene.assignedWardrobeItemId)
+          : stylingItems[lookIndex];
+        if (!assignedItem || !productionAnalysis) {
+          return NextResponse.json({ error: "Không tìm thấy set đồ của cảnh này." }, { status: 400 });
+        }
+        const crop = checkWardrobeCropReady(assignedItem, stylingItems);
+        productImageUrl = assignedItem.sourceImageUrl || assignedItem.imageUrl || undefined;
+        overrideProductImage = crop.isCollage ? parseDataUrlBase64(body.croppedOutfitDataUrl) : null;
+        if (!crop.ready || !productImageUrl || (crop.isCollage && !overrideProductImage)) {
+          return NextResponse.json({
+            error: crop.reasonVi || "Cảnh này cần ảnh riêng hoặc ảnh cắt đã duyệt của đúng set.",
+          }, { status: 400 });
+        }
+        productionAnalysis = {
+          ...productionAnalysis,
+          patternAndDesignLock: [assignedItem.englishVisualLock],
+          englishProductLockPrompt: assignedItem.englishVisualLock,
+        };
+        stylingItems = [];
       }
-      const assignedItem = typeof scene.assignedWardrobeItemId === "number"
-        ? stylingItems.find((item) => item.wardrobeItemId === scene.assignedWardrobeItemId)
-        : stylingItems[lookIndex];
-      if (!assignedItem || !productionAnalysis) {
-        return NextResponse.json({ error: "Không tìm thấy set đồ của cảnh này." }, { status: 400 });
-      }
-      const crop = checkWardrobeCropReady(assignedItem, stylingItems);
-      productImageUrl = assignedItem.sourceImageUrl || assignedItem.imageUrl || undefined;
-      overrideProductImage = crop.isCollage ? parseDataUrlBase64(body.croppedOutfitDataUrl) : null;
-      if (!crop.ready || !productImageUrl || (crop.isCollage && !overrideProductImage)) {
-        return NextResponse.json({
-          error: crop.reasonVi || "Cảnh này cần ảnh riêng hoặc ảnh cắt đã duyệt của đúng set.",
-        }, { status: 400 });
-      }
-      productionAnalysis = {
-        ...productionAnalysis,
-        patternAndDesignLock: [assignedItem.englishVisualLock],
-        englishProductLockPrompt: assignedItem.englishVisualLock,
-      };
-      stylingItems = [];
     }
 
     // Action QA: Run Vision QA + Full Fixed Prompt on an existing scene/Look image
@@ -166,8 +181,9 @@ export async function POST(request: Request) {
 
       const qaReport = await evaluateTryOnFidelity({
         tryOnImageUrl: targetAngleUrl,
-        kocFaceUrl: resolvedFaceRef.url || koc.faceImageUrl,
-        faceRefHasMakeup: resolvedFaceRef.isMakeupRef,
+        kocFaceUrl: isIntro ? koc.faceImageUrl : (resolvedFaceRef.url || koc.faceImageUrl),
+        faceRefHasMakeup: isIntro ? false : resolvedFaceRef.isMakeupRef,
+        isIntroBundle: isIntro,
         productImageUrls: isLookbook && productImageUrl ? [productImageUrl] : product.imageUrls,
         productAnalysis: productionAnalysis,
         productCategory: product.category,
