@@ -8,6 +8,7 @@ import {
   type KocMakeupPreset,
   type LookbookBackgroundType,
   type LookbookCampaignConfig,
+  type LookbookOutdoorCameraMode,
   type StylingAccessoryItem,
   type TryOnQaReport,
   type VideoBriefScene,
@@ -183,6 +184,8 @@ export function buildLookbookFlowImagePrompt(
   const weightKg = kocWeightKg || 48;
   const resolvedName = kocName || "Xu";
   const isOutdoorCustom = lookbookConfig.backgroundType === "outdoor_custom";
+  const isDynamicOutdoorAngle =
+    isOutdoorCustom && lookbookConfig.outdoorCameraMode === "dynamic_travel_angle";
   const resolvedBg =
     backgroundLabel || (isOutdoorCustom ? "Outdoor / Custom location" : "Locked room");
 
@@ -207,9 +210,11 @@ export function buildLookbookFlowImagePrompt(
         `1. KOC Face Lock photo (${resolvedName} front portrait${faceRef.isMakeupRef ? ` — ALREADY wearing "${faceRef.label}" makeup; lock BOTH exact facial structure & makeup tone` : " — 100% facial identity lock"})`,
         `2. KOC Full-Body photo (${heightCm}cm / ${weightKg}kg proportions)`,
         !isLook1 && roomAnchorUrl
-          ? isOutdoorCustom
-            ? `3. Look 1 Scene Anchor photo (LOCKS 100% identical outdoor/custom environment, camera distance, ground line & ambient daylight)`
-            : `3. Look 1 Room Anchor photo (LOCKS 100% identical room architecture, camera distance, floor line & daylight)`
+          ? isDynamicOutdoorAngle
+            ? `3. Look 1 Scene Anchor photo (LOCKS SAME outdoor location, sky color, scenery & ambient daylight — shift camera angle/perspective naturally by 15–25° for "${scene.shotType}")`
+            : isOutdoorCustom
+              ? `3. Look 1 Scene Anchor photo (LOCKS 100% identical outdoor/custom environment, camera distance, ground line & ambient daylight)`
+              : `3. Look 1 Room Anchor photo (LOCKS 100% identical room architecture, camera distance, floor line & daylight)`
           : isOutdoorCustom
             ? `3. Outdoor / Custom Background photo ("${resolvedBg}")`
             : `3. Fixed Room Background photo ("${resolvedBg}")`,
@@ -259,12 +264,14 @@ export function buildLookbookFlowImagePrompt(
       : null,
     ``,
     `=== FRAMING, CAMERA DISTANCE, POSE & ${isOutdoorCustom ? "SCENE ANCHOR" : "ROOM ANCHOR"} LOCK ===`,
-    `- Shot / Framing: ${scene.shotType} (${scene.framingEnum || "full_body_centered"})`,
+    `- Shot / Framing: ${scene.shotType} (${scene.framingEnum || "full_body_centered"})${isDynamicOutdoorAngle && scene.cameraMovement ? ` · Camera Move Intent: ${scene.cameraMovement}` : ""}`,
     isIntro && scene.framingEnum === "medium_closeup_intro"
       ? `- CAMERA DISTANCE & FRAME SCALE LOCK (CRITICAL — DO NOT ZOOM TOO CLOSE): Place KOC at a relaxed natural 35mm medium/3-4 tripod distance leaving generous ~18–20% clean open ${isOutdoorCustom ? "background" : "empty wall"} headroom above her head and comfortable breathing room on both sides — NEVER crop or zoom tightly onto her face.`
-      : isOutdoorCustom
-        ? `- OUTDOOR CAMERA DISTANCE & WIDE-MEDIUM FRAME SCALE LOCK (CRITICAL — STEP FURTHER BACK, DO NOT FILL FRAME): Place KOC clearly further back from the camera in a breathable outdoor editorial wide-medium 35mm–50mm shot (slight chest/waist-level perspective to elongate legs naturally) so her full head-to-toe figure (including any hat and boots) occupies ONLY ~52–58% of the vertical 9:16 frame height, leaving expansive ~24–28% open sky/scenery headroom above her head and ~16–20% visible ground/meadow/pathway below her shoes — NEVER place her too large or too close (>65% frame height) so the outdoor landscape breathes and her tall slender ${heightCm}cm / ${weightKg}kg silhouette reads effortlessly.`
-        : `- CAMERA DISTANCE & FRAME SCALE LOCK (CRITICAL — DO NOT ZOOM TOO CLOSE): Place KOC slightly stepped back at a natural 35mm eye-level tripod distance so her full head-to-toe figure occupies ~65–68% of the vertical 9:16 frame height, leaving generous ~18–20% clean empty wall headroom above her head and ~12–15% visible floor margin below her shoes — NEVER crop/zoom so tightly that her shoes touch the bottom edge or her body fills >75% of frame height.`,
+      : isDynamicOutdoorAngle
+        ? `- OUTDOOR TRAVEL VLOG CAMERA ANGLE & FRAME SCALE LOCK: Compose this Look using its assigned angle ("${scene.shotType}" / "${scene.cameraMovement}") within the SAME outdoor location ("${resolvedBg}"). Step KOC far enough back so her full head-to-toe figure (including any hat and boots) occupies ~52–60% of the vertical 9:16 frame height with generous open sky/scenery headroom and visible ground margin — even on a subtle high-angle or 3/4 side shot, keep her head small (~12% height) and her 167cm legs long and proportional.`
+        : isOutdoorCustom
+          ? `- OUTDOOR CAMERA DISTANCE & WIDE-MEDIUM FRAME SCALE LOCK (CRITICAL — STEP FURTHER BACK, DO NOT FILL FRAME): Place KOC clearly further back from the camera in a breathable outdoor editorial wide-medium 35mm–50mm shot (slight chest/waist-level perspective to elongate legs naturally) so her full head-to-toe figure (including any hat and boots) occupies ONLY ~52–58% of the vertical 9:16 frame height, leaving expansive ~24–28% open sky/scenery headroom above her head and ~16–20% visible ground/meadow/pathway below her shoes — NEVER place her too large or too close (>65% frame height) so the outdoor landscape breathes and her tall slender ${heightCm}cm / ${weightKg}kg silhouette reads effortlessly.`
+          : `- CAMERA DISTANCE & FRAME SCALE LOCK (CRITICAL — DO NOT ZOOM TOO CLOSE): Place KOC slightly stepped back at a natural 35mm eye-level tripod distance so her full head-to-toe figure occupies ~65–68% of the vertical 9:16 frame height, leaving generous ~18–20% clean empty wall headroom above her head and ~12–15% visible floor margin below her shoes — NEVER crop/zoom so tightly that her shoes touch the bottom edge or her body fills >75% of frame height.`,
     `- Action & Pose: ${scene.actionDescription}`,
     scene.expressionAndGaze
       ? `- Expression & Eye Gaze: ${scene.expressionAndGaze}`
@@ -273,9 +280,11 @@ export function buildLookbookFlowImagePrompt(
       ? `- ANTI-STIFFNESS & NATURAL CANDID POSE (CRITICAL — DO NOT CLONE PASSPORT/MANNEQUIN STANCE): Keep Xu's exact facial identity and centered ${isOutdoorCustom ? "standing spot" : "floor spot"}, but DO NOT copy a stiff straight-on standing pose or blank neutral face. Pose her NATURALLY like a real candid fashion KOC: relaxed contrapposto weight shift (one foot slightly forward, soft shoulder line), natural asymmetric hand placement (one hand lightly resting on hip/pocket/bag strap/skirt hem or gently tucking hair), ${scene.expressionAndGaze?.trim() ? "and express THIS scene's exact Expression & Eye Gaze above (NEVER force a generic identical smile across all Looks)" : "bright lively eyes, and a warm effortless smile"}.${isLook1 ? ` Look 1 ${isOutdoorCustom ? "Scene Anchor locks ONLY the outdoor/custom environment" : "Room Anchor locks ONLY the room architecture"}, camera tripod distance & lighting — NEVER a stiff frozen body.` : ""}`
       : null,
     !isLook1 && roomAnchorUrl
-      ? isOutdoorCustom
-        ? `- SCENE ANCHOR LOCK (CRITICAL): Preserve 100% IDENTICAL outdoor/custom location, ground surface, background scenery, camera distance, and natural ambient daylight from Reference 3 (Look 1 Scene Anchor) so outfit match-cuts seamlessly. Do NOT replace with an indoor room or walnut floor.`
-        : `- ROOM ANCHOR LOCK (CRITICAL): Preserve 100% IDENTICAL walls, dark walnut floor, door/furniture, camera distance, and directional daylight from Reference 3 (Look 1 Room Anchor) so outfit match-cuts seamlessly.`
+      ? isDynamicOutdoorAngle
+        ? `- TRAVEL VLOG SCENE CONTINUITY LOCK (SAME LOCATION, FRESH CAMERA ANGLE): Keep the SAME outdoor location ("${resolvedBg}"), identical sky color, foliage/mountain/street scenery palette, and natural ambient daylight from Reference 3 (Look 1 Scene Anchor), while naturally shifting the camera angle & framing by 15–25° to match THIS Look's assigned shot ("${scene.shotType}") — like filming multiple natural angles on the same trip. Do NOT change weather, time of day, or replace with an indoor room.`
+        : isOutdoorCustom
+          ? `- SCENE ANCHOR LOCK (CRITICAL): Preserve 100% IDENTICAL outdoor/custom location, ground surface, background scenery, camera distance, and natural ambient daylight from Reference 3 (Look 1 Scene Anchor) so outfit match-cuts seamlessly. Do NOT replace with an indoor room or walnut floor.`
+          : `- ROOM ANCHOR LOCK (CRITICAL): Preserve 100% IDENTICAL walls, dark walnut floor, door/furniture, camera distance, and directional daylight from Reference 3 (Look 1 Room Anchor) so outfit match-cuts seamlessly.`
       : isOutdoorCustom
         ? `- OUTDOOR / CUSTOM BACKGROUND LOCK (CRITICAL): Place KOC naturally inside the EXACT environment from Reference 3 ("${resolvedBg}"), preserving identical scenery, ground surface, depth of field, and natural ambient daylight with grounded contact shadows. Do NOT generate indoor apartment walls or dark walnut wood flooring.`
         : `- ROOM BACKGROUND LOCK (CRITICAL): Place KOC inside the EXACT room from Reference 3 ("${resolvedBg}"), identical walls, walnut flooring, and natural daylight.`,
@@ -293,6 +302,8 @@ export interface BuildRef40IngredientsVeoPromptParams {
   hairDirective?: string | null;
   roomLabel?: string | null;
   backgroundType?: LookbookBackgroundType;
+  outdoorCameraMode?: LookbookOutdoorCameraMode;
+  cameraAngleDirective?: string | null;
 }
 
 /**
@@ -312,12 +323,18 @@ export function buildRef40IngredientsVeoPrompt(
     : "wearing the exact full outfit, bag, and shoes from Ingredient 1";
 
   if (isOutdoor) {
+    const isDynamic = params.outdoorCameraMode === "dynamic_travel_angle";
     const locationLine = params.roomLabel?.trim()
       ? `in a natural outdoor/custom fashion setting (${params.roomLabel.trim()}) matching the background reference with authentic ambient daylight and natural depth of field`
       : "in a natural outdoor fashion location matching the background reference with authentic ambient daylight and natural depth of field";
+    const cameraLine = isDynamic
+      ? params.cameraAngleDirective?.trim()
+        ? `Vertical 9:16 candid travel fashion lookbook shot ${locationLine}; ${params.cameraAngleDirective.trim()}`
+        : `Vertical 9:16 candid travel fashion lookbook shot with smooth subtle handheld/gimbal camera drift ${locationLine}, true-to-life 35mm perspective.`
+      : `Vertical 9:16 candid fashion lookbook shot on a locked eye-level static tripod ${locationLine}, true-to-life 35mm perspective.`;
 
     return [
-      `Vertical 9:16 candid fashion lookbook shot on a locked eye-level static tripod ${locationLine}, true-to-life 35mm perspective.`,
+      cameraLine,
       `A tall, slender young Vietnamese woman (${heightCm}cm, ${weightKg}kg, long proportional legs) with the exact face from Ingredient 2 and ${outfitLine}.`,
       `0.0-1.5s: She steps smoothly into frame from the left side along the pathway toward center frame with an effortless natural stride, eyes glancing briefly toward her step before lifting warmly to camera.`,
       `1.5-3.5s: She pauses facing forward in center frame to showcase the outfit silhouette, shifting weight gracefully onto one hip, fingers lightly touching her bag strap or garment hem with a relaxed closed-lip smile and gentle shoulder angle.`,

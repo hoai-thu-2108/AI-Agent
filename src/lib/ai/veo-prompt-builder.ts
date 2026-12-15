@@ -164,6 +164,8 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
   const isLookbookScene = Boolean(lookbookConfig?.isLookbook);
   const isOutdoorCustom =
     isLookbookScene && lookbookConfig?.backgroundType === "outdoor_custom";
+  const isDynamicOutdoorAngle =
+    isOutdoorCustom && lookbookConfig?.outdoorCameraMode === "dynamic_travel_angle";
   const effectiveActingMode: ActingMode =
     scene.actingMode ||
     params.actingMode ||
@@ -171,11 +173,13 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
     (isLookbookScene ? "template_clone" : "expressive_anti_ai");
 
   const scenarioMeta = getScenarioMeta(params.scenario);
-  const environmentLock = isOutdoorCustom
-    ? `LOCK 100% of the exact outdoor/custom environment from Frame 1 ("${params.backgroundLabel || "Outdoor / Custom location"}") — identical scenery, ground surface, natural ambient daylight, and depth of field. ZERO background shift, lighting flicker, or indoor room replacement.`
-    : params.backgroundImageUrl
-      ? `LOCK 100% of the exact room/location from Frame 1 ("${params.backgroundLabel || "Locked background"}") — identical walls, walnut flooring, furniture, decor, and soft directional daylight. ZERO background shift, lighting change, or warping.`
-      : `LOCK 100% of the exact environment and lighting from Frame 1 (${scenarioMeta.englishEnvironmentLock}). ZERO background shift or lighting flicker.`;
+  const environmentLock = isDynamicOutdoorAngle
+    ? `KEEP the SAME outdoor location, sky color, scenery, and natural ambient daylight from Frame 1 ("${params.backgroundLabel || "Outdoor / Custom location"}") while executing smooth, intentional cinematic camera movement (${scene.cameraMovement || "gentle travel-vlog pan/push-in/pull-back"}) — ZERO sudden location jump, lighting flicker, or indoor room replacement.`
+    : isOutdoorCustom
+      ? `LOCK 100% of the exact outdoor/custom environment from Frame 1 ("${params.backgroundLabel || "Outdoor / Custom location"}") — identical scenery, ground surface, natural ambient daylight, and depth of field. ZERO background shift, lighting flicker, or indoor room replacement.`
+      : params.backgroundImageUrl
+        ? `LOCK 100% of the exact room/location from Frame 1 ("${params.backgroundLabel || "Locked background"}") — identical walls, walnut flooring, furniture, decor, and soft directional daylight. ZERO background shift, lighting change, or warping.`
+        : `LOCK 100% of the exact environment and lighting from Frame 1 (${scenarioMeta.englishEnvironmentLock}). ZERO background shift or lighting flicker.`;
 
   // For Lookbook scenes, isolate strictly to the assigned Look's outfit item (never leak other Looks)
   const validStyling = (params.stylingItems ?? [])
@@ -213,6 +217,8 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
       hairDirective: activeHair?.englishDirective,
       roomLabel: params.backgroundLabel,
       backgroundType: lookbookConfig?.backgroundType,
+      outdoorCameraMode: lookbookConfig?.outdoorCameraMode,
+      cameraAngleDirective: scene.cameraMovement,
     });
   }
 

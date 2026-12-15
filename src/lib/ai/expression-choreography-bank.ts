@@ -178,6 +178,36 @@ export const UNIFIED_EXPRESSION_BANK: ExpressionBankItem[] = [
     allowedDeliveryModes: NON_TALKING_MODES,
   },
   {
+    id: "EXP_EYES_CLOSED_BREEZE_BLISS",
+    labelVi: "Mắt nhắm nhẹ hưởng thụ nắng/gió, mỉm cười an yên",
+    enDirective:
+      "gently closes both eyes for a serene second soaking in the breeze and sunlight with a soft peaceful smile, then opens eyes warmly",
+    mouthTone: "shy_pursed",
+    vibes: ["coquette", "editorial_chic", "school_active"],
+    allowedTemplates: ALL_LOOKBOOK_TEMPLATES,
+    allowedDeliveryModes: NON_TALKING_MODES,
+  },
+  {
+    id: "EXP_SCENIC_GAZE_TURN_SMILE",
+    labelVi: "Mắt nhìn về phía khung cảnh rồi quay sang cười tươi",
+    enDirective:
+      "gazes admiringly out toward the surrounding scenery with relaxed lips, then turns smoothly back to camera with a bright genuine smile",
+    mouthTone: "open_smile",
+    vibes: ["coquette", "editorial_chic", "school_active"],
+    allowedTemplates: ALL_LOOKBOOK_TEMPLATES,
+    allowedDeliveryModes: NON_TALKING_MODES,
+  },
+  {
+    id: "EXP_JOYFUL_OVER_SHOULDER_SMILE",
+    labelVi: "Ngoảnh mặt lại nhìn camera bật cười tươi rạng rỡ",
+    enDirective:
+      "glances back brightly over her shoulder straight into the lens with a radiant carefree open-tooth smile and sparkling eyes",
+    mouthTone: "open_smile",
+    vibes: ["coquette", "school_active", "editorial_chic"],
+    allowedTemplates: ALL_LOOKBOOK_TEMPLATES,
+    allowedDeliveryModes: NON_TALKING_MODES,
+  },
+  {
     id: "EXP_THINKING_GLANCE_CONFIDENT",
     labelVi: "Đảo mắt nhẹ lên góc trên suy tư rồi chốt ánh mắt tự tin",
     enDirective:
@@ -597,6 +627,164 @@ export const UNIFIED_ACTION_BANK: ActionBankItem[] = [
     allowedTemplates: ["review"],
     allowedDeliveryModes: ["veo_talking_head"],
   },
+  // --- TRENDING DYNAMIC LOOKBOOK & TRAVEL VLOG ACTIONS ---
+  {
+    id: "ACT_WALK_BAG_SWING_SCENIC",
+    labelVi: "Bước đi tự nhiên, 1 tay cầm túi đung đưa + 1 tay đánh tự do nhìn cảnh",
+    enDirective:
+      "walks forward with an effortless natural stride, one hand swinging her handbag gently in rhythm while the free arm swings naturally at her side, eyes taking in the scenery",
+    axis: "body_legs",
+    vibes: ["coquette", "editorial_chic", "school_active"],
+    categories: ALL_CATEGORIES,
+    allowedTemplates: ["indoor_haul_detail", "doorway_walk_editorial"],
+    allowedDeliveryModes: NON_TALKING_MODES,
+    requiredPropRegex: /túi|bag|tote|satchel|crossbody|clutch|ví|purse/i,
+  },
+  {
+    id: "ACT_WALK_FREE_STRIDE_SCENIC",
+    labelVi: "Bước đi tự nhiên thả lỏng tay theo nhịp, mắt nhìn về phía cảnh",
+    enDirective:
+      "walks smoothly along the path with relaxed rhythmic arm swing and natural tall stride, glancing out toward the scenery before shifting weight into a poised stop",
+    axis: "body_legs",
+    vibes: ["coquette", "editorial_chic", "school_active"],
+    categories: ALL_CATEGORIES,
+    allowedTemplates: ["indoor_haul_detail", "doorway_walk_editorial"],
+    allowedDeliveryModes: NON_TALKING_MODES,
+  },
+  {
+    id: "ACT_SKIRT_HEM_LIGHT_RUN_GLANCE",
+    labelVi: "Tay cầm góc váy chạy nhẹ một đoạn rồi ngoảnh mặt lại cười tươi",
+    enDirective:
+      "pinches the flowing skirt hem lightly with one hand and jogs playfully a few light steps forward, then slows and turns her head back over her shoulder with a bright carefree smile",
+    axis: "body_legs",
+    vibes: ["coquette", "school_active"],
+    categories: ["dress", "clothing"],
+    allowedTemplates: ["indoor_haul_detail", "doorway_walk_editorial"],
+    allowedDeliveryModes: NON_TALKING_MODES,
+    requiredPropRegex: /váy|đầm|skirt|dress|boho|maxi|voan|ruffle|tầng/i,
+  },
+  {
+    id: "ACT_BACK_SILHOUETTE_WALK_TURN",
+    labelVi: "Bóng lưng bước đi khoe phom sau rồi ngoái đầu lại cười chốt",
+    enDirective:
+      "walks calmly away for 2–3 steps showing the full back silhouette and flowing fabric movement, then pivots her torso half-back looking warmly over her shoulder at the camera",
+    axis: "body_legs",
+    vibes: ["coquette", "editorial_chic", "school_active"],
+    categories: ALL_CATEGORIES,
+    allowedTemplates: ["indoor_haul_detail", "doorway_walk_editorial"],
+    allowedDeliveryModes: NON_TALKING_MODES,
+  },
+  {
+    id: "ACT_SIDE_STEP_BOOT_SHOWCASE",
+    labelVi: "Chân bước sang ngang (sidestep) nhún nhẹ khoe form quần & giày/bốt",
+    enDirective:
+      "takes a crisp stylish side-step laterally and pops one toe/heel slightly forward in rhythm to clearly showcase the trousers/skirt drape and boots/shoes",
+    axis: "body_legs",
+    vibes: ["school_active", "editorial_chic", "coquette"],
+    categories: ALL_CATEGORIES,
+    allowedTemplates: ALL_LOOKBOOK_TEMPLATES,
+    allowedDeliveryModes: NON_TALKING_MODES,
+  },
+  {
+    id: "ACT_ARMS_WIDE_OPEN_BREEZE",
+    labelVi: "Dang ngang 2 tay hai bên đón gió & hưởng thụ không khí",
+    enDirective:
+      "opens both arms gracefully out to the sides with relaxed palms welcoming the fresh breeze, leaning slightly back in carefree joy as her hair and clothes catch the wind",
+    axis: "hands_props",
+    vibes: ["coquette", "school_active", "editorial_chic"],
+    categories: ALL_CATEGORIES,
+    allowedTemplates: ["indoor_haul_detail", "paper_doll_match_cut"],
+    allowedDeliveryModes: NON_TALKING_MODES,
+  },
+  {
+    id: "ACT_HEAD_TILT_HAND_TO_SKY",
+    labelVi: "Đầu nghiêng nhẹ, 1 tay giơ lên phía bầu trời tự nhiên",
+    enDirective:
+      "tilts her head gently to one side and lifts one slender arm naturally upward toward the sky/sunlight with soft open fingers as if shading her eyes or catching the sun",
+    axis: "hands_props",
+    vibes: ["coquette", "editorial_chic", "school_active"],
+    categories: ALL_CATEGORIES,
+    allowedTemplates: ALL_LOOKBOOK_TEMPLATES,
+    allowedDeliveryModes: NON_TALKING_MODES,
+  },
+  {
+    id: "ACT_GROOVE_HIP_HEAD_BEAT",
+    labelVi: "Lắc hông, lắc đầu & nhịp tay kiểu nhảy nhẹ theo beat nhạc",
+    enDirective:
+      "grooves playfully in rhythm to the beat with a light rhythmic hip sway, subtle head-bob, and bouncy relaxed hand/wrist accents like a candid TikTok mini-dance",
+    axis: "body_legs",
+    vibes: ["school_active", "coquette"],
+    categories: ALL_CATEGORIES,
+    allowedTemplates: ALL_LOOKBOOK_TEMPLATES,
+    allowedDeliveryModes: NON_TALKING_MODES,
+  },
+  {
+    id: "ACT_HAND_ON_HIP_POWER_POSE",
+    labelVi: "Tay chống hông tự tin đánh hông rõ khoe eo",
+    enDirective:
+      "places one hand firmly yet gracefully on her hip with a clear confident hip-pop and relaxed asymmetric shoulder line highlighting her slim waist",
+    axis: "hands_props",
+    vibes: ["editorial_chic", "school_active", "coquette"],
+    categories: ALL_CATEGORIES,
+    allowedTemplates: ALL_LOOKBOOK_TEMPLATES,
+    allowedDeliveryModes: NON_TALKING_MODES,
+  },
+  {
+    id: "ACT_ARMS_CROSSED_CHIC_POSE",
+    labelVi: "Khoanh tay trước ngực tạo dáng cá tính editorial",
+    enDirective:
+      "folds her arms naturally across her midriff/chest in an effortless chic editorial stance, shifting weight onto one leg with a poised chin-up angle",
+    axis: "hands_props",
+    vibes: ["editorial_chic", "school_active"],
+    categories: ALL_CATEGORIES,
+    allowedTemplates: ALL_LOOKBOOK_TEMPLATES,
+    allowedDeliveryModes: NON_TALKING_MODES,
+  },
+  {
+    id: "ACT_HANDS_BEHIND_BACK_SWAY",
+    labelVi: "Chắp tay sau lưng nghiêng người dịu dàng e ấp",
+    enDirective:
+      "clasps both hands lightly behind her lower back, leaning slightly forward with a gentle playful heel bounce and soft shoulder sway",
+    axis: "hands_props",
+    vibes: ["coquette", "school_active"],
+    categories: ALL_CATEGORIES,
+    allowedTemplates: ALL_LOOKBOOK_TEMPLATES,
+    allowedDeliveryModes: NON_TALKING_MODES,
+  },
+  {
+    id: "ACT_HOLD_SUNGLASSES_STYLISH",
+    labelVi: "1 tay cầm/chỉnh kính mát tự nhiên sành điệu",
+    enDirective:
+      "raises one hand with relaxed thumb and index finger to lightly hold or adjust her sunglasses rim/temple with effortless fashion-editorial flair",
+    axis: "hands_props",
+    vibes: ["editorial_chic", "school_active", "coquette"],
+    categories: ALL_CATEGORIES,
+    allowedTemplates: ALL_LOOKBOOK_TEMPLATES,
+    allowedDeliveryModes: NON_TALKING_MODES,
+    requiredPropRegex: /kính|glass|sunglass|shade/i,
+  },
+  {
+    id: "ACT_BRUSH_WIND_HAIR_STRANDS",
+    labelVi: "Tay vuốt nhẹ những lọn tóc đang bay trong gió",
+    enDirective:
+      "gently sweeps wind-blown strands of long black hair back behind her ear with soft fingertips while keeping her face completely unobstructed",
+    axis: "hands_props",
+    vibes: ["coquette", "editorial_chic", "school_active"],
+    categories: ALL_CATEGORIES,
+    allowedTemplates: ALL_LOOKBOOK_TEMPLATES,
+    allowedDeliveryModes: NON_TALKING_MODES,
+  },
+  {
+    id: "ACT_TWIRL_FLOWING_HAIR_SKIRT",
+    labelVi: "Xoay người mượt mà để tóc dài & vạt váy xoay bồng bềnh",
+    enDirective:
+      "executes a smooth graceful twirl so her long jet-black hair and flowing garment/skirt billow naturally in the air with realistic momentum before settling toward camera",
+    axis: "body_legs",
+    vibes: ["coquette", "editorial_chic", "school_active"],
+    categories: ALL_CATEGORIES,
+    allowedTemplates: ["indoor_haul_detail", "paper_doll_match_cut"],
+    allowedDeliveryModes: NON_TALKING_MODES,
+  },
 ];
 
 export interface AssignedSceneChoreography {
@@ -606,6 +794,8 @@ export interface AssignedSceneChoreography {
   peakExpression: ExpressionBankItem;
   primaryAction: ActionBankItem;
   secondaryAction: ActionBankItem | null;
+  /** Third distinct closing action for 8s 3-beat clips (keeping pacing brisk & lively) */
+  closingAction?: ActionBankItem | null;
 }
 
 function inferVibeFromText(text: string): OutfitVibe {
@@ -651,6 +841,8 @@ export function assignCampaignChoreographyPlan(params: {
   templateId?: LookbookTemplateId | null;
   deliveryMode: DeliveryMode;
   category: ProductCategory;
+  /** True when outdoor full-body Lookbook (avoids eye-distorting wink on distant faces) */
+  isOutdoor?: boolean;
   scenes: Array<{
     sceneNumber: number;
     isIntro?: boolean;
@@ -685,7 +877,8 @@ export function assignCampaignChoreographyPlan(params: {
       (e) =>
         e.allowedTemplates.includes(scope) &&
         e.allowedDeliveryModes.includes(opts.deliveryMode) &&
-        (opts.allowMicroFace || !e.isMicroFace)
+        (opts.allowMicroFace || !e.isMicroFace) &&
+        !(params.isOutdoor && e.id === "EXP_PLAYFUL_WINK")
     );
     const safePool =
       basePool.length > 0
@@ -867,6 +1060,23 @@ export function assignCampaignChoreographyPlan(params: {
         })
       : null;
 
+    // 8s clips (indoor_haul_detail) get a 3rd distinct closing action so all 3 beats (~2.6s each) feel lively and never slow
+    const closingAct =
+      !sc.isIntro && scope === "indoor_haul_detail"
+        ? pickAction({
+            deliveryMode: effectiveMode,
+            vibe,
+            outfitText,
+            preferredAxis:
+              secondaryAct?.axis === "body_legs" ? "hands_props" : "body_legs",
+            avoidIds: new Set(
+              [primaryAct.id, secondaryAct?.id].filter((x): x is string =>
+                Boolean(x)
+              )
+            ),
+          })
+        : null;
+
     prevAxis = primaryAct.axis;
     prevPeakMouth = peakExp.mouthTone;
 
@@ -877,6 +1087,7 @@ export function assignCampaignChoreographyPlan(params: {
       peakExpression: peakExp,
       primaryAction: primaryAct,
       secondaryAction: secondaryAct,
+      closingAction: closingAct,
     });
   });
 
@@ -913,21 +1124,14 @@ export function formatAssignedChoreographyPromptBlock(
       return `- SC-0${a.sceneNumber}: [0.0-1.7s Opening] ${a.openingExpression.enDirective}${a.secondaryAction ? ` + ${a.secondaryAction.enDirective}` : ""} -> [1.7-3.5s Contrast Peak] ${a.peakExpression.enDirective} + PRIMARY FULL-BODY ACTION (${a.primaryAction.id}): ${a.primaryAction.enDirective} -> [3.5-4.0s] Smooth settle for cut.`;
     }
     if (isHaulDetail) {
-      // 3 distinct variations (% 3) so up to 3 Looks in ref-41 NEVER repeat identical 360-spin + step-in
-      const variantIdx = (lookCounter - 1) % 3;
-      const midVariation =
-        variantIdx === 0
-          ? "fluid 360-degree turn with soft natural hair movement"
-          : variantIdx === 1
-            ? "poised 3/4 side-angle silhouette turn glancing playfully back over shoulder (NO full 360 spin)"
-            : "gentle hip sway sweeping long hair over one shoulder to reveal neckline/collarbones (NO 360 spin)";
-      const closeVariation =
-        variantIdx === 0
-          ? "relaxed 1-step Self-Zoom closer to lens lightly grazing sleeve/fabric texture"
-          : variantIdx === 1
-            ? "slight playful forward lean + natural toe-point/skirt drape reveal showcasing full outfit & footwear"
-            : "subtle confident step-in pausing fingertips on waistline/accessory detail with warm eye contact";
-      return `- SC-0${a.sceneNumber}: [0.0-2.8s] ${a.openingExpression.enDirective} + ${a.primaryAction.enDirective} -> [2.8-5.5s] ${midVariation} -> [5.5-8.0s] ${a.peakExpression.enDirective} + ${closeVariation}${secStr}.`;
+      // 8s clip = 3 crisp, lively beats (~2.6s each) using 3 distinct non-repeating actions + 2 contrasting expressions
+      const beat2Action = a.secondaryAction
+        ? `${a.secondaryAction.enDirective} (${a.secondaryAction.id})`
+        : "smooth graceful twirl with flowing hair and natural fabric movement";
+      const beat3Action = a.closingAction
+        ? `${a.closingAction.enDirective} (${a.closingAction.id})`
+        : "confident hand-on-hip pose with warm direct eye contact";
+      return `- SC-0${a.sceneNumber} [8s · 3 LIVELY BEATS]: [0.0-2.6s Beat 1 Opening — matches Start Frame] ${a.openingExpression.enDirective} + ${a.primaryAction.enDirective} (${a.primaryAction.id}) -> [2.6-5.4s Beat 2 Mid-Peak Motion] ${beat2Action} -> [5.4-8.0s Beat 3 Closing Pose & Expression] ${a.peakExpression.enDirective} + ${beat3Action}.`;
     }
     return `- SC-0${a.sceneNumber}: Opening Expression (${a.openingExpression.id}): ${a.openingExpression.enDirective} -> Peak Expression (${a.peakExpression.id}): ${a.peakExpression.enDirective} | Primary Action (${a.primaryAction.id}): ${a.primaryAction.enDirective}${secStr}.`;
   });

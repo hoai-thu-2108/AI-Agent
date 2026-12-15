@@ -297,7 +297,11 @@ export function LookbookStep2ConfigPanel({
               {lookbookConfig.backgroundType === "outdoor_custom" ? (
                 <>
                   Bối cảnh ngoài trời / tùy chỉnh:{" "}
-                  <strong>{backgroundLabel || "Bối cảnh ngoài trời"}</strong>.
+                  <strong>{backgroundLabel || "Bối cảnh ngoài trời"}</strong> (
+                  {lookbookConfig.outdoorCameraMode === "dynamic_travel_angle"
+                    ? "Góc máy linh hoạt Travel Vlog"
+                    : "Khóa 1 góc 100% Match-Cut"}
+                  ).
                 </>
               ) : (
                 <>

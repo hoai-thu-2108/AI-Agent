@@ -40,6 +40,7 @@ import {
   type LookbookCampaignConfig,
   type LookbookHookTheme,
   type LookbookIntroStyle,
+  type LookbookOutdoorCameraMode,
   type LookbookTemplateId,
   type ProductAnalysis,
   type SceneActionBeat,
@@ -88,6 +89,75 @@ const LookbookBriefSchema = z.object({
   scenes: z.array(LookbookSceneSchema).min(1),
 });
 
+const OUTDOOR_TRAVEL_CAMERA_ANGLES: Array<{
+  id: string;
+  shotType: string;
+  cameraMovement: string;
+  enDirective: string;
+}> = [
+  {
+    id: "side_profile_tracking",
+    shotType: "Side-profile full-body tracking shot (camera perpendicular to KOC, 9:16)",
+    cameraMovement: "Smooth side-tracking parallel follow along her walking pace",
+    enDirective:
+      "Side-angle camera positioned horizontally beside KOC tracking smoothly parallel to her stride as she walks naturally, capturing flowing outfit movement and scenic background parallax.",
+  },
+  {
+    id: "low_angle_hero",
+    shotType: "Wide-medium slight low-angle upward hero shot (9:16)",
+    cameraMovement: "Subtle low-angle gentle push-in upward",
+    enDirective:
+      "Slight low-angle upward editorial perspective (~10-15° upward tilt from waist height) that naturally elongates her 167cm legs against the sky/scenery, with a very subtle slow push-in.",
+  },
+  {
+    id: "left_3_4_pan",
+    shotType: "Left 3/4 angled full-body shot (shifted ~20° left, 9:16)",
+    cameraMovement: "Smooth gentle left-to-right arc pan",
+    enDirective:
+      "Camera shifted ~20° to the left side of the same outdoor location, capturing a fresh left-to-right 3/4 perspective with a smooth gentle arc pan following her pose.",
+  },
+  {
+    id: "right_3_4_pan",
+    shotType: "Right 3/4 angled full-body shot (shifted ~20° right, 9:16)",
+    cameraMovement: "Smooth gentle right-to-left arc pan",
+    enDirective:
+      "Camera shifted ~20° to the right side of the same outdoor location, capturing a fresh right-to-left 3/4 perspective with a smooth gentle arc pan.",
+  },
+  {
+    id: "smooth_zoom_in",
+    shotType: "Full-body to medium 3/4 framing (9:16)",
+    cameraMovement: "Smooth cinematic slow zoom-in (push-in)",
+    enDirective:
+      "Starts at a breathable outdoor full-body distance and glides into a smooth slow zoom-in (push-in) toward upper-body/waist to highlight fabric texture and expression.",
+  },
+  {
+    id: "smooth_zoom_out",
+    shotType: "Medium-full expanding to wide scenic full-body (9:16)",
+    cameraMovement: "Smooth cinematic slow zoom-out (pull-back reveal)",
+    enDirective:
+      "Starts medium-full and glides smoothly backward in a slow zoom-out (pull-back reveal) showcasing her tall slender silhouette immersed in the expansive outdoor landscape.",
+  },
+  {
+    id: "subtle_high_angle",
+    shotType: "Subtle editorial high-angle (~15° above, full-body 9:16)",
+    cameraMovement: "Gentle elevated slow drift downward",
+    enDirective:
+      "Subtle editorial high-angle (~15° slightly elevated, stepped far enough back so head stays small and 167cm legs remain long and proportional — never distorted bobblehead), gentle slow camera drift.",
+  },
+];
+
+function buildOutdoorDynamicAnglesBlock(lookCount: number): string {
+  const lines: string[] = [];
+  for (let i = 0; i < lookCount; i++) {
+    const angle =
+      OUTDOOR_TRAVEL_CAMERA_ANGLES[i % OUTDOOR_TRAVEL_CAMERA_ANGLES.length];
+    lines.push(
+      `- Look ${i + 1}: [${angle.id}] Shot="${angle.shotType}" | Camera="${angle.cameraMovement}" — ${angle.enDirective}`
+    );
+  }
+  return lines.join("\n");
+}
+
 const HOOK_THEME_DIRECTIVES: Record<LookbookHookTheme, string> = {
   color_pairing: `HOOK THEME = "PHỐI MÀU (COLOR-PAIRING)" — Tạo hook tò mò về cách kết hợp màu sắc dựa trên đúng bảng màu các set đồ (VD: "Màu nâu kết hợp màu kem sữa thì ra vibe gì?", "3 công thức phối màu trung tính cho dáng 1m67"). Nhãn onScreenText mỗi cảnh nêu rõ tên công thức màu (VD: "Look 1 · Đen + Nâu caramel", tối đa 8 chữ).`,
   tryon_haul_rating: `HOOK THEME = "TRY-ON HAUL CHẤM ĐIỂM" — Tạo hook kéo bình luận chọn set đẹp nhất (VD: "1m67 48kg thử nhanh 4 set đồ mới — chấm điểm set nào đỉnh nhất?"). Nhãn onScreenText mỗi cảnh ghi rõ "Look 1", "Look 2"... kèm 2-3 từ điểm nhấn.`,
@@ -107,6 +177,7 @@ export async function POST(request: Request) {
       bgmTrackUrl?: string | null;
       audioBeatMap?: AudioBeatMap | null;
       backgroundType?: LookbookBackgroundType;
+      outdoorCameraMode?: LookbookOutdoorCameraMode;
       backgroundImageUrl?: string | null;
       backgroundLabel?: string | null;
       includeIntroBundle?: boolean;
@@ -184,6 +255,15 @@ export async function POST(request: Request) {
 
     const backgroundType: LookbookBackgroundType =
       body.backgroundType === "outdoor_custom" ? "outdoor_custom" : "indoor_home";
+    const outdoorCameraMode: LookbookOutdoorCameraMode | undefined =
+      backgroundType === "outdoor_custom"
+        ? body.outdoorCameraMode === "locked_match_cut"
+          ? "locked_match_cut"
+          : "dynamic_travel_angle"
+        : undefined;
+    const isDynamicOutdoor =
+      backgroundType === "outdoor_custom" &&
+      outdoorCameraMode === "dynamic_travel_angle";
     const mainIdea = typeof body.mainIdea === "string" ? body.mainIdea.trim() : "";
 
     const homeBgs = koc.homeBackgrounds ?? [];
@@ -237,6 +317,7 @@ export async function POST(request: Request) {
             templateId,
             deliveryMode: "visual_music_only",
             category: "dress",
+            isOutdoor: backgroundType === "outdoor_custom",
             scenes: Array.from({ length: totalScenes }, (_, idx) => {
               const isIntroSc = includeIntroBundle && idx === 0;
               const sObj = isIntroSc ? null : orderedSets[includeIntroBundle ? idx - 1 : idx];
@@ -282,7 +363,12 @@ Design a high-retention **Multi-Set Try-On Haul / Lookbook** vertical 9:16 story
 - Nails Lock: ${nailDirective}
 ${
   backgroundType === "outdoor_custom"
-    ? `- Locked Outdoor / Custom Environment (IDENTICAL across ALL scenes — HIGHEST PRIORITY OVERRIDE): "${resolvedBgLabel}" — stationary vertical 9:16 camera, exact same outdoor/custom location, ground surface, background scenery, natural ambient lighting, and framing across every scene.
+    ? isDynamicOutdoor
+      ? `- Outdoor Travel Vlog Environment (SAME location & lighting, DIVERSE camera angles across Looks — HIGHEST PRIORITY OVERRIDE): "${resolvedBgLabel}" — keep the EXACT same outdoor location, sky color, scenery palette, and natural ambient daylight across all scenes so it feels like one cohesive real trip, while giving EACH Look its own fresh camera angle & movement below.
+- CRITICAL ENVIRONMENT OVERRIDE: STRICTLY IGNORE & REPLACE any indoor apartment room, warm off-white walls, dark walnut wood flooring, locked static tripod, or indoor doorway references inside the Blueprint template below.
+- ASSIGNED PER-LOOK CAMERA ANGLES (MUST APPLY EXACTLY IN EACH LOOK'S shotType, cameraMovement, imagePrompt & veoVideoPrompt):
+${buildOutdoorDynamicAnglesBlock(orderedSets.length)}`
+      : `- Locked Outdoor / Custom Environment (IDENTICAL across ALL scenes — HIGHEST PRIORITY OVERRIDE): "${resolvedBgLabel}" — stationary vertical 9:16 camera, exact same outdoor/custom location, ground surface, background scenery, natural ambient lighting, and framing across every scene.
 - CRITICAL ENVIRONMENT OVERRIDE: STRICTLY IGNORE & REPLACE any indoor apartment room, warm off-white walls, dark walnut wood flooring, or indoor doorway references inside the Blueprint template below. Adapt the exact camera rhythm, pose beats, and transitions naturally to "${resolvedBgLabel}" (e.g., for doorway_walk_editorial, step smoothly into frame from the left side along the outdoor pathway instead of an apartment doorway).`
     : `- Locked Background Room (IDENTICAL across ALL scenes): "${resolvedBgLabel}" — stationary vertical 9:16 camera, exact same walls, dark walnut floor, lighting, and framing across every scene.`
 }
@@ -375,6 +461,13 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
             ? `${introDirective} Photorealistic 9:16 vertical 4K fashion photo of KOC Xu (${heightText}/${weightKg}kg) in ${resolvedBgLabel}, fresh bare face, nails: ${nailDirective}.`
             : `Photorealistic 9:16 vertical 4K fashion photo of KOC Xu (${heightText}/${weightKg}kg) wearing ${assignedSet?.englishVisualLock || "outfit"}, framing ${bp.expectedFraming} in ${backgroundType === "outdoor_custom" ? `outdoor/custom setting ${resolvedBgLabel}` : `locked room ${resolvedBgLabel}`}, nails: ${nailDirective}.`;
 
+      const assignedOutdoorAngle =
+        isDynamicOutdoor && !isIntro
+          ? OUTDOOR_TRAVEL_CAMERA_ANGLES[
+              lookIndex % OUTDOOR_TRAVEL_CAMERA_ANGLES.length
+            ]
+          : null;
+
       const isRef40Look =
         templateId === "doorway_walk_editorial" && !isIntro;
       const resolvedVeoPrompt = isRef40Look
@@ -385,6 +478,8 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
             hairDirective: activeHairMeta?.englishDirective,
             roomLabel: resolvedBgLabel,
             backgroundType,
+            outdoorCameraMode,
+            cameraAngleDirective: assignedOutdoorAngle?.enDirective,
           })
         : rawSc?.veoVideoPrompt && rawSc.veoVideoPrompt.trim().length >= 30
           ? rawSc.veoVideoPrompt.trim()
@@ -446,6 +541,7 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
       mainIdea: mainIdea || null,
       customHookHint: body.customHookHint?.trim() || null,
       backgroundType,
+      ...(outdoorCameraMode ? { outdoorCameraMode } : {}),
       includeIntroBundle,
       introStyle,
       actingMode,
@@ -735,6 +831,18 @@ export async function PATCH(request: Request) {
         : prevCfg?.backgroundType === "outdoor_custom"
           ? "outdoor_custom"
           : "indoor_home";
+    const patchOutdoorCameraMode: LookbookOutdoorCameraMode | undefined =
+      patchBackgroundType === "outdoor_custom"
+        ? body.lookbookConfig?.outdoorCameraMode === "locked_match_cut" ||
+          body.lookbookConfig?.outdoorCameraMode === "dynamic_travel_angle"
+          ? body.lookbookConfig.outdoorCameraMode
+          : prevCfg?.outdoorCameraMode === "locked_match_cut"
+            ? "locked_match_cut"
+            : "dynamic_travel_angle"
+        : undefined;
+    const isPatchDynamicOutdoor =
+      patchBackgroundType === "outdoor_custom" &&
+      patchOutdoorCameraMode === "dynamic_travel_angle";
     const patchMainIdea =
       typeof body.lookbookConfig?.mainIdea === "string"
         ? body.lookbookConfig.mainIdea.trim()
@@ -756,6 +864,7 @@ export async function PATCH(request: Request) {
             templateId: mergedTemplateId,
             deliveryMode: "visual_music_only",
             category: product.category || "dress",
+            isOutdoor: patchBackgroundType === "outdoor_custom",
             scenes: Array.from({ length: totalScenes }, (_, idx) => {
               const isIntroSc = includeIntroBundle && idx === 0;
               const sObj = isIntroSc ? null : stylingSets[includeIntroBundle ? idx - 1 : idx];
@@ -797,7 +906,9 @@ Regenerate the complete **${totalScenes}-scene** vertical 9:16 Lookbook storyboa
 - Nails Lock: ${nailDirective}
 ${
   patchBackgroundType === "outdoor_custom"
-    ? `- Locked Outdoor / Custom Environment (HIGHEST PRIORITY OVERRIDE): "${resolvedBgLabel}" — STRICTLY IGNORE any indoor apartment walls, dark walnut wood flooring, or indoor doorway references inside the Blueprint below; adapt all poses & camera beats naturally to "${resolvedBgLabel}".`
+    ? isPatchDynamicOutdoor
+      ? `- Outdoor Travel Vlog Environment (SAME location & lighting, DIVERSE camera angles — HIGHEST PRIORITY OVERRIDE): "${resolvedBgLabel}" — STRICTLY IGNORE any indoor apartment walls, dark walnut wood flooring, locked static tripod, or indoor doorway references inside the Blueprint below. Apply each Look's assigned camera angle:\n${buildOutdoorDynamicAnglesBlock(stylingSets.length)}`
+      : `- Locked Outdoor / Custom Environment (HIGHEST PRIORITY OVERRIDE): "${resolvedBgLabel}" — STRICTLY IGNORE any indoor apartment walls, dark walnut wood flooring, or indoor doorway references inside the Blueprint below; adapt all poses & camera beats naturally to "${resolvedBgLabel}".`
     : `- Locked Room: "${resolvedBgLabel}"`
 }
 - Sets (${stylingSets.length}):
@@ -864,6 +975,13 @@ ${prevCfg?.customHookHint ? `- Custom Hook Hint: "${prevCfg.customHookHint}"` : 
             ? rawText
             : fallbackText;
 
+      const patchOutdoorAngle =
+        isPatchDynamicOutdoor && !isIntro
+          ? OUTDOOR_TRAVEL_CAMERA_ANGLES[
+              lookIndex % OUTDOOR_TRAVEL_CAMERA_ANGLES.length
+            ]
+          : null;
+
       const isRef40Look =
         mergedTemplateId === "doorway_walk_editorial" && !isIntro;
       const resolvedPatchVeoPrompt = isRef40Look
@@ -874,6 +992,8 @@ ${prevCfg?.customHookHint ? `- Custom Hook Hint: "${prevCfg.customHookHint}"` : 
             hairDirective: activeHairMeta?.englishDirective,
             roomLabel: resolvedBgLabel,
             backgroundType: patchBackgroundType,
+            outdoorCameraMode: patchOutdoorCameraMode,
+            cameraAngleDirective: patchOutdoorAngle?.enDirective,
           })
         : rawSc?.veoVideoPrompt && rawSc.veoVideoPrompt.trim().length >= 30
           ? rawSc.veoVideoPrompt.trim()
@@ -936,6 +1056,7 @@ ${prevCfg?.customHookHint ? `- Custom Hook Hint: "${prevCfg.customHookHint}"` : 
       mainIdea: patchMainIdea || null,
       customHookHint: prevCfg?.customHookHint ?? null,
       backgroundType: patchBackgroundType,
+      ...(patchOutdoorCameraMode ? { outdoorCameraMode: patchOutdoorCameraMode } : {}),
       includeIntroBundle,
       introStyle,
       actingMode,

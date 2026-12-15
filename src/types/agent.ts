@@ -461,6 +461,10 @@ export type LookbookIntroStyle = "arm_bundle" | "rack_touch";
 
 export type LookbookBackgroundType = "indoor_home" | "outdoor_custom";
 
+export type LookbookOutdoorCameraMode =
+  | "locked_match_cut"
+  | "dynamic_travel_angle";
+
 export type ActingMode = "template_clone" | "expressive_anti_ai";
 
 export type SceneRole = "intro_bundle" | "look_tryon";
@@ -494,6 +498,8 @@ export interface LookbookCampaignConfig {
   customHookHint?: string | null;
   /** Background source mode: fixed KOC home room vs outdoor/custom environment */
   backgroundType?: LookbookBackgroundType;
+  /** Outdoor camera strategy: locked 100% for match-cut vs dynamic Travel Vlog angles */
+  outdoorCameraMode?: LookbookOutdoorCameraMode;
   includeIntroBundle: boolean;
   introStyle: LookbookIntroStyle;
   actingMode: ActingMode;

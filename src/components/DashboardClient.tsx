@@ -36,6 +36,7 @@ import {
   type LookbookBackgroundType,
   type LookbookHookTheme,
   type LookbookIntroStyle,
+  type LookbookOutdoorCameraMode,
   type LookbookTemplateId,
   type ProductCategory,
 } from "@/types/agent";
@@ -114,6 +115,8 @@ export function DashboardClient() {
   const [lookbookHookHint, setLookbookHookHint] = useState("");
   const [lookbookBgType, setLookbookBgType] =
     useState<LookbookBackgroundType>("indoor_home");
+  const [lookbookOutdoorCameraMode, setLookbookOutdoorCameraMode] =
+    useState<LookbookOutdoorCameraMode>("dynamic_travel_angle");
   const [lookbookBgUrl, setLookbookBgUrl] = useState<string>("");
   const [lookbookCustomBgUrl, setLookbookCustomBgUrl] = useState<string>("");
   const [lookbookCustomBgLabel, setLookbookCustomBgLabel] = useState<string>(
@@ -702,6 +705,9 @@ export function DashboardClient() {
           mainIdea: lookbookMainIdea.trim() || undefined,
           customHookHint: lookbookHookHint.trim() || undefined,
           backgroundType: lookbookBgType,
+          outdoorCameraMode: isOutdoorCustom
+            ? lookbookOutdoorCameraMode
+            : undefined,
           backgroundImageUrl: isOutdoorCustom
             ? lookbookCustomBgUrl.trim() || null
             : pickedBg?.imageUrl || null,
@@ -1592,6 +1598,47 @@ export function DashboardClient() {
                       placeholder="Mô tả ngắn bối cảnh ngoài trời / địa điểm..."
                       className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs"
                     />
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-semibold text-zinc-700">
+                        Góc máy ngoài trời giữa các Look
+                      </div>
+                      <div className="grid gap-1.5 sm:grid-cols-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLookbookOutdoorCameraMode("dynamic_travel_angle")
+                          }
+                          className={cn(
+                            "rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition",
+                            lookbookOutdoorCameraMode === "dynamic_travel_angle"
+                              ? "border-fuchsia-500 bg-fuchsia-50 font-semibold text-fuchsia-950 ring-1 ring-fuchsia-300"
+                              : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                          )}
+                        >
+                          <div>Dịch góc đa dạng (Travel Vlog)</div>
+                          <div className="mt-0.5 text-[10px] font-normal text-zinc-500">
+                            Cùng địa điểm &amp; ánh sáng, đa dạng góc ngang theo người, thấp/cao, trái/phải, zoom-in/out.
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLookbookOutdoorCameraMode("locked_match_cut")
+                          }
+                          className={cn(
+                            "rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition",
+                            lookbookOutdoorCameraMode === "locked_match_cut"
+                              ? "border-violet-500 bg-violet-50 font-semibold text-violet-950 ring-1 ring-violet-300"
+                              : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                          )}
+                        >
+                          <div>Khóa 1 góc 100% (Match-Cut)</div>
+                          <div className="mt-0.5 text-[10px] font-normal text-zinc-500">
+                            Đứng cố định 1 trục máy để biến hình khớp beat nhạc.
+                          </div>
+                        </button>
+                      </div>
+                    </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-dashed border-fuchsia-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-fuchsia-800 hover:bg-fuchsia-50">
                         {uploadingLookbookBg ? (
