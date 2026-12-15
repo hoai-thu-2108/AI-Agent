@@ -865,6 +865,13 @@ export function assignCampaignChoreographyPlan(params: {
   let prevAxis: ChoreographyAxis | null = null;
   let prevPeakMouth: MouthTone | null = null;
 
+  const OUTDOOR_UNNATURAL_EXP_IDS = new Set([
+    "EXP_PLAYFUL_WINK",
+    "EXP_SINGLE_CHEEK_PUFF",
+    "EXP_TINY_LIP_POUT",
+    "EXP_SHARP_SQUINT_CHIN_TILT",
+  ]);
+
   const pickExpression = (opts: {
     role: "opening" | "peak";
     deliveryMode: DeliveryMode;
@@ -878,7 +885,7 @@ export function assignCampaignChoreographyPlan(params: {
         e.allowedTemplates.includes(scope) &&
         e.allowedDeliveryModes.includes(opts.deliveryMode) &&
         (opts.allowMicroFace || !e.isMicroFace) &&
-        !(params.isOutdoor && e.id === "EXP_PLAYFUL_WINK")
+        !(params.isOutdoor && OUTDOOR_UNNATURAL_EXP_IDS.has(e.id))
     );
     const safePool =
       basePool.length > 0
@@ -998,12 +1005,14 @@ export function assignCampaignChoreographyPlan(params: {
     const vibe: OutfitVibe =
       scope === "review" ? "ugc_review" : inferVibeFromText(outfitText);
 
-    const allowMicroFace =
-      Boolean(sc.isIntro) ||
-      Boolean(sc.isCloseOrMedium) ||
-      scope === "review" ||
-      scope === "indoor_haul_detail" ||
-      effectiveMode === "veo_talking_head";
+    // Outdoor full-body shots MUST disable robotic anatomical micro-face cues so expressions stay natural & candid
+    const allowMicroFace = params.isOutdoor
+      ? false
+      : Boolean(sc.isIntro) ||
+        Boolean(sc.isCloseOrMedium) ||
+        scope === "review" ||
+        scope === "indoor_haul_detail" ||
+        effectiveMode === "veo_talking_head";
 
     // Alternate primary action axis between consecutive Looks
     const preferredAxis: ChoreographyAxis | null =
@@ -1124,20 +1133,20 @@ export function formatAssignedChoreographyPromptBlock(
       return `- SC-0${a.sceneNumber}: [0.0-1.7s Opening] ${a.openingExpression.enDirective}${a.secondaryAction ? ` + ${a.secondaryAction.enDirective}` : ""} -> [1.7-3.5s Contrast Peak] ${a.peakExpression.enDirective} + PRIMARY FULL-BODY ACTION (${a.primaryAction.id}): ${a.primaryAction.enDirective} -> [3.5-4.0s] Smooth settle for cut.`;
     }
     if (isHaulDetail) {
-      // 8s clip = 3 crisp, lively beats (~2.6s each) using 3 distinct non-repeating actions + 2 contrasting expressions
+      // 8s clip = 3 crisp, real-time lively beats (~2.6s each) with natural candid expression progression (NO slow-motion)
       const beat2Action = a.secondaryAction
         ? `${a.secondaryAction.enDirective} (${a.secondaryAction.id})`
-        : "smooth graceful twirl with flowing hair and natural fabric movement";
+        : "natural brisk twirl with wind-blown hair and flowing fabric momentum";
       const beat3Action = a.closingAction
         ? `${a.closingAction.enDirective} (${a.closingAction.id})`
-        : "confident hand-on-hip pose with warm direct eye contact";
-      return `- SC-0${a.sceneNumber} [8s · 3 LIVELY BEATS]: [0.0-2.6s Beat 1 Opening — matches Start Frame] ${a.openingExpression.enDirective} + ${a.primaryAction.enDirective} (${a.primaryAction.id}) -> [2.6-5.4s Beat 2 Mid-Peak Motion] ${beat2Action} -> [5.4-8.0s Beat 3 Closing Pose & Expression] ${a.peakExpression.enDirective} + ${beat3Action}.`;
+        : "confident hand-on-hip pose with a bright genuine smile at the camera";
+      return `- SC-0${a.sceneNumber} [8s · 3 REAL-TIME LIVELY BEATS — NO SLOW-MOTION]: [0.0-2.6s Beat 1 Opening — matches Start Frame] ${a.openingExpression.enDirective} + ${a.primaryAction.enDirective} (${a.primaryAction.id}) -> [2.6-5.4s Beat 2 Mid-Peak Motion at brisk everyday pace] ${beat2Action} -> [5.4-8.0s Beat 3 Closing Pose & Natural Reaction] ${a.peakExpression.enDirective} + ${beat3Action}.`;
     }
     return `- SC-0${a.sceneNumber}: Opening Expression (${a.openingExpression.id}): ${a.openingExpression.enDirective} -> Peak Expression (${a.peakExpression.id}): ${a.peakExpression.enDirective} | Primary Action (${a.primaryAction.id}): ${a.primaryAction.enDirective}${secStr}.`;
   });
 
-  return `=== ASSIGNED RANDOMIZED NON-REPEATING EXPRESSION & ACTION PLAN (100% NATURAL HUMAN REALISM FIRST) ===
-PRIORITY RULE: Every pose, gaze transition, and hand motion MUST look genuinely candid, unhurried, and 100% real-human (slight natural asymmetry, relaxed wrists/shoulders, eyes moving slightly before head turns — NEVER stiff, theatrical, or robotic AI acting).
+  return `=== ASSIGNED RANDOMIZED NON-REPEATING EXPRESSION & ACTION PLAN (100% REAL-TIME CANDID IPHONE REALISM) ===
+PRIORITY RULE: Every movement and expression MUST run at crisp real-time 1.0x everyday human speed (STRICTLY NO slow-motion, NO floaty "graceful/delicate" AI gliding, NO robotic anatomical face micro-scripting like "lip corners lift first"). Keep expressions genuinely candid as if filmed by a friend on an iPhone (2–3 natural reactions that flow logically from her movement and surroundings).
 Reflect each scene's distinct starting pose & opening expression directly in BOTH its \`imagePrompt\` (so Start Frames are already varied!) AND its \`veoVideoPrompt\`. NEVER repeat the same movement or expression across scenes:
 ${rows.join("\n")}`;
 }

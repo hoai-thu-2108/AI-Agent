@@ -174,7 +174,7 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
 
   const scenarioMeta = getScenarioMeta(params.scenario);
   const environmentLock = isDynamicOutdoorAngle
-    ? `KEEP the SAME outdoor location, sky color, scenery, and natural ambient daylight from Frame 1 ("${params.backgroundLabel || "Outdoor / Custom location"}") while executing smooth, intentional cinematic camera movement (${scene.cameraMovement || "gentle travel-vlog pan/push-in/pull-back"}) — ZERO sudden location jump, lighting flicker, or indoor room replacement.`
+    ? `KEEP the SAME outdoor location, sky color, scenery, and natural ambient daylight from Frame 1 ("${params.backgroundLabel || "Outdoor / Custom location"}") with candid real-time handheld smartphone camera movement (${scene.cameraMovement || "natural friend-filmed pan/step-in/pull-back with subtle real hand micro-shake"}) — NEVER slow-motion 3D gimbal glide, ZERO sudden location jump, lighting flicker, or indoor room replacement.`
     : isOutdoorCustom
       ? `LOCK 100% of the exact outdoor/custom environment from Frame 1 ("${params.backgroundLabel || "Outdoor / Custom location"}") — identical scenery, ground surface, natural ambient daylight, and depth of field. ZERO background shift, lighting flicker, or indoor room replacement.`
       : params.backgroundImageUrl
@@ -285,7 +285,9 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
 
   audioSectionLines.push(
     `- STRICT AUDIO RULE: 0% background music (BGM) — post-production adds music separately.`,
-    `- ANTI-AI REALISM & SKIN LOCK: Authentic 9:16 vertical smartphone/35mm UGC daylight look, realistic skin micro-texture uniformly matched across face, neck, arms, and legs (ZERO plastic/waxy/porcelain skin, ZERO overexposed bleached whitewash), true fabric creases and grounded floor contact shadows, smooth natural motion, ZERO garment morphing, ZERO hemline/tail length drift, ZERO flickering, ZERO text overlays, ZERO watermarks.`
+    isOutdoorCustom
+      ? `- ANTI-AI REALISM, REAL-TIME SPEED & HANDHELD IPHONE LOOK (CRITICAL): Real-time 1.0x brisk everyday human movement speed (STRICTLY NO slow-motion, NO dreamy floating/gliding motion, NO robotic 3D gimbal pan). Raw candid handheld iPhone 30fps TikTok footage filmed by a friend with subtle natural hand micro-shake, authentic outdoor wind moving hair/skirt/grass unevenly, slightly unpolished real daylight exposure, realistic skin micro-texture uniformly matched across face, neck, arms, and legs (ZERO plastic/waxy/porcelain AI sheen), grounded contact shadows, ZERO garment morphing, ZERO hemline/tail length drift, ZERO flickering, ZERO text overlays, ZERO watermarks.`
+      : `- ANTI-AI REALISM & REAL-TIME SPEED LOCK: Real-time 1.0x crisp everyday human movement pace (STRICTLY NO slow-motion or floaty dreamy motion). Authentic 9:16 vertical smartphone UGC daylight look, realistic skin micro-texture uniformly matched across face, neck, arms, and legs (ZERO plastic/waxy/porcelain skin, ZERO overexposed bleached whitewash), true fabric creases and grounded floor contact shadows, ZERO garment morphing, ZERO hemline/tail length drift, ZERO flickering, ZERO text overlays, ZERO watermarks.`
   );
 
   return [

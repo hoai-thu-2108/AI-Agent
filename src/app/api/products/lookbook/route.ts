@@ -98,51 +98,51 @@ const OUTDOOR_TRAVEL_CAMERA_ANGLES: Array<{
   {
     id: "side_profile_tracking",
     shotType: "Side-profile full-body tracking shot (camera perpendicular to KOC, 9:16)",
-    cameraMovement: "Smooth side-tracking parallel follow along her walking pace",
+    cameraMovement: "Candid handheld iPhone side-tracking follow at normal walking speed",
     enDirective:
-      "Side-angle camera positioned horizontally beside KOC tracking smoothly parallel to her stride as she walks naturally, capturing flowing outfit movement and scenic background parallax.",
+      "Side-angle handheld iPhone camera walking parallel beside KOC at real-time everyday walking speed (subtle natural handheld micro-shake, NEVER slow-motion), capturing lively outfit motion and scenic parallax.",
   },
   {
     id: "low_angle_hero",
     shotType: "Wide-medium slight low-angle upward hero shot (9:16)",
-    cameraMovement: "Subtle low-angle gentle push-in upward",
+    cameraMovement: "Handheld low-angle real-time step-in upward",
     enDirective:
-      "Slight low-angle upward editorial perspective (~10-15° upward tilt from waist height) that naturally elongates her 167cm legs against the sky/scenery, with a very subtle slow push-in.",
+      "Slight low-angle upward handheld smartphone perspective (~10-15° upward tilt from waist height) elongating her 167cm legs naturally against the sky/scenery, with a brisk natural step-in (NO slow-motion).",
   },
   {
     id: "left_3_4_pan",
     shotType: "Left 3/4 angled full-body shot (shifted ~20° left, 9:16)",
-    cameraMovement: "Smooth gentle left-to-right arc pan",
+    cameraMovement: "Natural handheld left-to-right arc pan (real-time pace)",
     enDirective:
-      "Camera shifted ~20° to the left side of the same outdoor location, capturing a fresh left-to-right 3/4 perspective with a smooth gentle arc pan following her pose.",
+      "Handheld smartphone shifted ~20° to the left side of the same outdoor location, following her pose with a natural friend-filmed left-to-right arc pan at real-time speed.",
   },
   {
     id: "right_3_4_pan",
     shotType: "Right 3/4 angled full-body shot (shifted ~20° right, 9:16)",
-    cameraMovement: "Smooth gentle right-to-left arc pan",
+    cameraMovement: "Natural handheld right-to-left arc pan (real-time pace)",
     enDirective:
-      "Camera shifted ~20° to the right side of the same outdoor location, capturing a fresh right-to-left 3/4 perspective with a smooth gentle arc pan.",
+      "Handheld smartphone shifted ~20° to the right side of the same outdoor location, following her movement with a natural friend-filmed right-to-left arc pan at real-time speed.",
   },
   {
-    id: "smooth_zoom_in",
+    id: "brisk_zoom_in",
     shotType: "Full-body to medium 3/4 framing (9:16)",
-    cameraMovement: "Smooth cinematic slow zoom-in (push-in)",
+    cameraMovement: "Natural handheld phone step-in / zoom-in (real-time pace)",
     enDirective:
-      "Starts at a breathable outdoor full-body distance and glides into a smooth slow zoom-in (push-in) toward upper-body/waist to highlight fabric texture and expression.",
+      "Starts at full-body outdoor framing and steps/zooms in naturally at real-time TikTok vlog pace toward upper-body/waist to highlight fabric texture and candid expression (NEVER slow dreamy glide).",
   },
   {
-    id: "smooth_zoom_out",
+    id: "brisk_zoom_out",
     shotType: "Medium-full expanding to wide scenic full-body (9:16)",
-    cameraMovement: "Smooth cinematic slow zoom-out (pull-back reveal)",
+    cameraMovement: "Natural handheld pull-back reveal (real-time pace)",
     enDirective:
-      "Starts medium-full and glides smoothly backward in a slow zoom-out (pull-back reveal) showcasing her tall slender silhouette immersed in the expansive outdoor landscape.",
+      "Starts medium-full and steps smoothly backward at real-time handheld speed to reveal her tall slender silhouette immersed in the expansive outdoor landscape.",
   },
   {
     id: "subtle_high_angle",
     shotType: "Subtle editorial high-angle (~15° above, full-body 9:16)",
-    cameraMovement: "Gentle elevated slow drift downward",
+    cameraMovement: "Natural handheld elevated angle tilt downward",
     enDirective:
-      "Subtle editorial high-angle (~15° slightly elevated, stepped far enough back so head stays small and 167cm legs remain long and proportional — never distorted bobblehead), gentle slow camera drift.",
+      "Subtle handheld high-angle (~15° elevated, stepped far enough back so head stays small and 167cm legs remain long and proportional — never distorted bobblehead), real-time candid phone movement.",
   },
 ];
 
@@ -395,8 +395,9 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
 1. Delivery Mode is **visual_music_only**: ZERO spoken dialogue, ZERO talking/singing, ZERO BGM inside Veo 3 prompts — allow natural varied expressions (bright open smiles, playful pouts, cool editorial neutrality, half-smirks, winks) freely per scene.
 2. Each Look scene MUST embed ONLY the EXACT \`English Visual Lock\` of its assigned outfit set (ZERO bleed from other Looks).
 3. Set \`durationSec\` = ${bp.targetLookSec} (target kept duration >=85% of ${bp.clipDurationSec}s clip) for EVERY Look scene and include the exact 3-beat second-by-second timeline matching ${bp.blueprintVersion} in every \`veoVideoPrompt\`.
-4. **LOOK 1 (ROOM ANCHOR) ANTI-STIFFNESS RULE (CRITICAL):** Look 1 anchors ONLY the room architecture, lighting, and tripod camera distance — NEVER a stiff straight-on mannequin/ID-photo pose or blank deadpan face! For Look 1's \`imagePrompt\`, \`actionDescription\`, and \`expressionAndGaze\`, ALWAYS direct KOC Xu into a relaxed, candid contrapposto stance expressing Look 1's assigned unique expression (NOT a generic identical smile across all Looks).
-5. Keep all Vietnamese text natural, Gen-Z Hanoi anti-hype (NO "siêu phẩm", "xin chào mọi người", "không thể bỏ qua").`,
+4. **LOOK 1 (ROOM ANCHOR) ANTI-STIFFNESS RULE (CRITICAL):** Look 1 anchors ONLY the room/environment architecture, lighting, and camera distance — NEVER a stiff straight-on mannequin/ID-photo pose or blank deadpan face! For Look 1's \`imagePrompt\`, \`actionDescription\`, and \`expressionAndGaze\`, ALWAYS direct KOC Xu into a relaxed, candid stance expressing Look 1's assigned unique expression.
+5. **ANTI-AI REAL-TIME VEO 3 PACING RULE (CRITICAL):** In every \`veoVideoPrompt\`, NEVER use slow-motion trigger words like "smoothly", "gracefully", "delicately", "unhurried", "slow push-in", or "cinematic". Always write crisp **real-time 1.0x everyday walking/moving speed** as candid handheld iPhone 30fps TikTok footage filmed by a friend (subtle real handheld camera motion, authentic wind blowing hair/fabric). Keep 2–3 natural, relatable expression shifts per 8s clip (NEVER robotic anatomical face-scripting like "lip corners lift first").
+6. Keep all Vietnamese text natural, Gen-Z Hanoi anti-hype (NO "siêu phẩm", "xin chào mọi người", "không thể bỏ qua").`,
         }),
       { label: "Agent03-LookbookMultiSet", perModelTimeoutMs: 18_000, totalBudgetMs: 45_000 }
     );
@@ -921,7 +922,7 @@ ${patchChoreographyBlock ? `\n${patchChoreographyBlock}\n` : ""}${introDirective
 - Hook Theme: ${HOOK_THEME_DIRECTIVES[hookTheme]}
 ${patchMainIdea ? `- User Main Concept / Core Theme (align hook, concept & Look onScreenText): "${patchMainIdea}"` : ""}
 ${prevCfg?.customHookHint ? `- Custom Hook Hint: "${prevCfg.customHookHint}"` : ""}
-- Mode: visual_music_only (0% speech, natural varied expressions per assigned plan, 0% BGM).
+- Mode: visual_music_only (0% speech, natural varied candid reactions at real-time 1.0x brisk everyday pace — STRICTLY NO slow-motion words like "gracefully/delicately/cinematic/slow push-in", candid handheld iPhone 30fps TikTok vlog look, 0% BGM).
 - Keep each scene's \`imagePrompt\` and \`veoVideoPrompt\` concise (2–3 crisp sentences, <= 70 words each) so all ${totalScenes} scenes return fast and cleanly.`,
         }),
       { label: "Agent03-LookbookRegenerate", perModelTimeoutMs: 18_000, totalBudgetMs: 45_000 }
