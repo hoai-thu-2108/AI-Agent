@@ -6,6 +6,7 @@ import {
   resolveKocFaceRef,
   resolveNailPresetDirective,
   type KocMakeupPreset,
+  type LookbookBackgroundType,
   type LookbookCampaignConfig,
   type StylingAccessoryItem,
   type TryOnQaReport,
@@ -181,7 +182,9 @@ export function buildLookbookFlowImagePrompt(
   const heightCm = kocHeightCm || 167;
   const weightKg = kocWeightKg || 48;
   const resolvedName = kocName || "Xu";
-  const resolvedBg = backgroundLabel || "Locked room";
+  const isOutdoorCustom = lookbookConfig.backgroundType === "outdoor_custom";
+  const resolvedBg =
+    backgroundLabel || (isOutdoorCustom ? "Outdoor / Custom location" : "Locked room");
 
   const faceRef = resolveKocFaceRef({
     kocFaceUrl: "koc-face",
@@ -193,15 +196,23 @@ export function buildLookbookFlowImagePrompt(
         `1. KOC Face Lock photo (${resolvedName} front portrait${faceRef.isMakeupRef ? ` — "${faceRef.label}" makeup ref` : " — bare face"})`,
         `2. KOC Full-Body photo (${heightCm}cm / ${weightKg}kg)`,
         roomAnchorUrl
-          ? `3. Look 1 Room Anchor photo (LOCKS 100% identical room lighting, walls, walnut floor & camera distance)`
-          : `3. Fixed Room Background photo ("${resolvedBg}")`,
+          ? isOutdoorCustom
+            ? `3. Look 1 Scene Anchor photo (LOCKS 100% identical outdoor/custom environment, ground surface, natural ambient lighting & camera distance)`
+            : `3. Look 1 Room Anchor photo (LOCKS 100% identical room lighting, walls, walnut floor & camera distance)`
+          : isOutdoorCustom
+            ? `3. Outdoor / Custom Background photo ("${resolvedBg}")`
+            : `3. Fixed Room Background photo ("${resolvedBg}")`,
       ]
     : [
         `1. KOC Face Lock photo (${resolvedName} front portrait${faceRef.isMakeupRef ? ` — ALREADY wearing "${faceRef.label}" makeup; lock BOTH exact facial structure & makeup tone` : " — 100% facial identity lock"})`,
         `2. KOC Full-Body photo (${heightCm}cm / ${weightKg}kg proportions)`,
         !isLook1 && roomAnchorUrl
-          ? `3. Look 1 Room Anchor photo (LOCKS 100% identical room architecture, camera distance, floor line & daylight)`
-          : `3. Fixed Room Background photo ("${resolvedBg}")`,
+          ? isOutdoorCustom
+            ? `3. Look 1 Scene Anchor photo (LOCKS 100% identical outdoor/custom environment, camera distance, ground line & ambient daylight)`
+            : `3. Look 1 Room Anchor photo (LOCKS 100% identical room architecture, camera distance, floor line & daylight)`
+          : isOutdoorCustom
+            ? `3. Outdoor / Custom Background photo ("${resolvedBg}")`
+            : `3. Fixed Room Background photo ("${resolvedBg}")`,
         `4. Approved cropped outfit photo for ONLY this Look ("${assignedItem?.name || scene.title}")`,
       ];
 
@@ -247,23 +258,27 @@ export function buildLookbookFlowImagePrompt(
       ? `\n=== PRIORITY QA CORRECTIONS (MUST FIX EVERY ITEM BELOW FROM ORIGINAL 4 REFS) ===\n${qaFixLines.join("\n")}`
       : null,
     ``,
-    `=== FRAMING, CAMERA DISTANCE, POSE & ROOM ANCHOR LOCK ===`,
+    `=== FRAMING, CAMERA DISTANCE, POSE & ${isOutdoorCustom ? "SCENE ANCHOR" : "ROOM ANCHOR"} LOCK ===`,
     `- Shot / Framing: ${scene.shotType} (${scene.framingEnum || "full_body_centered"})`,
     isIntro && scene.framingEnum === "medium_closeup_intro"
-      ? `- CAMERA DISTANCE & FRAME SCALE LOCK (CRITICAL — DO NOT ZOOM TOO CLOSE): Place KOC at a relaxed natural 35mm medium/3-4 tripod distance leaving generous ~18–20% clean empty wall headroom above her head and comfortable breathing room on both sides — NEVER crop or zoom tightly onto her face.`
-      : `- CAMERA DISTANCE & FRAME SCALE LOCK (CRITICAL — DO NOT ZOOM TOO CLOSE): Place KOC slightly stepped back at a natural 35mm eye-level tripod distance so her full head-to-toe figure occupies ~65–68% of the vertical 9:16 frame height, leaving generous ~18–20% clean empty wall headroom above her head and ~12–15% visible floor margin below her shoes — NEVER crop/zoom so tightly that her shoes touch the bottom edge or her body fills >75% of frame height.`,
+      ? `- CAMERA DISTANCE & FRAME SCALE LOCK (CRITICAL — DO NOT ZOOM TOO CLOSE): Place KOC at a relaxed natural 35mm medium/3-4 tripod distance leaving generous ~18–20% clean open ${isOutdoorCustom ? "background" : "empty wall"} headroom above her head and comfortable breathing room on both sides — NEVER crop or zoom tightly onto her face.`
+      : `- CAMERA DISTANCE & FRAME SCALE LOCK (CRITICAL — DO NOT ZOOM TOO CLOSE): Place KOC slightly stepped back at a natural 35mm eye-level tripod distance so her full head-to-toe figure occupies ~65–68% of the vertical 9:16 frame height, leaving generous ~18–20% clean open ${isOutdoorCustom ? "background" : "empty wall"} headroom above her head and ~12–15% visible ${isOutdoorCustom ? "ground/pathway" : "floor"} margin below her shoes — NEVER crop/zoom so tightly that her shoes touch the bottom edge or her body fills >75% of frame height.`,
     `- Action & Pose: ${scene.actionDescription}`,
     scene.expressionAndGaze
       ? `- Expression & Eye Gaze: ${scene.expressionAndGaze}`
       : `- Expression & Eye Gaze: Bright lively eyes, warm relaxed closed-lip smile, gentle natural ±5° head tilt (NEVER blank deadpan expression).`,
     !isIntro
-      ? `- ANTI-STIFFNESS & NATURAL CANDID POSE (CRITICAL — DO NOT CLONE PASSPORT/MANNEQUIN STANCE): Keep Xu's exact facial identity and centered floor spot, but DO NOT copy a stiff straight-on standing pose or blank neutral face. Pose her NATURALLY like a real candid fashion KOC: relaxed contrapposto weight shift (one foot slightly forward, soft shoulder line), natural asymmetric hand placement (one hand lightly resting on hip/pocket/bag strap/skirt hem or gently tucking hair), ${scene.expressionAndGaze?.trim() ? "and express THIS scene's exact Expression & Eye Gaze above (NEVER force a generic identical smile across all Looks)" : "bright lively eyes, and a warm effortless smile"}.${isLook1 ? " Look 1 Room Anchor locks ONLY the room architecture, camera tripod distance & lighting — NEVER a stiff frozen body." : ""}`
+      ? `- ANTI-STIFFNESS & NATURAL CANDID POSE (CRITICAL — DO NOT CLONE PASSPORT/MANNEQUIN STANCE): Keep Xu's exact facial identity and centered ${isOutdoorCustom ? "standing spot" : "floor spot"}, but DO NOT copy a stiff straight-on standing pose or blank neutral face. Pose her NATURALLY like a real candid fashion KOC: relaxed contrapposto weight shift (one foot slightly forward, soft shoulder line), natural asymmetric hand placement (one hand lightly resting on hip/pocket/bag strap/skirt hem or gently tucking hair), ${scene.expressionAndGaze?.trim() ? "and express THIS scene's exact Expression & Eye Gaze above (NEVER force a generic identical smile across all Looks)" : "bright lively eyes, and a warm effortless smile"}.${isLook1 ? ` Look 1 ${isOutdoorCustom ? "Scene Anchor locks ONLY the outdoor/custom environment" : "Room Anchor locks ONLY the room architecture"}, camera tripod distance & lighting — NEVER a stiff frozen body.` : ""}`
       : null,
     !isLook1 && roomAnchorUrl
-      ? `- ROOM ANCHOR LOCK (CRITICAL): Preserve 100% IDENTICAL walls, dark walnut floor, door/furniture, camera distance, and directional daylight from Reference 3 (Look 1 Room Anchor) so outfit match-cuts seamlessly.`
-      : `- ROOM BACKGROUND LOCK (CRITICAL): Place KOC inside the EXACT room from Reference 3 ("${resolvedBg}"), identical walls, walnut flooring, and natural daylight.`,
+      ? isOutdoorCustom
+        ? `- SCENE ANCHOR LOCK (CRITICAL): Preserve 100% IDENTICAL outdoor/custom location, ground surface, background scenery, camera distance, and natural ambient daylight from Reference 3 (Look 1 Scene Anchor) so outfit match-cuts seamlessly. Do NOT replace with an indoor room or walnut floor.`
+        : `- ROOM ANCHOR LOCK (CRITICAL): Preserve 100% IDENTICAL walls, dark walnut floor, door/furniture, camera distance, and directional daylight from Reference 3 (Look 1 Room Anchor) so outfit match-cuts seamlessly.`
+      : isOutdoorCustom
+        ? `- OUTDOOR / CUSTOM BACKGROUND LOCK (CRITICAL): Place KOC naturally inside the EXACT environment from Reference 3 ("${resolvedBg}"), preserving identical scenery, ground surface, depth of field, and natural ambient daylight with grounded contact shadows. Do NOT generate indoor apartment walls or dark walnut wood flooring.`
+        : `- ROOM BACKGROUND LOCK (CRITICAL): Place KOC inside the EXACT room from Reference 3 ("${resolvedBg}"), identical walls, walnut flooring, and natural daylight.`,
     ``,
-    `Photorealistic 9:16 vertical 4K fashion photograph, natural skin micro-texture, realistic fabric creases, grounded floor contact shadows, ZERO text or watermarks.`,
+    `Photorealistic 9:16 vertical 4K fashion photograph, natural skin micro-texture, realistic fabric creases, grounded ${isOutdoorCustom ? "ground" : "floor"} contact shadows, ZERO text or watermarks.`,
   ]
     .filter((l) => l !== null)
     .join("\n");
@@ -275,6 +290,7 @@ export interface BuildRef40IngredientsVeoPromptParams {
   kocWeightKg?: number | null;
   hairDirective?: string | null;
   roomLabel?: string | null;
+  backgroundType?: LookbookBackgroundType;
 }
 
 /**
@@ -288,9 +304,26 @@ export function buildRef40IngredientsVeoPrompt(
 ): string {
   const heightCm = params.kocHeightCm || 167;
   const weightKg = params.kocWeightKg || 48;
+  const isOutdoor = params.backgroundType === "outdoor_custom";
   const outfitLine = params.outfitSummary?.trim()
     ? `wearing the exact full outfit from Ingredient 1 (${params.outfitSummary.trim().slice(0, 140)})`
     : "wearing the exact full outfit, bag, and shoes from Ingredient 1";
+
+  if (isOutdoor) {
+    const locationLine = params.roomLabel?.trim()
+      ? `in a natural outdoor/custom fashion setting (${params.roomLabel.trim()}) matching the background reference with authentic ambient daylight and natural depth of field`
+      : "in a natural outdoor fashion location matching the background reference with authentic ambient daylight and natural depth of field";
+
+    return [
+      `Vertical 9:16 candid fashion lookbook shot on a locked eye-level static tripod ${locationLine}, true-to-life 35mm perspective.`,
+      `A tall, slender young Vietnamese woman (${heightCm}cm, ${weightKg}kg, long proportional legs) with the exact face from Ingredient 2 and ${outfitLine}.`,
+      `0.0-1.5s: She steps smoothly into frame from the left side along the pathway toward center frame with an effortless natural stride, eyes glancing briefly toward her step before lifting warmly to camera.`,
+      `1.5-3.5s: She pauses facing forward in center frame to showcase the outfit silhouette, shifting weight gracefully onto one hip, fingers lightly touching her bag strap or garment hem with a relaxed closed-lip smile and gentle shoulder angle.`,
+      `3.5-5.5s: She pivots smoothly to her left, revealing the back drape and natural fabric movement as she walks calmly out toward the left side of the frame.`,
+      `Quiet natural ambient outdoor atmosphere and soft footsteps only, closed lips, zero speech, zero music.`,
+    ].join(" ");
+  }
+
   const roomLine = params.roomLabel?.trim()
     ? `in a bright minimalist apartment hallway (${params.roomLabel.trim()}) with warm off-white walls, dark walnut wood flooring, and an open doorway on the left`
     : "in a bright minimalist apartment hallway with warm off-white walls, dark walnut wood flooring, and an open doorway on the left";

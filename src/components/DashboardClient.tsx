@@ -8,6 +8,7 @@ import {
   Upload,
   Trash2,
   ArrowRight,
+  ArrowUpDown,
   Loader2,
   Sparkles,
   UserCheck,
@@ -18,7 +19,7 @@ import {
   HardDrive,
   ShieldAlert,
 } from "lucide-react";
-import { cn, uploadFileToServer } from "@/lib/utils";
+import { cn, sortWardrobeItemsByRecency, uploadFileToServer } from "@/lib/utils";
 import {
   inferProductCategory,
   matchProductCapture,
@@ -32,6 +33,7 @@ import {
   getKocDefaultNailPresetId,
   type ActingMode,
   type AudioBeatMap,
+  type LookbookBackgroundType,
   type LookbookHookTheme,
   type LookbookIntroStyle,
   type LookbookTemplateId,
@@ -99,14 +101,25 @@ export function DashboardClient() {
   >([]);
   const [loadingLookbookAssets, setLoadingLookbookAssets] = useState(false);
   const [selectedWardrobeIds, setSelectedWardrobeIds] = useState<number[]>([]);
+  const [lookbookWardrobeSortOrder, setLookbookWardrobeSortOrder] = useState<
+    "newest" | "oldest"
+  >("newest");
   const [lookbookTitle, setLookbookTitle] = useState("");
+  const [lookbookMainIdea, setLookbookMainIdea] = useState("");
   const [lookbookTemplateId, setLookbookTemplateId] =
     useState<LookbookTemplateId>("indoor_haul_detail");
   const [templateManuallyPicked, setTemplateManuallyPicked] = useState(false);
   const [lookbookHookTheme, setLookbookHookTheme] =
     useState<LookbookHookTheme>("color_pairing");
   const [lookbookHookHint, setLookbookHookHint] = useState("");
+  const [lookbookBgType, setLookbookBgType] =
+    useState<LookbookBackgroundType>("indoor_home");
   const [lookbookBgUrl, setLookbookBgUrl] = useState<string>("");
+  const [lookbookCustomBgUrl, setLookbookCustomBgUrl] = useState<string>("");
+  const [lookbookCustomBgLabel, setLookbookCustomBgLabel] = useState<string>(
+    "Quán cafe sân vườn nắng nhẹ"
+  );
+  const [uploadingLookbookBg, setUploadingLookbookBg] = useState(false);
   const [lookbookBgmUrl, setLookbookBgmUrl] = useState<string>("");
   const [lookbookBgmTier, setLookbookBgmTier] = useState<
     "template_exact" | "vibe_match" | "none"
@@ -579,6 +592,7 @@ export function DashboardClient() {
         body: JSON.stringify({
           wardrobeItemIds: selectedWardrobeIds,
           templateId: lookbookTemplateId,
+          mainIdea: lookbookMainIdea.trim() || undefined,
         }),
       });
       const text = await res.text();
@@ -646,6 +660,22 @@ export function DashboardClient() {
     }
   }
 
+  async function handleUploadLookbookCustomBg(file: File) {
+    setUploadingLookbookBg(true);
+    try {
+      const url = await uploadFileToServer(file, "products");
+      setLookbookCustomBgUrl(url);
+      showToast("Đã tải ảnh bối cảnh ngoài trời/tùy chỉnh lên R2!");
+    } catch (e) {
+      showToast(
+        e instanceof Error ? e.message : "Upload ảnh bối cảnh thất bại.",
+        "warning"
+      );
+    } finally {
+      setUploadingLookbookBg(false);
+    }
+  }
+
   async function handleCreateLookbook(e: React.FormEvent) {
     e.preventDefault();
     if (creatingLookbook) return;
@@ -660,6 +690,7 @@ export function DashboardClient() {
         (b) => b.imageUrl === lookbookBgUrl
       );
       const pickedBgm = bgmTracks.find((t) => t.audioUrl === lookbookBgmUrl);
+      const isOutdoorCustom = lookbookBgType === "outdoor_custom";
       const res = await fetch("/api/products/lookbook", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -668,9 +699,15 @@ export function DashboardClient() {
           title: lookbookTitle.trim() || undefined,
           templateId: lookbookTemplateId,
           hookTheme: lookbookHookTheme,
+          mainIdea: lookbookMainIdea.trim() || undefined,
           customHookHint: lookbookHookHint.trim() || undefined,
-          backgroundImageUrl: pickedBg?.imageUrl || null,
-          backgroundLabel: pickedBg?.name || null,
+          backgroundType: lookbookBgType,
+          backgroundImageUrl: isOutdoorCustom
+            ? lookbookCustomBgUrl.trim() || null
+            : pickedBg?.imageUrl || null,
+          backgroundLabel: isOutdoorCustom
+            ? lookbookCustomBgLabel.trim() || "Bối cảnh ngoài trời / Tùy chỉnh"
+            : pickedBg?.name || null,
           bgmTrackUrl: pickedBgm?.audioUrl || null,
           audioBeatMap: pickedBgm?.beatMapJson ?? null,
           includeIntroBundle: lookbookIncludeIntro,
@@ -1118,7 +1155,7 @@ export function DashboardClient() {
                 <span>Tạo Video Lookbook (Try-on Nhiều Set + Nhạc Trend · 0% Thoại)</span>
               </div>
               <p className="mt-0.5 text-xs text-zinc-500">
-                Chọn 2–8 set đồ từ Tủ đồ của Xu (mặc định sắp xếp A–Z) để dựng video biến hình / phối màu kéo view &amp; tương tác mà chưa cần review bán hàng.
+                Chọn 2–8 set đồ từ Tủ đồ của Xu (mặc định mới nhất lên trên) để dựng video biến hình / phối màu kéo view &amp; tương tác mà chưa cần review bán hàng.
               </p>
             </div>
             <Link
@@ -1192,16 +1229,34 @@ export function DashboardClient() {
                       {opt.label}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLookbookWardrobeSortOrder((prev) =>
+                        prev === "newest" ? "oldest" : "newest"
+                      )
+                    }
+                    title="Đổi thứ tự hiển thị giữa Mới nhất và Cũ nhất"
+                    className="ml-auto inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-zinc-700 transition hover:bg-zinc-50"
+                  >
+                    <ArrowUpDown className="h-3 w-3 text-fuchsia-600" />
+                    <span>
+                      {lookbookWardrobeSortOrder === "newest"
+                        ? "Mới nhất"
+                        : "Cũ nhất"}
+                    </span>
+                  </button>
                 </div>
                 <div className="grid max-h-[360px] gap-3 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
-                  {wardrobeItems
-                    .filter((item) => {
+                  {sortWardrobeItemsByRecency(
+                    wardrobeItems.filter((item) => {
                       const isUsed = (item.usedCampaignCount ?? 0) > 0;
                       if (lookbookUsageFilter === "used") return isUsed;
                       if (lookbookUsageFilter === "unused") return !isUsed;
                       return true;
-                    })
-                    .map((item) => {
+                    }),
+                    lookbookWardrobeSortOrder
+                  ).map((item) => {
                       const orderIndex = selectedWardrobeIds.indexOf(item.id);
                       const isSelected = orderIndex !== -1;
                       return (
@@ -1361,28 +1416,52 @@ export function DashboardClient() {
             </div>
           </div>
 
-          {/* BƯỚC 3: AGENT HYBRID TỰ ĐIỀN HOOK, TÊN, PHÒNG, NHẠC, INTRO & BIỂU CẢM */}
+          {/* BƯỚC 3: AGENT HYBRID TỰ ĐIỀN HOOK, TÊN, BỐI CẢNH, NHẠC, INTRO & BIỂU CẢM */}
           <div className="space-y-3 border-t border-zinc-100 pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-zinc-900">
-                3. Cấu hình Hook, Góc phòng, Nhạc Trend &amp; Diễn xuất
+                3. Cấu hình Ý tưởng, Hook, Bối cảnh, Nhạc Trend &amp; Diễn xuất
               </span>
-              <button
-                type="button"
-                disabled={suggestingLookbookMeta || selectedWardrobeIds.length < 2}
-                onClick={handleSuggestLookbookMeta}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-300 bg-fuchsia-50 px-3 py-1.5 text-xs font-semibold text-fuchsia-800 hover:bg-fuchsia-100 disabled:opacity-50"
-              >
-                {suggestingLookbookMeta ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="h-3.5 w-3.5" />
-                )}
-                <span>AI Gợi ý Hook &amp; Tên chiến dịch</span>
-              </button>
             </div>
 
-            <div className="grid gap-3 md:grid-cols-2">
+            {/* Tầng 1 (Input cho AI): Ý tưởng chủ đạo + Nút AI gợi ý */}
+            <div className="rounded-xl border border-fuchsia-200/80 bg-fuchsia-50/40 p-3 space-y-2">
+              <label className="block text-xs font-semibold text-fuchsia-950">
+                Ý tưởng chủ đạo / Chủ đề video{" "}
+                <span className="font-normal text-fuchsia-700">
+                  (để trống = AI tự gợi ý hoàn toàn · nhập ý tưởng = AI gợi ý &amp; viết Storyboard bám sát)
+                </span>
+              </label>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  type="text"
+                  value={lookbookMainIdea}
+                  onChange={(e) => setLookbookMainIdea(e.target.value)}
+                  placeholder="VD: Mặc đi Đà Lạt 3 ngày 2 đêm / Outfit đi làm không bị già cho 1m67 / Phối đồ hẹn hò cuối tuần..."
+                  className="min-w-0 flex-1 rounded-xl border border-fuchsia-200 bg-white px-3 py-2 text-xs"
+                />
+                <button
+                  type="button"
+                  disabled={suggestingLookbookMeta || selectedWardrobeIds.length < 2}
+                  onClick={handleSuggestLookbookMeta}
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-fuchsia-300 bg-fuchsia-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-fuchsia-700 disabled:opacity-50"
+                >
+                  {suggestingLookbookMeta ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {lookbookMainIdea.trim()
+                      ? "AI Gợi ý theo ý tưởng này"
+                      : "AI Gợi ý Hook & Tên (Tự động)"}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* Tầng 2 (Output có thể sửa tay): Kiểu Hook, Câu Hook 3s, Tên chiến dịch */}
+            <div className="grid gap-3 md:grid-cols-3">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-zinc-700">
                   Kiểu Hook kéo tương tác
@@ -1410,19 +1489,16 @@ export function DashboardClient() {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-zinc-700">
-                  Gợi ý ý tưởng Hook riêng (tùy chọn)
+                  Câu Hook 3s / Gợi ý Hook (có thể sửa tay)
                 </label>
                 <input
                   type="text"
                   value={lookbookHookHint}
                   onChange={(e) => setLookbookHookHint(e.target.value)}
-                  placeholder="Bấm 'AI Gợi ý Hook' hoặc tự nhập ý tưởng..."
+                  placeholder="AI sẽ tự điền hoặc bạn tự chỉnh câu Hook..."
                   className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs"
                 />
               </div>
-            </div>
-
-            <div className="grid gap-3 md:grid-cols-3">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-zinc-700">
                   Tên chiến dịch Lookbook (tùy chọn)
@@ -1435,22 +1511,136 @@ export function DashboardClient() {
                   className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs"
                 />
               </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-zinc-700">
-                  Góc phòng cố định của Xu
-                </label>
-                <select
-                  value={lookbookBgUrl}
-                  onChange={(e) => setLookbookBgUrl(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs"
-                >
-                  {(koc?.homeBackgrounds ?? []).map((bg) => (
-                    <option key={bg.id} value={bg.imageUrl}>
-                      {bg.name}
-                    </option>
-                  ))}
-                </select>
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-2">
+              {/* Bối cảnh: Phòng cố định vs Ngoài trời / Tùy chỉnh */}
+              <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50/70 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold text-zinc-800">
+                    Bối cảnh (Background)
+                  </label>
+                  <div className="inline-flex rounded-lg border border-zinc-200 bg-white p-0.5 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setLookbookBgType("indoor_home")}
+                      className={cn(
+                        "rounded-md px-2.5 py-1 transition",
+                        lookbookBgType === "indoor_home"
+                          ? "bg-violet-600 text-white"
+                          : "text-zinc-600 hover:text-zinc-900"
+                      )}
+                    >
+                      Phòng cố định
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLookbookBgType("outdoor_custom")}
+                      className={cn(
+                        "rounded-md px-2.5 py-1 transition",
+                        lookbookBgType === "outdoor_custom"
+                          ? "bg-fuchsia-600 text-white"
+                          : "text-zinc-600 hover:text-zinc-900"
+                      )}
+                    >
+                      Ngoài trời / Khác
+                    </button>
+                  </div>
+                </div>
+
+                {lookbookBgType === "indoor_home" ? (
+                  <select
+                    value={lookbookBgUrl}
+                    onChange={(e) => setLookbookBgUrl(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs"
+                  >
+                    {(koc?.homeBackgrounds ?? []).map((bg) => (
+                      <option key={bg.id} value={bg.imageUrl}>
+                        {bg.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap gap-1">
+                      {[
+                        "Quán cafe sân vườn nắng nhẹ",
+                        "Đường phố Hà Nội buổi sáng",
+                        "Công viên cây xanh",
+                        "Bãi biển nắng chiều",
+                        "Studio phong cách khác",
+                      ].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setLookbookCustomBgLabel(preset)}
+                          className={cn(
+                            "rounded-full px-2 py-0.5 text-[10px] font-medium transition",
+                            lookbookCustomBgLabel === preset
+                              ? "bg-fuchsia-600 text-white"
+                              : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100"
+                          )}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      value={lookbookCustomBgLabel}
+                      onChange={(e) => setLookbookCustomBgLabel(e.target.value)}
+                      placeholder="Mô tả ngắn bối cảnh ngoài trời / địa điểm..."
+                      className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs"
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-dashed border-fuchsia-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-fuchsia-800 hover:bg-fuchsia-50">
+                        {uploadingLookbookBg ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Upload className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {lookbookCustomBgUrl
+                            ? "Đổi ảnh bối cảnh"
+                            : "Tải ảnh bối cảnh ngay (tùy chọn)"}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          disabled={uploadingLookbookBg}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) void handleUploadLookbookCustomBg(f);
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                      {lookbookCustomBgUrl ? (
+                        <div className="flex items-center gap-1.5">
+                          <img
+                            src={lookbookCustomBgUrl}
+                            alt="Custom Background"
+                            className="h-9 w-7 rounded border border-zinc-200 object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setLookbookCustomBgUrl("")}
+                            className="text-[11px] font-semibold text-rose-600 hover:underline"
+                          >
+                            Bỏ ảnh
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-[10px] text-zinc-500">
+                          Chưa có ảnh? Để trống rồi tải lên sau ở Bước 3.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
+
               <div>
                 <div className="mb-1 flex items-center justify-between gap-1">
                   <label className="block text-xs font-semibold text-zinc-700">

@@ -423,8 +423,10 @@ export async function evaluateTryOnFidelity(params: {
   kocFaceUrl: string;
   /** True when kocFaceUrl is already the selected makeup preset portrait rather than bare face */
   faceRefHasMakeup?: boolean;
-  /** True when evaluating a Lookbook Intro (bare-face pajama + arm-bundle/rack + locked room) */
+  /** True when evaluating a Lookbook Intro (bare-face pajama + arm-bundle/rack + locked room/location) */
   isIntroBundle?: boolean;
+  /** Optional background label for Lookbook Intro QA */
+  backgroundLabel?: string | null;
   productImageUrls: string[];
   productAnalysis: ProductAnalysis;
   productCategory?: ProductCategory;
@@ -504,6 +506,12 @@ ${
 - Khi viết "fixPrompt" và "fullFixedPrompt": TUYỆT ĐỐI KHÔNG dùng số thứ tự nội bộ "Image 1 / Image 2 / Image 3" (hãy gọi rõ vai trò là "KOC Face Lock Reference" và "Original Outfit Reference"), và BẮT BUỘC giữ nguyên tone Makeup ("${params.makeupPreset?.englishDirective || ""}") và Kiểu Tóc ("${params.hairPreset?.englishDirective || ""}") mà người dùng đã chọn!`
       : "";
 
+  const isOutdoorCustomQa =
+    params.productAnalysis.lookbookConfig?.backgroundType === "outdoor_custom";
+  const qaBgLabel =
+    params.backgroundLabel?.trim() ||
+    (isOutdoorCustomQa ? "Bối cảnh ngoài trời / Tùy chỉnh" : "Phòng cố định của Xu");
+
   const { object } = await runWithModelFallback(
     AI_MODELS.text,
     (modelId, signal) =>
@@ -523,13 +531,21 @@ ${
 Hãy đối chiếu thật kỹ 3 ảnh sau:
 - Ảnh 1: Ảnh Intro KOC Xu (output cần chấm điểm)
 - Ảnh 2: Ảnh chân dung mặt mộc gốc KOC Xu (khóa cấu trúc xương mặt, mặt mộc tự nhiên & màu da thật)
-- Ảnh 3: Ảnh Phòng cố định / Look 1 Room Anchor (khóa góc máy, tường, sàn gỗ óc chó & ánh sáng)
+- Ảnh 3: ${
+                      isOutdoorCustomQa
+                        ? `Ảnh Bối cảnh ngoài trời / Look 1 Scene Anchor ("${qaBgLabel}" — khóa không gian, nền mặt đất, ánh sáng tự nhiên & góc máy)`
+                        : `Ảnh Phòng cố định / Look 1 Room Anchor (khóa góc máy, tường, sàn gỗ óc chó & ánh sáng)`
+                    }
 
 Chấm điểm trung thực (0-100) cho 4 tiêu chí theo đúng chuẩn Intro Lookbook:
 1. kocIdentityMatch: Độ giống khuôn mặt mộc gốc KOC Xu (Ảnh 2), đúng mặt mộc tự nhiên không trang điểm đậm, màu da ấm hồng thật (không trắng bệch/mịn nhựa AI) và tỷ lệ đầu nhỏ ~7.5 đầu trên dáng 1m67/48kg.
-2. patternAndPrintMatch: KOC mặc đúng bộ đồ ngủ/pijama ở nhà thoải mái + chồng quần áo vắt gọn trên cẳng tay hoặc giá treo chữ A tự nhiên, TUYỆT ĐỐI KHÔNG có móc treo bay lơ lửng, không lỗi bàn tay/ngón tay.
+2. patternAndPrintMatch: KOC mặc đúng bộ đồ ngủ/pijama thoải mái + chồng quần áo vắt gọn trên cẳng tay hoặc giá treo chữ A tự nhiên, TUYỆT ĐỐI KHÔNG có móc treo bay lơ lửng, không lỗi bàn tay/ngón tay.
 3. silhouetteAndCutMatch: Dáng người mảnh mai tự nhiên 1m67/48kg, tư thế cánh tay/bàn tay và tỷ lệ cơ thể chuẩn giải phẫu, không đứng đơ kiểu tượng sáp.
-4. colorAccuracy: Khớp 100% kiến trúc phòng khách, tường kem, sàn gỗ óc chó, góc máy và ánh sáng tự nhiên của Ảnh 3 (Room Anchor / Phòng cố định).
+4. colorAccuracy: ${
+                      isOutdoorCustomQa
+                        ? `Khớp 100% bối cảnh ngoài trời/tùy chỉnh ("${qaBgLabel}"), cảnh quan, bề mặt nền, góc máy và ánh sáng tự nhiên của Ảnh 3 (Scene Anchor / Ảnh bối cảnh). TUYỆT ĐỐI KHÔNG đòi hỏi tường trắng hay sàn gỗ trong nhà.`
+                        : `Khớp 100% kiến trúc phòng khách, tường kem, sàn gỗ óc chó, góc máy và ánh sáng tự nhiên của Ảnh 3 (Room Anchor / Phòng cố định).`
+                    }
 
 QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi nào ("reason" là chuỗi rỗng ""), điểm của tiêu chí đó PHẢI nằm trong khoảng 92–100 (tuyệt đối không chấm 80–88 khi không phát hiện sai lệch).
 Điền đầy đủ "criteriaDetails" gồm score, reason (tiếng Việt nếu score < 100, chuỗi rỗng nếu 100) và fixPrompt (tiếng Anh ngắn gọn KHÔNG ghi "Image 1/2/3").
@@ -713,6 +729,10 @@ export async function generateSceneAngleImage(params: {
   const cleanProductLock = stripWardrobePositionTag(
     params.productAnalysis.englishProductLockPrompt
   );
+  const isOutdoorCustomLookbook =
+    params.productAnalysis.lookbookConfig?.backgroundType === "outdoor_custom";
+  const resolvedOutdoorBgLabel =
+    params.backgroundLabel?.trim() || "Outdoor / Custom location";
   const previousQaFixLines = buildConciseQaFixDirectives(params.previousQaReport);
   const previousQaFixBlock =
     previousQaFixLines.length > 0
@@ -754,10 +774,14 @@ NON-NEGOTIABLE RULES:
 3. NATURAL CANDID POSE & LIVELY EXPRESSION (ANTI-STIFFNESS):
    - Keep her 100% identical facial features from Reference 1, while posing her NATURALLY & EFFORTLESSLY (DO NOT copy a stiff straight-on passport/mannequin stance or blank deadpan stare): relaxed contrapposto weight shift (one foot slightly forward, soft asymmetric shoulders), natural hand placement (lightly resting on hip/pocket/bag strap/skirt hem or tucking hair), ${params.scene.expressionAndGaze?.trim() ? "and express THIS scene's exact Expression & Eye Gaze below (NEVER force a generic identical smile across all Looks)" : "subtle ±5° head tilt, bright lively eyes, and a warm genuine smile"}.
    - Framing: ${params.scene.shotType}. Camera: ${params.scene.cameraMovement}.
-   - CAMERA DISTANCE & FRAME SCALE LOCK: Step KOC slightly back at natural 35mm tripod distance so her full head-to-toe figure occupies ~65–68% of the vertical 9:16 frame height (generous ~18–20% clean empty wall headroom above head, ~12–15% visible floor margin below shoes — NEVER zoom in so closely that she fills >75% of the frame).
+   - CAMERA DISTANCE & FRAME SCALE LOCK: Step KOC slightly back at natural 35mm tripod distance so her full head-to-toe figure occupies ~65–68% of the vertical 9:16 frame height (generous ~18–20% clean open ${isOutdoorCustomLookbook ? "background" : "empty wall"} headroom above head, ~12–15% visible ${isOutdoorCustomLookbook ? "ground/pathway" : "floor"} margin below shoes — NEVER zoom in so closely that she fills >75% of the frame).
    - Pose & Action: ${params.scene.actionDescription}${expressionStr}${microActionsStr}
-4. LOCK ROOM & LIGHTING 100%:
-   - Place Xu naturally inside the EXACT room from Reference 4 (identical walls, walnut flooring, furniture, camera distance, and directional natural daylight with grounded floor shadows).${previousQaFixBlock}
+4. LOCK ${isOutdoorCustomLookbook ? "OUTDOOR / CUSTOM ENVIRONMENT" : "ROOM"} & LIGHTING 100%:
+   - ${
+     isOutdoorCustomLookbook
+       ? `Place Xu naturally inside the EXACT outdoor/custom environment from Reference 4 ("${resolvedOutdoorBgLabel}" — identical scenery, ground surface, camera distance, depth of field, and natural ambient daylight with grounded contact shadows; do NOT replace with indoor apartment walls or dark walnut wood flooring).`
+       : `Place Xu naturally inside the EXACT room from Reference 4 (identical walls, walnut flooring, furniture, camera distance, and directional natural daylight with grounded floor shadows).`
+   }${previousQaFixBlock}
 ${params.scene.imagePrompt}`
     : `MULTI-ANGLE FASHION CONSISTENCY PHOTOGRAPHY (9:16 vertical frame).
 
@@ -814,7 +838,9 @@ STRICT IDENTITY & GARMENT LOCKS:
           {
             data: masterTryOn.data,
             mimeType: masterTryOn.mimeType,
-            role: "Room Anchor / Locked background geometry, walnut floor, camera distance, and natural lighting ONLY (ignore any person/outfit in this image)",
+            role: isOutdoorCustomLookbook
+              ? `Scene Anchor / Locked outdoor or custom background ("${resolvedOutdoorBgLabel}"), ground surface, camera distance, and natural ambient lighting ONLY (ignore any person/outfit in this image)`
+              : "Room Anchor / Locked background geometry, walnut floor, camera distance, and natural lighting ONLY (ignore any person/outfit in this image)",
           },
         ]
       : [

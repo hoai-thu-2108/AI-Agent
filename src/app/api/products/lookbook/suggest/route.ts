@@ -25,7 +25,10 @@ export async function POST(request: Request) {
     const body = (await request.json()) as {
       wardrobeItemIds?: number[];
       templateId?: LookbookTemplateId;
+      mainIdea?: string | null;
     };
+
+    const mainIdea = typeof body.mainIdea === "string" ? body.mainIdea.trim() : "";
 
     const ids = Array.isArray(body.wardrobeItemIds)
       ? body.wardrobeItemIds.filter((id) => Number.isInteger(id) && id > 0).slice(0, 8)
@@ -86,11 +89,15 @@ export async function POST(request: Request) {
           prompt: `Bạn là Creative Director cho KOC thời trang Việt Nam "${koc?.name || "Xu"}" (${heightText} / ${weightKg}kg, phong cách Hà Nội tự nhiên anti-hype).
 Dựa trên ${ordered.length} set đồ Lookbook và Template "${bp.titleVi}" (${bp.blueprintVersion}):
 ${setsSummary}
-
+${
+  mainIdea
+    ? `\nÝ TƯỞNG CHỦ ĐẠO DO NGƯỜI DÙNG CHỈ ĐỊNH (ƯU TIÊN CAO NHẤT — BẮT BUỘC BÁM SÁT 100%):\n"${mainIdea}"\nHãy phát triển Tên chiến dịch, Kiểu Hook phù hợp nhất và Câu Hook 3 giây bám chặt theo ý tưởng chủ đạo này kết hợp với ${ordered.length} set đồ trên.\n`
+    : ""
+}
 Hãy đề xuất nhanh:
-1. "campaignTitle": Tên chiến dịch Lookbook ngắn gọn, bắt mắt (tối đa 55 ký tự, nêu đúng vibe/màu chủ đạo của các set).
+1. "campaignTitle": Tên chiến dịch Lookbook ngắn gọn, bắt mắt (tối đa 55 ký tự, ${mainIdea ? "nêu bật đúng ý tưởng chủ đạo và vibe các set" : "nêu đúng vibe/màu chủ đạo của các set"}).
 2. "hookTheme": Chọn 1 kiểu hook phù hợp nhất trong ["color_pairing", "tryon_haul_rating", "occasion_styling", "clean_no_text"].
-3. "customHookHint": 1 câu ý tưởng Hook TikTok 3 giây tự nhiên kiểu Gen-Z Hà Nội (KHÔNG dùng "siêu phẩm", "xin chào mọi người", "không thể bỏ qua"; luôn tôn dáng ${heightText} / ${weightKg}kg).
+3. "customHookHint": 1 câu ý tưởng Hook TikTok 3 giây tự nhiên kiểu Gen-Z Hà Nội ${mainIdea ? "bám sát ý tưởng chủ đạo ở trên " : ""}(KHÔNG dùng "siêu phẩm", "xin chào mọi người", "không thể bỏ qua"; luôn tôn dáng ${heightText} / ${weightKg}kg).
 4. "reasonVi": 1 câu ngắn giải thích lý do chọn kiểu Hook này.`,
         }),
       { label: "Lookbook-SuggestMeta", perModelTimeoutMs: 18_000 }

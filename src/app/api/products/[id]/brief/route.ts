@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { kocProfiles, products, videoAssets, videoBriefs } from "@/db/schema";
 import { generateStructuredVideoBrief } from "@/lib/ai/creative-director";
+import { deleteMediaUrl } from "@/lib/storage";
 import {
   VIDEO_SCENARIOS,
   type CreativeStyleId,
@@ -255,6 +256,35 @@ export async function PATCH(request: Request) {
           : undefined;
 
     const db = getDb();
+
+    // Clean up replaced custom/outdoor background image on R2 (never delete protected KOC home backgrounds)
+    let staleCustomBgUrl: string | null = null;
+    if (body.backgroundImageUrl !== undefined) {
+      const [[existingBrief], [kocRow]] = await Promise.all([
+        db
+          .select({ backgroundImageUrl: videoBriefs.backgroundImageUrl })
+          .from(videoBriefs)
+          .where(eq(videoBriefs.id, body.briefId))
+          .limit(1),
+        db
+          .select({ homeBackgrounds: kocProfiles.homeBackgrounds })
+          .from(kocProfiles)
+          .limit(1),
+      ]);
+      const prevUrl = existingBrief?.backgroundImageUrl?.trim() || null;
+      const nextUrl = body.backgroundImageUrl?.trim() || null;
+      if (prevUrl && prevUrl !== nextUrl) {
+        const protectedHomeUrls = new Set(
+          (kocRow?.homeBackgrounds ?? [])
+            .map((bg) => bg.imageUrl?.trim())
+            .filter((u): u is string => Boolean(u))
+        );
+        if (!protectedHomeUrls.has(prevUrl)) {
+          staleCustomBgUrl = prevUrl;
+        }
+      }
+    }
+
     const [updated] = await db
       .update(videoBriefs)
       .set({
@@ -317,6 +347,10 @@ export async function PATCH(request: Request) {
       })
       .where(eq(videoBriefs.id, body.briefId))
       .returning();
+
+    if (staleCustomBgUrl) {
+      await deleteMediaUrl(staleCustomBgUrl).catch(() => {});
+    }
 
     return NextResponse.json({ brief: updated });
   } catch (error) {

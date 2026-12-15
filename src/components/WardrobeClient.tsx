@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
+  ArrowUpDown,
   CheckCircle2,
   ExternalLink,
   Loader2,
@@ -11,7 +12,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { uploadFileToServer } from "@/lib/utils";
+import { sortWardrobeItemsByRecency, uploadFileToServer } from "@/lib/utils";
 import type { KocWardrobeItem } from "@/db/schema";
 import type { StylingSlot } from "@/types/agent";
 
@@ -34,6 +35,7 @@ export function WardrobeClient() {
   const [loading, setLoading] = useState(true);
   const [slotFilter, setSlotFilter] = useState<StylingSlot | "all">("all");
   const [usageFilter, setUsageFilter] = useState<"all" | "used" | "unused">("all");
+  const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -203,20 +205,15 @@ export function WardrobeClient() {
   ).length;
   const unusedCountInSlot = slotFiltered.length - usedCountInSlot;
 
-  const filtered = slotFiltered
-    .filter((it) => {
+  const filtered = sortWardrobeItemsByRecency(
+    slotFiltered.filter((it) => {
       const isUsed = (it.usedCampaignCount ?? 0) > 0;
       if (usageFilter === "used") return isUsed;
       if (usageFilter === "unused") return !isUsed;
       return true;
-    })
-    .slice()
-    .sort((a, b) =>
-      (a.name || "").localeCompare(b.name || "", "vi", {
-        numeric: true,
-        sensitivity: "base",
-      })
-    );
+    }),
+    sortOrder
+  );
 
   return (
     <div className="space-y-6">
@@ -465,6 +462,17 @@ export function WardrobeClient() {
             }`}
           >
             Đã dùng ({usedCountInSlot})
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setSortOrder((prev) => (prev === "newest" ? "oldest" : "newest"))
+            }
+            title="Đổi thứ tự hiển thị giữa Mới nhất và Cũ nhất"
+            className="ml-auto inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-3 py-1 text-[11px] font-semibold text-zinc-700 transition hover:bg-zinc-50"
+          >
+            <ArrowUpDown className="h-3 w-3 text-violet-600" />
+            <span>{sortOrder === "newest" ? "Mới nhất" : "Cũ nhất"}</span>
           </button>
         </div>
       </div>

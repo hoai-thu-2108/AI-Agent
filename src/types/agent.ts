@@ -459,6 +459,8 @@ export type LookbookHookTheme =
 
 export type LookbookIntroStyle = "arm_bundle" | "rack_touch";
 
+export type LookbookBackgroundType = "indoor_home" | "outdoor_custom";
+
 export type ActingMode = "template_clone" | "expressive_anti_ai";
 
 export type SceneRole = "intro_bundle" | "look_tryon";
@@ -487,7 +489,11 @@ export interface LookbookCampaignConfig {
   templateId: LookbookTemplateId;
   blueprintVersion: string;
   hookTheme: LookbookHookTheme;
+  /** Optional user-provided main concept/theme steering both AI suggestion and full storyboard */
+  mainIdea?: string | null;
   customHookHint?: string | null;
+  /** Background source mode: fixed KOC home room vs outdoor/custom environment */
+  backgroundType?: LookbookBackgroundType;
   includeIntroBundle: boolean;
   introStyle: LookbookIntroStyle;
   actingMode: ActingMode;

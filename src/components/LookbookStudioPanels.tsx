@@ -293,7 +293,24 @@ export function LookbookStep2ConfigPanel({
               <span>Cấu hình Lookbook chuẩn ({bp.blueprintVersion})</span>
             </div>
             <p className="mt-0.5 text-xs text-zinc-500">
-              Đã ẩn các mục của luồng Review đơn (3 trục Concept, 8 Playbook, Lip-sync/Voiceover, ASMR). Góc phòng khóa: <strong>{backgroundLabel || "Phòng cố định của Xu"}</strong>.
+              Đã ẩn các mục của luồng Review đơn (3 trục Concept, 8 Playbook, Lip-sync/Voiceover, ASMR).{" "}
+              {lookbookConfig.backgroundType === "outdoor_custom" ? (
+                <>
+                  Bối cảnh ngoài trời / tùy chỉnh:{" "}
+                  <strong>{backgroundLabel || "Bối cảnh ngoài trời"}</strong>.
+                </>
+              ) : (
+                <>
+                  Góc phòng khóa:{" "}
+                  <strong>{backgroundLabel || "Phòng cố định của Xu"}</strong>.
+                </>
+              )}
+              {lookbookConfig.mainIdea ? (
+                <>
+                  {" "}
+                  · Ý tưởng chủ đạo: <strong>{lookbookConfig.mainIdea}</strong>
+                </>
+              ) : null}
             </p>
           </div>
 
@@ -618,6 +635,7 @@ interface LookbookStep3ImagesPanelProps {
   batchQaProgress: { current: number; total: number } | null;
   angleQaReports: Record<number, TryOnQaReport>;
   onUploadSceneImage: (sceneNumber: number, file: File) => Promise<void>;
+  onUploadBackgroundImage?: (file: File) => Promise<void>;
   onGenerateLook: (sceneNumber: number, crop: string | null) => Promise<void>;
   onRunLookQa: (
     sceneNumber: number,
@@ -662,6 +680,7 @@ export function LookbookStep3ImagesPanel({
   batchQaProgress,
   angleQaReports,
   onUploadSceneImage,
+  onUploadBackgroundImage,
   onGenerateLook,
   onRunLookQa,
   onRunBatchLookQa,
@@ -685,6 +704,8 @@ export function LookbookStep3ImagesPanel({
   );
   const [dragOverScene, setDragOverScene] = useState<number | null>(null);
   const [preparingBatchQa, setPreparingBatchQa] = useState(false);
+  const [uploadingBg, setUploadingBg] = useState(false);
+  const isOutdoorCustomBg = lookbookConfig.backgroundType === "outdoor_custom";
   const [croppedPreviews, setCroppedPreviews] = useState<Record<string, string>>(
     {}
   );
@@ -1130,14 +1151,56 @@ export function LookbookStep3ImagesPanel({
               onClick={() =>
                 onDownloadUrl(
                   activeBrief.backgroundImageUrl!,
-                  "03-room-background.jpg"
+                  isOutdoorCustomBg ? "03-outdoor-background.jpg" : "03-room-background.jpg"
                 )
               }
               className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 hover:bg-white/20"
             >
               <Download className="h-3 w-3" />
-              <span>3. Phòng cố định</span>
+              <span>
+                {isOutdoorCustomBg
+                  ? `3. Bối cảnh (${activeBrief.backgroundLabel || "Ngoài trời"})`
+                  : "3. Phòng cố định"}
+              </span>
             </button>
+          )}
+          {onUploadBackgroundImage && (
+            <label
+              title={
+                roomAnchorUrl
+                  ? "Đổi ảnh bối cảnh (lưu ý: chỉ áp dụng khi bạn tạo lại Look 1 vì Look 2..N đang khóa theo Look 1)"
+                  : "Tải lên hoặc đổi ảnh bối cảnh (Ref 3 cho Look 1)"
+              }
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-fuchsia-400/50 bg-fuchsia-500/20 px-2.5 py-1 font-semibold text-fuchsia-100 hover:bg-fuchsia-500/30"
+            >
+              {uploadingBg ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Upload className="h-3 w-3" />
+              )}
+              <span>
+                {activeBrief.backgroundImageUrl
+                  ? "Đổi ảnh bối cảnh"
+                  : "Tải ảnh bối cảnh (Ref 3)"}
+              </span>
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                disabled={uploadingBg}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  setUploadingBg(true);
+                  try {
+                    await onUploadBackgroundImage(file);
+                  } finally {
+                    setUploadingBg(false);
+                  }
+                }}
+              />
+            </label>
           )}
           {roomAnchorUrl && (
             <button
@@ -1148,13 +1211,57 @@ export function LookbookStep3ImagesPanel({
               className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1 font-semibold text-emerald-200 hover:bg-emerald-500/30"
             >
               <Download className="h-3 w-3" />
-              <span>3*. Look 1 Room Anchor</span>
+              <span>
+                {isOutdoorCustomBg ? "3*. Look 1 Scene Anchor" : "3*. Look 1 Room Anchor"}
+              </span>
             </button>
           )}
           <span className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/20 px-2.5 py-1 font-semibold text-amber-200">
             4. Ảnh Set riêng ở từng thẻ Look bên dưới
           </span>
         </div>
+
+        {!activeBrief.backgroundImageUrl && !roomAnchorUrl && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2.5 text-xs text-amber-100">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-300" />
+              <span>
+                Chiến dịch đang dùng chế độ{" "}
+                <strong>
+                  {activeBrief.backgroundLabel || "Ngoài trời / Bối cảnh khác"}
+                </strong>{" "}
+                nhưng chưa có ảnh nền tham chiếu (Ref 3). Hãy tải ảnh bối cảnh lên trước khi tạo Look 1!
+              </span>
+            </div>
+            {onUploadBackgroundImage && (
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-amber-300">
+                {uploadingBg ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Upload className="h-3.5 w-3.5" />
+                )}
+                <span>Tải ảnh bối cảnh ngay</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  disabled={uploadingBg}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!file) return;
+                    setUploadingBg(true);
+                    try {
+                      await onUploadBackgroundImage(file);
+                    } finally {
+                      setUploadingBg(false);
+                    }
+                  }}
+                />
+              </label>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Per-Look Cards Grid */}

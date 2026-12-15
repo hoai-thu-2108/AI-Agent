@@ -104,7 +104,7 @@ export async function POST(request: Request) {
         productImageUrl = look1AnchorForIntro || brief.backgroundImageUrl || undefined;
         if (!productImageUrl || !productionAnalysis) {
           return NextResponse.json(
-            { error: "Thiếu ảnh Phòng cố định hoặc Look 1 Room Anchor để chấm QA cho Intro." },
+            { error: "Thiếu ảnh Bối cảnh hoặc Look 1 Anchor để chấm QA cho Intro." },
             { status: 400 }
           );
         }
@@ -184,6 +184,7 @@ export async function POST(request: Request) {
         kocFaceUrl: isIntro ? koc.faceImageUrl : (resolvedFaceRef.url || koc.faceImageUrl),
         faceRefHasMakeup: isIntro ? false : resolvedFaceRef.isMakeupRef,
         isIntroBundle: isIntro,
+        backgroundLabel: brief.backgroundLabel,
         productImageUrls: isLookbook && productImageUrl ? [productImageUrl] : product.imageUrls,
         productAnalysis: productionAnalysis,
         productCategory: product.category,
@@ -253,7 +254,7 @@ export async function POST(request: Request) {
         return NextResponse.json(
           {
             error: isLookbook
-              ? lookIndex === 0 ? "Hãy chọn ảnh góc phòng trước khi tạo Look 1." : "Hãy tạo hoặc tải ảnh Look 1 trước."
+              ? lookIndex === 0 ? "Hãy chọn hoặc tải lên ảnh bối cảnh (Background) trước khi tạo Look 1." : "Hãy tạo hoặc tải ảnh Look 1 trước."
               : "Hãy tạo và duyệt Ảnh Master Try-on (Bước 2) trước khi tạo các góc quay.",
           },
           { status: 400 }

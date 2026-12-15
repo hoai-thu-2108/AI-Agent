@@ -36,6 +36,7 @@ import {
   resolveNailPresetDirective,
   type ActingMode,
   type AudioBeatMap,
+  type LookbookBackgroundType,
   type LookbookCampaignConfig,
   type LookbookHookTheme,
   type LookbookIntroStyle,
@@ -101,9 +102,11 @@ export async function POST(request: Request) {
       title?: string;
       templateId?: LookbookTemplateId;
       hookTheme?: LookbookHookTheme;
+      mainIdea?: string | null;
       customHookHint?: string;
       bgmTrackUrl?: string | null;
       audioBeatMap?: AudioBeatMap | null;
+      backgroundType?: LookbookBackgroundType;
       backgroundImageUrl?: string | null;
       backgroundLabel?: string | null;
       includeIntroBundle?: boolean;
@@ -179,14 +182,26 @@ export async function POST(request: Request) {
       body.nailPresetId || koc.defaultNailPresetId || getKocDefaultNailPresetId(koc.makeupPresets);
     const nailDirective = resolveNailPresetDirective(nailPresetId);
 
+    const backgroundType: LookbookBackgroundType =
+      body.backgroundType === "outdoor_custom" ? "outdoor_custom" : "indoor_home";
+    const mainIdea = typeof body.mainIdea === "string" ? body.mainIdea.trim() : "";
+
     const homeBgs = koc.homeBackgrounds ?? [];
     const matchedBg =
-      homeBgs.find((b) => b.imageUrl === body.backgroundImageUrl) ??
-      homeBgs.find((b) => bp.recommendedRoomRegex.test(b.name)) ??
-      homeBgs[0];
-    const resolvedBgUrl = body.backgroundImageUrl || matchedBg?.imageUrl || null;
+      backgroundType === "outdoor_custom"
+        ? null
+        : homeBgs.find((b) => b.imageUrl === body.backgroundImageUrl) ??
+          homeBgs.find((b) => bp.recommendedRoomRegex.test(b.name)) ??
+          homeBgs[0];
+    // CRITICAL: Never fall back to indoor homeBgs[0] when user selected outdoor_custom without uploading yet
+    const resolvedBgUrl =
+      backgroundType === "outdoor_custom"
+        ? body.backgroundImageUrl?.trim() || null
+        : body.backgroundImageUrl || matchedBg?.imageUrl || null;
     const resolvedBgLabel =
-      body.backgroundLabel || matchedBg?.name || "Phòng khách chính (Toàn thân)";
+      backgroundType === "outdoor_custom"
+        ? body.backgroundLabel?.trim() || "Bối cảnh ngoài trời / Tùy chỉnh"
+        : body.backgroundLabel || matchedBg?.name || "Phòng khách chính (Toàn thân)";
 
     const heightCm = koc.heightCm || 167;
     const weightKg = koc.weightKg || 48;
@@ -265,7 +280,12 @@ Design a high-retention **Multi-Set Try-On Haul / Lookbook** vertical 9:16 story
 - REQUIRED Makeup for Look scenes (${activeMakeupMeta?.name}): ${softenGlassSkinDirective(activeMakeupMeta?.englishDirective)} (SUPERSEDES any bare-face/no-makeup in Character DNA; Intro scene uses bare face)
 - REQUIRED Hairstyle (${activeHairMeta?.name}): ${activeHairMeta?.englishDirective}
 - Nails Lock: ${nailDirective}
-- Locked Background Room (IDENTICAL across ALL scenes): "${resolvedBgLabel}" — stationary vertical 9:16 camera, exact same walls, dark walnut floor, lighting, and framing across every scene.
+${
+  backgroundType === "outdoor_custom"
+    ? `- Locked Outdoor / Custom Environment (IDENTICAL across ALL scenes — HIGHEST PRIORITY OVERRIDE): "${resolvedBgLabel}" — stationary vertical 9:16 camera, exact same outdoor/custom location, ground surface, background scenery, natural ambient lighting, and framing across every scene.
+- CRITICAL ENVIRONMENT OVERRIDE: STRICTLY IGNORE & REPLACE any indoor apartment room, warm off-white walls, dark walnut wood flooring, or indoor doorway references inside the Blueprint template below. Adapt the exact camera rhythm, pose beats, and transitions naturally to "${resolvedBgLabel}" (e.g., for doorway_walk_editorial, step smoothly into frame from the left side along the outdoor pathway instead of an apartment doorway).`
+    : `- Locked Background Room (IDENTICAL across ALL scenes): "${resolvedBgLabel}" — stationary vertical 9:16 camera, exact same walls, dark walnut floor, lighting, and framing across every scene.`
+}
 
 === SELECTED OUTFIT SETS (${orderedSets.length} looks — STRICT 1:1 ORDER) ===
 ${setsManifest}
@@ -280,6 +300,7 @@ ${choreographyPlanBlock ? `\n${choreographyPlanBlock}\n` : ""}
 ${introDirective ? `=== INTRO SCENE SC-01 DIRECTIVE (BARE FACE + ZERO FLOATING HANGERS) ===\n${introDirective}\n` : ""}
 === HOOK & STYLE DIRECTIVE ===
 - ${HOOK_THEME_DIRECTIVES[hookTheme]}
+${mainIdea ? `- USER MAIN CONCEPT / CORE THEME (HIGHEST PRIORITY — align campaignTitle, conceptSummary, hook3s, cta, and every Look's onScreenText tightly to this concept): "${mainIdea}"` : ""}
 ${body.customHookHint?.trim() ? `- User custom hook idea: "${body.customHookHint.trim()}"` : ""}
 ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""}
 - EXACT Total Scenes: **${totalScenes}** scenes (${includeIntroBundle ? `SC-01 = Intro Bundle Tease (${introStyle}), then SC-02..SC-0${totalScenes} = Look 1..Look ${orderedSets.length}` : `SC-01..SC-0${totalScenes} = Look 1..Look ${orderedSets.length}`}).
@@ -352,7 +373,7 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
           ? rawSc.imagePrompt.trim()
           : isIntro
             ? `${introDirective} Photorealistic 9:16 vertical 4K fashion photo of KOC Xu (${heightText}/${weightKg}kg) in ${resolvedBgLabel}, fresh bare face, nails: ${nailDirective}.`
-            : `Photorealistic 9:16 vertical 4K fashion photo of KOC Xu (${heightText}/${weightKg}kg) wearing ${assignedSet?.englishVisualLock || "outfit"}, framing ${bp.expectedFraming} in locked room ${resolvedBgLabel}, nails: ${nailDirective}.`;
+            : `Photorealistic 9:16 vertical 4K fashion photo of KOC Xu (${heightText}/${weightKg}kg) wearing ${assignedSet?.englishVisualLock || "outfit"}, framing ${bp.expectedFraming} in ${backgroundType === "outdoor_custom" ? `outdoor/custom setting ${resolvedBgLabel}` : `locked room ${resolvedBgLabel}`}, nails: ${nailDirective}.`;
 
       const isRef40Look =
         templateId === "doorway_walk_editorial" && !isIntro;
@@ -363,6 +384,7 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
             kocWeightKg: weightKg,
             hairDirective: activeHairMeta?.englishDirective,
             roomLabel: resolvedBgLabel,
+            backgroundType,
           })
         : rawSc?.veoVideoPrompt && rawSc.veoVideoPrompt.trim().length >= 30
           ? rawSc.veoVideoPrompt.trim()
@@ -421,7 +443,9 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
       templateId,
       blueprintVersion: bp.blueprintVersion,
       hookTheme,
+      mainIdea: mainIdea || null,
       customHookHint: body.customHookHint?.trim() || null,
+      backgroundType,
       includeIntroBundle,
       introStyle,
       actingMode,
@@ -704,7 +728,22 @@ export async function PATCH(request: Request) {
     const activeHairMeta =
       KOC_HAIR_PRESETS.find((h) => h.id === resolvedHairPresetId) ??
       KOC_HAIR_PRESETS[0];
-    const resolvedBgLabel = brief.backgroundLabel || "Phòng khách chính (Toàn thân)";
+    const patchBackgroundType: LookbookBackgroundType =
+      body.lookbookConfig?.backgroundType === "outdoor_custom" ||
+      body.lookbookConfig?.backgroundType === "indoor_home"
+        ? body.lookbookConfig.backgroundType
+        : prevCfg?.backgroundType === "outdoor_custom"
+          ? "outdoor_custom"
+          : "indoor_home";
+    const patchMainIdea =
+      typeof body.lookbookConfig?.mainIdea === "string"
+        ? body.lookbookConfig.mainIdea.trim()
+        : (prevCfg?.mainIdea ?? "").trim();
+    const resolvedBgLabel =
+      brief.backgroundLabel ||
+      (patchBackgroundType === "outdoor_custom"
+        ? "Bối cảnh ngoài trời / Tùy chỉnh"
+        : "Phòng khách chính (Toàn thân)");
     const totalScenes = stylingSets.length + (includeIntroBundle ? 1 : 0);
     const colorSummary = (product.analysis.colorPalette ?? ["trung tính"]).slice(0, 5).join(", ");
     const introDirective = includeIntroBundle
@@ -756,7 +795,11 @@ Regenerate the complete **${totalScenes}-scene** vertical 9:16 Lookbook storyboa
 - REQUIRED Makeup for Look scenes (${activeMakeupMeta?.name}): ${softenGlassSkinDirective(activeMakeupMeta?.englishDirective)} (SUPERSEDES any bare-face/no-makeup in Character DNA; Intro scene uses bare face)
 - REQUIRED Hairstyle (${activeHairMeta?.name}): ${activeHairMeta?.englishDirective}
 - Nails Lock: ${nailDirective}
-- Locked Room: "${resolvedBgLabel}"
+${
+  patchBackgroundType === "outdoor_custom"
+    ? `- Locked Outdoor / Custom Environment (HIGHEST PRIORITY OVERRIDE): "${resolvedBgLabel}" — STRICTLY IGNORE any indoor apartment walls, dark walnut wood flooring, or indoor doorway references inside the Blueprint below; adapt all poses & camera beats naturally to "${resolvedBgLabel}".`
+    : `- Locked Room: "${resolvedBgLabel}"`
+}
 - Sets (${stylingSets.length}):
 ${setsManifest}
 - Blueprint:
@@ -765,6 +808,8 @@ ${bp.templateCloneDirective}
 ${actingDirective}
 ${patchChoreographyBlock ? `\n${patchChoreographyBlock}\n` : ""}${introDirective ? `- Intro SC-01:\n${introDirective}` : ""}
 - Hook Theme: ${HOOK_THEME_DIRECTIVES[hookTheme]}
+${patchMainIdea ? `- User Main Concept / Core Theme (align hook, concept & Look onScreenText): "${patchMainIdea}"` : ""}
+${prevCfg?.customHookHint ? `- Custom Hook Hint: "${prevCfg.customHookHint}"` : ""}
 - Mode: visual_music_only (0% speech, natural varied expressions per assigned plan, 0% BGM).
 - Keep each scene's \`imagePrompt\` and \`veoVideoPrompt\` concise (2–3 crisp sentences, <= 70 words each) so all ${totalScenes} scenes return fast and cleanly.`,
         }),
@@ -828,6 +873,7 @@ ${patchChoreographyBlock ? `\n${patchChoreographyBlock}\n` : ""}${introDirective
             kocWeightKg: weightKg,
             hairDirective: activeHairMeta?.englishDirective,
             roomLabel: resolvedBgLabel,
+            backgroundType: patchBackgroundType,
           })
         : rawSc?.veoVideoPrompt && rawSc.veoVideoPrompt.trim().length >= 30
           ? rawSc.veoVideoPrompt.trim()
@@ -887,7 +933,9 @@ ${patchChoreographyBlock ? `\n${patchChoreographyBlock}\n` : ""}${introDirective
       templateId: mergedTemplateId,
       blueprintVersion: bp.blueprintVersion,
       hookTheme,
+      mainIdea: patchMainIdea || null,
       customHookHint: prevCfg?.customHookHint ?? null,
+      backgroundType: patchBackgroundType,
       includeIntroBundle,
       introStyle,
       actingMode,

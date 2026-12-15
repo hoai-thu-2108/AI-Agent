@@ -4669,6 +4669,43 @@ export function StudioClient({ productId }: { productId: number }) {
               onUploadSceneImage={async (sceneNumber, file) => {
                 await handleGenerateAngle(sceneNumber, file);
               }}
+              onUploadBackgroundImage={async (file) => {
+                try {
+                  const uploadedUrl = await uploadFileToServer(file, "products");
+                  const res = await fetch(`/api/products/${product.id}/brief`, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      briefId: activeBrief.id,
+                      backgroundImageUrl: uploadedUrl,
+                    }),
+                  });
+                  const json = (await res.json().catch(() => ({}))) as {
+                    brief?: VideoBrief;
+                    error?: string;
+                  };
+                  if (!res.ok || !json.brief) {
+                    throw new Error(json.error || "Lưu ảnh bối cảnh thất bại.");
+                  }
+                  const savedBrief = json.brief;
+                  setData((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          briefs: prev.briefs.map((b) =>
+                            b.id === savedBrief.id ? savedBrief : b
+                          ),
+                        }
+                      : prev
+                  );
+                  showToast("Đã cập nhật ảnh bối cảnh (Ref 3) cho chiến dịch Lookbook!");
+                } catch (e) {
+                  const errMsg =
+                    e instanceof Error ? e.message : "Upload ảnh bối cảnh thất bại.";
+                  setError(errMsg);
+                  showToast(errMsg);
+                }
+              }}
               onGenerateLook={(sceneNumber, crop) => handleGenerateAngle(sceneNumber, undefined, crop)}
               onRunLookQa={async (sceneNumber, croppedDataUrl) => {
                 await enqueueAngleQa([
@@ -6035,21 +6072,31 @@ export function StudioClient({ productId }: { productId: number }) {
                             </button>
                           );
                         })()}
-                        {activeBrief.backgroundImageUrl && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              triggerDownload(
-                                activeBrief.backgroundImageUrl!,
-                                "03-empty-room-doorway-left.jpg"
-                              )
-                            }
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-zinc-800 hover:bg-stone-50"
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                            <span>3. Tải Ảnh nền phòng trống (Tùy chọn)</span>
-                          </button>
-                        )}
+                        {activeBrief.backgroundImageUrl && (() => {
+                          const isOutdoorBg =
+                            resolveLookbookConfig(product)?.backgroundType === "outdoor_custom";
+                          return (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                triggerDownload(
+                                  activeBrief.backgroundImageUrl!,
+                                  isOutdoorBg
+                                    ? "03-outdoor-background.jpg"
+                                    : "03-empty-room-doorway-left.jpg"
+                                )
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-zinc-800 hover:bg-stone-50"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              <span>
+                                {isOutdoorBg
+                                  ? "3. Tải Ảnh bối cảnh ngoài trời (Tùy chọn)"
+                                  : "3. Tải Ảnh nền phòng trống (Tùy chọn)"}
+                              </span>
+                            </button>
+                          );
+                        })()}
                       </div>
                     </div>
                   )}

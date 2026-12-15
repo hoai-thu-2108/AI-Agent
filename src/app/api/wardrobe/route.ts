@@ -3,6 +3,7 @@ import { desc } from "drizzle-orm";
 import { getDb } from "@/db";
 import { kocWardrobe, products, videoBriefs } from "@/db/schema";
 import { analyzeStylingItemWithVision } from "@/lib/ai/product-analyst";
+import { sortWardrobeItemsByRecency } from "@/lib/utils";
 import {
   detectMarketplacePlatform,
   type StylingSlot,
@@ -92,24 +93,17 @@ export async function GET() {
       }
     }
 
-    const items = [...rawItems]
-      .sort((a, b) =>
-        (a.name || "").localeCompare(b.name || "", "vi", {
-          numeric: true,
-          sensitivity: "base",
-        })
-      )
-      .map((item) => {
-        const campMap = usageByWardrobeId.get(item.id);
-        const usedCampaigns = campMap
-          ? Array.from(campMap.entries()).map(([id, name]) => ({ id, name }))
-          : [];
-        return {
-          ...item,
-          usedCampaignCount: usedCampaigns.length,
-          usedCampaigns,
-        };
-      });
+    const items = sortWardrobeItemsByRecency(rawItems, "newest").map((item) => {
+      const campMap = usageByWardrobeId.get(item.id);
+      const usedCampaigns = campMap
+        ? Array.from(campMap.entries()).map(([id, name]) => ({ id, name }))
+        : [];
+      return {
+        ...item,
+        usedCampaignCount: usedCampaigns.length,
+        usedCampaigns,
+      };
+    });
 
     return NextResponse.json({ items });
   } catch (error) {

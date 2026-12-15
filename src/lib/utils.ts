@@ -235,3 +235,25 @@ export function triggerDownload(url: string, filename: string) {
   a.click();
   document.body.removeChild(a);
 }
+
+/**
+ * Sorts wardrobe items by recency ("newest" | "oldest") while keeping items
+ * created together in the same AI collage-split batch (5s bucket) in natural
+ * Set 1 -> Set N order (id ASC) in BOTH directions (never using `.reverse()`).
+ */
+export function sortWardrobeItemsByRecency<
+  T extends { id: number; createdAt?: Date | string | null },
+>(items: T[], order: "newest" | "oldest" = "newest"): T[] {
+  const bucketOf = (item: T) => {
+    const ts = item.createdAt ? new Date(item.createdAt).getTime() : 0;
+    return Number.isFinite(ts) ? Math.floor(ts / 5000) : 0;
+  };
+  return [...items].sort((a, b) => {
+    const ba = bucketOf(a);
+    const bb = bucketOf(b);
+    if (ba !== bb) {
+      return order === "newest" ? bb - ba : ba - bb;
+    }
+    return a.id - b.id;
+  });
+}
