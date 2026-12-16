@@ -807,7 +807,10 @@ QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi n�
         model: googleProvider(modelId),
         maxRetries: 0,
         maxTokens: getRecommendedMaxOutputTokens("deep"),
-        providerOptions: buildAiSdkGoogleOptions(modelId, "deep"),
+        // Disable extra thinking tokens on 4-image Vision QA (`thinkingBudget: 0` for
+        // gemini-3-flash-preview) so structured JSON finishes well within the 24s window
+        // while keeping full Deep Strict model quality (no Flash Lite fallback).
+        providerOptions: buildAiSdkGoogleOptions(modelId, "vision_fast"),
         abortSignal: signal,
         schema: TryOnQaSchema,
         messages: [
@@ -831,7 +834,7 @@ QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi n�
       agentId: "image_qa",
       tier: "deep",
       fallbacks: ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-4-hydrogen"],
-      perModelTimeoutMs: 18_000,
+      perModelTimeoutMs: 24_000,
       totalBudgetMs: 45_000,
       modalities: ["text", "image"],
       imageCount: qaImagesForCf.length,
