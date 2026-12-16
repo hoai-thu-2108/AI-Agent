@@ -575,6 +575,28 @@ export interface RealismFinding {
   confidence?: "low" | "medium" | "high";
 }
 
+export interface SceneActingPlan {
+  expressionId?: string;
+  peakExpressionId?: string;
+  movementId?: string;
+  secondaryMovementId?: string | null;
+  emotionalIntent?: string;
+  initialExpression?: string;
+  trigger?: string;
+  reaction?: string;
+  peakExpression?: string;
+  release?: string;
+  gazeTarget?: string;
+  gazeProgression?: string;
+  primaryAction?: string;
+  supportingAction?: string;
+  handOccupancy?: string;
+  bodyWeightShift?: string;
+  physicalContinuity?: string;
+  startFrameState?: string;
+  endingState?: string;
+}
+
 export interface VideoBriefScene {
   sceneNumber: number;
   title: string;
@@ -607,6 +629,8 @@ export interface VideoBriefScene {
   beatSyncCue?: string; // Concise Vietnamese beat choreography cue for UI
   /** Human Realism V4 structured motion plan (optional for legacy campaigns) */
   motionPlan?: MotionPlanV4 | null;
+  /** Creative Director V3 structured acting & choreography plan (optional for legacy campaigns) */
+  actingPlan?: SceneActingPlan | null;
   /** Distinguish AI-generated vs manually edited scene text so system never silently overwrites manual copy */
   promptSource?: "ai" | "user_edited";
   imagePrompt: string; // English prompt for generating this scene's angle image from Master Try-on

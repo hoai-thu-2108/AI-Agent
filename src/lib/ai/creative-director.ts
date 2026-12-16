@@ -1,6 +1,12 @@
 import { generateObject } from "ai";
 import { z } from "zod";
-import { AI_MODELS, getGoogleProvider, runWithModelFallback } from "./clients";
+import {
+  AI_MODELS,
+  buildAiSdkGoogleOptions,
+  getRecommendedMaxOutputTokens,
+  runCloudflareStructuredObject,
+  runWithModelFallback,
+} from "./clients";
 import { getVeoPromptCraftSkill, getViralHookPacingSkill } from "./skills";
 import {
   getHumanRealismDirective,
@@ -10,6 +16,7 @@ import {
 } from "./skills/human-realism.skill";
 import {
   assignCampaignChoreographyPlan,
+  createFreshChoreographySeed,
   formatAssignedChoreographyPromptBlock,
 } from "./expression-choreography-bank";
 import { softenGlassSkinDirective } from "@/lib/lookbook-prompt";
@@ -259,7 +266,6 @@ export async function generateStructuredVideoBrief(params: {
   preferredAesthetic?: string;
   customNotes?: string;
 }): Promise<GeneratedVideoBrief> {
-  const google = getGoogleProvider();
   const formatMeta =
     VIDEO_FORMATS.find((f) => f.id === params.format) || VIDEO_FORMATS[0];
   const scenarioMeta = getScenarioMeta(params.scenario);
@@ -274,9 +280,9 @@ export async function generateStructuredVideoBrief(params: {
     params.asmrPreset || playbookMeta?.defaultAsmrPreset || "none";
   const requestedSceneCount =
     typeof params.sceneCount === "number" &&
-    Number.isFinite(params.sceneCount) &&
-    params.sceneCount >= 1 &&
-    params.sceneCount <= 6
+      Number.isFinite(params.sceneCount) &&
+      params.sceneCount >= 1 &&
+      params.sceneCount <= 6
       ? Math.round(params.sceneCount)
       : playbookMeta?.defaultSceneCount || formatMeta.defaultSceneCount || 3;
   const effectiveSceneCount = Math.max(1, Math.min(6, requestedSceneCount));
@@ -329,6 +335,8 @@ export async function generateStructuredVideoBrief(params: {
     templateId: null,
     deliveryMode,
     category: params.category,
+    actingMode: "expressive_anti_ai",
+    seed: createFreshChoreographySeed(`review-${params.productName}-${effectiveSceneCount}`),
     scenes: Array.from({ length: effectiveSceneCount }, (_, idx) => {
       const isTalkingScene =
         deliveryMode === "veo_talking_head" &&
@@ -356,15 +364,7 @@ export async function generateStructuredVideoBrief(params: {
     clipSec: 8,
   });
 
-  const { object } = await runWithModelFallback(
-    AI_MODELS.creative,
-    (modelId, signal) =>
-      generateObject({
-        model: google(modelId),
-        maxRetries: 0,
-        abortSignal: signal,
-        schema: VideoBriefSchema,
-        prompt: `Bạn là Agent 03 — Creative Director (Giám đốc Sáng tạo Video Thời trang TikTok/Reels Đa Phương Thức).
+  const briefPrompt = `Bạn là Agent 03 — Creative Director (Giám đốc Sáng tạo Video Thời trang TikTok/Reels Đa Phương Thức).
 Nhiệm vụ của bạn là lập một **Multimodal Production Video Brief** hoàn chỉnh để chuyển thẳng cho Image Studio, Video Studio (Google Flow / Veo 3) & Auto-Edit Studio thực thi ngay.
 
 === 1. THÔNG TIN SẢN PHẨM (SOURCE OF TRUTH — CẤM SUY DIỄN) ===
@@ -396,17 +396,16 @@ ${params.characterDna}
   → Camera & Motion Config: ${styleMeta.cameraStyle} | motion_level = ${styleMeta.motionLevel}
   → English Style Directive: "${styleMeta.englishStyleDirective}"
 ${params.customNotes ? `- Yêu cầu thêm từ người dùng: ${params.customNotes}` : ""}
-${
-  playbookMeta
-    ? `
+${playbookMeta
+            ? `
 === 3B. KHUÔN MẪU VIRAL PLAYBOOK (BÁM SÁT CẤU TRÚC, VẪN TÔN TRỌNG ĐÚNG ${effectiveSceneCount} CẢNH & CHẾ ĐỘ ${deliveryMode}) ===
 - Playbook đã chọn: ${playbookMeta.label} (${playbookMeta.targetTag})
 - Công thức Hook mẫu: ${playbookMeta.hookFormula}
 - Sườn định hướng:
 ${playbookMeta.directorBlueprint}
 `
-    : ""
-}
+            : ""
+          }
 ${beatChoreographyBlock}
 
 === 4. QUY TẮC BẮT BUỘC CHO PHÂN CẢNH, IMAGE PROMPT & VEO 3 ===
@@ -436,24 +435,50 @@ ${reviewChoreographyBlock ? `\n${reviewChoreographyBlock}\n` : ""}
 
 === 5. BỘ SKILL CHUYÊN SÂU ĐƯỢC NẠP CHỌN LỌC (SELECTIVE INJECTION) ===
 ${getViralHookPacingSkill({
-  targetDurationSec,
-  sceneCount: effectiveSceneCount,
-  deliveryMode,
-  kocStats: { heightCm, weightKg },
-})}
+            targetDurationSec,
+            sceneCount: effectiveSceneCount,
+            deliveryMode,
+            kocStats: { heightCm, weightKg },
+          })}
 
 ${getVeoPromptCraftSkill(params.category, {
-  deliveryMode,
-  asmrPreset,
-  sceneCount: effectiveSceneCount,
-  creativeStyleId: styleMeta.id,
-  scenario: scenarioMeta.id,
-  bpm: params.audioBeatMap?.bpm ?? null,
-})}
+            deliveryMode,
+            asmrPreset,
+            sceneCount: effectiveSceneCount,
+            creativeStyleId: styleMeta.id,
+            scenario: scenarioMeta.id,
+            bpm: params.audioBeatMap?.bpm ?? null,
+          })}
 
-${humanRealismBlock}`,
+${humanRealismBlock}`;
+
+  const { object } = await runWithModelFallback(
+    AI_MODELS.deep,
+    (modelId, signal, googleProvider) =>
+      generateObject({
+        model: googleProvider(modelId),
+        maxRetries: 0,
+        maxTokens: getRecommendedMaxOutputTokens("deep"),
+        providerOptions: buildAiSdkGoogleOptions(modelId, "deep"),
+        abortSignal: signal,
+        schema: VideoBriefSchema,
+        prompt: briefPrompt,
       }),
-    { label: "Agent03-CreativeDirector", perModelTimeoutMs }
+    {
+      label: "Agent03-CreativeDirector",
+      agentId: "creative_director",
+      perModelTimeoutMs,
+      modalities: ["text"],
+      cloudflareFallback: (cfModelId, signal) =>
+        runCloudflareStructuredObject({
+          modelId: cfModelId,
+          schema: VideoBriefSchema,
+          prompt: briefPrompt,
+          maxOutputTokens: getRecommendedMaxOutputTokens("deep"),
+          signal,
+          label: "Agent03-CreativeDirector",
+        }),
+    }
   );
 
   // Normalize deliveryMode, speakingMode, recommendedClipSec (4 | 6 | 8), motionPlan, beatSyncCue & totalDurationSec
@@ -475,14 +500,27 @@ ${humanRealismBlock}`,
       ? 8
       : Math.max(4, Math.min(8, Math.round(scene.durationSec || recommendedClipSec)));
 
+    const assignedChoreo =
+      reviewChoreographyPlan.find((c) => c.sceneNumber === scene.sceneNumber) ??
+      reviewChoreographyPlan[idx] ??
+      null;
+    const sceneActingPlan = assignedChoreo?.actingPlan ?? null;
+
     const motionPlan = normalizeMotionPlanV4(scene.motionPlan, recommendedClipSec, {
       intent: scene.purpose || scene.title,
       primaryAction: scene.actionDescription,
-      startingPose: "Grounded natural contrapposto stance matching scene framing",
-      gazeTarget: scene.expressionAndGaze,
-      settleState: isLipSync
-        ? "Finish spoken line cleanly by 7.2s and hold warm closed-lip smile 7.2-8.0s"
-        : "Settle smoothly into balanced stance with relaxed expression",
+      startingPose:
+        sceneActingPlan?.startFrameState ||
+        "Grounded natural contrapposto stance matching scene framing",
+      gazeTarget: sceneActingPlan?.gazeTarget || scene.expressionAndGaze,
+      expressionTrigger: sceneActingPlan?.trigger,
+      expressionRelease: sceneActingPlan?.release,
+      weightTransfer: sceneActingPlan?.bodyWeightShift,
+      settleState:
+        sceneActingPlan?.endingState ||
+        (isLipSync
+          ? "Finish spoken line cleanly by 7.2s and hold warm closed-lip smile 7.2-8.0s"
+          : "Settle smoothly into balanced stance with relaxed expression"),
       cameraBehavior: scene.cameraMovement,
     });
 
@@ -500,6 +538,7 @@ ${humanRealismBlock}`,
             ? ""
             : scene.voice,
       motionPlan,
+      actingPlan: sceneActingPlan,
       promptSource: "ai",
     };
   });
@@ -517,9 +556,9 @@ ${humanRealismBlock}`,
       ? ""
       : deliveryMode === "veo_talking_head"
         ? normalizedScenes
-            .filter((s) => s.speakingMode === "veo_lip_sync" && s.voice?.trim())
-            .map((s) => s.voice!.trim())
-            .join(" ")
+          .filter((s) => s.speakingMode === "veo_lip_sync" && s.voice?.trim())
+          .map((s) => s.voice!.trim())
+          .join(" ")
         : object.voiceoverScript;
 
   return {
@@ -562,7 +601,6 @@ export async function recompileScenePrompts(params: {
   beatSyncCue?: string;
   motionPlan: NonNullable<VideoBriefScene["motionPlan"]>;
 }> {
-  const google = getGoogleProvider();
   const scenarioMeta = getScenarioMeta(params.scenario);
   const styleMeta = getCreativeStyleMeta(params.aestheticStyle);
   const totalScenes = Math.max(1, Math.min(6, Math.round(params.totalScenes || 3)));
@@ -612,15 +650,7 @@ export async function recompileScenePrompts(params: {
     clipSec: effectiveClipSec,
   });
 
-  const { object } = await runWithModelFallback(
-    AI_MODELS.creative,
-    (modelId, signal) =>
-      generateObject({
-        model: google(modelId),
-        maxRetries: 0,
-        abortSignal: signal,
-        schema: RecompiledScenePromptsSchema,
-        prompt: `You are Agent 03 — Precision Prompt Compiler for vertical 9:16 fashion Keyframe Image & Veo 3 Image-to-Video.
+  const recompilePrompt = `You are Agent 03 — Precision Prompt Compiler for vertical 9:16 fashion Keyframe Image & Veo 3 Image-to-Video.
 Your job is to compile a fresh, production-ready \`imagePrompt\` and \`veoVideoPrompt\` strictly honoring the user's manually edited scene specification below.
 
 === 1. PRODUCT & STYLING LOCKS (100% FIDELITY — ZERO DRIFT) ===
@@ -650,7 +680,10 @@ ${stylingLockTable ? `\n${stylingLockTable}\n` : ""}
 - Camera Movement: ${params.scene.cameraMovement}
 - Action Description (MUST be reflected faithfully): ${params.scene.actionDescription}
 - Expression & Eye Gaze: ${params.scene.expressionAndGaze || "Natural relaxed KOC expression"}
-- Micro-Actions: ${(params.scene.microActions ?? []).join(", ") || "Natural subtle human micro-movement"}
+- Micro-Actions: ${(params.scene.microActions ?? []).join(", ") || "Natural subtle human micro-movement"}${params.scene.actingPlan
+            ? `\n- Preserved Acting Plan (honor unless user explicitly overrode above): Start="${params.scene.actingPlan.startFrameState || params.scene.actingPlan.initialExpression || ""}" | Action="${params.scene.actingPlan.primaryAction || ""}" | Peak="${params.scene.actingPlan.peakExpression || ""}" | Hands="${params.scene.actingPlan.handOccupancy || ""}" | End="${params.scene.actingPlan.endingState || ""}"`
+            : ""
+          }
 - Product Focus: ${(params.scene.productFocus ?? []).join(", ") || "Overall silhouette and texture"}
 - On-Screen Text Context (do NOT render text inside image/video): ${params.scene.onScreenText || "(none)"}
 - Speaking Mode: **${isLipSync ? "veo_lip_sync" : "silent_broll"}**
@@ -677,17 +710,43 @@ ${matchedSlice ? `- Beat Window: ${matchedSlice.startSec.toFixed(1)}–${matched
 
 === 7. VEO 3 PROMPT CRAFT SKILL ===
 ${getVeoPromptCraftSkill(params.category, {
-  deliveryMode: params.deliveryMode,
-  asmrPreset: effectiveAsmr,
-  sceneCount: totalScenes,
-  creativeStyleId: styleMeta.id,
-  scenario: scenarioMeta.id,
-  bpm: params.audioBeatMap?.bpm ?? null,
-})}
+            deliveryMode: params.deliveryMode,
+            asmrPreset: effectiveAsmr,
+            sceneCount: totalScenes,
+            creativeStyleId: styleMeta.id,
+            scenario: scenarioMeta.id,
+            bpm: params.audioBeatMap?.bpm ?? null,
+          })}
 
-${recompileRealism}`,
+${recompileRealism}`;
+
+  const { object } = await runWithModelFallback(
+    AI_MODELS.deep,
+    (modelId, signal, googleProvider) =>
+      generateObject({
+        model: googleProvider(modelId),
+        maxRetries: 0,
+        maxTokens: getRecommendedMaxOutputTokens("deep"),
+        providerOptions: buildAiSdkGoogleOptions(modelId, "deep"),
+        abortSignal: signal,
+        schema: RecompiledScenePromptsSchema,
+        prompt: recompilePrompt,
       }),
-    { label: "Agent03-SceneRecompile", perModelTimeoutMs: 15_000 }
+    {
+      label: "Agent03-SceneRecompile",
+      agentId: "creative_director",
+      perModelTimeoutMs: 15_000,
+      modalities: ["text"],
+      cloudflareFallback: (cfModelId, signal) =>
+        runCloudflareStructuredObject({
+          modelId: cfModelId,
+          schema: RecompiledScenePromptsSchema,
+          prompt: recompilePrompt,
+          maxOutputTokens: getRecommendedMaxOutputTokens("deep"),
+          signal,
+          label: "Agent03-SceneRecompile",
+        }),
+    }
   );
 
   const normalizedMotionPlan = normalizeMotionPlanV4(
@@ -700,11 +759,18 @@ ${recompileRealism}`,
       primaryAction: params.scene.actionDescription,
       startingPose:
         params.scene.motionPlan?.startingPose ||
+        params.scene.actingPlan?.startFrameState ||
         "Grounded stance matching scene shotType and Frame 1",
-      gazeTarget: params.scene.expressionAndGaze,
-      settleState: isLipSync
-        ? "Finish Vietnamese line by 7.2s and hold relaxed closed-lip smile"
-        : "Settle smoothly into poised balance",
+      gazeTarget:
+        params.scene.actingPlan?.gazeTarget || params.scene.expressionAndGaze,
+      expressionTrigger: params.scene.actingPlan?.trigger,
+      expressionRelease: params.scene.actingPlan?.release,
+      weightTransfer: params.scene.actingPlan?.bodyWeightShift,
+      settleState:
+        params.scene.actingPlan?.endingState ||
+        (isLipSync
+          ? "Finish Vietnamese line by 7.2s and hold relaxed closed-lip smile"
+          : "Settle smoothly into poised balance"),
       cameraBehavior: params.scene.cameraMovement,
     }
   );
@@ -766,7 +832,6 @@ export async function repairBriefIssues(params: {
   repairedSceneNumbers: number[];
   repairSummaryVi: string;
 }> {
-  const google = getGoogleProvider("creative");
   const heightCm = params.kocHeightCm || 167;
   const weightKg = params.kocWeightKg || 48;
   const heightText = `${Math.floor(heightCm / 100)}m${String(heightCm % 100).padStart(2, "0")}`;
@@ -790,15 +855,7 @@ export async function repairBriefIssues(params: {
     clipSec: 8,
   });
 
-  const { object } = await runWithModelFallback(
-    AI_MODELS.creative,
-    (modelId, signal) =>
-      generateObject({
-        model: google(modelId),
-        maxRetries: 0,
-        abortSignal: signal,
-        schema: BriefRepairSchema,
-        prompt: `You are Agent 03b — Precision Script Repair Editor for Vietnamese KOC "${params.kocName}" (${heightText} / ${weightKg}kg, giọng Hà Nội tự nhiên anti-hype).
+  const repairPrompt = `You are Agent 03b — Precision Script Repair Editor for Vietnamese KOC "${params.kocName}" (${heightText} / ${weightKg}kg, giọng Hà Nội tự nhiên anti-hype).
 Your ONLY job is to fix the exact Quality Gate issues listed below while preserving the original concept, product accuracy, and clean scenes.
 
 === CONTEXT ===
@@ -832,9 +889,35 @@ ${params.suggestions.length > 0 ? params.suggestions.map((s, i) => `${i + 1}. ${
    - Ensure Scene 1 has concise \`onScreenText\` (3–10 words).
 4. Keep \`imagePrompt\` and \`veoVideoPrompt\` rich and faithful to the original scene (only patch the broken constraints; do NOT shorten or strip product/background/styling locks).
 5. In \`patchedScenes\`, return ONLY scenes that actually changed.
-${repairRealism}`,
+${repairRealism}`;
+
+  const { object } = await runWithModelFallback(
+    AI_MODELS.deep,
+    (modelId, signal, googleProvider) =>
+      generateObject({
+        model: googleProvider(modelId),
+        maxRetries: 0,
+        maxTokens: getRecommendedMaxOutputTokens("deep"),
+        providerOptions: buildAiSdkGoogleOptions(modelId, "deep"),
+        abortSignal: signal,
+        schema: BriefRepairSchema,
+        prompt: repairPrompt,
       }),
-    { label: "Agent03b-ScriptRepair", perModelTimeoutMs: 22_000 }
+    {
+      label: "Agent03b-ScriptRepair",
+      agentId: "script_repair",
+      perModelTimeoutMs: 18_000,
+      modalities: ["text"],
+      cloudflareFallback: (cfModelId, signal) =>
+        runCloudflareStructuredObject({
+          modelId: cfModelId,
+          schema: BriefRepairSchema,
+          prompt: repairPrompt,
+          maxOutputTokens: getRecommendedMaxOutputTokens("deep"),
+          signal,
+          label: "Agent03b-ScriptRepair",
+        }),
+    }
   );
 
   const patchMap = new Map(object.patchedScenes.map((p) => [p.sceneNumber, p]));
@@ -859,9 +942,9 @@ ${repairRealism}`,
       ? ""
       : params.deliveryMode === "veo_talking_head"
         ? mergedScenes
-            .filter((s) => s.speakingMode === "veo_lip_sync" && s.voice?.trim())
-            .map((s) => s.voice!.trim())
-            .join(" ")
+          .filter((s) => s.speakingMode === "veo_lip_sync" && s.voice?.trim())
+          .map((s) => s.voice!.trim())
+          .join(" ")
         : object.voiceoverScript.trim() || params.voiceoverScript;
 
   return {

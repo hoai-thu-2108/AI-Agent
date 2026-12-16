@@ -1,4 +1,9 @@
-import { AI_MODELS, runWithKeyAndModelFallback } from "./clients";
+import {
+  AI_MODELS,
+  buildGenAiThinkingConfig,
+  getRecommendedMaxOutputTokens,
+  runWithKeyAndModelFallback,
+} from "./clients";
 import {
   computeSceneFingerprint,
   type EvaluateSceneRealismContext,
@@ -358,12 +363,13 @@ Reply ONLY with valid JSON (no markdown fences):
         })
       : runWithKeyAndModelFallback<string>(
           "editor",
-          AI_MODELS.text,
+          AI_MODELS.deep,
           async (client, modelId, signal) => {
             const combinedSignal = AbortSignal.any([
               signal,
               budgetController.signal,
             ]);
+            const thinkingConfig = buildGenAiThinkingConfig(modelId, "deep");
             const response = await client.models.generateContent({
               model: modelId,
               contents: [
@@ -383,6 +389,8 @@ Reply ONLY with valid JSON (no markdown fences):
               config: {
                 temperature: 0.2,
                 responseMimeType: "application/json",
+                maxOutputTokens: getRecommendedMaxOutputTokens("deep"),
+                ...(thinkingConfig ? { thinkingConfig } : {}),
                 abortSignal: combinedSignal,
               },
             });
@@ -390,6 +398,8 @@ Reply ONLY with valid JSON (no markdown fences):
           },
           {
             label: "Agent04e-MotionQA",
+            agentId: "motion_qa",
+            tier: "deep",
             perModelTimeoutMs: Math.min(18_000, remainingForVision),
           }
         );

@@ -1,7 +1,13 @@
 import { NextResponse } from "next/server";
 import { generateObject } from "ai";
 import { z } from "zod";
-import { AI_MODELS, getGoogleProvider, runWithModelFallback } from "@/lib/ai/clients";
+import {
+  AI_MODELS,
+  buildAiSdkGoogleOptions,
+  getRecommendedMaxOutputTokens,
+  runCloudflareStructuredObject,
+  runWithModelFallback,
+} from "@/lib/ai/clients";
 import { uploadMediaBuffer } from "@/lib/storage";
 
 export const maxDuration = 60;
@@ -224,27 +230,45 @@ export async function POST(request: Request) {
           { status: 400 }
         );
       }
-      const google = getGoogleProvider();
-      const { object } = await runWithModelFallback(
-        AI_MODELS.text,
-        (modelId, signal) =>
-          generateObject({
-            model: google(modelId),
-            maxRetries: 0,
-            abortSignal: signal,
-            schema: IngestedFormSchema.pick({
-              category: true,
-              notes: true,
-            }),
-            prompt: `Chỉ dựa trên ĐÚNG thông tin sản phẩm dưới đây (KHÔNG bịa thêm từ nguồn ngoài), hãy:
+      const notesSchema = IngestedFormSchema.pick({
+        category: true,
+        notes: true,
+      });
+      const notesPrompt = `Chỉ dựa trên ĐÚNG thông tin sản phẩm dưới đây (KHÔNG bịa thêm từ nguồn ngoài), hãy:
 1. Xác định category ("dress" | "clothing" | "footwear").
 2. Viết "notes" (Ghi chú riêng 2-3 gạch đầu dòng ngắn gọn bằng tiếng Việt cho KOC Xu 1m67 / 48kg: gợi ý chọn size/chiều dài hợp dáng 1m67, điểm nhấn chất liệu/form cần quay cận).
 
 Tên sản phẩm: ${name}
 Giá: ${body.price || ""}
-Thông số & mô tả: ${description.slice(0, 4000)}`,
+Thông số & mô tả: ${description.slice(0, 4000)}`;
+      const { object } = await runWithModelFallback(
+        AI_MODELS.lite,
+        (modelId, signal, googleProvider) =>
+          generateObject({
+            model: googleProvider(modelId),
+            maxRetries: 0,
+            maxTokens: getRecommendedMaxOutputTokens("lite"),
+            providerOptions: buildAiSdkGoogleOptions(modelId, "lite"),
+            abortSignal: signal,
+            schema: notesSchema,
+            prompt: notesPrompt,
           }),
-        { label: "ProductIngest-NotesOnly", perModelTimeoutMs: 15_000 }
+        {
+          label: "ProductIngest-NotesOnly",
+          agentId: "url_ingest",
+          tier: "lite",
+          perModelTimeoutMs: 14_000,
+          modalities: ["text"],
+          cloudflareFallback: (cfModelId, signal) =>
+            runCloudflareStructuredObject({
+              modelId: cfModelId,
+              schema: notesSchema,
+              prompt: notesPrompt,
+              maxOutputTokens: getRecommendedMaxOutputTokens("lite"),
+              signal,
+              label: "ProductIngest-NotesOnly",
+            }),
+        }
       );
       return NextResponse.json({
         blocked: false,
@@ -339,16 +363,7 @@ Thông số & mô tả: ${description.slice(0, 4000)}`,
 
     const candidateImages = extractCandidateImages(html, finalUrl, jsonLd);
 
-    const google = getGoogleProvider();
-    const { object } = await runWithModelFallback(
-      AI_MODELS.text,
-      (modelId, signal) =>
-        generateObject({
-          model: google(modelId),
-          maxRetries: 0,
-          abortSignal: signal,
-          schema: IngestedFormSchema,
-          prompt: `Bạn là Agent nhập liệu sản phẩm thời trang.
+    const directUrlPrompt = `Bạn là Agent nhập liệu sản phẩm thời trang.
 CHỈ trích xuất và tổng hợp từ ĐÚNG nội dung trang web dưới đây — TUYỆT ĐỐI KHÔNG bịa thêm hoặc lấy thông tin từ sản phẩm khác bên ngoài.
 
 URL: ${finalUrl}
@@ -363,9 +378,36 @@ ${candidateImages.map((u, i) => `${i + 1}. ${u}`).join("\n") || "(Không có)"}
 Yêu cầu:
 - Điền chính xác: name, category ("dress"|"clothing"|"footwear"), price, sourceSpecText (chất liệu, bảng size, màu sắc, chiều dài nếu có trên trang).
 - Viết "notes": 2-3 ý ngắn gọn cho KOC Xu (1m67 / 48kg) dựa trên đúng thông số trang (gợi ý size / chiều dài / chi tiết cần quay cận).
-- Chọn tối đa 3 ảnh đẹp nhất cho productImageUrls và tối đa 2 ảnh bảng size/màu cho specImageUrls (chỉ lấy URL có trong danh sách candidateImages).`,
+- Chọn tối đa 3 ảnh đẹp nhất cho productImageUrls và tối đa 2 ảnh bảng size/màu cho specImageUrls (chỉ lấy URL có trong danh sách candidateImages).`;
+
+    const { object } = await runWithModelFallback(
+      AI_MODELS.lite,
+      (modelId, signal, googleProvider) =>
+        generateObject({
+          model: googleProvider(modelId),
+          maxRetries: 0,
+          maxTokens: getRecommendedMaxOutputTokens("lite"),
+          providerOptions: buildAiSdkGoogleOptions(modelId, "lite"),
+          abortSignal: signal,
+          schema: IngestedFormSchema,
+          prompt: directUrlPrompt,
         }),
-      { label: "ProductIngest-DirectUrl", perModelTimeoutMs: 20_000 }
+      {
+        label: "ProductIngest-DirectUrl",
+        agentId: "url_ingest",
+        tier: "lite",
+        perModelTimeoutMs: 16_000,
+        modalities: ["text"],
+        cloudflareFallback: (cfModelId, signal) =>
+          runCloudflareStructuredObject({
+            modelId: cfModelId,
+            schema: IngestedFormSchema,
+            prompt: directUrlPrompt,
+            maxOutputTokens: getRecommendedMaxOutputTokens("lite"),
+            signal,
+            label: "ProductIngest-DirectUrl",
+          }),
+      }
     );
 
     const candidateSet = new Set(candidateImages);

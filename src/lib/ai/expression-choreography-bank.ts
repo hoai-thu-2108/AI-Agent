@@ -1,7 +1,9 @@
 import type {
+  ActingMode,
   DeliveryMode,
   LookbookTemplateId,
   ProductCategory,
+  SceneActingPlan,
 } from "@/types/agent";
 
 export type ChoreographyAxis = "hands_props" | "body_legs" | "face_head";
@@ -566,7 +568,7 @@ export const UNIFIED_ACTION_BANK: ActionBankItem[] = [
     categories: ALL_CATEGORIES,
     allowedTemplates: ALL_LOOKBOOK_TEMPLATES,
     allowedDeliveryModes: NON_TALKING_MODES,
-    requiredPropRegex: /bag|handbag|backpack|crossbody|plush|túi|balo|gấu/i,
+    requiredPropRegex: /\b(?:bag|handbag|backpack|crossbody|plush)\b|túi|balo|gấu/i,
   },
   {
     id: "ACT_INDEX_TAP_CHIN_FLOWER",
@@ -624,7 +626,7 @@ export const UNIFIED_ACTION_BANK: ActionBankItem[] = [
     categories: ALL_CATEGORIES,
     allowedTemplates: ["indoor_haul_detail", "review"],
     allowedDeliveryModes: NON_TALKING_MODES,
-    requiredPropRegex: /bag|handbag|crossbody|túi/i,
+    requiredPropRegex: /\b(?:bag|handbag|crossbody)\b|túi/i,
   },
   {
     id: "ACT_PAUSE_INSPECT_SEAM",
@@ -670,7 +672,7 @@ export const UNIFIED_ACTION_BANK: ActionBankItem[] = [
     categories: ALL_CATEGORIES,
     allowedTemplates: ["indoor_haul_detail", "doorway_walk_editorial"],
     allowedDeliveryModes: NON_TALKING_MODES,
-    requiredPropRegex: /túi|bag|tote|satchel|crossbody|clutch|ví|purse/i,
+    requiredPropRegex: /\b(?:bag|tote|satchel|crossbody|clutch|purse)\b|túi|ví/i,
   },
   {
     id: "ACT_WALK_FREE_STRIDE_SCENIC",
@@ -826,12 +828,25 @@ export const UNIFIED_ACTION_BANK: ActionBankItem[] = [
 export interface AssignedSceneChoreography {
   sceneNumber: number;
   isIntro?: boolean;
+  actingMode?: ActingMode;
   openingExpression: ExpressionBankItem;
   peakExpression: ExpressionBankItem;
   primaryAction: ActionBankItem;
   secondaryAction: ActionBankItem | null;
   /** Third distinct closing action for 8s 3-beat clips (keeping pacing brisk & lively) */
   closingAction?: ActionBankItem | null;
+  /** Structured V3 acting plan persisted onto VideoBriefScene for zero choreography loss */
+  actingPlan?: SceneActingPlan;
+}
+
+/**
+ * Generates a fresh non-repeating numeric seed for new campaigns / storyboard regenerations.
+ * Never call during render, reload, or copy — only on campaign creation or explicit regenerate.
+ */
+export function createFreshChoreographySeed(salt?: string): number {
+  const rand = Math.floor(Math.random() * 1_000_000_000);
+  const base = `${Date.now()}:${rand}:${salt || ""}`;
+  return hashChoreographySeed(base);
 }
 
 function inferVibeFromText(text: string): OutfitVibe {
@@ -903,8 +918,11 @@ export function assignCampaignChoreographyPlan(params: {
   seed?: number;
 }): AssignedSceneChoreography[] {
   const scope: LookbookTemplateId | "review" = params.templateId ?? "review";
+  const effectiveActingMode: ActingMode =
+    params.actingMode ?? (params.templateId ? "template_clone" : "expressive_anti_ai");
   const deterministicKey = [
     scope,
+    effectiveActingMode,
     params.deliveryMode,
     params.category,
     params.isOutdoor ? "outdoor" : "indoor",
@@ -936,7 +954,42 @@ export function assignCampaignChoreographyPlan(params: {
     "EXP_TINY_LIP_POUT",
     "EXP_PSY_NOSE_SCRUNCH_PONDER",
   ]);
+  // Restrained, reference-faithful pool prioritized in template_clone mode
+  const TEMPLATE_CLONE_PREFERRED_EXP_IDS = new Set([
+    "EXP_CALM_FABRIC_FOCUS",
+    "EXP_RELAXED_NEUTRAL_SETTLE",
+    "EXP_QUIET_CONFIDENT_POISE",
+    "EXP_PSY_QUIET_SATISFACTION",
+    "EXP_PSY_SMILE_THEN_SOFTEN",
+    "EXP_MIRROR_GLANCE_OPEN_SMILE",
+    "EXP_EDITORIAL_PARTED_LIPS",
+    "EXP_DREAMY_OFF_CAMERA_LOCK",
+    "EXP_SCENIC_GAZE_TURN_SMILE",
+    "EXP_CONFIDENT_CHIN_UP_SMIRK",
+    "EXP_SHY_LOWER_LIP_PRESS",
+  ]);
+  const TEMPLATE_CLONE_AVOID_ACTION_IDS = new Set([
+    "ACT_GROOVE_HIP_HEAD_BEAT",
+    "ACT_INDEX_TAP_CHIN_FLOWER",
+    "ACT_POINT_UP_TEXT_CUE",
+    "ACT_WARM_WAVE_OR_AIRKISS",
+  ]);
+  // Actions that require visible lower legs/feet — never assign to chest-up / close-up scenes
+  const FULL_BODY_LEG_ACTION_IDS = new Set([
+    "ACT_TOE_POINT_HEEL_TAP",
+    "ACT_COQUETTE_INWARD_KNEE_TILT",
+    "ACT_PIVOT_CROSS_STEP",
+    "ACT_SIDE_HEEL_LIFT_BACK",
+    "ACT_STEP_AND_SETTLE",
+    "ACT_WALK_BAG_SWING_SCENIC",
+    "ACT_WALK_FREE_STRIDE_SCENIC",
+    "ACT_SKIRT_HEM_LIGHT_RUN_GLANCE",
+    "ACT_BACK_SILHOUETTE_WALK_TURN",
+    "ACT_SIDE_STEP_BOOT_SHOWCASE",
+    "ACT_TWIRL_FLOWING_HAIR_SKIRT",
+  ]);
   const INTRO_FORBIDDEN_ACTION_IDS = new Set([
+    "ACT_SKIRT_HEM_LIFT_FLOAT",
     "ACT_HANDS_BEHIND_BACK_LEAN",
     "ACT_HANDS_BEHIND_BACK_SWAY",
     "ACT_ARMS_CROSSED_CHIC_POSE",
@@ -944,6 +997,8 @@ export function assignCampaignChoreographyPlan(params: {
     "ACT_SWAP_HAND_HOLDING_BAG",
     "ACT_TUCK_HAIR_BEHIND_EAR",
     "ACT_SWEEP_HAIR_ONE_SHOULDER",
+    "ACT_TWIRL_FLOWING_HAIR_SKIRT",
+    ...FULL_BODY_LEG_ACTION_IDS,
   ]);
 
   const pickExpression = (opts: {
@@ -975,7 +1030,11 @@ export function assignCampaignChoreographyPlan(params: {
         : shuffledExpressions.filter(
             (e) =>
               !e.isMicroFace &&
-              (!isClosedLipMode || e.mouthTone !== "open_smile")
+              (!isClosedLipMode ||
+                (e.mouthTone !== "open_smile" &&
+                  !/parted\s+lips|lips\s+slightly\s+parting|open[- ]tooth/i.test(
+                    e.enDirective
+                  )))
           );
 
     const roleUsedSet = opts.role === "peak" ? usedPeakExpIds : usedOpeningExpIds;
@@ -985,7 +1044,18 @@ export function assignCampaignChoreographyPlan(params: {
       !(opts.avoidIds && opts.avoidIds.has(e.id));
     const isFreshForRole = (e: ExpressionBankItem) =>
       !roleUsedSet.has(e.id) && !(opts.avoidIds && opts.avoidIds.has(e.id));
+    const matchesModeStyle = (e: ExpressionBankItem) =>
+      effectiveActingMode === "template_clone"
+        ? TEMPLATE_CLONE_PREFERRED_EXP_IDS.has(e.id)
+        : !TEMPLATE_CLONE_PREFERRED_EXP_IDS.has(e.id) || e.vibes.includes(opts.vibe);
 
+    const tier0 = safePool.filter(
+      (e) =>
+        isFreshForBoth(e) &&
+        matchesModeStyle(e) &&
+        e.vibes.includes(opts.vibe) &&
+        !opts.avoidMouthTones.includes(e.mouthTone)
+    );
     const tier1 = safePool.filter(
       (e) =>
         isFreshForBoth(e) &&
@@ -1006,17 +1076,19 @@ export function assignCampaignChoreographyPlan(params: {
     );
 
     const chosenPool =
-      tier1.length > 0
-        ? tier1
-        : tier2.length > 0
-          ? tier2
-          : tier3.length > 0
-            ? tier3
-            : tier4.length > 0
-              ? tier4
-              : tier5.length > 0
-                ? tier5
-                : safePool;
+      tier0.length > 0
+        ? tier0
+        : tier1.length > 0
+          ? tier1
+          : tier2.length > 0
+            ? tier2
+            : tier3.length > 0
+              ? tier3
+              : tier4.length > 0
+                ? tier4
+                : tier5.length > 0
+                  ? tier5
+                  : safePool;
 
     const picked = chosenPool[0] ?? safePool[0];
     roleUsedSet.add(picked.id);
@@ -1029,6 +1101,7 @@ export function assignCampaignChoreographyPlan(params: {
     outfitText: string;
     preferredAxis: ChoreographyAxis | null;
     isIntro?: boolean;
+    isCloseOrMedium?: boolean;
     avoidIds?: Set<string>;
   }): ActionBankItem => {
     const basePool = shuffledActions.filter(
@@ -1038,6 +1111,11 @@ export function assignCampaignChoreographyPlan(params: {
         a.categories.includes(params.category) &&
         (!a.outdoorOnly || Boolean(params.isOutdoor)) &&
         (!opts.isIntro || !INTRO_FORBIDDEN_ACTION_IDS.has(a.id)) &&
+        (!opts.isCloseOrMedium || !FULL_BODY_LEG_ACTION_IDS.has(a.id)) &&
+        !(
+          effectiveActingMode === "template_clone" &&
+          TEMPLATE_CLONE_AVOID_ACTION_IDS.has(a.id)
+        ) &&
         (!a.requiredPropRegex || a.requiredPropRegex.test(opts.outfitText))
     );
     const safePool =
@@ -1048,6 +1126,7 @@ export function assignCampaignChoreographyPlan(params: {
               a.allowedDeliveryModes.includes(opts.deliveryMode) &&
               (!a.outdoorOnly || Boolean(params.isOutdoor)) &&
               (!opts.isIntro || !INTRO_FORBIDDEN_ACTION_IDS.has(a.id)) &&
+              (!opts.isCloseOrMedium || !FULL_BODY_LEG_ACTION_IDS.has(a.id)) &&
               !a.requiredPropRegex
           );
 
@@ -1119,7 +1198,8 @@ export function assignCampaignChoreographyPlan(params: {
 
     const allowExaggerated =
       params.allowPlayfulExaggerated ??
-      (!params.isOutdoor &&
+      (effectiveActingMode === "expressive_anti_ai" &&
+        !params.isOutdoor &&
         (vibe === "coquette" || vibe === "school_active") &&
         scope !== "doorway_walk_editorial");
 
@@ -1150,6 +1230,7 @@ export function assignCampaignChoreographyPlan(params: {
       outfitText,
       preferredAxis,
       isIntro: Boolean(sc.isIntro),
+      isCloseOrMedium: Boolean(sc.isCloseOrMedium),
     });
 
     // Action budget: 4-6s clips (paper_doll / doorway) carry 1 primary action + optional release/settle (no extra secondary clutter);
@@ -1163,11 +1244,87 @@ export function assignCampaignChoreographyPlan(params: {
           outfitText,
           preferredAxis:
             primaryAct.axis === "body_legs" ? "hands_props" : "body_legs",
+          isCloseOrMedium: Boolean(sc.isCloseOrMedium),
           avoidIds: new Set([primaryAct.id]),
         })
       : null;
 
     const closingAct = null;
+
+    const hasBag = /\b(?:bag|handbag|backpack|crossbody|tote|clutch|satchel|purse)\b|túi|balo/i.test(
+      outfitText
+    );
+    const handOccupancy = sc.isIntro
+      ? params.isIntroArmBundle
+        ? "Left forearm cradles the draped outfit bundle securely (zero hangers); right hand stays free for a single presenting sweep"
+        : "One hand rests lightly on the A-frame rack garments; the opposite hand stays free to gesture toward the outfits"
+      : hasBag
+        ? "One hand holds/hooks the real bag strap naturally without swapping sides; the opposite hand executes the garment/hair gesture"
+        : effectiveMode === "veo_talking_head"
+          ? "One relaxed hand gestures softly below chin level near lower frame edge (never covering mouth); other hand rests naturally"
+          : "Both hands stay free and asymmetric (never mirrored or stiffly glued to sides)";
+
+    const bodyWeightShift =
+      effectiveMode === "veo_talking_head"
+        ? "Subtle upper-torso lean and relaxed asymmetric shoulder line (chest-up framing; no invisible footwork)"
+        : idx % 2 === 0
+          ? "Weight shifts onto her left supporting leg with right shoulder slightly forward before the main gesture"
+          : "Weight settles onto her right supporting leg with a soft knee bend and relaxed asymmetric hip line";
+
+    const gazeTarget = /mirror|garment|fabric|detail|seam|hem|down|step/i.test(openingExp.enDirective)
+      ? "Garment detail / hemline or step path first, then lifting naturally toward the camera"
+      : /off-camera|scenery|side-eye|sideways/i.test(openingExp.enDirective)
+        ? "Off-camera glance first, eyes leading the head smoothly back to the lens"
+        : "Brief check on the outfit fit before meeting the camera lens organically";
+
+    const endingVariants = [
+      "As her shoulders finish settling, the expression eases softly while movement lingers naturally into the cut",
+      "Starts shifting weight cleanly toward the next beat while the subtle warmth remains in her eyes",
+      "Hand drops naturally from the fabric as her gaze softens without freezing into a mannequin pose",
+      "Natural breath release and quiet composure carrying gentle momentum through the cut",
+    ];
+    const endingState =
+      scope === "doorway_walk_editorial" && !sc.isIntro
+        ? "Begins pivoting smoothly left before the expression fades, walking calmly out of frame with natural fabric follow-through"
+        : effectiveMode === "veo_talking_head"
+          ? "Finishes the final Vietnamese syllable cleanly by 7.2s, letting lips close naturally with warm eye contact"
+          : endingVariants[idx % endingVariants.length];
+
+    const startFrameState = sc.isIntro
+      ? params.isIntroArmBundle
+        ? "Mid-moment before presenting: weight on supporting leg, outfit bundle cradled securely on one forearm (zero hangers), eyes curious as free hand prepares to gesture"
+        : "Standing relaxed beside the A-frame rack, fingertips resting on a garment sleeve, eyes glancing between outfits and camera as if deciding what to try"
+      : `${bodyWeightShift}; captured mid-moment before the peak action (${openingExp.enDirective}), NOT a finished frozen smile`;
+
+    const actingPlan: SceneActingPlan = {
+      expressionId: openingExp.id,
+      peakExpressionId: peakExp.id,
+      movementId: primaryAct.id,
+      secondaryMovementId: secondaryAct?.id ?? null,
+      emotionalIntent: `${openingExp.labelVi} -> ${peakExp.labelVi}`,
+      initialExpression: openingExp.enDirective,
+      trigger: sc.isIntro
+        ? "Choosing and introducing the outfit set naturally to a friend"
+        : `Noticing how the garment moves or fits during ${primaryAct.labelVi}`,
+      reaction: peakExp.enDirective,
+      peakExpression: peakExp.enDirective,
+      release: endingState,
+      gazeTarget,
+      gazeProgression: `${gazeTarget} -> overlapping with ${primaryAct.id}`,
+      primaryAction: sc.isIntro
+        ? params.isIntroArmBundle
+          ? "cradles the draped outfit bundle securely over one forearm (0 hangers) while her free arm sweeps gently outward to present the outfits"
+          : "rests one hand lightly on the A-frame rack garments while her free hand gestures warmly toward the outfits"
+        : primaryAct.enDirective,
+      supportingAction: secondaryAct?.enDirective,
+      handOccupancy,
+      bodyWeightShift,
+      physicalContinuity: hasBag
+        ? "Keep bag on the exact same arm/side across beats; never invent unlisted props"
+        : "Keep hands interacting only with real visible garment/hair; zero invented mirrors, phones, or props",
+      startFrameState,
+      endingState,
+    };
 
     prevAxis = primaryAct.axis;
     prevPeakMouth = peakExp.mouthTone;
@@ -1175,11 +1332,13 @@ export function assignCampaignChoreographyPlan(params: {
     assignments.push({
       sceneNumber: sc.sceneNumber,
       isIntro: sc.isIntro,
+      actingMode: effectiveActingMode,
       openingExpression: openingExp,
       peakExpression: peakExp,
       primaryAction: primaryAct,
       secondaryAction: secondaryAct,
       closingAction: closingAct,
+      actingPlan,
     });
   });
 
@@ -1201,47 +1360,57 @@ export function formatAssignedChoreographyPromptBlock(
   if (assignments.length === 0) return "";
   const isPaperDoll = templateId === "paper_doll_match_cut";
   const isHaulDetail = templateId === "indoor_haul_detail";
-  let lookCounter = 0;
+  const isRef40 = templateId === "doorway_walk_editorial";
+  const activeMode = assignments[0]?.actingMode ?? (templateId ? "template_clone" : "expressive_anti_ai");
 
   const rows = assignments.map((a) => {
+    const plan = a.actingPlan;
     const openHasSmile = SMILE_CUE_RE.test(a.openingExpression.enDirective);
     const peakHasSmile = SMILE_CUE_RE.test(a.peakExpression.enDirective);
-    // Prevent stacking two consecutive smile cues in the same short clip
+    // Avoid stacking two separate smiles in one short beat while preserving each expression's unique nuance
     const openingExprText =
       openHasSmile && peakHasSmile
-        ? "calm composed gaze with relaxed neutral lips (save the brief smile for the peak action only)"
+        ? `subtle observant poise (${plan?.gazeTarget || "checking garment fit"}) before the reaction builds`
         : a.openingExpression.enDirective;
-    const anySmile = openHasSmile || peakHasSmile;
+    const endingFallback =
+      plan?.endingState || "natural breath release and quiet composure carrying gentle momentum into the cut";
+    const weightFallback =
+      plan?.bodyWeightShift || "relaxed weight shift onto supporting leg";
+    const handFallback =
+      plan?.handOccupancy || "hands relaxed and asymmetric touching only visible garments";
 
     if (a.isIntro) {
       const introMotion =
         introStyle === "rack_touch"
-          ? "Wearing cozy home pajamas (bare face), one hand rests lightly on the hanging garments on the A-frame rack while ONLY the free arm lifts to waist/chest height and sweeps outward with relaxed fingers presenting the outfits"
-          : "Wearing cozy home pajamas (bare face), one forearm is dedicated to holding the draped outfit bundle (0 hangers, never touching hair) while ONLY the free arm bends to align with the bundle and sweeps outward to present the outfits";
-      return `- SC-0${a.sceneNumber} [INTRO — PAJAMA HOME LOOK + SINGLE-INTENT REVEAL]: ${introMotion} | Opening (${a.openingExpression.id}): ${openingExprText} -> Peak (${a.peakExpression.id}): ${a.peakExpression.enDirective}${anySmile ? " -> Release briefly back to relaxed neutral lips at settle" : ""}.`;
+          ? "Pajama home look (bare face): one hand rests lightly on A-frame rack garments while the free hand gestures naturally as if picking outfits"
+          : "Pajama home look (bare face): one forearm cradles the draped outfit bundle securely (0 hangers) while the free arm presents the outfits";
+      return `- SC-0${a.sceneNumber} [INTRO · ${a.openingExpression.id}->${a.peakExpression.id}]: ${introMotion} | Start: ${openingExprText} -> Reaction: ${a.peakExpression.enDirective} | End: ${endingFallback}.`;
     }
-    lookCounter += 1;
     const secStr = a.secondaryAction
-      ? ` | Supporting Action (${a.secondaryAction.id}): ${a.secondaryAction.enDirective}`
+      ? ` | Supporting (${a.secondaryAction.id}): ${a.secondaryAction.enDirective}`
       : "";
     if (isPaperDoll) {
-      const releaseClause = anySmile
-        ? "Release the brief smile naturally back to relaxed neutral lips and cheeks while settling to centered X=50% axis."
-        : "Smooth settle with relaxed neutral expression back to centered X=50% axis.";
-      return `- SC-0${a.sceneNumber}: [0.0-1.5s Opening] ${openingExprText} -> [1.5-2.8s Primary Action (${a.primaryAction.id})] ${a.primaryAction.enDirective} + ${a.peakExpression.enDirective} -> [2.8-4.0s Settle & Release] ${releaseClause}`;
+      return `- SC-0${a.sceneNumber} [${a.primaryAction.id} · ${a.openingExpression.id}->${a.peakExpression.id}]: Start-frame moment (${weightFallback}; ${openingExprText}) -> Overlapping Action & Reaction: ${a.primaryAction.enDirective} overlapping with ${a.peakExpression.enDirective} -> Ending: ${endingFallback} (stay centered on X=50% axis).`;
+    }
+    if (isRef40) {
+      return `- SC-0${a.sceneNumber} [REF-40 DOORWAY/PATH · ${a.primaryAction.id} · ${a.openingExpression.id}->${a.peakExpression.id}]: Entry gaze (${openingExprText}) -> Center Reveal (${a.primaryAction.enDirective} overlapping with ${a.peakExpression.enDirective}; ${handFallback}) -> Left Pivot Exit (${endingFallback}).`;
     }
     if (isHaulDetail) {
-      // 8s ref-41 clip preserves mandatory 3 beats: chic_stance -> turn_360_hair_flip -> step_in_detail
       const beat2Action = a.secondaryAction
         ? `${a.secondaryAction.enDirective} (${a.secondaryAction.id})`
-        : "controlled 180-360° turn with natural hair movement showing back fit";
-      return `- SC-0${a.sceneNumber} [8s · 3 REAL-TIME BEATS]: [0.0-2.8s Beat 1 Stance] ${openingExprText} + ${a.primaryAction.enDirective} (${a.primaryAction.id}) -> [2.8-5.6s Beat 2 Turn] ${beat2Action} -> [5.6-7.0s Beat 3 Step-In Detail] step closer into chest-to-thigh detail with ${a.peakExpression.enDirective} -> [7.0-8.0s Release] soften expression back to calm relaxed lips.`;
+        : "controlled 180-360° turn with natural hair and fabric inertia showing back fit";
+      return `- SC-0${a.sceneNumber} [8s · 3 REAL-TIME BEATS · ${a.primaryAction.id}]: Beat 1 Stance (${openingExprText} + ${a.primaryAction.enDirective}) -> Beat 2 Turn (${beat2Action}) -> Beat 3 Step-In Detail (${a.peakExpression.enDirective}) -> Ending (${endingFallback}).`;
     }
-    return `- SC-0${a.sceneNumber}: Opening (${a.openingExpression.id}): ${openingExprText} -> Primary Action (${a.primaryAction.id}): ${a.primaryAction.enDirective} -> Brief Peak (${a.peakExpression.id}): ${a.peakExpression.enDirective}${anySmile ? " -> Release smile back to relaxed neutral lips before cut" : ""}${secStr}.`;
+    return `- SC-0${a.sceneNumber} [${a.primaryAction.id} · ${a.openingExpression.id}->${a.peakExpression.id}]: Start (${openingExprText}; ${weightFallback}) -> Overlapping Action (${a.primaryAction.enDirective} + ${a.peakExpression.enDirective}) -> End (${endingFallback})${secStr}.`;
   });
 
-  return `=== ASSIGNED REAL-TIME EXPRESSION & ACTION PLAN (1 CLEAR INTENT PER SCENE) ===
-PRIORITY RULE: Every movement runs at crisp real-time 1.0x everyday human speed (NO slow-motion, NO robotic muscle scripting). Keep 1 clear physical intent per scene with motivated gaze, weight transfer before foot movement, and natural resting/settling when time remains.
-NATURAL SMILE & RELEASE RULE: Never stack two consecutive smile cues across adjacent beats or hold a smile for most of a clip. When a scene includes a smile, keep it brief (~0.8–1.2s) tied to a single action, then explicitly release back to calm relaxed lips before the clip ends (if Frame 1 starts smiling, ease gently out of it).
+  const modeNote =
+    activeMode === "template_clone"
+      ? "ACTING MODE = template_clone: Keep reference template cadence & structure faithfully while honoring each scene's subtle distinct gaze, free-hand gesture, weight shift, and reaction below."
+      : "ACTING MODE = expressive_anti_ai: Express each scene's distinct emotional intent, overlapping motion, and natural variety below while keeping physical continuity & framing intact.";
+
+  return `=== ASSIGNED REAL-TIME CHOREOGRAPHY & ACTING PLAN (OVERLAPPING HUMAN BEHAVIOR) ===
+- ${modeNote}
+- OVERLAPPING MOTION RULE: Never script mechanical sequential checklists ("stop -> smile -> fix hair -> freeze"). Overlap eyes, hands, weight shift, and fabric/hair inertia naturally; preserve each scene's unique emotional shade and ending state (do NOT force every scene into an identical smile or neutral freeze).
 ${rows.join("\n")}`;
 }

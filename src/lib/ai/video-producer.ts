@@ -2,9 +2,11 @@ import { generateObject } from "ai";
 import { z } from "zod";
 import {
   AI_MODELS,
+  buildAiSdkGoogleOptions,
   getGenAiClient,
   getGeminiApiKey,
-  getGoogleProvider,
+  getRecommendedMaxOutputTokens,
+  runCloudflareStructuredObject,
   runWithModelFallback,
 } from "./clients";
 import {
@@ -605,59 +607,17 @@ ${settingRuleNum}. CONSISTENT SETTING & LIGHTING (${params.backgroundLabel || sc
     } catch (err) {
       cloudflareError = err instanceof Error ? err.message : String(err);
       console.warn(
-        `[Agent04a-MasterTryOn] Cloudflare FLUX.2 failed (${cloudflareError.slice(0, 180)}), falling back to Gemini ${AI_MODELS.image}...`
+        `[Agent04a-MasterTryOn] Cloudflare FLUX.2 unavailable (${cloudflareError.slice(0, 180)}).`
       );
     }
   }
 
-  // 2) Fallback: Gemini Image (gemini-3.1-flash-image)
-  try {
-    const ai = getGenAiClient();
-    const response = await ai.models.generateContent({
-      model: AI_MODELS.image,
-      contents: [
-        {
-          role: "user",
-          parts: [
-            { text: prompt },
-            { inlineData: { data: kocBody.data, mimeType: kocBody.mimeType } },
-            { inlineData: { data: kocFace.data, mimeType: kocFace.mimeType } },
-            ...extraImgs.map((img) => ({
-              inlineData: { data: img.data, mimeType: img.mimeType },
-            })),
-            ...productImages.map((img) => ({
-              inlineData: { data: img.data, mimeType: img.mimeType },
-            })),
-            ...stylingRefs.map((ref) => ({
-              inlineData: { data: ref.media.data, mimeType: ref.media.mimeType },
-            })),
-            ...(bgImage
-              ? [{ inlineData: { data: bgImage.data, mimeType: bgImage.mimeType } }]
-              : []),
-          ],
-        },
-      ],
-      config: {
-        responseModalities: ["TEXT", "IMAGE"],
-      },
-    });
-
-    const { buffer, mimeType } = extractInlineImageFromGenAiResponse(response);
-    return uploadMediaBuffer({
-      buffer,
-      filename: "master-tryon.png",
-      folder: "tryon",
-      contentType: mimeType,
-    });
-  } catch (geminiErr) {
-    if (cloudflareError) {
-      const geminiMsg = geminiErr instanceof Error ? geminiErr.message : String(geminiErr);
-      throw new Error(
-        `Không thể tạo ảnh Master Try-on tự động (Cloudflare FLUX.2: ${cloudflareError}; Gemini fallback: ${geminiMsg.slice(0, 140)}). Bạn có thể Copy Prompt sang Google Flow / Whisk rồi Upload ảnh thủ công.`
-      );
-    }
-    throw geminiErr;
-  }
+  // Strictly Free Tier (A5): Do NOT fall back to paid Gemini Image API.
+  throw new Error(
+    cloudflareError
+      ? `${cloudflareError} — Hãy bấm "Copy Prompt Try-on" tạo ảnh miễn phí trên Google Flow / Whisk rồi bấm "Upload ảnh Try-on ngoài".`
+      : 'Tạo ảnh tự động đang tắt (CLOUDFLARE_IMAGE_ENABLED=false) để bảo vệ Free Tier 0đ. Hãy bấm "Copy Prompt Try-on" tạo ảnh miễn phí trên Google Flow / Whisk rồi bấm "Upload ảnh Try-on ngoài"!'
+  );
 }
 
 /**
@@ -691,7 +651,6 @@ export async function evaluateTryOnFidelity(params: {
   plannedOpeningMotion?: string | null;
   sceneFraming?: string | null;
 }): Promise<TryOnQaReport> {
-  const google = getGoogleProvider();
   const stylingItems = params.stylingItems ?? [];
   const hasStylingItems = stylingItems.length > 0;
 
@@ -795,43 +754,29 @@ ${effectiveStartingPose ? `- Tư thế khởi đầu dự kiến (plannedStartin
   + Đối chiếu TRỰC TIẾP vị trí & tư thế thực tế trong Ảnh 1 với "Hành động mở cảnh giây 0 trong timeline": nếu Ảnh 1 đã đứng sẵn giữa khung mà hành động 0s yêu cầu bước từ ngoài khung/cửa vào, đánh dấu openingMotionFit = "fail", readyForVideo = false và gợi ý chỉnh rõ trong suggestedMotionAdjustmentVi.`
       : "";
 
-  const { object } = await runWithModelFallback(
-    AI_MODELS.text,
-    (modelId, signal) =>
-      generateObject({
-        model: google(modelId),
-        maxRetries: 0,
-        abortSignal: signal,
-        schema: TryOnQaSchema,
-        messages: [
-          {
-            role: "user",
-            content: [
-              {
-                type: "text",
-                text: params.isIntroBundle
-                  ? `Bạn là hệ thống QA kiểm định chất lượng ảnh **Intro Mặt Mộc Lookbook** (Before biến hình).
+  const qaPromptText = params.isIntroBundle
+    ? `Bạn là hệ thống QA kiểm định chất lượng ảnh **Intro Mặt Mộc Lookbook** (Before biến hình).
 Hãy đối chiếu thật kỹ 3 ảnh sau:
 - Ảnh 1: Ảnh Intro KOC Xu (output cần chấm điểm)
 - Ảnh 2: Ảnh chân dung mặt mộc gốc KOC Xu (khóa cấu trúc xương mặt, mặt mộc tự nhiên & màu da thật)
 - Ảnh 3: ${isOutdoorCustomQa
-                    ? `Ảnh Bối cảnh ngoài trời / Look 1 Scene Anchor ("${qaBgLabel}" — khóa không gian, nền mặt đất, ánh sáng tự nhiên & góc máy)`
-                    : `Ảnh Phòng cố định / Look 1 Room Anchor (khóa góc máy, tường, sàn gỗ óc chó & ánh sáng)`
-                  }
+      ? `Ảnh Bối cảnh ngoài trời / Look 1 Scene Anchor ("${qaBgLabel}" — khóa không gian, nền mặt đất, ánh sáng tự nhiên & góc máy)`
+      : `Ảnh Phòng cố định / Look 1 Room Anchor (khóa góc máy, tường, sàn gỗ óc chó & ánh sáng)`
+    }
 
 Chấm điểm trung thực (0-100) cho 4 tiêu chí theo đúng chuẩn Intro Lookbook:
 1. kocIdentityMatch: Độ giống khuôn mặt mộc gốc KOC Xu (Ảnh 2), đúng mặt mộc tự nhiên không trang điểm đậm, màu da ấm hồng thật (không trắng bệch/mịn nhựa AI) và tỷ lệ đầu nhỏ ~7.5 đầu trên dáng 1m67/48kg.
 2. patternAndPrintMatch: KOC mặc đúng bộ đồ ngủ/pijama thoải mái + chồng quần áo vắt gọn trên cẳng tay hoặc giá treo chữ A tự nhiên, TUYỆT ĐỐI KHÔNG có móc treo bay lơ lửng, không lỗi bàn tay/ngón tay.
 3. silhouetteAndCutMatch: Dáng người mảnh mai tự nhiên 1m67/48kg, tư thế cánh tay/bàn tay và tỷ lệ cơ thể chuẩn giải phẫu, không đứng đơ kiểu tượng sáp.
 4. colorAccuracy: ${isOutdoorCustomQa
-                    ? `Khớp 100% bối cảnh ngoài trời/tùy chỉnh ("${qaBgLabel}"), cảnh quan, bề mặt nền, góc máy và ánh sáng tự nhiên của Ảnh 3 (Scene Anchor / Ảnh bối cảnh). TUYỆT ĐỐI KHÔNG đòi hỏi tường trắng hay sàn gỗ trong nhà.`
-                    : `Khớp 100% kiến trúc phòng khách, tường kem, sàn gỗ óc chó, góc máy và ánh sáng tự nhiên của Ảnh 3 (Room Anchor / Phòng cố định).`
-                  }
+      ? `Khớp 100% bối cảnh ngoài trời/tùy chỉnh ("${qaBgLabel}"), cảnh quan, bề mặt nền, góc máy và ánh sáng tự nhiên của Ảnh 3 (Scene Anchor / Ảnh bối cảnh). TUYỆT ĐỐI KHÔNG đòi hỏi tường trắng hay sàn gỗ trong nhà.`
+      : `Khớp 100% kiến trúc phòng khách, tường kem, sàn gỗ óc chó, góc máy và ánh sáng tự nhiên của Ảnh 3 (Room Anchor / Phòng cố định).`
+    }
 
 QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi nào ("reason" là chuỗi rỗng ""), điểm của tiêu chí đó PHẢI nằm trong khoảng 92–100 (tuyệt đối không chấm 80–88 khi không phát hiện sai lệch).
 Điền đầy đủ "criteriaDetails" gồm score, reason (tiếng Việt nếu score < 100, chuỗi rỗng nếu 100) và fixPrompt (tiếng Anh ngắn gọn KHÔNG ghi "Image 1/2/3").
 Nếu overallScore < 85 hoặc có lỗi, viết "fullFixedPrompt" tiếng Anh ngắn gọn sửa đúng các lỗi vừa phát hiện (không dùng "Image 1/2/3").${motionReadinessPromptBlock}`
-                  : `Bạn là hệ thống QA kiểm định chất lượng ảnh Try-on thời trang.
+    : `Bạn là hệ thống QA kiểm định chất lượng ảnh Try-on thời trang.
 Hãy đối chiếu thật khắt khe ${totalImages} ảnh sau:
 - Ảnh 1: Ảnh KOC mặc thử (Try-on output)
 - Ảnh 2: ${params.faceRefHasMakeup ? `Ảnh chân dung KOC gốc đã trang điểm đúng tone "${params.makeupPreset?.name || ""}" (khóa cấu trúc xương mặt & độ chuẩn makeup)` : "Ảnh chân dung KOC gốc (chỉ dùng khóa cấu trúc xương mặt & đường nét gốc)"}
@@ -845,37 +790,60 @@ ${getQaDefectRubricSkill(params.productCategory || "clothing", hasStylingItems)}
 Hãy chấm điểm trung thực (0-100) cho độ giống KOC (kocIdentityMatch), độ khớp họa tiết/đường may (patternAndPrintMatch), phom dáng (silhouetteAndCutMatch), màu sắc (colorAccuracy)${hasStylingItems ? ", và độ khớp đồ phối & phụ kiện (stylingAndAccessoriesMatch)" : ""}.
 QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi nào ("reason" là chuỗi rỗng ""), điểm của tiêu chí đó PHẢI nằm trong khoảng 92–100 (tuyệt đối không chấm 80–88 khi không phát hiện sai lệch).
 Điền đầy đủ "criteriaDetails" gồm score, reason (tiếng Việt nếu score < 100, chuỗi rỗng nếu 100) và fixPrompt (tiếng Anh ngắn gọn để ghép thẳng vào prompt tạo lại nếu score < 100, chuỗi rỗng nếu 100 — KHÔNG ghi "Image 1/2/3").
-ĐẶC BIỆT (Cách 1 — Full Fixed Prompt): Nếu overallScore < 85 hoặc có lỗi, hãy viết "fullFixedPrompt" là một prompt tiếng Anh ĐẦY ĐỦ, hoàn chỉnh, copy dán thẳng vào Google Flow / Whisk cùng KOC Face Lock Reference + Original Outfit Reference để tạo lại từ đầu (KHÔNG dùng ảnh Try-on lỗi làm tham chiếu, KHÔNG ghi "Image 1/2/3"), khóa chặt Product Lock ("${stripWardrobePositionTag(params.productAnalysis.englishProductLockPrompt)}")${params.makeupPreset ? `, giữ nguyên Makeup "${params.makeupPreset.name}" (${params.makeupPreset.englishDirective})` : ""}${params.hairPreset ? `, giữ nguyên Kiểu tóc "${params.hairPreset.name}" (${params.hairPreset.englishDirective})` : ""} và nhấn mạnh sửa chính xác từng lỗi vừa phát hiện.${bodyQaPromptBlock}${motionReadinessPromptBlock}`,
-              },
+ĐẶC BIỆT (Cách 1 — Full Fixed Prompt): Nếu overallScore < 85 hoặc có lỗi, hãy viết "fullFixedPrompt" là một prompt tiếng Anh ĐẦY ĐỦ, hoàn chỉnh, copy dán thẳng vào Google Flow / Whisk cùng KOC Face Lock Reference + Original Outfit Reference để tạo lại từ đầu (KHÔNG dùng ảnh Try-on lỗi làm tham chiếu, KHÔNG ghi "Image 1/2/3"), khóa chặt Product Lock ("${stripWardrobePositionTag(params.productAnalysis.englishProductLockPrompt)}")${params.makeupPreset ? `, giữ nguyên Makeup "${params.makeupPreset.name}" (${params.makeupPreset.englishDirective})` : ""}${params.hairPreset ? `, giữ nguyên Kiểu tóc "${params.hairPreset.name}" (${params.hairPreset.englishDirective})` : ""} và nhấn mạnh sửa chính xác từng lỗi vừa phát hiện.${bodyQaPromptBlock}${motionReadinessPromptBlock}`;
+
+  const qaImagesForCf: Array<{ mimeType: string; base64: string }> = [
+    { mimeType: tryOnImg.mimeType, base64: tryOnImg.data },
+    { mimeType: kocFace.mimeType, base64: kocFace.data },
+    { mimeType: productImg.mimeType, base64: productImg.data },
+    ...(kocFullBody ? [{ mimeType: kocFullBody.mimeType, base64: kocFullBody.data }] : []),
+    ...stylingRefs.map((ref) => ({ mimeType: ref.media.mimeType, base64: ref.media.data })),
+  ];
+
+  const { object } = await runWithModelFallback(
+    AI_MODELS.deep,
+    (modelId, signal, googleProvider) =>
+      generateObject({
+        model: googleProvider(modelId),
+        maxRetries: 0,
+        maxTokens: getRecommendedMaxOutputTokens("deep"),
+        providerOptions: buildAiSdkGoogleOptions(modelId, "deep"),
+        abortSignal: signal,
+        schema: TryOnQaSchema,
+        messages: [
+          {
+            role: "user",
+            content: [
               {
-                type: "image",
-                image: `data:${tryOnImg.mimeType};base64,${tryOnImg.data}`,
+                type: "text",
+                text: qaPromptText,
               },
-              {
-                type: "image",
-                image: `data:${kocFace.mimeType};base64,${kocFace.data}`,
-              },
-              {
-                type: "image",
-                image: `data:${productImg.mimeType};base64,${productImg.data}`,
-              },
-              ...(kocFullBody
-                ? [
-                    {
-                      type: "image" as const,
-                      image: `data:${kocFullBody.mimeType};base64,${kocFullBody.data}`,
-                    },
-                  ]
-                : []),
-              ...stylingRefs.map((ref) => ({
+              ...qaImagesForCf.map((img) => ({
                 type: "image" as const,
-                image: `data:${ref.media.mimeType};base64,${ref.media.data}`,
+                image: `data:${img.mimeType};base64,${img.base64}`,
               })),
             ],
           },
         ],
       }),
-    { label: "Agent04b-VisionQA", perModelTimeoutMs: 18_000, totalBudgetMs: 45_000 }
+    {
+      label: "Agent04b-VisionQA",
+      agentId: "image_qa",
+      perModelTimeoutMs: 18_000,
+      totalBudgetMs: 45_000,
+      modalities: ["text", "image"],
+      imageCount: qaImagesForCf.length,
+      cloudflareFallback: (cfModelId, signal) =>
+        runCloudflareStructuredObject({
+          modelId: cfModelId,
+          schema: TryOnQaSchema,
+          prompt: qaPromptText,
+          images: qaImagesForCf,
+          maxOutputTokens: getRecommendedMaxOutputTokens("deep"),
+          signal,
+          label: "Agent04b-VisionQA",
+        }),
+    }
   );
 
   const normalizedDetails: TryOnQaCriteriaDetails = {
@@ -1054,15 +1022,25 @@ export async function generateSceneAngleImage(params: {
         : Promise.resolve(null),
     ]);
 
+  const sceneActingPlan = params.scene.actingPlan ?? null;
   const focusStr = params.scene.productFocus?.length
     ? `\n- Highlighted Product Focus for this shot: ${params.scene.productFocus.join(", ")}`
     : "";
-  const expressionStr = params.scene.expressionAndGaze?.trim()
-    ? `\n- Expression & Eye Gaze: ${params.scene.expressionAndGaze.trim()}`
+  const stillExpressionText =
+    sceneActingPlan?.initialExpression?.trim() ||
+    params.scene.expressionAndGaze?.trim() ||
+    "";
+  const expressionStr = stillExpressionText
+    ? `\n- Expression & Eye Gaze (Single Capture Moment): ${extractSingleMomentExpressionForStill(stillExpressionText)}`
     : "";
   const microActionsStr = params.scene.microActions?.length
     ? `\n- Authentic Micro-Actions / Hand Placement: ${params.scene.microActions.join("; ")}`
     : "";
+  const startFrameReadinessLine = sceneActingPlan?.startFrameState
+    ? `\n- Start-Frame Resumable Moment: ${sceneActingPlan.startFrameState}${sceneActingPlan.handOccupancy ? ` | Hands: ${sceneActingPlan.handOccupancy}` : ""} (grounded contact shadows, natural framing space for opening motion, hands holding only visible props).`
+    : params.scene.motionPlan?.startingPose
+      ? `\n- Start-Frame Motion Readiness: ${params.scene.motionPlan.startingPose} (grounded feet with contact shadows, clear space for opening movement, hands matching real visible props only).`
+      : "";
   const stylingLockStr =
     stylingItems.length > 0
       ? `\n- PAIRED STYLING LOCK (100% CONTINUITY — KEEP IDENTICAL TO MASTER TRY-ON):\n${buildStylingLockLines(stylingItems).join("\n")}\n  Do NOT change any accessory/shoe/bag/inner-top color or shape when changing camera angle.`
@@ -1111,7 +1089,7 @@ NON-NEGOTIABLE RULES:
    - Dress KOC Xu ONLY in the exact outfit from Reference 3: ${cleanProductLock}.
    - Preserve exact colors, prints, lace density, 3D floral appliqués, ruffle tiers, seams, buttons, neckline, sleeve/strap shape, hemline length, sock ruffles/bows, shoes, bags, AND every visible hair accessory (hair clips, bows, floral pins, headbands) & jewelry piece (rings, necklaces, earrings, bracelets) with ZERO bleed from any other Look.
 3. NATURAL CANDID POSE & LIVELY EXPRESSION (ANTI-STIFFNESS):
-   - Keep her 100% identical facial features from Reference 1, while posing her NATURALLY & EFFORTLESSLY (DO NOT copy a stiff straight-on passport/mannequin stance or blank deadpan stare): relaxed contrapposto weight shift (one foot slightly forward, soft asymmetric shoulders), natural hand placement (lightly resting on hip/pocket/bag strap/skirt hem or tucking hair), ${params.scene.expressionAndGaze?.trim() ? "and express THIS scene's exact Expression & Eye Gaze below (NEVER force a generic identical smile across all Looks)" : "subtle ±5° head tilt, bright lively eyes, and a warm genuine smile"}.
+   - Keep her 100% identical facial features from Reference 1, while posing her NATURALLY at a resumable candid moment (DO NOT copy a stiff straight-on passport/mannequin stance or identical completed smile): ${sceneActingPlan?.bodyWeightShift || "relaxed contrapposto weight shift (one foot slightly forward, soft asymmetric shoulders)"}, natural asymmetric hand placement (${sceneActingPlan?.handOccupancy || "hands relaxed and asymmetric, touching only real visible garments/accessories"}), ${stillExpressionText ? "and express THIS scene's exact initial Expression & Eye Gaze below (NEVER force a generic identical smile across all Looks)" : "calm lively eyes and unforced natural poise"}.
    - Framing: ${params.scene.shotType}. Camera: ${params.scene.cameraMovement}.
    - ${buildCameraFramingDirective({
      isOutdoorCustom: isOutdoorCustomLookbook,
@@ -1119,7 +1097,7 @@ NON-NEGOTIABLE RULES:
      cameraMovement: params.scene.cameraMovement,
      resolvedBg: resolvedOutdoorBgLabel,
    })}
-   - Pose & Action: ${params.scene.actionDescription}${params.scene.expressionAndGaze ? `\n   - Expression (Single Capture Moment): ${extractSingleMomentExpressionForStill(params.scene.expressionAndGaze)}` : ""}${microActionsStr}${params.scene.motionPlan?.startingPose ? `\n   - Start-Frame Motion Readiness: ${params.scene.motionPlan.startingPose} (grounded feet with contact shadows, clear space for intended motion, hands matching real visible props only).` : ""}
+   - Pose & Action: ${params.scene.actionDescription}${stillExpressionText ? `\n   - Expression (Single Capture Moment): ${extractSingleMomentExpressionForStill(stillExpressionText)}` : ""}${microActionsStr}${startFrameReadinessLine}
 4. LOCK ${isOutdoorCustomLookbook ? "OUTDOOR / CUSTOM ENVIRONMENT" : "ROOM"} & LIGHTING 100%:
    - ${isOutdoorCustomLookbook
       ? `Place Xu naturally inside the EXACT outdoor/custom environment from Reference 4 ("${resolvedOutdoorBgLabel}" — identical scenery, ground surface, camera distance, depth of field, and natural ambient daylight with grounded contact shadows; do NOT replace with indoor apartment walls or dark walnut wood flooring).`
@@ -1137,7 +1115,7 @@ MANDATORY POSE & FRAMING CHANGE (CRITICAL — DO NOT DUPLICATE MASTER TRY-ON):
 - This keyframe MUST show a CLEARLY DIFFERENT body pose, camera distance/framing, angle, and facial expression compared to Image 1 (Master Try-on).
 - Target Shot Type & Framing: ${params.scene.shotType}
 - Camera Angle / Movement Intent: ${params.scene.cameraMovement}
-- Scene Action & Starting Pose: ${params.scene.actionDescription}${expressionStr}${microActionsStr}${params.scene.motionPlan?.startingPose ? `\n- Start-Frame Motion Readiness: ${params.scene.motionPlan.startingPose} (grounded feet with contact shadows, clear space for opening movement).` : ""}
+- Scene Action & Starting Pose: ${params.scene.actionDescription}${expressionStr}${microActionsStr}${startFrameReadinessLine}
 
 SCENE VISUAL DIRECTION (Scene ${params.scene.sceneNumber} — ${params.scene.title}):
 ${params.scene.imagePrompt}
@@ -1244,86 +1222,17 @@ STRICT IDENTITY & GARMENT LOCKS:
     } catch (err) {
       cloudflareError = err instanceof Error ? err.message : String(err);
       console.warn(
-        `[Agent04c-SC${params.scene.sceneNumber}] Cloudflare FLUX.2 failed (${cloudflareError.slice(0, 180)}), falling back to Gemini ${AI_MODELS.image}...`
+        `[Agent04c-SC${params.scene.sceneNumber}] Cloudflare FLUX.2 unavailable (${cloudflareError.slice(0, 180)}).`
       );
     }
   }
 
-  // 2) Fallback: Gemini Image (gemini-3.1-flash-image)
-  try {
-    const ai = getGenAiClient();
-    const geminiParts = params.lookbookBodyUrl
-      ? [
-        { text: prompt },
-        { inlineData: { data: kocFace.data, mimeType: kocFace.mimeType } },
-        ...extraImgs.map((img) => ({
-          inlineData: { data: img.data, mimeType: img.mimeType },
-        })),
-        {
-          inlineData: {
-            data: productImg.data,
-            mimeType: productImg.mimeType,
-          },
-        },
-        {
-          inlineData: {
-            data: masterTryOn.data,
-            mimeType: masterTryOn.mimeType,
-          },
-        },
-      ]
-      : [
-        { text: prompt },
-        {
-          inlineData: {
-            data: masterTryOn.data,
-            mimeType: masterTryOn.mimeType,
-          },
-        },
-        { inlineData: { data: kocFace.data, mimeType: kocFace.mimeType } },
-        ...extraImgs.map((img) => ({
-          inlineData: { data: img.data, mimeType: img.mimeType },
-        })),
-        {
-          inlineData: {
-            data: productImg.data,
-            mimeType: productImg.mimeType,
-          },
-        },
-        ...(bgImage
-          ? [{ inlineData: { data: bgImage.data, mimeType: bgImage.mimeType } }]
-          : []),
-      ];
-
-    const response = await ai.models.generateContent({
-      model: AI_MODELS.image,
-      contents: [
-        {
-          role: "user",
-          parts: geminiParts,
-        },
-      ],
-      config: {
-        responseModalities: ["TEXT", "IMAGE"],
-      },
-    });
-
-    const { buffer, mimeType } = extractInlineImageFromGenAiResponse(response);
-    return uploadMediaBuffer({
-      buffer,
-      filename: `scene-${params.scene.sceneNumber}.png`,
-      folder: "angles",
-      contentType: mimeType,
-    });
-  } catch (geminiErr) {
-    if (cloudflareError) {
-      const geminiMsg = geminiErr instanceof Error ? geminiErr.message : String(geminiErr);
-      throw new Error(
-        `Không thể tạo ảnh cảnh #${params.scene.sceneNumber} tự động (Cloudflare FLUX.2: ${cloudflareError}; Gemini fallback: ${geminiMsg.slice(0, 140)}). Bạn có thể Copy Prompt sang Google Flow / Whisk rồi Upload ảnh thủ công.`
-      );
-    }
-    throw geminiErr;
-  }
+  // Strictly Free Tier (A5): Do NOT fall back to paid Gemini Image API.
+  throw new Error(
+    cloudflareError
+      ? `${cloudflareError} — Hãy bấm "Copy Prompt" tạo ảnh miễn phí trên Google Flow / Whisk rồi Upload ảnh cho cảnh này.`
+      : 'Tạo ảnh tự động đang tắt (CLOUDFLARE_IMAGE_ENABLED=false) để bảo vệ Free Tier 0đ. Hãy bấm "Copy Prompt" tạo ảnh miễn phí trên Google Flow / Whisk rồi Upload ảnh cho cảnh này!'
+  );
 }
 
 /**

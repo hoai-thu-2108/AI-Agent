@@ -1,35 +1,131 @@
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { GoogleGenAI } from "@google/genai";
+import {
+  AGENT_ROUTING_POLICIES,
+  TASK_TIER_CHAINS,
+  buildAiSdkGoogleOptions,
+  buildGenAiThinkingConfig,
+  classifyGeminiErrorDetailed,
+  getAgentRoutingPolicy,
+  getEffectiveGeminiChain,
+  getGeminiQuotaSnapshot,
+  getModelSpec,
+  getNextPacificMidnightMs,
+  getRecentGeminiLogs,
+  getRecommendedMaxOutputTokens,
+  isDeepStrictQualityEnabled,
+  isLiteModelId,
+  lockProjectModelUntilPtMidnight,
+  markModelGlobalCooldown,
+  markProjectModelCooldown,
+  recordGeminiExecutionLog,
+  recordModelTimeoutAndCheckCooldown,
+  reserveGeminiSlot,
+  resolveProjectIdForKeyAlias,
+  type AgentPriority,
+  type AiAgentId,
+  type AiInputModality,
+  type GeminiAttemptTrace,
+  type GeminiKeyAlias,
+  type GeminiTaskTier,
+} from "./gemini-registry";
+import {
+  getCloudflareNeuronSnapshot,
+  isCloudflareModelEligible,
+  runCloudflareStructuredObject,
+  runCloudflareText,
+  runCloudflareTextOrVision,
+} from "./cloudflare-ai";
+
+export {
+  AGENT_ROUTING_POLICIES,
+  TASK_TIER_CHAINS,
+  buildAiSdkGoogleOptions,
+  buildGenAiThinkingConfig,
+  getAgentRoutingPolicy,
+  getCloudflareNeuronSnapshot,
+  getGeminiQuotaSnapshot,
+  getRecentGeminiLogs,
+  getRecommendedMaxOutputTokens,
+  isDeepStrictQualityEnabled,
+  runCloudflareStructuredObject,
+  runCloudflareText,
+  runCloudflareTextOrVision,
+  type AgentPriority,
+  type AiAgentId,
+  type AiInputModality,
+  type GeminiKeyAlias,
+  type GeminiTaskTier,
+};
 
 export type GeminiKeySlot = "primary" | "creative" | "editor";
 
+export interface GeminiKeyEntry {
+  alias: GeminiKeyAlias;
+  apiKey: string;
+  projectId: string;
+  isProjectMapped: boolean;
+}
+
+const CANONICAL_KEY_ORDER: GeminiKeyAlias[] = ["K1", "K2", "K3", "K4"];
+
+function readRawAliasKeys(): Record<GeminiKeyAlias, string> {
+  return {
+    K1:
+      process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() ||
+      process.env.GEMINI_API_KEY?.trim() ||
+      "",
+    K2: process.env.GEMINI_BACKUP_API_KEY_1?.trim() || "",
+    K3: process.env.GEMINI_BACKUP_API_KEY_2?.trim() || "",
+    K4: process.env.GEMINI_EDITOR_API_KEY?.trim() || "",
+  };
+}
+
 /**
- * Returns an ordered, deduplicated Gemini API key pool tailored to each agent slot
- * so Agents 01–06 spread traffic across all 4 keys and automatically rotate on 429/503.
+ * Resolves ordered, deduplicated Gemini API key entries using Key Affinity:
+ * preferredKey first, followed by K1 -> K2 -> K3 -> K4 (skipping already-checked keys).
+ * Never exposes or logs raw API key strings.
  */
-export function getGeminiKeyPool(slot: GeminiKeySlot = "primary"): string[] {
-  const primary =
-    process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() ||
-    process.env.GEMINI_API_KEY?.trim() ||
-    "";
-  const editor = process.env.GEMINI_EDITOR_API_KEY?.trim() || "";
-  const backup1 = process.env.GEMINI_BACKUP_API_KEY_1?.trim() || "";
-  const backup2 = process.env.GEMINI_BACKUP_API_KEY_2?.trim() || "";
+export function getOrderedGeminiKeyEntries(opts?: {
+  slot?: GeminiKeySlot;
+  preferredKey?: GeminiKeyAlias;
+  allowedKeys?: GeminiKeyAlias[];
+}): GeminiKeyEntry[] {
+  const rawMap = readRawAliasKeys();
+  const allowedSet = new Set<GeminiKeyAlias>(opts?.allowedKeys ?? CANONICAL_KEY_ORDER);
 
-  const ordered =
-    slot === "editor"
-      ? [editor, backup2, backup1, primary]
-      : slot === "creative"
-        ? [backup1, primary, backup2, editor]
-        : [primary, backup1, backup2, editor];
+  const slotPreferred: GeminiKeyAlias =
+    opts?.preferredKey ??
+    (opts?.slot === "editor" ? "K4" : opts?.slot === "creative" ? "K2" : "K1");
 
-  const pool = Array.from(new Set(ordered.filter(Boolean)));
-  if (pool.length === 0) {
+  const order: GeminiKeyAlias[] = [];
+  if (allowedSet.has(slotPreferred)) order.push(slotPreferred);
+  for (const alias of CANONICAL_KEY_ORDER) {
+    if (allowedSet.has(alias) && !order.includes(alias)) {
+      order.push(alias);
+    }
+  }
+
+  const seenRawKeys = new Set<string>();
+  const entries: GeminiKeyEntry[] = [];
+  for (const alias of order) {
+    const apiKey = rawMap[alias];
+    if (!apiKey || seenRawKeys.has(apiKey)) continue;
+    seenRawKeys.add(apiKey);
+    const { projectId, isMapped } = resolveProjectIdForKeyAlias(alias);
+    entries.push({ alias, apiKey, projectId, isProjectMapped: isMapped });
+  }
+
+  if (entries.length === 0) {
     throw new Error(
       "Thiếu biến môi trường GOOGLE_GENERATIVE_AI_API_KEY. Hãy lấy key miễn phí tại Google AI Studio và thêm vào .env.local hoặc Vercel Settings."
     );
   }
-  return pool;
+  return entries;
+}
+
+export function getGeminiKeyPool(slot: GeminiKeySlot = "primary"): string[] {
+  return getOrderedGeminiKeyEntries({ slot }).map((e) => e.apiKey);
 }
 
 export function getGeminiApiKey(): string {
@@ -59,76 +155,39 @@ export function getEditorGenAiClient(apiKeyOverride?: string) {
 }
 
 /**
- * Runs a Gemini task across both the API key pool (for the given agent slot) and
- * the model fallback chain. Rotates keys first on 429/quota/503 before downgrading models.
+ * Exact API-verified Free Tier model defaults (zero billing, zero paid-only models).
  */
-export async function runWithKeyAndModelFallback<T>(
-  slot: GeminiKeySlot,
-  primaryModel: string,
-  task: (client: GoogleGenAI, modelId: string, signal: AbortSignal) => Promise<T>,
-  options?: {
-    perModelTimeoutMs?: number;
-    fallbacks?: string[];
-    label?: string;
-  }
-): Promise<T> {
-  const keys = getGeminiKeyPool(slot);
-  const models = Array.from(
-    new Set([primaryModel, ...(options?.fallbacks ?? getTextFallbackModels())])
-  );
-  const perModelTimeoutMs = options?.perModelTimeoutMs ?? 20_000;
-  const label = options?.label ?? `AI-${slot}`;
-
-  let lastError: unknown = null;
-
-  for (let mIdx = 0; mIdx < models.length; mIdx++) {
-    const modelId = models[mIdx];
-    for (let kIdx = 0; kIdx < keys.length; kIdx++) {
-      const apiKey = keys[kIdx];
-      try {
-        const client = new GoogleGenAI({ apiKey });
-        return await task(client, modelId, AbortSignal.timeout(perModelTimeoutMs));
-      } catch (error) {
-        lastError = error;
-        const hasMoreAttempts = kIdx < keys.length - 1 || mIdx < models.length - 1;
-        if (!hasMoreAttempts || !isFallbackableAiError(error)) {
-          throw error;
-        }
-        console.warn(
-          `[${label}] Key#${kIdx + 1} / "${modelId}" unavailable (${getErrorMessage(error).slice(0, 120)}). Rotating...`
-        );
-      }
-    }
-  }
-
-  throw lastError instanceof Error
-    ? lastError
-    : new Error("Tất cả key và model Gemini dự phòng đều đang bận. Vui lòng thử lại sau.");
-}
-
 export const AI_MODELS = {
-  text: process.env.GEMINI_TEXT_MODEL || "gemini-3.5-flash",
-  creative: process.env.GEMINI_CREATIVE_MODEL || "gemini-3.5-flash",
+  deep: process.env.GEMINI_DEEP_MODEL || "gemini-4-hydrogen",
+  creative:
+    process.env.GEMINI_CREATIVE_MODEL ||
+    process.env.GEMINI_DEEP_MODEL ||
+    "gemini-4-hydrogen",
+  standard: process.env.GEMINI_STANDARD_MODEL || "gemini-3.8-flash",
+  text:
+    process.env.GEMINI_TEXT_MODEL ||
+    process.env.GEMINI_STANDARD_MODEL ||
+    "gemini-3.8-flash",
+  lite: process.env.GEMINI_LITE_MODEL || "gemini-3.5-flash-lite",
   image: process.env.GEMINI_IMAGE_MODEL || "gemini-3.1-flash-image",
   veo: process.env.VEO_MODEL || "veo-3.0-generate-001",
 };
 
-const DEFAULT_TEXT_FALLBACKS = [
-  "gemini-3-flash-preview",
-  "gemini-3.5-flash-lite",
-  "gemini-flash-lite-latest",
-];
-
-export function getTextFallbackModels(): string[] {
+export function getTextFallbackModels(
+  tier?: GeminiTaskTier,
+  strictQuality?: boolean
+): string[] {
   const custom = process.env.GEMINI_FALLBACK_MODELS;
-  if (custom) {
-    const parsed = custom
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (parsed.length > 0) return parsed;
-  }
-  return DEFAULT_TEXT_FALLBACKS;
+  const customList = custom
+    ? custom
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : undefined;
+  return getEffectiveGeminiChain(tier ?? "standard", {
+    strictQuality,
+    customFallbacks: customList,
+  });
 }
 
 function getErrorMessage(error: unknown): string {
@@ -140,82 +199,498 @@ function getErrorMessage(error: unknown): string {
   return String(error);
 }
 
-function isFallbackableAiError(error: unknown): boolean {
-  const msg = getErrorMessage(error).toLowerCase();
-  return (
-    msg.includes("high demand") ||
-    msg.includes("overloaded") ||
-    msg.includes("unavailable") ||
-    msg.includes("503") ||
-    msg.includes("502") ||
-    msg.includes("500") ||
-    msg.includes("429") ||
-    msg.includes("404") ||
-    msg.includes("not found") ||
-    msg.includes("no longer available") ||
-    msg.includes("resource_exhausted") ||
-    msg.includes("rate limit") ||
-    msg.includes("quota") ||
-    msg.includes("timeout") ||
-    msg.includes("timed out") ||
-    msg.includes("abort")
+function resolveCandidateModels(params: {
+  primaryModel: string;
+  tier: GeminiTaskTier;
+  strictQuality: boolean;
+  explicitFallbacks?: string[];
+}): string[] {
+  const fallbacks =
+    params.explicitFallbacks ??
+    getTextFallbackModels(params.tier, params.strictQuality);
+  const raw = Array.from(new Set([params.primaryModel, ...fallbacks]));
+  // Enforce Strict Quality at every selection boundary (A2 #2 & A3 #7)
+  if (params.tier === "deep" && params.strictQuality) {
+    return raw.filter((id) => !isLiteModelId(id));
+  }
+  return raw;
+}
+
+function buildExhaustionError(params: {
+  lastError: unknown;
+  tier: GeminiTaskTier;
+  strictQuality: boolean;
+  attempts: GeminiAttemptTrace[];
+}): Error {
+  const anyRpdLocked = params.attempts.some(
+    (a) =>
+      a.reason?.includes("rpd_locked") ||
+      a.reason?.includes("quota_rpd") ||
+      a.reason?.includes("rpd_limit")
+  );
+  if (params.tier === "deep" && params.strictQuality) {
+    const resetIso = new Date(getNextPacificMidnightMs()).toLocaleTimeString("vi-VN", {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: "Asia/Ho_Chi_Minh",
+    });
+    return new Error(
+      anyRpdLocked
+        ? `Các model Deep (Gemini 4 Hydrogen → 3.8/3.6/3 Flash) đã hết quota Free Tier trong ngày (reset lúc 00:00 Pacific Time ≈ ${resetIso} giờ VN). Hệ thống đang bật Strict Quality nên không tự hạ xuống Flash Lite.`
+        : `Các model Deep (Strict Quality) đều đang quá tải hoặc chạm giới hạn tạm thời. Vui lòng thử lại sau ít phút (hệ thống không tự hạ xuống Flash Lite để bảo toàn chất lượng).`
+    );
+  }
+  if (params.lastError instanceof Error) {
+    return params.lastError;
+  }
+  return new Error(
+    "Tất cả key và model Gemini Free Tier dự phòng đều đang bận hoặc hết quota tạm thời. Vui lòng thử lại sau ít giây."
   );
 }
 
+export interface HybridFallbackOptions<T = unknown> {
+  agentId?: AiAgentId;
+  tier?: GeminiTaskTier;
+  priority?: AgentPriority;
+  strictQuality?: boolean;
+  slot?: GeminiKeySlot;
+  perModelTimeoutMs?: number;
+  totalBudgetMs?: number;
+  fallbacks?: string[];
+  label?: string;
+  estimatedTokens?: number;
+  modalities?: AiInputModality[];
+  imageCount?: number;
+  /** Optional controlled Cloudflare Workers AI fallback executor (OFF by default unless ENV flags & allowlist enable it) */
+  cloudflareFallback?: (cfModelId: string, signal: AbortSignal) => Promise<T>;
+}
+
 /**
- * Runs a Gemini text/vision/object task with automatic model fallback on
- * transient overload (503 high demand), rate-limit (429), timeout, or 404.
- * Uses fail-fast `maxRetries: 0` at call sites so total latency stays well
- * within Vercel Hobby's 60s function limit.
+ * Shared Hybrid Priority Router core (A2–A5):
+ * - Model First -> Key Affinity -> Skip same-project exhausted buckets
+ * - Synchronous Priority + In-flight Reservation before await
+ * - Granular 429/404/Timeout handling (no global cooldown on 1 single timeout)
+ * - Strict Quality guard (Deep Strict stops at gemini-3-flash-preview)
+ * - Optional controlled Cloudflare Workers AI cross-provider fallback under shared deadline & Neuron Guard
+ */
+async function executeHybridRouting<T>(params: {
+  primaryModel: string;
+  options?: HybridFallbackOptions<T>;
+  defaultSlot: GeminiKeySlot;
+  invokeGemini: (
+    entry: GeminiKeyEntry,
+    modelId: string,
+    signal: AbortSignal
+  ) => Promise<T>;
+}): Promise<T> {
+  const opts = params.options;
+  const policy = getAgentRoutingPolicy(opts?.agentId);
+  const tier: GeminiTaskTier =
+    opts?.tier ??
+    (opts?.agentId
+      ? policy.tier
+      : params.primaryModel === AI_MODELS.deep || params.primaryModel === AI_MODELS.creative
+        ? "deep"
+        : params.primaryModel === AI_MODELS.lite || isLiteModelId(params.primaryModel)
+          ? "lite"
+          : "standard");
+  const priority: AgentPriority = opts?.priority ?? policy.priority;
+  const strictQuality: boolean =
+    tier === "deep"
+      ? isDeepStrictQualityEnabled(opts?.strictQuality)
+      : Boolean(opts?.strictQuality);
+
+  const keyEntries = getOrderedGeminiKeyEntries({
+    slot: opts?.slot ?? params.defaultSlot,
+    preferredKey: opts?.agentId ? policy.preferredKey : undefined,
+    allowedKeys: opts?.agentId ? policy.allowedKeys : undefined,
+  });
+
+  const models = resolveCandidateModels({
+    primaryModel: params.primaryModel,
+    tier,
+    strictQuality,
+    explicitFallbacks: opts?.fallbacks,
+  });
+
+  // Hard total deadline strictly capped at 45,000ms (A6 — safely under Vercel Hobby's 60s limit)
+  const totalBudgetMs = Math.min(opts?.totalBudgetMs ?? 45_000, 45_000);
+  const deadline = Date.now() + totalBudgetMs;
+  const startTime = Date.now();
+  const label = opts?.label ?? (opts?.agentId ? `Agent:${opts.agentId}` : "AI");
+  const estimatedTokens = opts?.estimatedTokens ?? 2_000;
+  const modalities = opts?.modalities ?? policy.modalities;
+  const imageCount = opts?.imageCount ?? 0;
+
+  const attempts: GeminiAttemptTrace[] = [];
+  let lastError: unknown = null;
+
+  // Build effective cross-provider execution plan from policy.experimentalProviderOrder (A2 & A5).
+  // When Cloudflare flags are OFF (default) or callback is absent, CF steps are skipped in 0ms -> pure Gemini.
+  const canConsiderCloudflare = Boolean(
+    opts?.cloudflareFallback && policy.allowCloudflareForMedia
+  );
+
+  // Pre-check which Cloudflare steps are actually eligible right now so we can reserve
+  // deadline headroom (12s) for trailing CF steps and never let Gemini starve Cloudflare.
+  const providerOrder = policy.experimentalProviderOrder.length
+    ? policy.experimentalProviderOrder
+    : [{ provider: "gemini" as const }];
+
+  const eligibleCfIndices = new Set<number>();
+  if (canConsiderCloudflare) {
+    providerOrder.forEach((step, idx) => {
+      if (step.provider === "cloudflare") {
+        const check = isCloudflareModelEligible({
+          modelId: step.modelId,
+          agentId: policy.agentId,
+          strictQuality,
+          isDeepTier: tier === "deep",
+          modalities,
+          imageCount,
+        });
+        if (check.eligible) {
+          eligibleCfIndices.add(idx);
+        } else {
+          attempts.push({
+            provider: "cloudflare",
+            modelId: step.modelId,
+            keyAlias: "CF",
+            status: "skipped_quota",
+            latencyMs: 0,
+            reason: check.reason,
+          });
+        }
+      }
+    });
+  }
+
+  for (let stepIdx = 0; stepIdx < providerOrder.length; stepIdx++) {
+    const step = providerOrder[stepIdx];
+
+    if (step.provider === "cloudflare") {
+      if (!canConsiderCloudflare || !opts?.cloudflareFallback || !eligibleCfIndices.has(stepIdx)) {
+        continue;
+      }
+      const remainingMs = deadline - Date.now();
+      if (remainingMs < 3_500) break;
+
+      const cfStart = Date.now();
+      try {
+        const res = await opts.cloudflareFallback(
+          step.modelId,
+          AbortSignal.timeout(Math.min(18_000, remainingMs))
+        );
+        attempts.push({
+          provider: "cloudflare",
+          modelId: step.modelId,
+          keyAlias: "CF",
+          status: "ok",
+          latencyMs: Date.now() - cfStart,
+        });
+        recordGeminiExecutionLog({
+          timestamp: new Date().toISOString(),
+          label,
+          agentId: policy.agentId,
+          priority,
+          tier,
+          strictQuality,
+          resolvedProvider: "cloudflare",
+          resolvedModel: step.modelId,
+          keyAlias: "CF",
+          totalLatencyMs: Date.now() - startTime,
+          usedFallback: attempts.length > 1,
+          attempts,
+        });
+        return res;
+      } catch (cfErr) {
+        lastError = cfErr;
+        attempts.push({
+          provider: "cloudflare",
+          modelId: step.modelId,
+          keyAlias: "CF",
+          status: "error",
+          latencyMs: Date.now() - cfStart,
+          reason: getErrorMessage(cfErr).slice(0, 80),
+        });
+        continue;
+      }
+    }
+
+    // --- Gemini Provider Step (Model First -> Key Affinity -> Same-Project Skip) ---
+    // If an eligible Cloudflare step follows Gemini in the plan, reserve headroom for CF
+    // WITHOUT ever extending past the global hard `deadline` (even in CF -> Gemini -> CF chains).
+    const hasTrailingEligibleCf = Array.from(eligibleCfIndices).some((idx) => idx > stepIdx);
+    const remainingTotalMs = deadline - Date.now();
+    if (remainingTotalMs < 3_500) break;
+    const geminiPhaseDeadline = hasTrailingEligibleCf
+      ? remainingTotalMs > 24_000
+        ? deadline - 12_000
+        : remainingTotalMs > 16_000
+          ? deadline - Math.floor(remainingTotalMs * 0.4)
+          : deadline
+      : deadline;
+
+    for (let mIdx = 0; mIdx < models.length; mIdx++) {
+      const modelId = models[mIdx];
+      const spec = getModelSpec(modelId);
+      const defaultPerModelTimeout = Math.min(
+        opts?.perModelTimeoutMs ?? spec?.defaultTimeoutMs ?? 18_000,
+        18_000
+      );
+      const failedProjectsThisModel = new Set<string>();
+
+      for (let kIdx = 0; kIdx < keyEntries.length; kIdx++) {
+        const remainingMs = geminiPhaseDeadline - Date.now();
+        if (remainingMs < 3_500) {
+          break;
+        }
+
+        const entry = keyEntries[kIdx];
+        if (failedProjectsThisModel.has(entry.projectId)) {
+          attempts.push({
+            provider: "gemini",
+            modelId,
+            keyAlias: entry.alias,
+            projectId: entry.projectId,
+            status: "skipped_quota",
+            latencyMs: 0,
+            reason: "same_project_already_failed",
+          });
+          continue;
+        }
+
+        const slotRes = reserveGeminiSlot({
+          projectId: entry.projectId,
+          modelId,
+          priority,
+          estimatedTokens,
+        });
+
+        if (!slotRes.allowed || !slotRes.reservation) {
+          attempts.push({
+            provider: "gemini",
+            modelId,
+            keyAlias: entry.alias,
+            projectId: entry.projectId,
+            status: "skipped_quota",
+            latencyMs: 0,
+            reason: slotRes.reason,
+          });
+          if (slotRes.reason?.startsWith("model_cooldown")) {
+            break;
+          }
+          failedProjectsThisModel.add(entry.projectId);
+          continue;
+        }
+
+        const reservation = slotRes.reservation;
+        const attemptStart = Date.now();
+        const attemptTimeoutMs = Math.min(defaultPerModelTimeout, remainingMs);
+
+        try {
+          const result = await params.invokeGemini(
+            entry,
+            modelId,
+            AbortSignal.timeout(attemptTimeoutMs)
+          );
+          const latencyMs = Date.now() - attemptStart;
+          reservation.commit();
+          attempts.push({
+            provider: "gemini",
+            modelId,
+            keyAlias: entry.alias,
+            projectId: entry.projectId,
+            status: "ok",
+            latencyMs,
+          });
+          recordGeminiExecutionLog({
+            timestamp: new Date().toISOString(),
+            label,
+            agentId: policy.agentId,
+            priority,
+            tier,
+            strictQuality,
+            resolvedProvider: "gemini",
+            resolvedModel: modelId,
+            keyAlias: entry.alias,
+            totalLatencyMs: Date.now() - startTime,
+            usedFallback: mIdx > 0 || kIdx > 0 || attempts.length > 1,
+            attempts,
+          });
+          return result;
+        } catch (error) {
+          lastError = error;
+          const latencyMs = Date.now() - attemptStart;
+          const classified = classifyGeminiErrorDetailed(error);
+
+          attempts.push({
+            provider: "gemini",
+            modelId,
+            keyAlias: entry.alias,
+            projectId: entry.projectId,
+            status: "error",
+            latencyMs,
+            reason: classified.kind,
+          });
+
+          switch (classified.kind) {
+            case "quota_limit_zero":
+            case "quota_rpd":
+              reservation.release({ refundRpd: true, refundRpm: true });
+              lockProjectModelUntilPtMidnight(entry.projectId, modelId, classified.kind);
+              failedProjectsThisModel.add(entry.projectId);
+              continue;
+
+            case "quota_rpm":
+            case "quota_tpm":
+              reservation.release({ refundRpd: true, refundRpm: true });
+              markProjectModelCooldown(
+                entry.projectId,
+                modelId,
+                classified.retryDelayMs ?? 65_000,
+                classified.kind
+              );
+              failedProjectsThisModel.add(entry.projectId);
+              continue;
+
+            case "overload_429":
+              reservation.release({ refundRpd: true, refundRpm: true });
+              markProjectModelCooldown(
+                entry.projectId,
+                modelId,
+                classified.retryDelayMs ?? 20_000,
+                classified.kind
+              );
+              failedProjectsThisModel.add(entry.projectId);
+              continue;
+
+            case "project_no_access_404":
+              reservation.release({ refundRpd: true, refundRpm: true });
+              lockProjectModelUntilPtMidnight(entry.projectId, modelId, "404_project");
+              failedProjectsThisModel.add(entry.projectId);
+              continue;
+
+            case "overload_503":
+              reservation.release({ refundRpd: false, refundRpm: false });
+              markModelGlobalCooldown(modelId, 45_000, "503");
+              break;
+
+            case "timeout":
+              reservation.release({ refundRpd: false, refundRpm: false });
+              recordModelTimeoutAndCheckCooldown(modelId);
+              break;
+
+            case "model_not_found_404":
+              reservation.release({ refundRpd: true, refundRpm: true });
+              markModelGlobalCooldown(modelId, 600_000, "404_model");
+              break;
+
+            case "schema_json":
+              reservation.release({ refundRpd: false, refundRpm: false });
+              break;
+
+            case "endpoint_error_404":
+            case "bad_request_400":
+            case "user_abort":
+            case "fatal":
+            default:
+              reservation.release({
+                refundRpd:
+                  classified.kind === "bad_request_400" ||
+                  classified.kind === "endpoint_error_404",
+                refundRpm:
+                  classified.kind === "bad_request_400" ||
+                  classified.kind === "endpoint_error_404",
+              });
+              recordGeminiExecutionLog({
+                timestamp: new Date().toISOString(),
+                label,
+                agentId: policy.agentId,
+                priority,
+                tier,
+                strictQuality,
+                resolvedProvider: null,
+                resolvedModel: null,
+                keyAlias: null,
+                totalLatencyMs: Date.now() - startTime,
+                usedFallback: attempts.length > 1,
+                attempts,
+              });
+              throw error;
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  recordGeminiExecutionLog({
+    timestamp: new Date().toISOString(),
+    label,
+    agentId: policy.agentId,
+    priority,
+    tier,
+    strictQuality,
+    resolvedProvider: null,
+    resolvedModel: null,
+    keyAlias: null,
+    totalLatencyMs: Date.now() - startTime,
+    usedFallback: attempts.length > 1,
+    attempts,
+  });
+
+  throw buildExhaustionError({ lastError, tier, strictQuality, attempts });
+}
+
+/**
+ * Runs a Gemini `@google/genai` task with Hybrid Priority Routing (Model First,
+ * Key Affinity, Project-level PT Quota, Priority & In-Flight Reservation, Strict Quality).
+ */
+export async function runWithKeyAndModelFallback<T>(
+  slot: GeminiKeySlot,
+  primaryModel: string,
+  task: (client: GoogleGenAI, modelId: string, signal: AbortSignal) => Promise<T>,
+  options?: HybridFallbackOptions<T>
+): Promise<T> {
+  return executeHybridRouting({
+    primaryModel,
+    options,
+    defaultSlot: slot,
+    invokeGemini: (entry, modelId, signal) => {
+      const client = new GoogleGenAI({ apiKey: entry.apiKey });
+      return task(client, modelId, signal);
+    },
+  });
+}
+
+/**
+ * Runs a Gemini `@ai-sdk/google` (or custom) task with Hybrid Priority Routing (Model First,
+ * Key Affinity, Project-level PT Quota, Priority & In-Flight Reservation, Strict Quality).
  */
 export async function runWithModelFallback<T>(
   primaryModel: string,
-  task: (modelId: string, signal: AbortSignal) => Promise<T>,
-  options?: {
-    perModelTimeoutMs?: number;
-    totalBudgetMs?: number;
-    fallbacks?: string[];
-    label?: string;
-  }
+  task: (
+    modelId: string,
+    signal: AbortSignal,
+    googleProvider: ReturnType<typeof createGoogleGenerativeAI>
+  ) => Promise<T>,
+  options?: HybridFallbackOptions<T>
 ): Promise<T> {
-  const candidates = Array.from(
-    new Set([primaryModel, ...(options?.fallbacks ?? getTextFallbackModels())])
-  );
-  const perModelTimeoutMs = options?.perModelTimeoutMs ?? 18_000;
-  // Hard total deadline stays safely under Vercel Hobby's 60s function timeout
-  const totalBudgetMs = options?.totalBudgetMs ?? 46_000;
-  const deadline = Date.now() + totalBudgetMs;
-  const label = options?.label ?? "AI";
-
-  let lastError: unknown = null;
-
-  for (let i = 0; i < candidates.length; i++) {
-    const remainingMs = deadline - Date.now();
-    if (remainingMs < 5_000) {
-      console.warn(
-        `[${label}] Total time budget (${totalBudgetMs}ms) exhausted before trying "${candidates[i]}".`
-      );
-      break;
-    }
-    const modelId = candidates[i];
-    const attemptTimeoutMs = Math.min(perModelTimeoutMs, remainingMs);
-    try {
-      return await task(modelId, AbortSignal.timeout(attemptTimeoutMs));
-    } catch (error) {
-      lastError = error;
-      const hasNext = i < candidates.length - 1;
-      if (!hasNext || !isFallbackableAiError(error)) {
-        throw error;
-      }
-      console.warn(
-        `[${label}] Model "${modelId}" unavailable (${getErrorMessage(error).slice(0, 140)}). Falling back to "${candidates[i + 1]}"...`
-      );
-    }
-  }
-
-  throw lastError instanceof Error
-    ? lastError
-    : new Error("Tất cả model Gemini dự phòng đều đang bận. Vui lòng thử lại sau ít phút.");
+  const defaultSlot: GeminiKeySlot =
+    options?.slot ??
+    (primaryModel === AI_MODELS.deep || primaryModel === AI_MODELS.creative
+      ? "creative"
+      : "primary");
+  return executeHybridRouting({
+    primaryModel,
+    options,
+    defaultSlot,
+    invokeGemini: (entry, modelId, signal) => {
+      const provider = createGoogleGenerativeAI({ apiKey: entry.apiKey });
+      return task(modelId, signal, provider);
+    },
+  });
 }
 
 /**
@@ -235,14 +710,15 @@ export function formatFriendlyAiError(
     lower.includes("resource_exhausted") ||
     lower.includes("exceeded your current quota") ||
     lower.includes("limit: 0") ||
-    lower.includes("rate limit");
+    lower.includes("rate limit") ||
+    lower.includes("strict quality");
 
   if (isQuotaOrRateLimit) {
     if (context === "image") {
       return {
         status: 429,
         message:
-          'API tạo ảnh Gemini (gemini-3.1-flash-image) bị khóa limit = 0 trên gói Free Tier. Hãy bấm nút "Copy Prompt Try-on" (hoặc Copy Prompt góc quay) để tạo ảnh miễn phí trên Gemini Web / Google AI Pro rồi bấm "Upload ảnh Try-on ngoài" — hệ thống vẫn tự chấm điểm AI QA miễn phí! (Hoặc bật Billing trên Google AI Studio để tạo tự động 1 chạm.)',
+          'API tạo ảnh đang tắt hoặc hết quota Free Tier. Hãy bấm nút "Copy Prompt Try-on" (hoặc Copy Prompt góc quay) để tạo ảnh miễn phí trên Google Flow / Whisk rồi bấm "Upload ảnh ngoài" — hệ thống vẫn tự chấm điểm AI QA miễn phí!',
       };
     }
     if (context === "video") {
@@ -254,8 +730,9 @@ export function formatFriendlyAiError(
     }
     return {
       status: 429,
-      message:
-        "Gemini API đang vượt giới hạn tần suất tạm thời (429). Vui lòng chờ vài giây rồi thử lại.",
+      message: lower.includes("strict quality")
+        ? raw
+        : "Gemini API Free Tier đang vượt giới hạn tần suất tạm thời (429). Vui lòng chờ vài giây rồi thử lại.",
     };
   }
 
@@ -284,7 +761,6 @@ export function formatFriendlyAiError(
     };
   }
 
-  // Try to unwrap nested JSON error strings returned by @google/genai
   try {
     const parsed = JSON.parse(raw) as {
       error?: { message?: string; code?: number };
@@ -304,4 +780,3 @@ export function formatFriendlyAiError(
     message: raw || fallbackMessage,
   };
 }
-

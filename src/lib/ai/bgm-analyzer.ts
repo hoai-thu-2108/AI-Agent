@@ -1,4 +1,9 @@
-import { AI_MODELS, runWithKeyAndModelFallback } from "./clients";
+import {
+  AI_MODELS,
+  buildGenAiThinkingConfig,
+  getRecommendedMaxOutputTokens,
+  runWithKeyAndModelFallback,
+} from "./clients";
 import type { AudioBeatMap } from "@/types/agent";
 
 export interface AnalyzedBgmProfile {
@@ -64,8 +69,9 @@ Reply ONLY with valid JSON (no markdown fences):
 
   const rawText = await runWithKeyAndModelFallback(
     "editor",
-    AI_MODELS.text,
-    async (client, modelId) => {
+    AI_MODELS.standard,
+    async (client, modelId, signal) => {
+      const thinkingConfig = buildGenAiThinkingConfig(modelId, "standard");
       const res = await client.models.generateContent({
         model: modelId,
         contents: [
@@ -85,13 +91,18 @@ Reply ONLY with valid JSON (no markdown fences):
         config: {
           temperature: 0.2,
           responseMimeType: "application/json",
+          maxOutputTokens: getRecommendedMaxOutputTokens("standard"),
+          ...(thinkingConfig ? { thinkingConfig } : {}),
+          abortSignal: signal,
         },
       });
       return res.text || "";
     },
     {
       label: "BGM-Analyzer",
-      perModelTimeoutMs: 25_000,
+      agentId: "bgm_analyzer",
+      tier: "standard",
+      perModelTimeoutMs: 18_000,
     }
   );
 

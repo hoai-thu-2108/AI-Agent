@@ -168,6 +168,7 @@ export function computeSceneFingerprint(scene: VideoBriefScene): string {
     imagePrompt: scene.imagePrompt ?? "",
     veoVideoPrompt: scene.veoVideoPrompt ?? "",
     motionPlan: scene.motionPlan ?? null,
+    actingPlan: scene.actingPlan ?? null,
     promptSource: scene.promptSource ?? null,
   });
   let h = 2166136261;

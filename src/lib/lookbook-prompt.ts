@@ -14,9 +14,11 @@ import {
   type LookbookBackgroundType,
   type LookbookCampaignConfig,
   type LookbookOutdoorCameraMode,
+  type SceneActingPlan,
   type StylingAccessoryItem,
   type TryOnQaReport,
   type VideoBriefScene,
+  type ActingMode,
 } from "@/types/agent";
 
 /**
@@ -299,12 +301,14 @@ export function buildLookbookFlowImagePrompt(
       weightKg,
     })}`,
     `- Action & Pose: ${scene.actionDescription}`,
-    scene.motionPlan?.startingPose
-      ? `- Start-Frame Motion Readiness: ${scene.motionPlan.startingPose}${scene.motionPlan.gazeTarget ? `; gaze: ${scene.motionPlan.gazeTarget}` : ""} (clear weight-bearing foot with grounded contact shadows, natural framing space for opening motion, hands holding only visible props).`
-      : null,
-    `- Expression & Eye Gaze (Single Capture Moment): ${extractSingleMomentExpressionForStill(scene.expressionAndGaze)}`,
+    scene.actingPlan?.startFrameState
+      ? `- Start-Frame Resumable Moment: ${scene.actingPlan.startFrameState}${scene.actingPlan.handOccupancy ? ` | Hands: ${scene.actingPlan.handOccupancy}` : ""} (grounded contact shadows, natural framing space for opening motion, hands holding only visible props).`
+      : scene.motionPlan?.startingPose
+        ? `- Start-Frame Motion Readiness: ${scene.motionPlan.startingPose}${scene.motionPlan.gazeTarget ? `; gaze: ${scene.motionPlan.gazeTarget}` : ""} (clear weight-bearing foot with grounded contact shadows, natural framing space for opening motion, hands holding only visible props).`
+        : null,
+    `- Expression & Eye Gaze (Single Capture Moment): ${extractSingleMomentExpressionForStill(scene.actingPlan?.initialExpression || scene.expressionAndGaze)}`,
     !isIntro
-      ? `- ANTI-STIFFNESS & NATURAL CANDID POSE (CRITICAL — DO NOT CLONE PASSPORT/MANNEQUIN STANCE): Keep Xu's exact facial identity and centered ${isOutdoorCustom ? "standing spot" : "floor spot"}, but DO NOT copy a stiff straight-on standing pose or blank neutral face. Pose her NATURALLY like a real candid fashion KOC: relaxed contrapposto weight shift (one foot slightly forward, soft shoulder line), natural asymmetric hand placement (one hand lightly resting on hip/pocket/bag strap/skirt hem or gently tucking hair), ${scene.expressionAndGaze?.trim() ? "and express THIS scene's exact Expression & Eye Gaze above (NEVER force a generic identical smile across all Looks)" : "bright lively eyes, and a warm effortless smile"}.${isLook1 ? ` Look 1 ${isOutdoorCustom ? "Scene Anchor locks ONLY the outdoor/custom environment" : "Room Anchor locks ONLY the room architecture"}, camera tripod distance & lighting — NEVER a stiff frozen body.` : ""}`
+      ? `- ANTI-STIFFNESS & NATURAL CANDID POSE (CRITICAL — DO NOT CLONE PASSPORT/MANNEQUIN STANCE): Keep Xu's exact facial identity and centered ${isOutdoorCustom ? "standing spot" : "floor spot"}, but DO NOT copy a stiff straight-on standing pose or identical completed smile. Pose her NATURALLY at a resumable candid moment: ${scene.actingPlan?.bodyWeightShift || "relaxed contrapposto weight shift (one foot slightly forward, soft shoulder line)"}, natural asymmetric hand placement (${scene.actingPlan?.handOccupancy || "hands relaxed and asymmetric, touching only real visible garments/accessories"}), ${scene.actingPlan?.initialExpression || scene.expressionAndGaze?.trim() ? "expressing THIS scene's exact initial Expression & Eye Gaze above (never forcing a generic identical smile or camera stare)" : "calm lively eyes and unforced natural poise"}.${isLook1 ? ` Look 1 ${isOutdoorCustom ? "Scene Anchor locks ONLY the outdoor/custom environment" : "Room Anchor locks ONLY the room architecture"}, camera tripod distance & lighting — NEVER a stiff frozen body.` : ""}`
       : null,
     !isLook1 && roomAnchorUrl
       ? isDynamicOutdoorAngle
@@ -340,17 +344,18 @@ function stripUntouchedRef40SystemSegments(text: string): string {
     /^A tall, slender young Vietnamese woman \([^)]*\)[^\n]*?(?:Ingredient\s*1[\s\S]*?Ingredient\s*2|Ingredient\s*2[\s\S]*?Ingredient\s*1)[^.\n]*\.\s*/i,
     ""
   );
-  // Strip known untouched system 4-beat ref-40 timeline sentences (4s / 6s / 8s)
+  // Strip ONLY untouched system 4-beat ref-40 timeline sentences (4s / 6s / 8s, legacy & V3)
+  // so any beat whose wording was hand-edited by the user is 100% preserved.
   body = body.replace(
-    /\b0\.0-(?:1\.2|1\.5|2\.0)s:\s*At everyday walking speed,\s*she steps (?:into frame from the left side along the pathway toward center frame|out from the open left doorway into center hallway),\s*eyes glancing briefly toward her step before lifting naturally to camera\.\s*/gi,
+    /\b0\.0-(?:1\.2|1\.5|2\.0)s:\s*At everyday walking speed,\s*she steps (?:into frame from the left side along the pathway toward center frame|out from the open left doorway into center hallway)[^.\n]*\.\s*/gi,
     ""
   );
   body = body.replace(
-    /\b(?:1\.2-2\.6|1\.5-3\.5|2\.0-4\.8)s:\s*She pauses facing forward in center frame to show the outfit silhouette,\s*shifting weight onto her supporting leg[^.\n]*\.\s*/gi,
+    /\b(?:1\.2-2\.6|1\.5-3\.5|2\.0-4\.8)s:\s*She pauses (?:facing forward )?in center frame to (?:show|reveal) the outfit silhouette,[^.\n]*\.\s*/gi,
     ""
   );
   body = body.replace(
-    /\b(?:2\.6-3\.6|3\.5-5\.5|4\.8-7\.2)s:\s*She pivots to her left,\s*revealing the back drape and natural fabric movement as she walks (?:out toward the left side of the frame|back toward the left doorway)\.\s*/gi,
+    /\b(?:2\.6-3\.6|3\.5-5\.5|4\.8-7\.2)s:\s*She pivots (?:smoothly )?to her left[^.\n]*revealing the back drape and natural fabric movement as she walks (?:out toward the left side of the frame|back toward the left doorway)\.\s*/gi,
     ""
   );
   body = body.replace(
@@ -421,15 +426,30 @@ export interface BuildRef40IngredientsVeoPromptParams {
   cameraAngleDirective?: string | null;
   clipSec?: 4 | 6 | 8;
   closedLipOnly?: boolean;
+  actingMode?: ActingMode | null;
+  actingPlan?: SceneActingPlan | null;
+  expressionAndGaze?: string | null;
+  actionDescription?: string | null;
+  microActions?: string[] | null;
+  hasBag?: boolean;
   customUserDirection?: string | null;
+}
+
+function sanitizeRef40Clause(text?: string | null, maxLen = 140): string {
+  return (text || "")
+    .replace(/\s+/g, " ")
+    .replace(/\.+$/g, "")
+    .trim()
+    .slice(0, maxLen);
 }
 
 /**
  * Deterministic cinematic Veo 3 prompt exclusively for
  * Template 2 (`doorway_walk_editorial` / `ref-40`) using Google Flow's
  * `Ingredients to Video` mode (Ingredient 1 = outfit, Ingredient 2 = KOC face).
- * Always reflects current clipSec, hair/makeup preset, camera mode, and mouth rule,
- * while preserving 100% of untruncated manual user instructions (R04).
+ * Preserves Ref-40's mandatory doorway/pathway walk-in -> center reveal -> left pivot exit
+ * while carrying EACH Look's distinct choreography (`actingPlan`, `expressionAndGaze`,
+ * `microActions`, `actingMode`) and 100% of untruncated manual user instructions (R04).
  */
 export function buildRef40IngredientsVeoPrompt(
   params: BuildRef40IngredientsVeoPromptParams
@@ -438,9 +458,15 @@ export function buildRef40IngredientsVeoPrompt(
   const weightKg = params.kocWeightKg || 48;
   const clipSec: 4 | 6 | 8 = params.clipSec ?? 6;
   const isOutdoor = params.backgroundType === "outdoor_custom";
-  const outfitLine = params.outfitSummary?.trim()
-    ? `wearing the exact full outfit from Ingredient 1 (${params.outfitSummary.trim().slice(0, 140)})`
-    : "wearing the exact full outfit, bag, and shoes from Ingredient 1";
+  const outfitTextRaw = params.outfitSummary?.trim() || "";
+  const hasRealBag =
+    params.hasBag ??
+    /\b(?:bag|handbag|backpack|crossbody|tote|clutch|satchel|purse|túi|balo)\b/i.test(
+      outfitTextRaw
+    );
+  const outfitLine = outfitTextRaw
+    ? `wearing the exact full outfit from Ingredient 1 (${outfitTextRaw.slice(0, 140)})`
+    : "wearing the exact full outfit and shoes from Ingredient 1";
 
   const presetDetails: string[] = [];
   if (params.hairDirective?.trim()) {
@@ -454,9 +480,42 @@ export function buildRef40IngredientsVeoPrompt(
   const presetClause =
     presetDetails.length > 0 ? ` (${presetDetails.join("; ")})` : "";
 
-  const smileClause = params.closedLipOnly
-    ? "with relaxed closed-lip poise (lips stay naturally closed, zero open-tooth grin)"
-    : "with a brief natural smile that softens";
+  const plan = params.actingPlan ?? null;
+  const entryGaze =
+    sanitizeRef40Clause(plan?.initialExpression, 110) ||
+    "eyes glancing briefly toward her step before lifting naturally";
+
+  // Pick a Look-specific center gesture without inventing unlisted bags or props
+  const rawCenterAction =
+    sanitizeRef40Clause(plan?.primaryAction, 130) ||
+    sanitizeRef40Clause(params.microActions?.[0], 110) ||
+    (hasRealBag
+      ? "one hand resting lightly on her bag strap while the free hand smooths the side seam"
+      : "her free hand lightly smoothing the side seam or garment edge");
+  const safeCenterAction =
+    !hasRealBag && /\b(?:bag|handbag|strap|túi)\b/i.test(rawCenterAction)
+      ? "her free hand lightly smoothing the garment edge or fabric drape"
+      : rawCenterAction;
+
+  const rawPeakExpr =
+    sanitizeRef40Clause(plan?.peakExpression || plan?.reaction || params.expressionAndGaze, 120) ||
+    "calm poised gaze";
+  const expressionClause = params.closedLipOnly
+    ? `${rawPeakExpr.replace(/\b(?:open-tooth|parted\s+lips)\b/gi, "closed-lip")} (lips stay naturally closed)`
+    : rawPeakExpr;
+
+  const weightClause =
+    sanitizeRef40Clause(plan?.bodyWeightShift, 100) ||
+    "settling naturally onto her supporting leg with soft shoulders";
+
+  const modePacingHint =
+    params.actingMode === "expressive_anti_ai"
+      ? "overlapping her gaze, gesture, and expression naturally"
+      : "keeping the calm effortless cadence of the reference";
+
+  const exitLead =
+    sanitizeRef40Clause(plan?.endingState, 120) ||
+    "beginning to turn away smoothly before the expression fades";
 
   const manualBlock = params.customUserDirection?.trim()
     ? `\n${REF40_USER_MANUAL_MARKER} ${params.customUserDirection.trim()}`
@@ -486,9 +545,9 @@ export function buildRef40IngredientsVeoPrompt(
     const core = [
       cameraLine,
       subjectLine,
-      `${t.p1}: At everyday walking speed, she steps into frame from the left side along the pathway toward center frame, eyes glancing briefly toward her step before lifting naturally to camera.`,
-      `${t.p2}: She pauses facing forward in center frame to show the outfit silhouette, shifting weight onto her supporting leg so her knee and hips settle naturally, fingers resting lightly on her bag strap or garment hem ${smileClause}.`,
-      `${t.p3}: She pivots to her left, revealing the back drape and natural fabric movement as she walks out toward the left side of the frame.`,
+      `${t.p1}: At everyday walking speed, she steps into frame from the left side along the pathway toward center frame, ${entryGaze}.`,
+      `${t.p2}: She pauses in center frame to reveal the outfit silhouette, ${weightClause}, ${safeCenterAction} while showing ${expressionClause}, ${modePacingHint}.`,
+      `${t.p3}: She pivots smoothly to her left (${exitLead}), revealing the back drape and natural fabric movement as she walks out toward the left side of the frame.`,
       `${t.p4}: Natural exit momentum clearing the left edge of the frame calmly (zero new pose).`,
       `Quiet natural outdoor atmosphere and soft footsteps only, 0% speech, zero talking, zero music.`,
     ].join(" ");
@@ -502,9 +561,9 @@ export function buildRef40IngredientsVeoPrompt(
   const core = [
     `Vertical 9:16 real-time 1.0x (${clipSec}s) fashion lookbook shot on a locked eye-level static tripod ${roomLine} (zero handheld shake, zero outdoor wind), soft natural morning daylight, true-to-life 35mm perspective.`,
     subjectLine,
-    `${t.p1}: At everyday walking speed, she steps out from the open left doorway into center hallway, eyes glancing briefly toward her step before lifting naturally to camera.`,
-    `${t.p2}: She pauses facing forward in center frame to show the outfit silhouette, shifting weight onto her supporting leg with soft shoulders, fingers lightly touching her bag strap or garment hem ${smileClause}.`,
-    `${t.p3}: She pivots to her left, revealing the back drape and natural fabric movement as she walks back toward the left doorway.`,
+    `${t.p1}: At everyday walking speed, she steps out from the open left doorway into center hallway, ${entryGaze}.`,
+    `${t.p2}: She pauses in center frame to reveal the outfit silhouette, ${weightClause}, ${safeCenterAction} while showing ${expressionClause}, ${modePacingHint}.`,
+    `${t.p3}: She pivots smoothly to her left (${exitLead}), revealing the back drape and natural fabric movement as she walks back toward the left doorway.`,
     `${t.p4}: Natural exit momentum passing calmly back into the doorway (zero new pose).`,
     `Quiet natural room tone and soft footsteps only, 0% speech, zero talking, zero music.`,
   ].join(" ");

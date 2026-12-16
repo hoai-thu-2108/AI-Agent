@@ -1,5 +1,10 @@
 import { getAutoEditPresetForBrief } from "@/lib/ai/skills/auto-edit-pacing.skill";
-import { AI_MODELS, runWithKeyAndModelFallback } from "./clients";
+import {
+  AI_MODELS,
+  buildGenAiThinkingConfig,
+  getRecommendedMaxOutputTokens,
+  runWithKeyAndModelFallback,
+} from "./clients";
 import { isMotionQaStale } from "./video-motion-qa-shared";
 import { LOOKBOOK_BLUEPRINTS } from "@/lib/lookbook-blueprints";
 import type {
@@ -475,14 +480,17 @@ Rules:
 
   const rawText = await runWithKeyAndModelFallback(
     "editor",
-    AI_MODELS.text,
+    AI_MODELS.standard,
     async (client, modelId, signal) => {
+      const thinkingConfig = buildGenAiThinkingConfig(modelId, "vision_fast");
       const response = await client.models.generateContent({
         model: modelId,
         contents: [{ role: "user", parts }],
         config: {
           temperature: 0.2,
           responseMimeType: "application/json",
+          maxOutputTokens: getRecommendedMaxOutputTokens("vision_fast"),
+          ...(thinkingConfig ? { thinkingConfig } : {}),
           abortSignal: signal,
         },
       });
@@ -490,8 +498,10 @@ Rules:
     },
     {
       label: "Agent06-AutoDirector",
-      perModelTimeoutMs: 16_000,
-      fallbacks: ["gemini-3-flash-preview"],
+      agentId: "auto_director",
+      tier: "vision_fast",
+      perModelTimeoutMs: 12_000,
+      totalBudgetMs: 26_000,
     }
   );
 

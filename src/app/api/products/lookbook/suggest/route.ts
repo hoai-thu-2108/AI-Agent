@@ -4,7 +4,13 @@ import { generateObject } from "ai";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { kocProfiles, kocWardrobe } from "@/db/schema";
-import { AI_MODELS, getGoogleProvider, runWithModelFallback } from "@/lib/ai/clients";
+import {
+  AI_MODELS,
+  buildAiSdkGoogleOptions,
+  getRecommendedMaxOutputTokens,
+  runCloudflareStructuredObject,
+  runWithModelFallback,
+} from "@/lib/ai/clients";
 import { LOOKBOOK_BLUEPRINTS } from "@/lib/lookbook-blueprints";
 import type { LookbookHookTheme, LookbookTemplateId } from "@/types/agent";
 
@@ -77,16 +83,7 @@ export async function POST(request: Request) {
       )
       .join("\n");
 
-    const google = getGoogleProvider("creative");
-    const { object } = await runWithModelFallback(
-      AI_MODELS.creative,
-      (modelId, signal) =>
-        generateObject({
-          model: google(modelId),
-          maxRetries: 0,
-          abortSignal: signal,
-          schema: SuggestLookbookMetaSchema,
-          prompt: `Bạn là Creative Director cho KOC thời trang Việt Nam "${koc?.name || "Xu"}" (${heightText} / ${weightKg}kg, phong cách Hà Nội tự nhiên anti-hype).
+    const suggestPrompt = `Bạn là Creative Director cho KOC thời trang Việt Nam "${koc?.name || "Xu"}" (${heightText} / ${weightKg}kg, phong cách Hà Nội tự nhiên anti-hype).
 Dựa trên ${ordered.length} set đồ Lookbook và Template "${bp.titleVi}" (${bp.blueprintVersion}):
 ${setsSummary}
 ${
@@ -98,9 +95,38 @@ Hãy đề xuất nhanh:
 1. "campaignTitle": Tên chiến dịch Lookbook ngắn gọn, bắt mắt (tối đa 55 ký tự, ${mainIdea ? "nêu bật đúng ý tưởng chủ đạo và vibe các set" : "nêu đúng vibe/màu chủ đạo của các set"}).
 2. "hookTheme": Chọn 1 kiểu hook phù hợp nhất trong ["color_pairing", "tryon_haul_rating", "occasion_styling", "clean_no_text"].
 3. "customHookHint": 1 câu ý tưởng Hook TikTok 3 giây tự nhiên kiểu Gen-Z Hà Nội ${mainIdea ? "bám sát ý tưởng chủ đạo ở trên " : ""}(KHÔNG dùng "siêu phẩm", "xin chào mọi người", "không thể bỏ qua"; luôn tôn dáng ${heightText} / ${weightKg}kg).
-4. "reasonVi": 1 câu ngắn giải thích lý do chọn kiểu Hook này.`,
+4. "reasonVi": 1 câu ngắn giải thích lý do chọn kiểu Hook này.`;
+
+    const { object } = await runWithModelFallback(
+      AI_MODELS.lite,
+      (modelId, signal, googleProvider) =>
+        generateObject({
+          model: googleProvider(modelId),
+          maxRetries: 0,
+          maxTokens: getRecommendedMaxOutputTokens("lite"),
+          providerOptions: buildAiSdkGoogleOptions(modelId, "lite"),
+          abortSignal: signal,
+          schema: SuggestLookbookMetaSchema,
+          prompt: suggestPrompt,
         }),
-      { label: "Lookbook-SuggestMeta", perModelTimeoutMs: 12_000, totalBudgetMs: 24_000 }
+      {
+        label: "Lookbook-SuggestMeta",
+        agentId: "hook_suggest",
+        tier: "lite",
+        slot: "creative",
+        perModelTimeoutMs: 12_000,
+        totalBudgetMs: 24_000,
+        modalities: ["text"],
+        cloudflareFallback: (cfModelId, signal) =>
+          runCloudflareStructuredObject({
+            modelId: cfModelId,
+            schema: SuggestLookbookMetaSchema,
+            prompt: suggestPrompt,
+            maxOutputTokens: getRecommendedMaxOutputTokens("lite"),
+            signal,
+            label: "Lookbook-SuggestMeta",
+          }),
+      }
     );
 
     return NextResponse.json({

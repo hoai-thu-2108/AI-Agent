@@ -99,16 +99,10 @@ function buildCategoryAntiDriftLock(
 const TIMELINE_SMILE_RE =
   /\b(?:smil(?:e|ing|ed)|grin(?:ning)?|open-tooth|toothy|eye-smile|crescent\s+eye|beam(?:ing)?)\b/i;
 
-const TIMELINE_SMILE_BOUNDED_RE =
-  /\b(?:brief\s+(?:(?:~?\d+(?:\.\d+)?s|natural)\s+){0,2}(?:smile|grin)|quickly\s+soften|that\s+softens)\b/i;
-
-const TIMELINE_SMILE_RELEASE_RE =
-  /\b(?:release\s+(?:the\s+)?(?:brief\s+)?(?:smile|grin)|relax(?:es|ing)?\s+(?:her\s+)?lips(?:\s+and\s+cheeks)?|soften(?:s|ing)?\s+(?:back\s+)?(?:into|to)\s+(?:a\s+)?(?:calm|relaxed|neutral)|return(?:s|ing)?\s+to\s+(?:a\s+)?(?:calm|relaxed|neutral)|ease\s+(?:gently\s+)?out\s+of\s+(?:the\s+)?(?:smile|grin))\b/i;
-
 /**
- * Synchronizes the Section 3/4 `Target scene expression & gaze` cue with the final
- * normalized Section 5 timeline so legacy cues like `radiant open-tooth smile`
- * NEVER contradict the brief-smile + natural-release direction.
+ * Synchronizes the Section 3/4 `Target scene expression & gaze` cue with the active
+ * mouth/lip-sync constraints WITHOUT flattening distinct emotional nuances
+ * (shy, playful, amused, surprised, confident) into one generic smile string.
  */
 export function syncSceneExpressionForVeo(params: {
   rawExpression?: string | null;
@@ -119,32 +113,30 @@ export function syncSceneExpressionForVeo(params: {
 }): string | undefined {
   const raw = params.rawExpression?.trim();
   if (!raw || params.isLipSync) return raw || undefined;
-  if (!TIMELINE_SMILE_RE.test(raw) && !params.startFrameSmiling) return raw;
 
-  if (params.startFrameSmiling) {
-    return params.isClosedLipMode
-      ? "Match Frame 1's smile, release lips and cheeks early (~0.8-1.4s) into a calm closed-lip gaze"
-      : "Match Frame 1's smile, release lips and cheeks early (~0.8-1.4s) into a relaxed gaze; at most one brief ~0.9s smile then soften to calm neutral lips";
+  if (params.isClosedLipMode) {
+    // Only resolve genuine mouth conflict (open-tooth / parted lips in closed-lip B-roll)
+    return raw
+      .replace(/\bopen-tooth\b/gi, "closed-lip")
+      .replace(/\b(?:slightly\s+)?parted\s+lips\b/gi, "relaxed closed lips");
   }
 
-  const synced = raw
-    .replace(
-      /\b(?:radiant(?:\s+carefree)?\s+open-tooth|soft\s+open-tooth|open-tooth|warm\s+genuine|bright\s+genuine|playful|wide|big)\s*(?:smile|grin)\b/gi,
-      "brief ~0.9s smile that releases to neutral lips"
-    )
-    .replace(/\bgrin\b/gi, "brief ~0.9s smile that releases to neutral lips");
-  return TIMELINE_SMILE_RELEASE_RE.test(synced)
-    ? synced
-    : `${synced} (brief ~0.9s, then relax lips and cheeks to neutral)`;
+  if (params.startFrameSmiling && !/frame\s*1/i.test(raw)) {
+    return `${raw} (continue organically from Frame 1's expression without freezing)`;
+  }
+
+  return raw;
 }
 
 /**
- * Campaign 22 Issue 3 Fix (Shared across BOTH existing timelines & MotionPlan/synthesized timelines):
- * 1. Bounds a single prolonged smile/grin cue inside its beat (e.g. "playful grin" spanning an entire 1.7s beat).
- * 2. Prevents stacked consecutive smiles across adjacent beats in short clips (e.g. Look 2: 0-1.7s warm smile + 1.7-3.5s radiant open-tooth smile).
- * 3. Guarantees an explicit timestamped smile-release cue relaxing lips and cheeks back to calm neutral poise.
- * 4. Handles already-smiling Start Frame naturally (open matching Frame 1, release early, optional brief ~0.9s mid-clip smile + release)
- *    and preserves primary action, lip-sync, and `user_edited` prose (100% idempotent).
+ * Creative Director V3 smile-arc guardian:
+ * 1. NEVER flattens distinct emotional shades (shy, playful, surprised, confident, amused)
+ *    into one identical "brief ~0.9s natural smile that releases to neutral lips".
+ * 2. Intervenes ONLY on real conflicts:
+ *    - Closed-lip mode containing open-tooth / parted-lips cues
+ *    - Stacked duplicate smiles across consecutive beats of a short clip (softens only earlier duplicate,
+ *      preserving the peak beat's exact shade, trigger, and timing)
+ * 3. Preserves `user_edited` prose and varied endings (does not force every clip to return to neutral).
  */
 export function normalizeTimelineSmileArc(
   timelineText: string,
@@ -157,91 +149,42 @@ export function normalizeTimelineSmileArc(
   }
 ): string {
   const raw = timelineText.trim();
-  if (!raw || opts.isLipSync) return raw;
+  if (!raw || opts.isLipSync || opts.isUserEdited) return raw;
 
   let working = raw;
 
-  // Normalize AI-generated timelines (never mutate user_edited prose)
-  if (!opts.isUserEdited) {
-    const segRe = /(\d+(?:\.\d+)?\s*[-–]\s*\d+(?:\.\d+)?s\s*:)/gi;
-    const parts = working.split(segRe);
-    if (parts.length >= 3) {
-      const smileSegIndices: number[] = [];
-      for (let i = 2; i < parts.length; i += 2) {
-        if (TIMELINE_SMILE_RE.test(parts[i])) {
-          smileSegIndices.push(i);
-        }
-      }
-      if (smileSegIndices.length >= 2) {
-        // Deduplicate stacked consecutive smiles:
-        // If Frame 1 starts smiling, open matching Frame 1's smile then release lips & cheeks early;
-        // otherwise soften earlier beat(s) to calm relaxed lips.
-        for (let k = 0; k < smileSegIndices.length - 1; k++) {
-          const idx = smileSegIndices[k];
-          const earlyReplacement =
-            k === 0 && opts.startFrameSmiling
-              ? "opening from Frame 1's smile then releasing lips and cheeks early into a relaxed gaze"
-              : "with calm relaxed lips";
-          parts[idx] = parts[idx]
-            .replace(
-              /\b(?:in|with)\s+a\s+(?:warm\s+genuine|radiant(?:\s+carefree)?\s+open-tooth|soft\s+open-tooth|bright\s+genuine|gentle\s+pursed|playful|wide|big)?\s*(?:smile|grin)\b/gi,
-              earlyReplacement
-            )
-            .replace(
-              /\b(?:warm\s+genuine|radiant(?:\s+carefree)?\s+open-tooth|soft\s+open-tooth|bright\s+genuine|playful)\s+(?:smile|grin)\b/gi,
-              k === 0 && opts.startFrameSmiling
-                ? "Frame 1's initial smile releasing early into a relaxed gaze"
-                : "composed relaxed expression"
-            );
-        }
-        const peakIdx = smileSegIndices[smileSegIndices.length - 1];
-        if (!TIMELINE_SMILE_BOUNDED_RE.test(parts[peakIdx])) {
-          parts[peakIdx] = parts[peakIdx].replace(
-            /\b(?:radiant(?:\s+carefree)?\s+open-tooth|soft\s+open-tooth|playful|wide|big|warm\s+genuine|bright\s+genuine)?\s*(?:smile|grin)\b/i,
-            "brief ~0.9s natural smile (starting ~1.9s, releasing ~2.8s) that quickly softens"
-          );
-        }
-        working = parts.join("");
-      } else if (smileSegIndices.length === 1) {
-        // Bound a single prolonged smile/grin cue inside its beat (e.g. "playful grin")
-        const onlyIdx = smileSegIndices[0];
-        if (!TIMELINE_SMILE_BOUNDED_RE.test(parts[onlyIdx])) {
-          parts[onlyIdx] = parts[onlyIdx].replace(
-            /\b((?:playful|radiant(?:\s+carefree)?\s+open-tooth|soft\s+open-tooth|warm\s+genuine|bright\s+genuine|wide|big)\s+(?:smile|grin)|\bgrin\b)/i,
-            "brief ~0.9s natural smile that softens"
-          );
-          working = parts.join("");
-        }
-      }
-    } else if (
-      TIMELINE_SMILE_RE.test(working) &&
-      !TIMELINE_SMILE_BOUNDED_RE.test(working)
-    ) {
-      working = working.replace(
-        /\b((?:playful|radiant(?:\s+carefree)?\s+open-tooth|soft\s+open-tooth|warm\s+genuine|bright\s+genuine|wide|big)\s+(?:smile|grin)|\bgrin\b)/i,
-        "brief ~0.9s natural smile that softens"
-      );
-    }
+  // Fix genuine closed-lip mouth conflict only
+  if (opts.isClosedLipMode) {
+    working = working
+      .replace(/\bopen-tooth\s+(?:smile|grin)\b/gi, "soft closed-lip smile")
+      .replace(/\b(?:slightly\s+)?parted\s+lips\b/gi, "relaxed closed lips");
   }
 
-  // Ensure an explicit smile-release beat exists whenever any smile appears in the timeline OR Start Frame starts smiling
-  const needsRelease =
-    (TIMELINE_SMILE_RE.test(working) || Boolean(opts.startFrameSmiling)) &&
-    !TIMELINE_SMILE_RELEASE_RE.test(working);
-  if (needsRelease) {
-    const releaseWindow =
-      opts.clipSec === 4
-        ? "2.8-4.0s"
-        : opts.clipSec === 6
-          ? "4.8-6.0s"
-          : "6.6-8.0s";
-    const startNote = opts.startFrameSmiling
-      ? "Match Frame 1's smile, release lips and cheeks early (~0.8-1.4s) into a relaxed gaze, and release any mid-clip smile"
-      : "Release the brief smile";
-    const releaseLine = opts.isClosedLipMode
-      ? `- Expression Release (${releaseWindow}): ${startNote}, relaxing lips and cheeks to calm closed-lip neutral poise.`
-      : `- Expression Release (${releaseWindow}): ${startNote}, relaxing lips and cheeks to calm neutral poise.`;
-    working = `${working}\n${releaseLine}`;
+  // Deduplicate ONLY when >= 2 consecutive timed beats stack smiles in the same clip;
+  // keep the peak beat's exact emotional shade intact!
+  const segRe = /(\d+(?:\.\d+)?\s*[-–]\s*\d+(?:\.\d+)?s\s*:)/gi;
+  const parts = working.split(segRe);
+  if (parts.length >= 5) {
+    const smileSegIndices: number[] = [];
+    for (let i = 2; i < parts.length; i += 2) {
+      if (TIMELINE_SMILE_RE.test(parts[i])) {
+        smileSegIndices.push(i);
+      }
+    }
+    if (smileSegIndices.length >= 2) {
+      for (let k = 0; k < smileSegIndices.length - 1; k++) {
+        const idx = smileSegIndices[k];
+        const earlyReplacement =
+          k === 0 && opts.startFrameSmiling
+            ? "continuing gently from Frame 1's expression as her gaze shifts"
+            : "with attentive observant poise";
+        parts[idx] = parts[idx].replace(
+          /\b(?:in|with)\s+a\s+(?:warm\s+genuine|radiant(?:\s+carefree)?\s+open-tooth|soft\s+open-tooth|bright\s+genuine|gentle\s+pursed|playful|wide|big)?\s*(?:smile|grin)\b/gi,
+          earlyReplacement
+        );
+      }
+      working = parts.join("");
+    }
   }
 
   return working;
@@ -363,12 +306,29 @@ function buildRef40FirstFrameTimeline(params: {
   clipSec?: 4 | 6 | 8;
 }): string {
   const clipSec = params.clipSec ?? 6;
+  const plan = params.scene.actingPlan ?? null;
   const focus = params.scene.productFocus?.length
     ? params.scene.productFocus.join(", ")
     : "garment drape, fit, and footwear";
   const exitTarget = params.isOutdoorCustom
     ? "walk calmly out toward the left side of the frame"
     : "walk calmly toward the left doorway exit";
+  const openingCue =
+    plan?.initialExpression?.trim() ||
+    params.scene.expressionAndGaze?.trim() ||
+    "shifting weight onto the supporting leg with attentive gaze";
+  const centerAction =
+    plan?.primaryAction?.trim() ||
+    params.scene.microActions?.[0]?.trim() ||
+    "free hand lightly smoothing the garment edge";
+  const peakExpr =
+    plan?.peakExpression?.trim() ||
+    plan?.reaction?.trim() ||
+    params.scene.expressionAndGaze?.trim() ||
+    "natural unforced expression";
+  const exitEnding =
+    plan?.endingState?.trim() ||
+    `revealing back drape and natural fabric movement as she starts to ${exitTarget}`;
   const t =
     clipSec === 4
       ? { p1: "0.0-1.2s", p2: "1.2-2.6s", p3: "2.6-3.6s", p4: "3.6-4.0s" }
@@ -376,9 +336,9 @@ function buildRef40FirstFrameTimeline(params: {
         ? { p1: "0.0-2.0s", p2: "2.0-4.8s", p3: "4.8-7.2s", p4: "7.2-8.0s" }
         : { p1: "0.0-1.5s", p2: "1.5-3.5s", p3: "3.5-5.5s", p4: "5.5-6.0s" };
   return [
-    `- ${t.p1}: Begin physically from the attached Frame 1 standing stance (zero off-screen teleport), shift weight onto the supporting leg with natural eye contact toward camera.`,
-    `- ${t.p2}: Pause in center frame to showcase ${focus}, fingers lightly touching bag strap or garment edge with a brief natural smile that softens.`,
-    `- ${t.p3}: Pivot smoothly left, revealing back drape and natural fabric movement as she starts to ${exitTarget}.`,
+    `- ${t.p1}: Begin physically from the attached Frame 1 standing stance (zero off-screen doorway teleport), ${plan?.bodyWeightShift || "shifting weight onto the supporting leg"} with ${openingCue}.`,
+    `- ${t.p2}: Showcase ${focus} in center frame: ${centerAction}, overlapping with ${peakExpr}.`,
+    `- ${t.p3}: Pivot smoothly left (${exitEnding}) while starting to ${exitTarget}.`,
     `- ${t.p4}: Natural exit momentum clearing the frame calmly without inventing a new pose.`,
   ].join("\n");
 }
@@ -401,23 +361,31 @@ function synthesizeSecondBySecondTimeline(params: {
     });
   }
 
+  const plan = scene.actingPlan ?? null;
   const microList = (scene.microActions ?? []).map((m) => m.trim()).filter(Boolean);
-  const micro1 = microList[0] || "natural weight shift onto supporting leg";
+  const micro1 =
+    plan?.bodyWeightShift?.trim() ||
+    microList[0] ||
+    "natural weight shift onto supporting leg";
   const micro2 =
+    plan?.primaryAction?.trim() ||
     microList[1] ||
     (category === "dress"
       ? "fingertips lightly grazing fabric drape with natural gravity inertia"
-      : "one hand lightly adjusting collar/sleeve or bag strap");
+      : "one hand lightly adjusting collar/sleeve or garment edge");
   const gaze =
+    plan?.initialExpression?.trim() ||
     scene.expressionAndGaze?.trim() ||
     "glance toward garment detail then meet camera naturally";
   const focus =
     scene.productFocus?.length
       ? scene.productFocus.join(", ")
       : "garment texture, exact fit, and silhouette";
-  const settleSmile = isClosedLipMode
-    ? "relaxed closed-lip poise"
-    : "soft natural expression settling cleanly";
+  const settleSmile =
+    plan?.endingState?.trim() ||
+    (isClosedLipMode
+      ? "relaxed closed-lip poise"
+      : "natural unhurried momentum into the cut");
 
   if (clipSec === 4) {
     return [
@@ -600,6 +568,11 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
       cameraAngleDirective: scene.cameraMovement,
       clipSec,
       closedLipOnly: isClosedLipMode,
+      actingMode: effectiveActingMode,
+      actingPlan: scene.actingPlan ?? null,
+      expressionAndGaze: scene.expressionAndGaze,
+      actionDescription: scene.actionDescription,
+      microActions: scene.microActions,
       customUserDirection,
     });
   }
@@ -659,7 +632,10 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
     /0(?:\.0)?\s*[-–]\s*1\.\d+s\s*:[^\n]*(?:smil|grin)/i.test(cleanRawForTimeline);
 
   const syncedSceneExpression = syncSceneExpressionForVeo({
-    rawExpression: scene.expressionAndGaze,
+    rawExpression:
+      scene.actingPlan?.peakExpression ||
+      scene.actingPlan?.reaction ||
+      scene.expressionAndGaze,
     clipSec,
     isLipSync,
     isClosedLipMode,
@@ -859,7 +835,7 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
       scene.sceneRole === "intro_bundle" ||
         (lookbookConfig?.templateId === "doorway_walk_editorial" &&
           effectiveInputMode === "first_frame") ||
-        (isLookbookScene && effectiveActingMode === "expressive_anti_ai")
+        effectiveActingMode === "expressive_anti_ai"
         ? { compactForScene: true, sceneExpression: syncedSceneExpression }
         : undefined
     ),

@@ -185,6 +185,28 @@ export function evaluateBriefQuality(params: {
       score -= 15;
     }
 
+    // Soft V3 choreography checks (0-token warnings only — never adds subjective hard gates)
+    if (
+      isLipSync &&
+      /\b(?:cover(?:s|ing)?\s+(?:her\s+)?mouth|hand\s+over\s+mouth|fingers?\s+(?:on|touching)\s+lips)\b/i.test(
+        `${scene.actionDescription || ""} ${scene.veoVideoPrompt || ""}`
+      )
+    ) {
+      suggestions.push(
+        `SC-0${scene.sceneNumber}: cảnh nói khớp miệng có cử chỉ tay che miệng/chạm môi — dễ làm vỡ lip-sync.`
+      );
+      score -= 4;
+    }
+    if (
+      scene.actingPlan?.peakExpression &&
+      /^\s*(?:she\s+)?smiles?\s+naturally\.?\s*$/i.test(scene.expressionAndGaze || "")
+    ) {
+      suggestions.push(
+        `SC-0${scene.sceneNumber}: expressionAndGaze đang quá chung ("smile naturally") so với actingPlan đã chọn.`
+      );
+      score -= 2;
+    }
+
     // Bonus/check for multimodal depth
     if (!scene.expressionAndGaze) {
       score -= 2;
@@ -193,6 +215,32 @@ export function evaluateBriefQuality(params: {
       score -= 2;
     }
   });
+
+  // Soft anti-repetition check across adjacent scenes (expressionId / movementId / identical gaze)
+  for (let i = 1; i < scenes.length; i++) {
+    const prev = scenes[i - 1];
+    const curr = scenes[i];
+    if (
+      prev.actingPlan?.movementId &&
+      curr.actingPlan?.movementId &&
+      prev.actingPlan.movementId === curr.actingPlan.movementId
+    ) {
+      suggestions.push(
+        `SC-0${prev.sceneNumber} và SC-0${curr.sceneNumber} đang lặp cùng movementId (${curr.actingPlan.movementId}).`
+      );
+      score -= 3;
+    }
+    if (
+      prev.actingPlan?.peakExpressionId &&
+      curr.actingPlan?.peakExpressionId &&
+      prev.actingPlan.peakExpressionId === curr.actingPlan.peakExpressionId
+    ) {
+      suggestions.push(
+        `SC-0${prev.sceneNumber} và SC-0${curr.sceneNumber} đang lặp cùng peakExpressionId (${curr.actingPlan.peakExpressionId}).`
+      );
+      score -= 3;
+    }
+  }
 
   if (deliveryMode === "veo_talking_head" && speakingSceneCount === 0) {
     hardFailures.push(

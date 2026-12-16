@@ -10,7 +10,13 @@ import {
   videoAssets,
   videoBriefs,
 } from "@/db/schema";
-import { AI_MODELS, getGoogleProvider, runWithModelFallback } from "@/lib/ai/clients";
+import {
+  AI_MODELS,
+  buildAiSdkGoogleOptions,
+  getRecommendedMaxOutputTokens,
+  runCloudflareStructuredObject,
+  runWithModelFallback,
+} from "@/lib/ai/clients";
 import { getActingModeVeoDirective } from "@/lib/ai/skills/veo-prompt-craft.skill";
 import {
   getHumanRealismDirective,
@@ -19,7 +25,9 @@ import {
 } from "@/lib/ai/skills/human-realism.skill";
 import {
   assignCampaignChoreographyPlan,
+  createFreshChoreographySeed,
   formatAssignedChoreographyPromptBlock,
+  type AssignedSceneChoreography,
 } from "@/lib/ai/expression-choreography-bank";
 import {
   softenGlassSkinDirective,
@@ -252,6 +260,7 @@ function normalizeLookbookScenes(params: {
   outdoorCameraMode?: LookbookOutdoorCameraMode;
   resolvedBgLabel: string;
   introDirective: string;
+  choreographyPlan?: AssignedSceneChoreography[];
 }): VideoBriefScene[] {
   const {
     rawScenes,
@@ -271,6 +280,7 @@ function normalizeLookbookScenes(params: {
     outdoorCameraMode,
     resolvedBgLabel,
     introDirective,
+    choreographyPlan,
   } = params;
 
   const bp = LOOKBOOK_BLUEPRINTS[templateId];
@@ -342,6 +352,22 @@ function normalizeLookbookScenes(params: {
         ? OUTDOOR_TRAVEL_CAMERA_ANGLES[lookIndex % OUTDOOR_TRAVEL_CAMERA_ANGLES.length]
         : null;
 
+    const assignedChoreo =
+      choreographyPlan?.find((c) => c.sceneNumber === idx + 1) ?? null;
+    const sceneActingPlan = assignedChoreo?.actingPlan ?? null;
+    const resolvedExpressionAndGaze =
+      rawSc?.expressionAndGaze?.trim() ||
+      sceneActingPlan?.peakExpression ||
+      (isIntro
+        ? "Mặt mộc tươi tắn, ánh mắt thân thiện nhìn camera"
+        : "Biểu cảm tự nhiên theo nhịp Template, ánh mắt chuyển động có lý do");
+    const resolvedMicroActions =
+      rawSc?.microActions?.length
+        ? rawSc.microActions.slice(0, 3)
+        : sceneActingPlan?.primaryAction
+          ? [sceneActingPlan.primaryAction]
+          : [];
+
     const isRef40Look = templateId === "doorway_walk_editorial" && !isIntro;
     const resolvedVeoPrompt = isRef40Look
       ? buildRef40IngredientsVeoPrompt({
@@ -353,6 +379,11 @@ function normalizeLookbookScenes(params: {
           backgroundType,
           outdoorCameraMode,
           cameraAngleDirective: assignedOutdoorAngle?.enDirective,
+          actingMode,
+          actingPlan: sceneActingPlan,
+          expressionAndGaze: resolvedExpressionAndGaze,
+          actionDescription: rawSc?.actionDescription,
+          microActions: resolvedMicroActions,
         })
       : rawSc?.veoVideoPrompt && rawSc.veoVideoPrompt.trim().length >= 30
         ? rawSc.veoVideoPrompt.trim()
@@ -420,12 +451,8 @@ function normalizeLookbookScenes(params: {
         (isIntro
           ? "Cầm/giới thiệu cụm đồ nhá hàng trước khi biến hình"
           : bp.requiredActionBeats.map((b) => b.labelVi).join(" → ")),
-      expressionAndGaze:
-        rawSc?.expressionAndGaze ||
-        (isIntro
-          ? "Mặt mộc tươi tắn, ánh mắt thân thiện nhìn camera"
-          : "Biểu cảm tự nhiên theo nhịp Template, ánh mắt chuyển động có lý do"),
-      microActions: (rawSc?.microActions ?? []).slice(0, 3),
+      expressionAndGaze: resolvedExpressionAndGaze,
+      microActions: resolvedMicroActions,
       productFocus: (rawSc?.productFocus ?? []).slice(0, 3),
       speakingMode: "silent_broll",
       voice: "",
@@ -443,6 +470,7 @@ function normalizeLookbookScenes(params: {
       actionBeats: structuredBeats,
       actingMode,
       motionPlan,
+      actingPlan: sceneActingPlan,
       promptSource: "ai",
     });
   }
@@ -603,24 +631,24 @@ export async function POST(request: Request) {
       : "";
 
     const actingDirective = getActingModeVeoDirective(actingMode, templateId);
-    const choreographyPlan =
-      actingMode === "expressive_anti_ai"
-        ? assignCampaignChoreographyPlan({
-            templateId,
-            deliveryMode: "visual_music_only",
-            category: "dress",
-            isOutdoor: backgroundType === "outdoor_custom",
-            scenes: Array.from({ length: totalScenes }, (_, idx) => {
-              const isIntroSc = includeIntroBundle && idx === 0;
-              const sObj = isIntroSc ? null : orderedSets[includeIntroBundle ? idx - 1 : idx];
-              return {
-                sceneNumber: idx + 1,
-                isIntro: isIntroSc,
-                outfitText: sObj ? `${sObj.name} ${sObj.englishVisualLock}` : "",
-              };
-            }),
-          })
-        : [];
+    const choreographyPlan = assignCampaignChoreographyPlan({
+      templateId,
+      deliveryMode: "visual_music_only",
+      category: "dress",
+      isOutdoor: backgroundType === "outdoor_custom",
+      isIntroArmBundle: introStyle === "arm_bundle",
+      actingMode,
+      seed: createFreshChoreographySeed(`lookbook-post-${templateId}-${orderedSets.length}`),
+      scenes: Array.from({ length: totalScenes }, (_, idx) => {
+        const isIntroSc = includeIntroBundle && idx === 0;
+        const sObj = isIntroSc ? null : orderedSets[includeIntroBundle ? idx - 1 : idx];
+        return {
+          sceneNumber: idx + 1,
+          isIntro: isIntroSc,
+          outfitText: sObj ? `${sObj.name} ${sObj.englishVisualLock}` : "",
+        };
+      }),
+    });
     const choreographyPlanBlock = formatAssignedChoreographyPromptBlock(
       choreographyPlan,
       templateId,
@@ -635,16 +663,7 @@ export async function POST(request: Request) {
       postAvailableMakeups[0];
     const activeHairMeta = KOC_HAIR_PRESETS[0];
 
-    const google = getGoogleProvider("creative");
-    const { object } = await runWithModelFallback(
-      AI_MODELS.creative,
-      (modelId, signal) =>
-        generateObject({
-          model: google(modelId),
-          maxRetries: 0,
-          abortSignal: signal,
-          schema: LookbookBriefSchema,
-          prompt: `You are Agent 03 — Viral TikTok Fashion Lookbook Director for Vietnamese KOC "${koc.name}" (${heightText} / ${weightKg}kg).
+    const lookbookPostPrompt = `You are Agent 03 — Viral TikTok Fashion Lookbook Director for Vietnamese KOC "${koc.name}" (${heightText} / ${weightKg}kg).
 Design a high-retention **Multi-Set Try-On Haul / Lookbook** vertical 9:16 storyboard in **visual_music_only** mode (0% spoken dialogue, trending BGM drives beat-synced outfit transitions) strictly conforming to Blueprint **${bp.blueprintVersion}** (${bp.creatorHandle}).
 
 === KOC, NAILS & FIXED ROOM LOCK ===
@@ -684,9 +703,36 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
 3. Set \`durationSec\` = ${bp.targetLookSec} (target kept duration >=85% of ${bp.clipDurationSec}s clip) for EVERY Look scene and include the exact 3-beat second-by-second timeline matching ${bp.blueprintVersion} in every \`veoVideoPrompt\`.
 4. **LOOK 1 (ROOM ANCHOR) ANTI-STIFFNESS RULE (CRITICAL):** Look 1 anchors ONLY the room/environment architecture, lighting, and camera distance — NEVER a stiff straight-on mannequin/ID-photo pose or blank deadpan face! For Look 1's \`imagePrompt\`, \`actionDescription\`, and \`expressionAndGaze\`, ALWAYS direct KOC Xu into a relaxed, candid stance expressing Look 1's assigned unique expression.
 5. **ANTI-AI REAL-TIME VEO 3 PACING RULE (CRITICAL):** In every \`veoVideoPrompt\`, NEVER use slow-motion trigger words like "smoothly", "gracefully", "delicately", "unhurried", "slow push-in", or "cinematic". Always write crisp **real-time 1.0x everyday walking/moving speed**. Respect the locked camera rule above (${isDynamicOutdoor ? "candid handheld iPhone movement + ambient outdoor breeze" : backgroundType === "outdoor_custom" ? "stationary locked tripod — ZERO handheld camera shake" : "stationary locked tripod indoors — ZERO handheld shake, ZERO outdoor wind"}). Allow calm observing poise or natural smiles with release (NEVER robotic muscle scripting like "lip corners lift first").
-6. Keep all Vietnamese text natural, Gen-Z Hanoi anti-hype (NO "siêu phẩm", "xin chào mọi người", "không thể bỏ qua").`,
+6. Keep all Vietnamese text natural, Gen-Z Hanoi anti-hype (NO "siêu phẩm", "xin chào mọi người", "không thể bỏ qua").`;
+
+    const { object } = await runWithModelFallback(
+      AI_MODELS.deep,
+      (modelId, signal, googleProvider) =>
+        generateObject({
+          model: googleProvider(modelId),
+          maxRetries: 0,
+          maxTokens: getRecommendedMaxOutputTokens("deep"),
+          providerOptions: buildAiSdkGoogleOptions(modelId, "deep"),
+          abortSignal: signal,
+          schema: LookbookBriefSchema,
+          prompt: lookbookPostPrompt,
         }),
-      { label: "Agent03-LookbookMultiSet", perModelTimeoutMs: 18_000, totalBudgetMs: 45_000 }
+      {
+        label: "Agent03-LookbookMultiSet",
+        agentId: "lookbook_storyboard",
+        perModelTimeoutMs: 18_000,
+        totalBudgetMs: 45_000,
+        modalities: ["text"],
+        cloudflareFallback: (cfModelId, signal) =>
+          runCloudflareStructuredObject({
+            modelId: cfModelId,
+            schema: LookbookBriefSchema,
+            prompt: lookbookPostPrompt,
+            maxOutputTokens: getRecommendedMaxOutputTokens("deep"),
+            signal,
+            label: "Agent03-LookbookMultiSet",
+          }),
+      }
     );
 
     // Deterministic structured normalization shared by POST & PATCH
@@ -708,6 +754,7 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
       outdoorCameraMode,
       resolvedBgLabel,
       introDirective,
+      choreographyPlan,
     });
 
     const lookbookConfig: LookbookCampaignConfig = {
@@ -1035,24 +1082,24 @@ export async function PATCH(request: Request) {
       ? buildIntroBundlePromptDirective({ introStyle, setCount: stylingSets.length, colorSummary })
       : "";
     const actingDirective = getActingModeVeoDirective(actingMode, mergedTemplateId);
-    const patchChoreographyPlan =
-      actingMode === "expressive_anti_ai"
-        ? assignCampaignChoreographyPlan({
-            templateId: mergedTemplateId,
-            deliveryMode: "visual_music_only",
-            category: product.category || "dress",
-            isOutdoor: patchBackgroundType === "outdoor_custom",
-            scenes: Array.from({ length: totalScenes }, (_, idx) => {
-              const isIntroSc = includeIntroBundle && idx === 0;
-              const sObj = isIntroSc ? null : stylingSets[includeIntroBundle ? idx - 1 : idx];
-              return {
-                sceneNumber: idx + 1,
-                isIntro: isIntroSc,
-                outfitText: sObj ? `${sObj.name} ${sObj.englishVisualLock}` : "",
-              };
-            }),
-          })
-        : [];
+    const patchChoreographyPlan = assignCampaignChoreographyPlan({
+      templateId: mergedTemplateId,
+      deliveryMode: "visual_music_only",
+      category: product.category || "dress",
+      isOutdoor: patchBackgroundType === "outdoor_custom",
+      isIntroArmBundle: introStyle === "arm_bundle",
+      actingMode,
+      seed: createFreshChoreographySeed(`lookbook-patch-${productId}-${mergedTemplateId}`),
+      scenes: Array.from({ length: totalScenes }, (_, idx) => {
+        const isIntroSc = includeIntroBundle && idx === 0;
+        const sObj = isIntroSc ? null : stylingSets[includeIntroBundle ? idx - 1 : idx];
+        return {
+          sceneNumber: idx + 1,
+          isIntro: isIntroSc,
+          outfitText: sObj ? `${sObj.name} ${sObj.englishVisualLock}` : "",
+        };
+      }),
+    });
     const patchChoreographyBlock = formatAssignedChoreographyPromptBlock(
       patchChoreographyPlan,
       mergedTemplateId,
@@ -1066,16 +1113,7 @@ export async function PATCH(request: Request) {
       )
       .join("\n");
 
-    const google = getGoogleProvider("creative");
-    const { object } = await runWithModelFallback(
-      AI_MODELS.creative,
-      (modelId, signal) =>
-        generateObject({
-          model: google(modelId),
-          maxRetries: 0,
-          abortSignal: signal,
-          schema: LookbookBriefSchema,
-          prompt: `You are Agent 03 — Viral TikTok Fashion Lookbook Director for Vietnamese KOC "${koc.name}" (${heightText} / ${weightKg}kg).
+    const lookbookPatchPrompt = `You are Agent 03 — Viral TikTok Fashion Lookbook Director for Vietnamese KOC "${koc.name}" (${heightText} / ${weightKg}kg).
 Regenerate the complete **${totalScenes}-scene** vertical 9:16 Lookbook storyboard strictly conforming to Blueprint **${bp.blueprintVersion}** (${bp.creatorHandle}).
 - Character DNA (bone structure & proportions ONLY): ${koc.characterDna}
 - REQUIRED Makeup for Look scenes (${activeMakeupMeta?.name}): ${softenGlassSkinDirective(activeMakeupMeta?.englishDirective)} (SUPERSEDES any bare-face/no-makeup in Character DNA; Intro scene uses bare face)
@@ -1099,9 +1137,36 @@ ${patchChoreographyBlock ? `\n${patchChoreographyBlock}\n` : ""}${introDirective
 ${patchMainIdea ? `- User Main Concept / Core Theme (align hook, concept & Look onScreenText): "${patchMainIdea}"` : ""}
 ${prevCfg?.customHookHint ? `- Custom Hook Hint: "${prevCfg.customHookHint}"` : ""}
 - Mode: visual_music_only (0% speech, natural varied reactions at real-time 1.0x everyday pace — STRICTLY NO slow-motion words like "gracefully/delicately/cinematic/slow push-in", 0% BGM; follow exact camera rule above: ${isPatchDynamicOutdoor ? "candid handheld travel vlog" : "stationary locked tripod with ZERO handheld shake"}).
-- Keep each scene's \`imagePrompt\` and \`veoVideoPrompt\` concise (2–3 crisp sentences, <= 70 words each) so all ${totalScenes} scenes return fast and cleanly.`,
+- Keep each scene's \`imagePrompt\` and \`veoVideoPrompt\` concise (2–3 crisp sentences, <= 70 words each) so all ${totalScenes} scenes return fast and cleanly.`;
+
+    const { object } = await runWithModelFallback(
+      AI_MODELS.deep,
+      (modelId, signal, googleProvider) =>
+        generateObject({
+          model: googleProvider(modelId),
+          maxRetries: 0,
+          maxTokens: getRecommendedMaxOutputTokens("deep"),
+          providerOptions: buildAiSdkGoogleOptions(modelId, "deep"),
+          abortSignal: signal,
+          schema: LookbookBriefSchema,
+          prompt: lookbookPatchPrompt,
         }),
-      { label: "Agent03-LookbookRegenerate", perModelTimeoutMs: 18_000, totalBudgetMs: 45_000 }
+      {
+        label: "Agent03-LookbookRegenerate",
+        agentId: "lookbook_storyboard",
+        perModelTimeoutMs: 18_000,
+        totalBudgetMs: 45_000,
+        modalities: ["text"],
+        cloudflareFallback: (cfModelId, signal) =>
+          runCloudflareStructuredObject({
+            modelId: cfModelId,
+            schema: LookbookBriefSchema,
+            prompt: lookbookPatchPrompt,
+            maxOutputTokens: getRecommendedMaxOutputTokens("deep"),
+            signal,
+            label: "Agent03-LookbookRegenerate",
+          }),
+      }
     );
 
     const expectedWardrobeIds = stylingSets.map((s, idx) => s.wardrobeItemId ?? idx + 1);
@@ -1129,6 +1194,7 @@ ${prevCfg?.customHookHint ? `- Custom Hook Hint: "${prevCfg.customHookHint}"` : 
       outdoorCameraMode: patchOutdoorCameraMode,
       resolvedBgLabel,
       introDirective,
+      choreographyPlan: patchChoreographyPlan,
     });
 
     const nextLookbookConfig: LookbookCampaignConfig = {

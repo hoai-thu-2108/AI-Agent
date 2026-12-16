@@ -1,8 +1,28 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
+import { z } from "zod";
 import { getDb } from "@/db";
 import { videoBriefs } from "@/db/schema";
-import { AI_MODELS, runWithKeyAndModelFallback } from "@/lib/ai/clients";
+import {
+  AI_MODELS,
+  buildGenAiThinkingConfig,
+  getRecommendedMaxOutputTokens,
+  runCloudflareStructuredObject,
+  runWithKeyAndModelFallback,
+} from "@/lib/ai/clients";
+
+const BulkMatchCfResponseSchema = z.object({
+  matches: z
+    .array(
+      z.object({
+        fileIndex: z.number(),
+        matchedSceneNumber: z.number(),
+        confidence: z.number().optional(),
+        reasonVi: z.string().optional(),
+      })
+    )
+    .min(1),
+});
 
 export const maxDuration = 60;
 
@@ -91,21 +111,60 @@ ${scenesSummary}
       });
     }
 
+    const cfBulkPrompt = parts
+      .filter((p): p is { text: string } => "text" in p)
+      .map((p) => p.text)
+      .join("\n");
+    const cfBulkImages = parts
+      .filter(
+        (p): p is { inlineData: { mimeType: string; data: string } } =>
+          "inlineData" in p
+      )
+      .map((p) => ({
+        mimeType: p.inlineData.mimeType,
+        base64: p.inlineData.data,
+      }));
+
     const rawText = await runWithKeyAndModelFallback(
       "editor",
-      AI_MODELS.text,
-      async (client, modelId) => {
+      AI_MODELS.standard,
+      async (client, modelId, signal) => {
+        const thinkingConfig = buildGenAiThinkingConfig(modelId, "standard");
         const res = await client.models.generateContent({
           model: modelId,
           contents: [{ role: "user", parts }],
           config: {
             temperature: 0.1,
             responseMimeType: "application/json",
+            maxOutputTokens: getRecommendedMaxOutputTokens("standard"),
+            ...(thinkingConfig ? { thinkingConfig } : {}),
+            abortSignal: signal,
           },
         });
         return res.text || "";
       },
-      { label: "Agent04-BulkSceneMatch", perModelTimeoutMs: 25_000 }
+      {
+        label: "Agent04-BulkSceneMatch",
+        agentId: "bulk_match",
+        tier: "standard",
+        perModelTimeoutMs: 18_000,
+        modalities: ["text", "image"],
+        imageCount: cfBulkImages.length,
+        cloudflareFallback: async (cfModelId, signal) => {
+          const cfWrappedPrompt = `${cfBulkPrompt}\n\nIMPORTANT JSON OBJECT WRAPPER: Return ONE JSON object with key "matches" containing the array, e.g. {"matches":[{"fileIndex":0,"matchedSceneNumber":1,"confidence":90,"reasonVi":"..."}]}.`;
+          const { object } = await runCloudflareStructuredObject({
+            modelId: cfModelId,
+            schema: BulkMatchCfResponseSchema,
+            prompt: cfWrappedPrompt,
+            images: cfBulkImages,
+            maxOutputTokens: getRecommendedMaxOutputTokens("standard"),
+            temperature: 0.1,
+            signal,
+            label: "Agent04-BulkSceneMatch",
+          });
+          return JSON.stringify(object.matches);
+        },
+      }
     );
 
     const cleaned = rawText

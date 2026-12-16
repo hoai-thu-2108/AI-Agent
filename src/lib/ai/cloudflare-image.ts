@@ -1,3 +1,11 @@
+import {
+  estimateImageGenerationNeurons,
+  getCloudflareAiFlags,
+  getCloudflareCredentials,
+  markCloudflareQuotaExhausted,
+  reserveCloudflareNeurons,
+} from "./cloudflare-ai";
+
 /**
  * Cloudflare Workers AI — FLUX.2 Multi-Reference Image Generation Client
  *
@@ -5,8 +13,8 @@
  *   1. @cf/black-forest-labs/flux-2-klein-9b  (fast ~5s, 4 refs, optimal for 10k free Neurons/day)
  *   2. @cf/black-forest-labs/flux-2-dev       (HQ ~12s, 4 refs, auto-selected for QA repair / regeneration)
  *
- * Callers fall back to Gemini (`gemini-3.1-flash-image`) if Cloudflare is unconfigured,
- * hits daily Neuron quota (429), or fails across all configured FLUX.2 models.
+ * Protected by shared Free-Tier Neuron Guard (`CLOUDFLARE_IMAGE_ENABLED` flag + 9,500/10,000 cap).
+ * When disabled, unconfigured, or exhausted (429/4006), callers switch to Manual Upload (zero paid fallback).
  */
 
 export const CLOUDFLARE_IMAGE_MODELS = {
@@ -34,20 +42,12 @@ export function getCloudflareAiConfig(): {
   accountId: string;
   apiToken: string;
 } | null {
-  const apiToken = process.env.CLOUDFLARE_AI_API_TOKEN?.trim() || "";
-  const accountId =
-    process.env.CLOUDFLARE_ACCOUNT_ID?.trim() ||
-    process.env.R2_ACCOUNT_ID?.trim() ||
-    "";
-
-  if (!apiToken || !accountId) {
-    return null;
-  }
-
-  return { accountId, apiToken };
+  return getCloudflareCredentials();
 }
 
 export function isCloudflareImageConfigured(): boolean {
+  const flags = getCloudflareAiFlags();
+  if (!flags.imageEnabled) return false;
   return getCloudflareAiConfig() !== null;
 }
 
@@ -93,6 +93,12 @@ export async function generateCloudflareFluxImage(params: {
   timeoutMs?: number;
   label?: string;
 }): Promise<CloudflareFluxResult> {
+  const flags = getCloudflareAiFlags();
+  if (!flags.imageEnabled) {
+    throw new Error(
+      "Cloudflare Workers AI Image đang tắt (CLOUDFLARE_IMAGE_ENABLED=false). Hãy dùng luồng Copy Prompt -> Google Flow/Whisk -> Upload ảnh miễn phí."
+    );
+  }
   const cfg = getCloudflareAiConfig();
   if (!cfg) {
     throw new Error("Cloudflare Workers AI chưa được cấu hình (thiếu CLOUDFLARE_AI_API_TOKEN hoặc CLOUDFLARE_ACCOUNT_ID).");
@@ -100,7 +106,9 @@ export async function generateCloudflareFluxImage(params: {
 
   const width = params.width ?? 768;
   const height = params.height ?? 1344;
-  const timeoutMs = params.timeoutMs ?? 35_000;
+  // Shared total deadline stays safely under Vercel Hobby's 60s function cap (A6: <= 45s)
+  const totalBudgetMs = Math.min(params.timeoutMs ?? 45_000, 45_000);
+  const deadline = Date.now() + totalBudgetMs;
   const label = params.label ?? "CloudflareFlux";
 
   const refs = params.referenceImages.slice(0, 4);
@@ -124,7 +132,12 @@ export async function generateCloudflareFluxImage(params: {
   let lastError: Error | null = null;
 
   for (let i = 0; i < orderedModels.length; i++) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs < 4_000) {
+      break;
+    }
     const model = orderedModels[i];
+    const attemptTimeoutMs = Math.min(25_000, remainingMs);
     const url = `https://api.cloudflare.com/client/v4/accounts/${cfg.accountId}/ai/run/${model}`;
 
     const formData = new FormData();
@@ -142,24 +155,36 @@ export async function generateCloudflareFluxImage(params: {
       );
     });
 
+    const estNeurons = estimateImageGenerationNeurons(model, width, height, refs.length);
+    const guard = reserveCloudflareNeurons(estNeurons, `${label}:${model}`);
+    if (!guard.allowed || !guard.reservation) {
+      throw new Error(
+        `[${label}] Đã đạt ngưỡng bảo vệ Free Tier Cloudflare (${guard.reason}). Chuyển sang Upload ảnh thủ công từ Flow/Whisk để tránh phát sinh phí.`
+      );
+    }
+
+    let requestSent = false;
     try {
+      requestSent = true;
       const res = await fetch(url, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${cfg.apiToken}`,
         },
         body: formData,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(attemptTimeoutMs),
       });
 
       const contentType = res.headers.get("content-type") || "";
       if (!res.ok) {
         let errDetail = `HTTP ${res.status}`;
+        let hasCode4006 = false;
         if (contentType.includes("application/json")) {
           try {
             const errJson = (await res.json()) as {
               errors?: Array<{ message?: string; code?: number }>;
             };
+            hasCode4006 = Boolean(errJson.errors?.some((e) => e.code === 4006));
             const msg = errJson.errors?.map((e) => e.message).filter(Boolean).join("; ");
             if (msg) errDetail = `${errDetail}: ${msg}`;
           } catch {
@@ -167,8 +192,14 @@ export async function generateCloudflareFluxImage(params: {
           }
         } else {
           const text = (await res.text().catch(() => "")).slice(0, 200);
+          if (text.includes("4006")) hasCode4006 = true;
           if (text) errDetail = `${errDetail}: ${text}`;
         }
+
+        if (res.status === 429 || hasCode4006 || /daily\s+free|neuron/i.test(errDetail)) {
+          markCloudflareQuotaExhausted(hasCode4006 ? "4006" : `http_${res.status}`);
+        }
+        guard.reservation.release({ refund: res.status === 401 || res.status === 403 });
 
         const err = new Error(`[${label}] Cloudflare ${model} failed (${errDetail})`);
         lastError = err;
@@ -190,11 +221,13 @@ export async function generateCloudflareFluxImage(params: {
         };
         const base64Img = payload?.result?.image;
         if (!payload?.success || !base64Img) {
+          guard.reservation.release({ refund: false });
           const msg =
             payload?.errors?.map((e) => e.message).filter(Boolean).join("; ") ||
             "Không nhận được dữ liệu ảnh từ Cloudflare Workers AI";
           throw new Error(`[${label}] Cloudflare ${model} returned empty image (${msg})`);
         }
+        guard.reservation.commit();
         const buffer = Buffer.from(base64Img, "base64");
         const mimeType = detectImageMimeType(buffer);
         return { buffer, mimeType, model };
@@ -204,13 +237,16 @@ export async function generateCloudflareFluxImage(params: {
       const arrayBuf = await res.arrayBuffer();
       const buffer = Buffer.from(arrayBuf);
       if (buffer.length === 0) {
+        guard.reservation.release({ refund: false });
         throw new Error(`[${label}] Cloudflare ${model} returned 0-byte image`);
       }
+      guard.reservation.commit();
       const mimeType = contentType.startsWith("image/")
         ? contentType.split(";")[0].trim()
         : detectImageMimeType(buffer);
       return { buffer, mimeType, model };
     } catch (error) {
+      guard.reservation.release({ refund: !requestSent });
       const err = error instanceof Error ? error : new Error(String(error));
       lastError = err;
       const isLast = i === orderedModels.length - 1;

@@ -1,6 +1,12 @@
 import { generateObject } from "ai";
 import { z } from "zod";
-import { AI_MODELS, getGoogleProvider, runWithModelFallback } from "./clients";
+import {
+  AI_MODELS,
+  buildAiSdkGoogleOptions,
+  getRecommendedMaxOutputTokens,
+  runCloudflareStructuredObject,
+  runWithModelFallback,
+} from "./clients";
 import { getSocialPolicyCroSkill } from "./skills";
 import type {
   ProductAnalysis,
@@ -45,7 +51,6 @@ export async function generateSocialContent(params: {
   cta: string;
   conceptSummary: string;
 }): Promise<SocialPostData> {
-  const google = getGoogleProvider();
   const heightCm = params.kocHeightCm || 167;
   const weightKg = params.kocWeightKg || 48;
   const heightText = `${Math.floor(heightCm / 100)}m${String(heightCm % 100).padStart(2, "0")}`;
@@ -57,15 +62,7 @@ export async function generateSocialContent(params: {
     )
     .join("\n");
 
-  const { object } = await runWithModelFallback(
-    AI_MODELS.text,
-    (modelId, signal) =>
-      generateObject({
-        model: google(modelId),
-        maxRetries: 0,
-        abortSignal: signal,
-        schema: SocialPostSchema,
-        prompt: `Bạn là Agent 05 — Chuyên gia viết Content bán hàng Thời trang trên TikTok & Facebook Việt Nam.
+  const socialPrompt = `Bạn là Agent 05 — Chuyên gia viết Content bán hàng Thời trang trên TikTok & Facebook Việt Nam.
 Dựa trên thông tin sản phẩm và kịch bản video dưới đây, hãy viết bộ content tự nhiên, gần gũi như KOC review thật (tránh văn phong quảng cáo cứng nhắc).
 
 - Chỉ số KOC thật (KHÓA CỨNG, CẤM viết sai thành 1m52/nấm lùn): cao ${heightText} – ${weightKg}kg
@@ -81,9 +78,36 @@ ${stylingCartLines ? `- Danh sách đồ phối kèm gắn thêm giỏ hàng (đ
 - Chất liệu & form dáng thật (không bịa): ${params.analysis.materialEstimate} | ${params.analysis.silhouetteAndFit}
 - Tệp khách hàng: ${params.analysis.targetAudience}
 
-${getSocialPolicyCroSkill()}`,
+${getSocialPolicyCroSkill()}`;
+
+  const { object } = await runWithModelFallback(
+    AI_MODELS.lite,
+    (modelId, signal, googleProvider) =>
+      generateObject({
+        model: googleProvider(modelId),
+        maxRetries: 0,
+        maxTokens: getRecommendedMaxOutputTokens("lite"),
+        providerOptions: buildAiSdkGoogleOptions(modelId, "lite"),
+        abortSignal: signal,
+        schema: SocialPostSchema,
+        prompt: socialPrompt,
       }),
-    { label: "Agent05-SocialWriter", perModelTimeoutMs: 18_000 }
+    {
+      label: "Agent05-SocialWriter",
+      agentId: "social_writer",
+      tier: "lite",
+      perModelTimeoutMs: 14_000,
+      modalities: ["text"],
+      cloudflareFallback: (cfModelId, signal) =>
+        runCloudflareStructuredObject({
+          modelId: cfModelId,
+          schema: SocialPostSchema,
+          prompt: socialPrompt,
+          maxOutputTokens: getRecommendedMaxOutputTokens("lite"),
+          signal,
+          label: "Agent05-SocialWriter",
+        }),
+    }
   );
 
   // Deterministic guarantee: ensure real product & styling affiliate URLs are always present in facebookFirstComment

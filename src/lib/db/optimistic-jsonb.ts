@@ -36,6 +36,7 @@ export const ALLOWED_SCENE_PATCH_KEYS = [
   "beatSyncCue",
   "recommendedClipSec",
   "motionPlan",
+  "actingPlan",
   "promptSource",
   "makeupPresetId",
   "hairPresetId",

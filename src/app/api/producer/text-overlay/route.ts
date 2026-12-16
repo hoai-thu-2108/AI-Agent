@@ -3,9 +3,10 @@ import { generateObject } from "ai";
 import { z } from "zod";
 import {
   AI_MODELS,
-  getGeminiKeyPool,
-  getGoogleProvider,
-  getTextFallbackModels,
+  buildAiSdkGoogleOptions,
+  getRecommendedMaxOutputTokens,
+  runCloudflareStructuredObject,
+  runWithModelFallback,
 } from "@/lib/ai/clients";
 import type {
   AutoEditTextPosition,
@@ -174,80 +175,57 @@ QUY TẮC VIẾT CHỮ CHUẨN TIKTOK KÊNH XU:
       }
     }
 
-    const keyPool = getGeminiKeyPool("editor");
-    const modelCandidates = Array.from(
-      new Set([AI_MODELS.text, ...getTextFallbackModels()])
-    );
-    // 9s for first 2 heavier models + 12s for 2 fast lite models (9+9+12+12 = 42s <= 45s budget < 60s Vercel Hobby cap)
-    const totalBudgetMs = 45_000;
-    const deadline = Date.now() + totalBudgetMs;
-
-    let result: z.infer<typeof textOverlayResponseSchema> | null = null;
-    let lastError: unknown = null;
-
-    outer: for (let mIdx = 0; mIdx < modelCandidates.length; mIdx++) {
-      const modelId = modelCandidates[mIdx];
-      const isLiteModel = modelId.toLowerCase().includes("lite");
-      const perModelTimeoutMs = isLiteModel ? 12_000 : 9_000;
-
-      for (let kIdx = 0; kIdx < keyPool.length; kIdx++) {
-        const remainingMs = deadline - Date.now();
-        if (remainingMs < 3_500) {
-          console.warn(
-            `[text-overlay-director] Total time budget (${totalBudgetMs}ms) exhausted.`
-          );
-          break outer;
-        }
-        const apiKey = keyPool[kIdx];
-        const attemptTimeoutMs = Math.min(perModelTimeoutMs, remainingMs);
-        try {
-          const provider = getGoogleProvider("editor", apiKey);
-          const out = await generateObject({
-            model: provider(modelId),
-            schema: textOverlayResponseSchema,
-            maxRetries: 0,
-            abortSignal: AbortSignal.timeout(attemptTimeoutMs),
-            messages: [
-              {
-                role: "user",
-                content: contentParts,
-              },
-            ],
-          });
-          result = out.object;
-          break outer;
-        } catch (err) {
-          lastError = err;
-          const isQuota = isQuotaOrRateLimitError(err);
-          const isModelErr = isModelLevelFallbackError(err);
-          const errSnippet = err instanceof Error ? err.message.slice(0, 120) : String(err);
-
-          // Rotate API key ONLY for per-key quota/rate-limit (429) errors
-          if (isQuota && kIdx < keyPool.length - 1) {
-            console.warn(
-              `[text-overlay-director] Key#${kIdx + 1} / "${modelId}" quota/429 (${errSnippet}). Rotating key...`
-            );
-            continue;
-          }
-
-          // For 503 High Demand / Timeout / 404 / No object generated (or last key on 429), jump straight to next model
-          if ((isModelErr || isQuota) && mIdx < modelCandidates.length - 1) {
-            console.warn(
-              `[text-overlay-director] Model "${modelId}" failed (${errSnippet}). Jumping directly to next model...`
-            );
-            break;
-          }
-
-          throw err;
-        }
+    const cfOverlayImages: Array<{ mimeType: string; base64: string }> = [];
+    const cfOverlayTextLines: string[] = [promptText];
+    for (const part of contentParts) {
+      if (part.type === "text" && part.text !== promptText) {
+        cfOverlayTextLines.push(part.text);
+      } else if (part.type === "image") {
+        cfOverlayImages.push({
+          mimeType: part.mimeType || "image/jpeg",
+          base64: part.image.toString("base64"),
+        });
       }
     }
 
-    if (!result) {
-      throw lastError instanceof Error
-        ? lastError
-        : new Error("Tất cả key và model Gemini dự phòng đều đang bận. Vui lòng thử lại sau.");
-    }
+    const { object: result } = await runWithModelFallback(
+      AI_MODELS.standard,
+      (modelId, signal, googleProvider) =>
+        generateObject({
+          model: googleProvider(modelId),
+          schema: textOverlayResponseSchema,
+          maxRetries: 0,
+          maxTokens: getRecommendedMaxOutputTokens("vision_fast"),
+          providerOptions: buildAiSdkGoogleOptions(modelId, "vision_fast"),
+          abortSignal: signal,
+          messages: [
+            {
+              role: "user",
+              content: contentParts,
+            },
+          ],
+        }),
+      {
+        label: "text-overlay-director",
+        agentId: "text_overlay",
+        tier: "vision_fast",
+        slot: "editor",
+        perModelTimeoutMs: 11_000,
+        totalBudgetMs: 45_000,
+        modalities: cfOverlayImages.length > 0 ? ["text", "image"] : ["text"],
+        imageCount: cfOverlayImages.length,
+        cloudflareFallback: (cfModelId, signal) =>
+          runCloudflareStructuredObject({
+            modelId: cfModelId,
+            schema: textOverlayResponseSchema,
+            prompt: cfOverlayTextLines.join("\n"),
+            images: cfOverlayImages.length > 0 ? cfOverlayImages : undefined,
+            maxOutputTokens: getRecommendedMaxOutputTokens("vision_fast"),
+            signal,
+            label: "text-overlay-director",
+          }),
+      }
+    );
 
     const recommendedTextPreset: AutoEditTextPreset = VALID_PRESETS.includes(
       result.recommendedTextPreset as AutoEditTextPreset

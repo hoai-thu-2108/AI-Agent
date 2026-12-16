@@ -4,7 +4,13 @@ import { generateObject } from "ai";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { kocWardrobe } from "@/db/schema";
-import { AI_MODELS, getGoogleProvider, runWithModelFallback } from "@/lib/ai/clients";
+import {
+  AI_MODELS,
+  buildAiSdkGoogleOptions,
+  getRecommendedMaxOutputTokens,
+  runCloudflareStructuredObject,
+  runWithModelFallback,
+} from "@/lib/ai/clients";
 import { isValidCropBox } from "@/lib/wardrobe-crop";
 import { fetchMediaAsBase64 } from "@/lib/storage";
 
@@ -102,23 +108,8 @@ export async function POST(request: Request) {
 
     const media = await fetchMediaAsBase64(item.imageUrl, AbortSignal.timeout(8_000));
     const budget = AbortSignal.timeout(48_000);
-    const google = getGoogleProvider();
 
-    const { object } = await runWithModelFallback(
-      AI_MODELS.text,
-      (modelId, signal) =>
-        generateObject({
-          model: google(modelId),
-          maxRetries: 1,
-          abortSignal: AbortSignal.any([signal, budget]),
-          schema: DetectedOutfitSetsSchema,
-          messages: [
-            {
-              role: "user",
-              content: [
-                {
-                  type: "text",
-                  text: `You are an expert Vietnamese fashion stylist & lookbook cataloger.
+    const wardrobePrompt = `You are an expert Vietnamese fashion stylist & lookbook cataloger.
 Inspect this wardrobe photo carefully. It contains either 1 complete fashion outfit OR a collage/grid of 2 to 12 separate outfits (e.g. 2x2, 2x3, 2x4 = 8 sets, 3x3 = 9 sets).
 
 RULES:
@@ -133,7 +124,25 @@ RULES:
      * Dress / Top / Outerwear: exact neckline (square, sweetheart, off-the-shoulder, ruffled collar), strap thickness & sleeve style (e.g., thin spaghetti straps vs wide straps, sleeveless, puff sleeves), bodice & surface texture (fine vertical ribbed knit, corset lacing with cinched boned waist, 3D floral appliqués, bodice embroidery, vertical front ruffles vs collar-only ruffles, buttons), exact color undertone separating pure bright white from warm cream/ivory.
      * Skirt / Bottom: silhouette & structure (structured crisp flared pleats vs soft flowing drape), number of ruffle tiers, lace/floral embroidery density, exact hemline length (mid-thigh, above-knee, midi).
      * Socks & Footwear: exact sock color (pure white vs cream), height, lace trims/bows/stripes/leg warmers, exact shoe silhouette (platform sneakers, chunky loafers, Mary Janes), sole height, laces/buckles/hardware color.
-     * Bags, Hair Accessories, Eyewear & Jewelry (DO NOT MISS): bag shape, surface finish (explicitly specify unbranded smooth matte leather vs quilted leather to prevent hallucinated designer logos), charm details, AND every visible sunglasses/eyewear, hair accessory (hair clips, ribbon bows, floral hairpins, headbands), and jewelry piece (rings, necklaces/chokers, earrings, bracelets).`,
+     * Bags, Hair Accessories, Eyewear & Jewelry (DO NOT MISS): bag shape, surface finish (explicitly specify unbranded smooth matte leather vs quilted leather to prevent hallucinated designer logos), charm details, AND every visible sunglasses/eyewear, hair accessory (hair clips, ribbon bows, floral hairpins, headbands), and jewelry piece (rings, necklaces/chokers, earrings, bracelets).`;
+
+    const { object } = await runWithModelFallback(
+      AI_MODELS.standard,
+      (modelId, signal, googleProvider) =>
+        generateObject({
+          model: googleProvider(modelId),
+          maxRetries: 0,
+          maxTokens: getRecommendedMaxOutputTokens("standard"),
+          providerOptions: buildAiSdkGoogleOptions(modelId, "standard"),
+          abortSignal: AbortSignal.any([signal, budget]),
+          schema: DetectedOutfitSetsSchema,
+          messages: [
+            {
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text: wardrobePrompt,
                 },
                 {
                   type: "image",
@@ -143,7 +152,23 @@ RULES:
             },
           ],
         }),
-      { label: "Wardrobe-AnalyzeSets", perModelTimeoutMs: 24_000 }
+      {
+        label: "Wardrobe-AnalyzeSets",
+        agentId: "wardrobe_analysis",
+        perModelTimeoutMs: 18_000,
+        modalities: ["text", "image"],
+        imageCount: 1,
+        cloudflareFallback: (cfModelId, signal) =>
+          runCloudflareStructuredObject({
+            modelId: cfModelId,
+            schema: DetectedOutfitSetsSchema,
+            prompt: wardrobePrompt,
+            images: [{ mimeType: media.mimeType, base64: media.data }],
+            maxOutputTokens: getRecommendedMaxOutputTokens("standard"),
+            signal: AbortSignal.any([signal, budget]),
+            label: "Wardrobe-AnalyzeSets",
+          }),
+      }
     );
 
     const detectedSets = (object.sets ?? []).slice(0, 12).map((raw, idx) => {

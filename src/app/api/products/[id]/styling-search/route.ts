@@ -70,16 +70,18 @@ export async function POST(
 
     try {
       const response = await runWithModelFallback(
-        AI_MODELS.text,
-        (modelId) =>
+        AI_MODELS.standard,
+        (modelId, signal) =>
           ai.models.generateContent({
             model: modelId,
             contents: `Tìm giúp tôi 3 link sản phẩm thật đang bán trên ${platformLabel} khớp với từ khóa thời trang nữ: "${keyword}" (${siteFilter}). Ưu tiên sản phẩm phổ biến, dễ phối đồ cho nữ 1m67-48kg. Trả lời ngắn gọn tên sản phẩm và link.`,
             config: {
               tools: [{ googleSearch: {} }],
+              maxOutputTokens: 1024,
+              abortSignal: signal,
             },
           }),
-        { label: "Stylist-PlatformSearch", perModelTimeoutMs: 18_000 }
+        { label: "Stylist-PlatformSearch", agentId: "styling_vision", tier: "standard", perModelTimeoutMs: 16_000 }
       );
 
       const chunks =

@@ -1,6 +1,13 @@
 import { generateObject } from "ai";
 import { z } from "zod";
-import { AI_MODELS, getGenAiClient, getGoogleProvider, runWithModelFallback } from "./clients";
+import {
+  AI_MODELS,
+  buildAiSdkGoogleOptions,
+  getGenAiClient,
+  getRecommendedMaxOutputTokens,
+  runCloudflareStructuredObject,
+  runWithModelFallback,
+} from "./clients";
 import { getFashionSpecSkill } from "./skills";
 import { fetchMediaAsBase64 } from "@/lib/storage";
 import type { ProductAnalysis, ProductCategory, StylingAccessoryItem } from "@/types/agent";
@@ -116,7 +123,6 @@ export async function analyzeProductWithVision(params: {
   specImageUrls?: string[];
   imageUrls: string[];
 }): Promise<ProductAnalysis> {
-  const google = getGoogleProvider();
   const productImages = await Promise.all(
     params.imageUrls.slice(0, 3).map((url) => fetchMediaAsBase64(url))
   );
@@ -132,21 +138,7 @@ export async function analyzeProductWithVision(params: {
         ? "Giày dép"
         : "Quần áo thời trang";
 
-  const { object } = await runWithModelFallback(
-    AI_MODELS.text,
-    (modelId, signal) =>
-      generateObject({
-        model: google(modelId),
-        maxRetries: 0,
-        abortSignal: signal,
-        schema: ProductAnalysisSchema,
-        messages: [
-          {
-            role: "user",
-            content: [
-              {
-                type: "text",
-                text: `Bạn là Agent 02 — Chuyên gia Phân tích Sản phẩm Thời trang & Thị trường (Shopee/TikTok Việt Nam).
+  const analystPrompt = `Bạn là Agent 02 — Chuyên gia Phân tích Sản phẩm Thời trang & Thị trường (Shopee/TikTok Việt Nam).
 Hãy quan sát thật kỹ các ảnh sản phẩm đính kèm và phân tích chính xác (tuyệt đối không bịa đặt chi tiết không có trong ảnh).
 
 Thông tin người dùng cung cấp:
@@ -165,7 +157,25 @@ QUY TẮC KHÓA SỰ THẬT (ANTI-HALLUCINATION — CẤM SUY DIỄN):
 4. Viết "englishProductLockPrompt" bằng tiếng Anh sắc nét, mô tả đúng 100% sản phẩm thật trong ảnh & thông số gốc để đưa vào prompt Try-on & Veo 3.
 5. Đóng vai AI Stylist: đề xuất 3-4 món trong "recommendedStyling" (quần/chân váy, áo mặc trong, giày, túi xách hoặc phụ kiện) thật có gu, hợp phối với sản phẩm chính cho KOC nữ cao 1m67 - 48kg.
 
-${getFashionSpecSkill(params.category)}`,
+${getFashionSpecSkill(params.category)}`;
+
+  const { object } = await runWithModelFallback(
+    AI_MODELS.deep,
+    (modelId, signal, googleProvider) =>
+      generateObject({
+        model: googleProvider(modelId),
+        maxRetries: 0,
+        maxTokens: getRecommendedMaxOutputTokens("deep"),
+        providerOptions: buildAiSdkGoogleOptions(modelId, "deep"),
+        abortSignal: signal,
+        schema: ProductAnalysisSchema,
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: analystPrompt,
               },
               ...images.map((img) => ({
                 type: "image" as const,
@@ -175,7 +185,23 @@ ${getFashionSpecSkill(params.category)}`,
           },
         ],
       }),
-    { label: "Agent02-ProductAnalyst", perModelTimeoutMs: 18_000 }
+    {
+      label: "Agent02-ProductAnalyst",
+      agentId: "product_analyst",
+      perModelTimeoutMs: 18_000,
+      modalities: ["text", "image"],
+      imageCount: images.length,
+      cloudflareFallback: (cfModelId, signal) =>
+        runCloudflareStructuredObject({
+          modelId: cfModelId,
+          schema: ProductAnalysisSchema,
+          prompt: analystPrompt,
+          images: images.map((img) => ({ mimeType: img.mimeType, base64: img.data })),
+          maxOutputTokens: getRecommendedMaxOutputTokens("deep"),
+          signal,
+          label: "Agent02-ProductAnalyst",
+        }),
+    }
   );
 
   return object;
@@ -370,7 +396,6 @@ export async function analyzeStylingItemWithVision(params: {
   mainProductName: string;
   mainProductColor?: string | null;
 }): Promise<AnalyzedStylingItemResult> {
-  const google = getGoogleProvider();
   const { item } = params;
 
   let media: { data: string; mimeType: string } | null = null;
@@ -411,16 +436,18 @@ export async function analyzeStylingItemWithVision(params: {
           .filter(Boolean)
           .join(" ");
         const searchRes = await runWithModelFallback(
-          AI_MODELS.text,
-          (modelId) =>
+          AI_MODELS.standard,
+          (modelId, signal) =>
             ai.models.generateContent({
               model: modelId,
               contents: `Trích xuất ngắn gọn tên, màu sắc, chất liệu và kiểu dáng của sản phẩm thời trang từ link/thông tin sau (chỉ nêu sự thật tìm thấy, không bịa): ${queryHint}`,
               config: {
                 tools: [{ googleSearch: {} }],
+                maxOutputTokens: 1024,
+                abortSignal: signal,
               },
             }),
-          { label: "Stylist-LinkGrounding", perModelTimeoutMs: 10_000 }
+          { label: "Stylist-LinkGrounding", agentId: "styling_vision", tier: "standard", perModelTimeoutMs: 10_000 }
         );
         const txt = searchRes.text?.trim() || "";
         if (txt) {
@@ -473,11 +500,13 @@ export async function analyzeStylingItemWithVision(params: {
     .join("\n");
 
   const { object } = await runWithModelFallback(
-    AI_MODELS.text,
-    (modelId, signal) =>
+    AI_MODELS.standard,
+    (modelId, signal, googleProvider) =>
       generateObject({
-        model: google(modelId),
+        model: googleProvider(modelId),
         maxRetries: 0,
+        maxTokens: getRecommendedMaxOutputTokens("standard"),
+        providerOptions: buildAiSdkGoogleOptions(modelId, "standard"),
         abortSignal: signal,
         schema: StylingItemAnalysisSchema,
         messages: [
@@ -497,7 +526,23 @@ export async function analyzeStylingItemWithVision(params: {
           },
         ],
       }),
-    { label: "Agent02-StylingItemVision", perModelTimeoutMs: 16_000 }
+    {
+      label: "Agent02-StylingItemVision",
+      agentId: "styling_vision",
+      perModelTimeoutMs: 16_000,
+      modalities: media ? ["text", "image"] : ["text"],
+      imageCount: media ? 1 : 0,
+      cloudflareFallback: (cfModelId, signal) =>
+        runCloudflareStructuredObject({
+          modelId: cfModelId,
+          schema: StylingItemAnalysisSchema,
+          prompt: contextLines,
+          images: media ? [{ mimeType: media.mimeType, base64: media.data }] : undefined,
+          maxOutputTokens: getRecommendedMaxOutputTokens("standard"),
+          signal,
+          label: "Agent02-StylingItemVision",
+        }),
+    }
   );
 
   const nextName =
