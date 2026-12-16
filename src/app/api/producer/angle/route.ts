@@ -36,6 +36,7 @@ function parseDataUrlBase64(
 }
 
 export async function POST(request: Request) {
+  let isQaAction = false;
   try {
     const body = (await request.json()) as {
       action?: "generate" | "qa";
@@ -45,6 +46,7 @@ export async function POST(request: Request) {
       /** Pre-cropped EXIF-normalized outfit image for Lookbook per-Look QA */
       croppedOutfitDataUrl?: string | null;
     };
+    isQaAction = body.action === "qa";
 
     if (!body.briefId || !body.sceneNumber) {
       return NextResponse.json(
@@ -456,8 +458,8 @@ export async function POST(request: Request) {
     }
     const formatted = formatFriendlyAiError(
       error,
-      "Tạo ảnh góc quay thất bại.",
-      "image"
+      isQaAction ? "Chấm điểm AI QA ảnh thất bại." : "Tạo ảnh góc quay thất bại.",
+      isQaAction ? "text" : "image"
     );
     return NextResponse.json(
       { error: formatted.message },

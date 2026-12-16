@@ -25,6 +25,7 @@ import {
 export const maxDuration = 60;
 
 export async function POST(request: Request) {
+  let isQaAction = false;
   try {
     const body = (await request.json()) as {
       briefId?: number;
@@ -33,6 +34,7 @@ export async function POST(request: Request) {
       approved?: boolean;
       regenerationNotes?: string;
     };
+    isQaAction = body.action === "qa";
 
     if (!body.briefId) {
       return NextResponse.json({ error: "Thiếu briefId." }, { status: 400 });
@@ -306,8 +308,8 @@ export async function POST(request: Request) {
   } catch (error) {
     const formatted = formatFriendlyAiError(
       error,
-      "Tạo ảnh Master Try-on thất bại.",
-      "image"
+      isQaAction ? "Chấm điểm AI QA ảnh Try-on thất bại." : "Tạo ảnh Master Try-on thất bại.",
+      isQaAction ? "text" : "image"
     );
     return NextResponse.json(
       { error: formatted.message },
