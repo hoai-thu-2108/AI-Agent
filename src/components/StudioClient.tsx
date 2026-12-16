@@ -51,6 +51,20 @@ import {
   LookbookStep3ImagesPanel,
 } from "@/components/LookbookStudioPanels";
 import {
+  HumanRealismStep2Panel,
+  ImageMotionReadinessBadge,
+} from "@/components/HumanRealismPanel";
+import { MotionQaPanel } from "@/components/MotionQaPanel";
+import {
+  mergeSceneAssetsMotionQa,
+  reconcileMotionQaBatchResponse,
+} from "@/lib/ai/video-motion-qa-shared";
+import {
+  computeBriefVersion,
+  computeImageQaFingerprint,
+  computeSceneFingerprint,
+} from "@/lib/ai/skills/human-realism-critic.skill";
+import {
   CREATIVE_STYLES,
   VIDEO_SCENARIOS,
   VIRAL_PLAYBOOKS,
@@ -81,10 +95,12 @@ import {
   type LookbookCampaignConfig,
   type RecommendedConcept,
   type SceneAsset,
+  type SceneMotionQaReport,
   type SceneSpeakingMode,
   type StylingAccessoryItem,
   type StylingSlot,
   type TryOnQaReport,
+  type VeoInputMode,
   type VideoBriefScene,
   type VideoFormat,
 } from "@/types/agent";
@@ -342,6 +358,16 @@ export function StudioClient({ productId }: { productId: number }) {
   const [angleLoadingScene, setAngleLoadingScene] = useState<number | null>(null);
   const [veoStartingScene, setVeoStartingScene] = useState<number | null>(null);
   const [uploadingScene, setUploadingScene] = useState<number | null>(null);
+  const [motionQaLoadingScenes, setMotionQaLoadingScenes] = useState<number[]>(
+    []
+  );
+  const [motionQaResultsByKey, setMotionQaResultsByKey] = useState<
+    Record<string, SceneMotionQaReport>
+  >({});
+  const motionQaResultsRef = useRef<Record<string, SceneMotionQaReport>>({});
+  const latestSceneAssetsByBriefRef = useRef<Record<number, SceneAsset[]>>({});
+  const sceneVideoRefs = useRef<Record<number, HTMLVideoElement | null>>({});
+  const sceneVideoDurationsRef = useRef<Record<number, number>>({});
 
   // Ý 5b: Bulk MP4 upload + preview table state
   const [bulkMatching, setBulkMatching] = useState(false);
@@ -400,6 +426,12 @@ export function StudioClient({ productId }: { productId: number }) {
     data?.videoAssets.find((a) => a.briefId === activeBrief?.id) ?? null;
 
   const hasSavedBriefs = (data?.briefs?.length ?? 0) > 0;
+
+  useEffect(() => {
+    for (const a of data?.videoAssets ?? []) {
+      latestSceneAssetsByBriefRef.current[a.briefId] = a.sceneAssets;
+    }
+  }, [data?.videoAssets]);
 
   useEffect(() => {
     if (data?.product) {
@@ -525,6 +557,7 @@ export function StudioClient({ productId }: { productId: number }) {
   }, [activeBrief, activeAsset]);
 
   function upsertAssetInState(updated: VideoAsset) {
+    latestSceneAssetsByBriefRef.current[updated.briefId] = updated.sceneAssets;
     setData((prev) => {
       if (!prev) return prev;
       const exists = prev.videoAssets.some((a) => a.id === updated.id);
@@ -959,14 +992,33 @@ export function StudioClient({ productId }: { productId: number }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           briefId: activeBrief.id,
+          expectedBriefVersion: computeBriefVersion(activeBrief),
           ...editBrief,
           makeupPresetId,
           hairPresetId,
           ...(nextStatus ? { status: nextStatus } : {}),
         }),
       });
-      const json = (await res.json()) as { brief?: VideoBrief; error?: string };
+      const rawText = await res.text();
+      let json: {
+        brief?: VideoBrief;
+        conflict?: boolean;
+        error?: string;
+      } = {};
+      try {
+        json = JSON.parse(rawText);
+      } catch {
+        throw new Error(`Lưu Brief gặp lỗi phản hồi (HTTP ${res.status}).`);
+      }
       if (!res.ok || !json.brief) {
+        if (res.status === 409) {
+          const msg =
+            json.error ||
+            "Kịch bản đã được lưu ở tab khác — bản nháp hiện tại của bạn vẫn được giữ nguyên.";
+          setError(msg);
+          showToast(msg);
+          return;
+        }
         throw new Error(json.error || "Lưu Brief thất bại.");
       }
       setData((prev) =>
@@ -1027,6 +1079,79 @@ export function StudioClient({ productId }: { productId: number }) {
     }
   }
 
+  async function handleApplyRealismScenePatch(
+    sceneNumber: number,
+    patch: Partial<VideoBriefScene>,
+    expectedSceneFingerprint: string
+  ) {
+    if (!activeBrief) return;
+    setError(null);
+    const res = await fetch(`/api/products/${productId}/brief`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        briefId: activeBrief.id,
+        scenePatch: {
+          sceneNumber,
+          patch,
+          expectedSceneFingerprint,
+        },
+      }),
+    });
+    const raw = await res.text();
+    let json: {
+      brief?: VideoBrief;
+      scene?: VideoBriefScene;
+      conflict?: boolean;
+      locked?: boolean;
+      error?: string;
+    } = {};
+    try {
+      json = JSON.parse(raw);
+    } catch {
+      const msg = `Lưu sửa cảnh SC-0${sceneNumber} thất bại (HTTP ${res.status}).`;
+      setError(msg);
+      throw new Error(msg);
+    }
+    if (!res.ok || !json.brief || !json.scene) {
+      const msg =
+        json.error ||
+        (res.status === 409
+          ? "Cảnh đã thay đổi ở tab khác — bản nháp vẫn được giữ để đối chiếu."
+          : `Lưu sửa cảnh SC-0${sceneNumber} thất bại.`);
+      setError(msg);
+      showToast(msg);
+      const conflictErr = new Error(msg) as Error & {
+        conflict?: boolean;
+        locked?: boolean;
+      };
+      conflictErr.conflict = Boolean(json.conflict || res.status === 409);
+      conflictErr.locked = Boolean(json.locked);
+      throw conflictErr;
+    }
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            briefs: prev.briefs.map((b) =>
+              b.id === json.brief!.id ? json.brief! : b
+            ),
+          }
+        : prev
+    );
+    setEditBrief((prev) =>
+      prev
+        ? {
+            ...prev,
+            scenes: prev.scenes.map((s) =>
+              s.sceneNumber === sceneNumber ? json.scene! : s
+            ),
+          }
+        : prev
+    );
+    showToast(`Đã áp dụng sửa cục bộ cho cảnh SC-0${sceneNumber}!`);
+  }
+
   async function handleRepairBrief() {
     if (!activeBrief || !editBrief) return;
     setRepairingBrief(true);
@@ -1037,20 +1162,36 @@ export function StudioClient({ productId }: { productId: number }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           briefId: activeBrief.id,
+          expectedBriefVersion: computeBriefVersion(activeBrief),
           hook3s: editBrief.hook3s,
           cta: editBrief.cta,
           voiceoverScript: editBrief.voiceoverScript,
           scenes: editBrief.scenes,
         }),
       });
-      const json = (await res.json()) as {
+      const rawText = await res.text();
+      let json: {
         brief?: VideoBrief;
         beforeScore?: number;
         afterScore?: number;
         repairSummaryVi?: string;
+        conflict?: boolean;
         error?: string;
-      };
+      } = {};
+      try {
+        json = JSON.parse(rawText);
+      } catch {
+        throw new Error(`AI tự sửa lỗi kịch bản lỗi phản hồi (HTTP ${res.status}).`);
+      }
       if (!res.ok || !json.brief) {
+        if (res.status === 409) {
+          const msg =
+            json.error ||
+            "Kịch bản đã thay đổi hoặc đã khóa media — bản nháp hiện tại vẫn được giữ.";
+          setError(msg);
+          showToast(msg);
+          return;
+        }
         throw new Error(json.error || "AI tự sửa lỗi kịch bản thất bại.");
       }
       setData((prev) =>
@@ -1116,6 +1257,9 @@ export function StudioClient({ productId }: { productId: number }) {
     setError(null);
     setRecompilingSceneNum(cleanedScene.sceneNumber);
     try {
+      const savedSceneForFp =
+        activeBrief.scenes.find((s) => s.sceneNumber === cleanedScene.sceneNumber) ??
+        rawScene;
       const res = await fetch(
         `/api/products/${productId}/brief/scene-recompile`,
         {
@@ -1126,15 +1270,31 @@ export function StudioClient({ productId }: { productId: number }) {
             sceneNumber: cleanedScene.sceneNumber,
             sceneIndex: idx,
             scene: cleanedScene,
+            expectedSceneFingerprint: computeSceneFingerprint(savedSceneForFp),
           }),
         }
       );
-      const json = (await res.json()) as {
+      const rawText = await res.text();
+      let json: {
         brief?: VideoBrief;
         scene?: VideoBriefScene;
+        conflict?: boolean;
         error?: string;
-      };
+      } = {};
+      try {
+        json = JSON.parse(rawText);
+      } catch {
+        throw new Error(`Tạo lại Prompt cảnh lỗi phản hồi (HTTP ${res.status}).`);
+      }
       if (!res.ok || (!json.brief && !json.scene)) {
+        if (res.status === 409) {
+          const msg =
+            json.error ||
+            "Cảnh đã thay đổi hoặc đã khóa media — bản nháp hiện tại vẫn được giữ.";
+          setError(msg);
+          showToast(msg);
+          return;
+        }
         throw new Error(json.error || "Tạo lại Prompt cảnh thất bại.");
       }
       if (json.brief) {
@@ -1346,6 +1506,8 @@ export function StudioClient({ productId }: { productId: number }) {
       const rawText = await res.text();
       let json: {
         qaReport?: TryOnQaReport;
+        stale?: boolean;
+        staleReasonVi?: string;
         videoAsset?: VideoAsset;
         brief?: VideoBrief;
         error?: string;
@@ -1362,6 +1524,18 @@ export function StudioClient({ productId }: { productId: number }) {
       }
       if (json.videoAsset) {
         upsertAssetInState(json.videoAsset);
+      }
+      if (json.stale || json.qaReport.stale) {
+        setAngleQaReports((prev) => {
+          const next = { ...prev };
+          delete next[sceneNumber];
+          return next;
+        });
+        showToast(
+          json.staleReasonVi ||
+            `Ảnh SC-0${sceneNumber} đã thay đổi trong lúc chấm QA — kết quả cũ đã bị bỏ qua.`
+        );
+        return;
       }
       if (json.brief) {
         const updatedBrief = json.brief;
@@ -1599,6 +1773,195 @@ export function StudioClient({ productId }: { productId: number }) {
     }
   }
 
+  function compileVeoPromptForScene(
+    sc: VideoBriefScene,
+    opts?: { inputMode?: VeoInputMode; hasAngleImage?: boolean }
+  ): string {
+    if (!data?.product || !activeBrief) return sc.veoVideoPrompt || "";
+    const lookbookCfg = resolveLookbookConfig(data.product);
+    const isLookbook = isLookbookCampaign(data.product);
+    const resolvedInputMode: VeoInputMode =
+      opts?.inputMode ??
+      (isLookbook &&
+      lookbookCfg?.templateId === "doorway_walk_editorial" &&
+      sc.sceneRole !== "intro_bundle"
+        ? "ingredients"
+        : "first_frame");
+
+    return buildFullVeoScenePrompt({
+      scene: sc,
+      productName: data.product.name,
+      productCategory: data.product.category,
+      selectedColor: data.product.selectedColor,
+      productAnalysis: data.product.analysis,
+      stylingItems: data.product.stylingItems ?? [],
+      kocName: data.koc?.name,
+      kocHeightCm: data.koc?.heightCm,
+      kocWeightKg: data.koc?.weightKg,
+      characterDna: data.koc?.characterDna,
+      makeupPresetId:
+        sc.makeupPresetId || activeBrief.makeupPresetId || makeupPresetId,
+      makeupPresets: data.koc?.makeupPresets ?? [],
+      hairPresetId:
+        sc.hairPresetId || activeBrief.hairPresetId || hairPresetId,
+      nailPresetId:
+        sc.nailPresetId ||
+        lookbookCfg?.nailPresetId ||
+        nailPresetId ||
+        getKocDefaultNailPresetId(
+          data.koc?.makeupPresets,
+          data.koc?.defaultNailPresetId
+        ),
+      actingMode: sc.actingMode || lookbookCfg?.actingMode || undefined,
+      scenario: activeBrief.scenario,
+      backgroundLabel: activeBrief.backgroundLabel,
+      backgroundImageUrl: activeBrief.backgroundImageUrl,
+      aestheticStyle: activeBrief.aestheticStyle,
+      deliveryMode: activeBrief.deliveryMode,
+      briefAsmrPreset: activeBrief.asmrPreset,
+      inputMode: resolvedInputMode,
+      hasAngleImage: opts?.hasAngleImage,
+    });
+  }
+
+  async function handleRunMotionQa(
+    sceneNumbers: number[],
+    forceRefresh = false
+  ) {
+    if (!activeBrief) return;
+    const targets = sceneNumbers.filter(
+      (n) => !motionQaLoadingScenes.includes(n)
+    );
+    if (targets.length === 0) return;
+
+    const briefIdAtStart = activeBrief.id;
+    setMotionQaLoadingScenes((prev) =>
+      Array.from(new Set([...prev, ...targets]))
+    );
+    setError(null);
+    try {
+      const requestedBatch = targets.slice(0, 3);
+      const res = await fetch("/api/producer/motion-qa", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          briefId: briefIdAtStart,
+          sceneNumbers: requestedBatch,
+          measuredDurations: sceneVideoDurationsRef.current,
+          forceRefresh,
+        }),
+      });
+      const raw = await res.text();
+      let json: {
+        videoAsset?: VideoAsset;
+        results?: Record<string, SceneMotionQaReport>;
+        staleScenes?: number[];
+        error?: string;
+      } = {};
+      try {
+        json = JSON.parse(raw);
+      } catch {
+        throw new Error(
+          `Kiểm tra chuyển động lỗi phản hồi (HTTP ${res.status}). Vui lòng thử lại.`
+        );
+      }
+      if (!res.ok || !json.videoAsset) {
+        throw new Error(
+          json.error || "Kiểm tra chuyển động clip nguồn thất bại."
+        );
+      }
+      setData((prev) => {
+        if (!prev) return prev;
+        const exists = prev.videoAssets.some((a) => a.id === json.videoAsset!.id);
+        const nextVideoAssets = exists
+          ? prev.videoAssets.map((a) => {
+              if (a.id !== json.videoAsset!.id) return a;
+              const mergedSceneAssets = mergeSceneAssetsMotionQa({
+                latestSceneAssets: a.sceneAssets,
+                incomingSceneAssets: json.videoAsset!.sceneAssets,
+                requestedScenes: requestedBatch,
+              });
+              latestSceneAssetsByBriefRef.current[briefIdAtStart] =
+                mergedSceneAssets;
+              return { ...a, sceneAssets: mergedSceneAssets };
+            })
+          : [...prev.videoAssets, json.videoAsset!];
+        return {
+          ...prev,
+          videoAssets: nextVideoAssets,
+        };
+      });
+
+      const currentSceneAssetsForBrief =
+        latestSceneAssetsByBriefRef.current[briefIdAtStart] ??
+        json.videoAsset!.sceneAssets;
+      const extractForBrief = (
+        map: Record<string, SceneMotionQaReport>
+      ): Record<number, SceneMotionQaReport> => {
+        const prefix = `${briefIdAtStart}:`;
+        const out: Record<number, SceneMotionQaReport> = {};
+        for (const [k, v] of Object.entries(map)) {
+          if (k.startsWith(prefix)) {
+            const sn = Number(k.slice(prefix.length));
+            if (Number.isInteger(sn) && sn > 0) out[sn] = v;
+          }
+        }
+        return out;
+      };
+      const toastSummary = reconcileMotionQaBatchResponse({
+        prevOverrides: extractForBrief(motionQaResultsRef.current),
+        requestedScenes: requestedBatch,
+        currentSceneAssets: currentSceneAssetsForBrief,
+        videoAsset: json.videoAsset,
+        results: json.results,
+        staleScenes: json.staleScenes,
+      }).summary;
+      setMotionQaResultsByKey((prev) => {
+        const reconciled = reconcileMotionQaBatchResponse({
+          prevOverrides: extractForBrief(prev),
+          requestedScenes: requestedBatch,
+          currentSceneAssets: currentSceneAssetsForBrief,
+          videoAsset: json.videoAsset,
+          results: json.results,
+          staleScenes: json.staleScenes,
+        });
+        if (Object.keys(reconciled.updatedEntries).length === 0) {
+          return prev;
+        }
+        const next = { ...prev };
+        for (const [snStr, report] of Object.entries(
+          reconciled.updatedEntries
+        )) {
+          next[`${briefIdAtStart}:${snStr}`] = report;
+        }
+        motionQaResultsRef.current = next;
+        return next;
+      });
+      showToast(toastSummary.toastMessageVi);
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? e.message
+          : "Kiểm tra chuyển động clip nguồn thất bại."
+      );
+    } finally {
+      setMotionQaLoadingScenes((prev) =>
+        prev.filter((n) => !targets.includes(n))
+      );
+    }
+  }
+
+  function handleJumpToSceneClipSec(sceneNumber: number, sec: number) {
+    const el = sceneVideoRefs.current[sceneNumber];
+    if (!el) return;
+    try {
+      el.currentTime = Math.max(0, sec);
+      void el.play().catch(() => {});
+    } catch {
+      // Ignore browser seek restriction before metadata
+    }
+  }
+
   function handleSendToExtensionSidePanel(mode: "images" | "video" = "video") {
     if (!activeBrief || !data?.product) return;
     const lookbookCfg = resolveLookbookConfig(data.product);
@@ -1708,34 +2071,14 @@ export function StudioClient({ productId }: { productId: number }) {
 
         const resolvedVeoPrompt =
           mode === "video"
-            ? buildFullVeoScenePrompt({
-                scene: sc,
-                productName: data.product.name,
-                productCategory: data.product.category,
-                selectedColor: data.product.selectedColor,
-                productAnalysis: data.product.analysis,
-                stylingItems: stylingList,
-                kocName: data.koc?.name,
-                kocHeightCm: data.koc?.heightCm,
-                kocWeightKg: data.koc?.weightKg,
-                characterDna: data.koc?.characterDna,
-                makeupPresetId: sc.makeupPresetId || activeBrief.makeupPresetId,
-                makeupPresets: data.koc?.makeupPresets ?? undefined,
-                hairPresetId: sc.hairPresetId || activeBrief.hairPresetId,
-                nailPresetId:
-                  lookbookCfg?.nailPresetId ||
-                  nailPresetId ||
-                  getKocDefaultNailPresetId(
-                    data.koc?.makeupPresets,
-                    data.koc?.defaultNailPresetId
-                  ),
-                actingMode: sc.actingMode || lookbookCfg?.actingMode || undefined,
-                scenario: activeBrief.scenario,
-                backgroundLabel: activeBrief.backgroundLabel,
-                backgroundImageUrl: activeBrief.backgroundImageUrl,
-                aestheticStyle: activeBrief.aestheticStyle,
-                deliveryMode: activeBrief.deliveryMode,
-                briefAsmrPreset: activeBrief.asmrPreset,
+            ? compileVeoPromptForScene(sc, {
+                inputMode:
+                  isLookbook &&
+                  lookbookCfg?.templateId === "doorway_walk_editorial" &&
+                  !isIntro
+                    ? "ingredients"
+                    : "first_frame",
+                hasAngleImage: Boolean(sa?.angleImageUrl),
               })
             : null;
 
@@ -1881,6 +2224,12 @@ export function StudioClient({ productId }: { productId: number }) {
         throw new Error(json.error || "Lưu video thất bại.");
       }
       upsertAssetInState(json.videoAsset);
+      setMotionQaResultsByKey((prev) => {
+        const next = { ...prev };
+        delete next[`${activeBrief.id}:${sceneNumber}`];
+        motionQaResultsRef.current = next;
+        return next;
+      });
       showToast(`Đã lưu clip Google Pro cho Cảnh ${sceneNumber}!`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi upload video Pro.");
@@ -1910,6 +2259,12 @@ export function StudioClient({ productId }: { productId: number }) {
         throw new Error(json.error || "Xóa clip thất bại.");
       }
       upsertAssetInState(json.videoAsset);
+      setMotionQaResultsByKey((prev) => {
+        const next = { ...prev };
+        delete next[`${activeBrief.id}:${sceneNumber}`];
+        motionQaResultsRef.current = next;
+        return next;
+      });
       showToast(`Đã xóa video Cảnh ${sceneNumber} khỏi lưu trữ.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi xóa video.");
@@ -4127,6 +4482,48 @@ export function StudioClient({ productId }: { productId: number }) {
                 </div>
               )}
 
+              {/* Human Realism V4 Local Critic + Preview Diff (0 token) */}
+              {editBrief && activeBrief && (
+                <HumanRealismStep2Panel
+                  scenes={editBrief.scenes}
+                  sceneAssets={activeAsset?.sceneAssets ?? []}
+                  imagesApproved={activeAsset?.imagesApproved}
+                  onApplyScenePatch={handleApplyRealismScenePatch}
+                  onShowToast={showToast}
+                  context={{
+                    productName: product.name,
+                    productCategory: product.category,
+                    selectedColor: product.selectedColor,
+                    productAnalysis: product.analysis,
+                    stylingItems: product.stylingItems ?? [],
+                    kocName: koc?.name,
+                    kocHeightCm: koc?.heightCm,
+                    kocWeightKg: koc?.weightKg,
+                    characterDna: koc?.characterDna,
+                    makeupPresetId:
+                      makeupPresetId || activeBrief.makeupPresetId,
+                    makeupPresets: koc?.makeupPresets ?? [],
+                    hairPresetId:
+                      hairPresetId || activeBrief.hairPresetId,
+                    nailPresetId:
+                      resolveLookbookConfig(product)?.nailPresetId ||
+                      nailPresetId ||
+                      getKocDefaultNailPresetId(
+                        koc?.makeupPresets,
+                        koc?.defaultNailPresetId
+                      ),
+                    actingMode: resolveLookbookConfig(product)?.actingMode ?? null,
+                    scenario: activeBrief.scenario,
+                    backgroundLabel: activeBrief.backgroundLabel,
+                    backgroundImageUrl: activeBrief.backgroundImageUrl,
+                    aestheticStyle: editBrief.aestheticStyle,
+                    deliveryMode: editBrief.deliveryMode,
+                    briefAsmrPreset: editBrief.asmrPreset,
+                    lookbookConfig: resolveLookbookConfig(product),
+                  }}
+                />
+              )}
+
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-stone-600">
@@ -4624,7 +5021,10 @@ export function StudioClient({ productId }: { productId: number }) {
                           rows={3}
                           value={scene.veoVideoPrompt}
                           onChange={(e) =>
-                            updateScene({ veoVideoPrompt: e.target.value })
+                            updateScene({
+                              veoVideoPrompt: e.target.value,
+                              promptSource: "user_edited",
+                            })
                           }
                           className="w-full rounded-lg border border-stone-200 bg-white p-2 font-mono text-[11px] leading-relaxed"
                         />
@@ -4734,21 +5134,32 @@ export function StudioClient({ productId }: { productId: number }) {
                 showToast("Đã duyệt & lưu vùng cắt (cropBox)!");
               }}
               onUpdateScenePresets={async (sceneNumber, patch) => {
-                const nextScenes = activeBrief.scenes.map((sc) =>
-                  sc.sceneNumber === sceneNumber ? { ...sc, ...patch } : sc
+                const targetScene = activeBrief.scenes.find(
+                  (sc) => sc.sceneNumber === sceneNumber
                 );
+                if (!targetScene) return;
                 const res = await fetch(`/api/products/${product.id}/brief`, {
                   method: "PATCH",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({
                     briefId: activeBrief.id,
-                    scenes: nextScenes,
+                    scenePatch: {
+                      sceneNumber,
+                      patch,
+                      expectedSceneFingerprint: computeSceneFingerprint(targetScene),
+                    },
                   }),
                 });
-                const json = (await res.json().catch(() => ({}))) as {
+                const rawText = await res.text();
+                let json: {
                   brief?: VideoBrief;
                   error?: string;
-                };
+                } = {};
+                try {
+                  json = JSON.parse(rawText);
+                } catch {
+                  json = {};
+                }
                 if (!res.ok || !json.brief) {
                   const errMsg = json.error || "Lưu Tóc/Makeup cho Look thất bại.";
                   setError(errMsg);
@@ -5429,6 +5840,17 @@ export function StudioClient({ productId }: { productId: number }) {
                                   ))}
                                 </ul>
                               )}
+                              {qa.motionReadiness && (
+                                <div className="mt-2">
+                                  <ImageMotionReadinessBadge
+                                    motionReadiness={qa.motionReadiness}
+                                    variant="dark"
+                                    onCopySuggestion={() =>
+                                      showToast("Đã copy gợi ý chỉnh motion từ QA ảnh!")
+                                    }
+                                  />
+                                </div>
+                              )}
                               {allFixesToAppend.length > 0 && (
                                 <button
                                   type="button"
@@ -5766,8 +6188,18 @@ export function StudioClient({ productId }: { productId: number }) {
                           )}
                         </div>
 
-                        {angleQaReports[scene.sceneNumber] && (() => {
-                          const aqa = angleQaReports[scene.sceneNumber];
+                        {(() => {
+                          const rawAqa = angleQaReports[scene.sceneNumber] ?? sa.qaReport;
+                          if (
+                            !rawAqa ||
+                            rawAqa.stale ||
+                            (rawAqa.evaluatedImageUrl &&
+                              sa.angleImageUrl &&
+                              rawAqa.evaluatedImageUrl !== sa.angleImageUrl)
+                          ) {
+                            return null;
+                          }
+                          const aqa = rawAqa;
                           return (
                             <div
                               className={cn(
@@ -5796,6 +6228,15 @@ export function StudioClient({ productId }: { productId: number }) {
                                 )}
                               </div>
                               <p className="text-[10px] opacity-90">{aqa.verdict}</p>
+                              {aqa.motionReadiness && (
+                                <ImageMotionReadinessBadge
+                                  motionReadiness={aqa.motionReadiness}
+                                  variant="light"
+                                  onCopySuggestion={() =>
+                                    showToast("Đã copy gợi ý chỉnh motion từ QA ảnh!")
+                                  }
+                                />
+                              )}
                             </div>
                           );
                         })()}
@@ -5967,6 +6408,31 @@ export function StudioClient({ productId }: { productId: number }) {
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={
+                        motionQaLoadingScenes.length > 0 ||
+                        !activeAsset?.sceneAssets.some((s) => Boolean(s.videoUrl))
+                      }
+                      onClick={() => {
+                        const candidates = (activeAsset?.sceneAssets ?? [])
+                          .filter((s) => Boolean(s.videoUrl))
+                          .map((s) => s.sceneNumber)
+                          .slice(0, 3);
+                        if (candidates.length > 0) {
+                          void handleRunMotionQa(candidates, false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100 disabled:opacity-40"
+                      title="Chạy Agent 04e AI Vision kiểm tra chuyển động tối đa 3 clip nguồn mỗi lượt"
+                    >
+                      {motionQaLoadingScenes.length > 0 ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5" />
+                      )}
+                      <span>Kiểm tra chuyển động (tối đa 3 clip)</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleSendToExtensionSidePanel("video")}
@@ -6277,9 +6743,20 @@ export function StudioClient({ productId }: { productId: number }) {
                         <div className="relative aspect-[9/16] overflow-hidden rounded-xl border border-stone-200 bg-stone-100">
                           {sa.videoUrl ? (
                             <video
+                              ref={(el) => {
+                                sceneVideoRefs.current[scene.sceneNumber] = el;
+                              }}
                               src={sa.videoUrl}
                               controls
                               playsInline
+                              onLoadedMetadata={(e) => {
+                                const d = e.currentTarget.duration;
+                                if (Number.isFinite(d) && d > 0) {
+                                  sceneVideoDurationsRef.current[
+                                    scene.sceneNumber
+                                  ] = Math.round(d * 100) / 100;
+                                }
+                              }}
                               className="h-full w-full object-cover"
                             />
                           ) : effectiveImage ? (
@@ -6339,38 +6816,12 @@ export function StudioClient({ productId }: { productId: number }) {
                             <button
                               type="button"
                               onClick={async () => {
-                                const fullVeoPrompt = buildFullVeoScenePrompt({
+                                const fullVeoPrompt = compileVeoPromptForScene(
                                   scene,
-                                  productName: product.name,
-                                  productCategory: product.category,
-                                  selectedColor: product.selectedColor,
-                                  productAnalysis: product.analysis,
-                                  stylingItems: product.stylingItems ?? [],
-                                  kocName: koc?.name,
-                                  kocHeightCm: koc?.heightCm,
-                                  kocWeightKg: koc?.weightKg,
-                                  characterDna: koc?.characterDna,
-                                  makeupPresetId:
-                                    activeBrief.makeupPresetId || makeupPresetId,
-                                  makeupPresets: koc?.makeupPresets ?? [],
-                                  hairPresetId:
-                                    activeBrief.hairPresetId || hairPresetId,
-                                  nailPresetId:
-                                    resolveLookbookConfig(product)?.nailPresetId ||
-                                    nailPresetId ||
-                                    getKocDefaultNailPresetId(koc?.makeupPresets),
-                                  actingMode:
-                                    scene.actingMode ||
-                                    resolveLookbookConfig(product)?.actingMode ||
-                                    undefined,
-                                  scenario: activeBrief.scenario,
-                                  backgroundLabel: activeBrief.backgroundLabel,
-                                  backgroundImageUrl:
-                                    activeBrief.backgroundImageUrl,
-                                  aestheticStyle: activeBrief.aestheticStyle,
-                                  deliveryMode: activeBrief.deliveryMode,
-                                  briefAsmrPreset: activeBrief.asmrPreset,
-                                });
+                                  {
+                                    hasAngleImage: Boolean(sa.angleImageUrl),
+                                  }
+                                );
                                 await copyToClipboard(fullVeoPrompt);
                                 showToast(
                                   `Đã copy Prompt Veo 3 đầy đủ (Khóa sản phẩm/độ dài + Timeline từng giây) Cảnh ${scene.sceneNumber} cho Google Pro!`
@@ -6438,6 +6889,37 @@ export function StudioClient({ productId }: { productId: number }) {
                               (không cần đính kèm lại ảnh KOC/SP gốc) · Thời lượng gợi ý:{" "}
                               <strong>{recommendedSec}s</strong>.
                             </div>
+                          )}
+
+                          {sa.videoUrl && (
+                            <MotionQaPanel
+                              sceneNumber={scene.sceneNumber}
+                              videoUrl={sa.videoUrl}
+                              currentPromptFingerprint={computeSceneFingerprint(
+                                scene
+                              )}
+                              currentImageQaFingerprint={computeImageQaFingerprint(
+                                sa.qaReport
+                              )}
+                              motionQa={
+                                motionQaResultsByKey[
+                                  `${activeBrief.id}:${scene.sceneNumber}`
+                                ] ?? sa.motionQa
+                              }
+                              isLoading={motionQaLoadingScenes.includes(
+                                scene.sceneNumber
+                              )}
+                              onRunMotionQa={(force) =>
+                                void handleRunMotionQa(
+                                  [scene.sceneNumber],
+                                  Boolean(force)
+                                )
+                              }
+                              onJumpToSec={(sec) =>
+                                handleJumpToSceneClipSec(scene.sceneNumber, sec)
+                              }
+                              onShowToast={showToast}
+                            />
                           )}
 
                           {sa.videoUrl && (

@@ -13,6 +13,11 @@ import {
 import { AI_MODELS, getGoogleProvider, runWithModelFallback } from "@/lib/ai/clients";
 import { getActingModeVeoDirective } from "@/lib/ai/skills/veo-prompt-craft.skill";
 import {
+  getHumanRealismDirective,
+  normalizeMotionPlanV4,
+  resolveHumanRealismEnvironment,
+} from "@/lib/ai/skills/human-realism.skill";
+import {
   assignCampaignChoreographyPlan,
   formatAssignedChoreographyPromptBlock,
 } from "@/lib/ai/expression-choreography-bank";
@@ -52,6 +57,30 @@ export const maxDuration = 60;
 
 export type { LookbookHookTheme, LookbookTemplateId };
 
+const LookbookMotionPlanSchema = z
+  .object({
+    intent: z.string().optional(),
+    primaryAction: z.string().optional(),
+    startingPose: z.string().optional(),
+    gazeTarget: z.string().optional(),
+    expressionTrigger: z.string().optional(),
+    expressionRelease: z.string().optional(),
+    weightTransfer: z.string().optional(),
+    secondaryMotion: z.array(z.string()).optional(),
+    settleState: z.string().optional(),
+    cameraBehavior: z.string().optional(),
+    phases: z
+      .array(
+        z.object({
+          startSec: z.number().optional(),
+          endSec: z.number().optional(),
+          action: z.string().optional(),
+        })
+      )
+      .optional(),
+  })
+  .optional();
+
 const LookbookSceneSchema = z.object({
   sceneNumber: z.number().optional(),
   title: z.string(),
@@ -67,15 +96,18 @@ const LookbookSceneSchema = z.object({
     .optional()
     .default("")
     .describe("Ngắn gọn 3-8 chữ hoặc chuỗi rỗng nếu hookTheme là clean_no_text"),
+  motionPlan: LookbookMotionPlanSchema.describe(
+    "Structured Human Realism V4 motion plan (1 clear physical intent, startingPose, weightTransfer, gazeTarget, settleState, phases within clip duration)"
+  ),
   imagePrompt: z
     .string()
     .describe(
-      "Full vertical 9:16 photorealistic English prompt for generating this exact Look on KOC Xu in the locked room background"
+      "Full vertical 9:16 photorealistic English prompt for generating this exact Look on KOC Xu in the locked environment (motion-ready starting pose)"
     ),
   veoVideoPrompt: z
     .string()
     .describe(
-      "Rich 4-second vertical 9:16 Veo 3 Image-to-Video prompt with second-by-second pose/movement timeline, 0% speech (closed lips), 0% BGM"
+      "Vertical 9:16 Veo 3 prompt matching this scene's blueprint clip duration (4s, 6s, or 8s) with second-by-second timeline, 0% speech, 0% BGM, natural expression/smile allowed with relaxed release"
     ),
 });
 
@@ -156,6 +188,266 @@ function buildOutdoorDynamicAnglesBlock(lookCount: number): string {
     );
   }
   return lines.join("\n");
+}
+
+function buildLookbookEnvironmentPromptBlock(params: {
+  backgroundType: LookbookBackgroundType;
+  outdoorCameraMode?: LookbookOutdoorCameraMode;
+  resolvedBgLabel: string;
+  setCount: number;
+  category?: "clothing" | "dress" | "footwear";
+}): string {
+  const { backgroundType, outdoorCameraMode, resolvedBgLabel, setCount, category = "dress" } = params;
+  const isDynamicOutdoor =
+    backgroundType === "outdoor_custom" && outdoorCameraMode === "dynamic_travel_angle";
+  const env = resolveHumanRealismEnvironment({
+    backgroundType,
+    outdoorCameraMode,
+    hasLockedBackground: true,
+  });
+  const realismRules = getHumanRealismDirective({
+    stage: "storyboard",
+    category,
+    deliveryMode: "visual_music_only",
+    environment: env,
+    clipSec: 4,
+  });
+
+  const envHeader =
+    backgroundType === "outdoor_custom"
+      ? isDynamicOutdoor
+        ? `- Outdoor Travel Vlog Environment (SAME location & lighting, DIVERSE camera angles — HIGHEST PRIORITY OVERRIDE): "${resolvedBgLabel}" — keep the EXACT same outdoor location, sky color, scenery palette, and natural ambient daylight across all scenes so it feels like one cohesive real trip, while giving EACH Look its own fresh camera angle & movement below.
+- CRITICAL ENVIRONMENT OVERRIDE: STRICTLY IGNORE & REPLACE any indoor apartment room, warm off-white walls, dark walnut wood flooring, locked static tripod, or indoor doorway references inside the Blueprint template below.
+- ASSIGNED PER-LOOK CAMERA ANGLES (MUST APPLY EXACTLY IN EACH LOOK'S shotType, cameraMovement, imagePrompt & veoVideoPrompt):
+${buildOutdoorDynamicAnglesBlock(setCount)}`
+        : `- Locked Outdoor / Custom Environment (IDENTICAL across ALL scenes — HIGHEST PRIORITY OVERRIDE): "${resolvedBgLabel}" — stationary locked eye-level tripod (ZERO handheld camera shake), exact same outdoor/custom location, ground surface, background scenery, natural ambient lighting, and framing across every scene.
+- CRITICAL ENVIRONMENT OVERRIDE: STRICTLY IGNORE & REPLACE any indoor apartment room, warm off-white walls, dark walnut wood flooring, or indoor doorway references inside the Blueprint template below. Adapt the exact camera rhythm, pose beats, and transitions naturally to "${resolvedBgLabel}" (e.g., for doorway_walk_editorial, step smoothly into frame from the left side along the outdoor pathway instead of an apartment doorway).`
+      : `- Locked Background Room (IDENTICAL across ALL scenes): "${resolvedBgLabel}" — stationary locked eye-level tripod (ZERO handheld shake, ZERO outdoor wind), exact same walls, dark walnut floor, lighting, and framing across every scene.`;
+
+  return `${envHeader}\n\n${realismRules}`;
+}
+
+interface LookbookSetDescriptor {
+  id: number;
+  name: string;
+  englishVisualLock: string;
+  colorTags: string[];
+}
+
+function normalizeLookbookScenes(params: {
+  rawScenes: Array<z.infer<typeof LookbookSceneSchema>>;
+  orderedSets: LookbookSetDescriptor[];
+  templateId: LookbookTemplateId;
+  hookTheme: LookbookHookTheme;
+  includeIntroBundle: boolean;
+  introStyle: LookbookIntroStyle;
+  actingMode: ActingMode;
+  nailPresetId: string;
+  nailDirective: string;
+  heightCm: number;
+  weightKg: number;
+  heightText: string;
+  hairDirective?: string | null;
+  backgroundType: LookbookBackgroundType;
+  outdoorCameraMode?: LookbookOutdoorCameraMode;
+  resolvedBgLabel: string;
+  introDirective: string;
+}): VideoBriefScene[] {
+  const {
+    rawScenes,
+    orderedSets,
+    templateId,
+    hookTheme,
+    includeIntroBundle,
+    introStyle,
+    actingMode,
+    nailPresetId,
+    nailDirective,
+    heightCm,
+    weightKg,
+    heightText,
+    hairDirective,
+    backgroundType,
+    outdoorCameraMode,
+    resolvedBgLabel,
+    introDirective,
+  } = params;
+
+  const bp = LOOKBOOK_BLUEPRINTS[templateId];
+  const isDynamicOutdoor =
+    backgroundType === "outdoor_custom" && outdoorCameraMode === "dynamic_travel_angle";
+  const totalScenes = orderedSets.length + (includeIntroBundle ? 1 : 0);
+  const normalizedScenes: VideoBriefScene[] = [];
+
+  for (let idx = 0; idx < totalScenes; idx++) {
+    const isIntro = includeIntroBundle && idx === 0;
+    const lookIndex = includeIntroBundle ? idx - 1 : idx;
+    const assignedSet = isIntro ? null : orderedSets[lookIndex];
+    const rawSc = rawScenes[idx];
+
+    const structuredBeats: SceneActionBeat[] = isIntro
+      ? [
+          {
+            startSec: 0,
+            endSec: 2.0,
+            beatType:
+              introStyle === "rack_touch" ? "intro_rack_reveal" : "intro_arm_bundle_hold",
+            description:
+              introStyle === "rack_touch"
+                ? "Đứng cạnh giá treo chữ A lướt tay chạm nhẹ các set đồ"
+                : "Ôm gọn chồng đồ trước ngực khoe bảng màu các set (0 móc treo)",
+          },
+          {
+            startSec: 2.0,
+            endSec: 4.0,
+            beatType: "intro_beat_trigger",
+            description: "Nháy mắt / nghiêng đầu cười nhẹ tạo nhịp chuyển vào Look 1",
+          },
+        ]
+      : bp.requiredActionBeats.map((rb) => ({
+          startSec: rb.startSec,
+          endSec: rb.endSec,
+          beatType: rb.beatType,
+          description: rb.labelVi,
+        }));
+
+    const fallbackText =
+      hookTheme === "clean_no_text"
+        ? ""
+        : isIntro
+          ? `${orderedSets.length} set phối đồ ${heightText}`
+          : `Look ${lookIndex + 1} · ${(assignedSet?.colorTags.slice(0, 2).join(" + ") || "OOTD")}`;
+
+    const rawText = (rawSc?.onScreenText || "").trim();
+    const resolvedOnScreenText =
+      hookTheme === "clean_no_text"
+        ? ""
+        : rawText && rawText.split(/\s+/).length <= 12
+          ? rawText
+          : fallbackText;
+
+    const defaultTitle = isIntro
+      ? `Intro Nhá Hàng (${introStyle === "rack_touch" ? "Giá Treo Chữ A" : "Ôm Chồng Đồ"})`
+      : `Look ${lookIndex + 1}: ${assignedSet?.name.slice(0, 38) || `Set ${lookIndex + 1}`}`;
+
+    const resolvedImagePrompt =
+      rawSc?.imagePrompt && rawSc.imagePrompt.trim().length >= 30
+        ? rawSc.imagePrompt.trim()
+        : isIntro
+          ? `${introDirective} Photorealistic 9:16 vertical 4K fashion photo of KOC Xu (${heightText}/${weightKg}kg) in ${resolvedBgLabel}, fresh bare face, nails: ${nailDirective}.`
+          : `Photorealistic 9:16 vertical 4K fashion photo of KOC Xu (${heightText}/${weightKg}kg) wearing ${stripWardrobePositionTag(assignedSet?.englishVisualLock) || "outfit"}, framing ${bp.expectedFraming} in ${backgroundType === "outdoor_custom" ? `outdoor/custom setting ${resolvedBgLabel}` : `locked room ${resolvedBgLabel}`}, nails: ${nailDirective}.`;
+
+    const assignedOutdoorAngle =
+      isDynamicOutdoor && !isIntro
+        ? OUTDOOR_TRAVEL_CAMERA_ANGLES[lookIndex % OUTDOOR_TRAVEL_CAMERA_ANGLES.length]
+        : null;
+
+    const isRef40Look = templateId === "doorway_walk_editorial" && !isIntro;
+    const resolvedVeoPrompt = isRef40Look
+      ? buildRef40IngredientsVeoPrompt({
+          outfitSummary: stripWardrobePositionTag(assignedSet?.englishVisualLock) || assignedSet?.name,
+          kocHeightCm: heightCm,
+          kocWeightKg: weightKg,
+          hairDirective,
+          roomLabel: resolvedBgLabel,
+          backgroundType,
+          outdoorCameraMode,
+          cameraAngleDirective: assignedOutdoorAngle?.enDirective,
+        })
+      : rawSc?.veoVideoPrompt && rawSc.veoVideoPrompt.trim().length >= 30
+        ? rawSc.veoVideoPrompt.trim()
+        : bp.requiredActionBeats.map((b) => b.enDirective).join("\n");
+
+    const clipSec: 4 | 6 | 8 = isIntro ? 4 : bp.clipDurationSec;
+    const motionPlan = normalizeMotionPlanV4(rawSc?.motionPlan, clipSec, {
+      templateId,
+      sceneRole: isIntro ? "intro_bundle" : "look_tryon",
+      intent: isIntro
+        ? "Tease selected outfit palette before transformation"
+        : `Showcase Look ${lookIndex + 1} silhouette and fit`,
+      primaryAction:
+        rawSc?.actionDescription?.trim() ||
+        (isIntro
+          ? introStyle === "rack_touch"
+            ? "Rest one hand lightly on A-frame rack and sweep free arm to present outfits"
+            : "Hold draped bundle on dedicated forearm and sweep free arm outward"
+          : bp.requiredActionBeats[1]?.enDirective || "Reveal garment silhouette with weight transfer"),
+      startingPose: isIntro
+        ? introStyle === "rack_touch"
+          ? "Standing beside A-frame rack with one hand resting lightly on hanging garments"
+          : "Standing relaxed holding folded outfit bundle securely over one forearm"
+        : "Grounded contrapposto stance in center frame matching scene framing",
+      gazeTarget: "Camera lens or garment detail with motivated eye transition",
+      settleState: isIntro
+        ? "Hold warm friendly eye contact ready for Look 1 cut"
+        : isRef40Look
+          ? "Pivot smoothly left and walk calmly out of frame"
+          : "Settle into balanced posture with soft natural expression for clean cut",
+      cameraBehavior:
+        assignedOutdoorAngle?.cameraMovement ||
+        rawSc?.cameraMovement ||
+        bp.expectedCameraAxis,
+      phases: structuredBeats.map((b) => ({
+        startSec: b.startSec,
+        endSec: b.endSec,
+        action: b.description || b.beatType,
+      })),
+    });
+
+    normalizedScenes.push({
+      sceneNumber: idx + 1,
+      title: rawSc?.title?.trim() || defaultTitle,
+      durationSec: isIntro
+        ? 1.8
+        : isRef40Look
+          ? bp.clipDurationSec
+          : bp.targetLookSec,
+      recommendedClipSec: clipSec,
+      purpose: isIntro
+        ? `Intro Tease (${introStyle === "rack_touch" ? "Giá chữ A" : "Ôm chồng đồ"})`
+        : `Lookbook Try-On — Look ${lookIndex + 1}`,
+      shotType: isIntro
+        ? "Medium-full 9:16 (Intro)"
+        : assignedOutdoorAngle?.shotType ||
+          rawSc?.shotType ||
+          `${bp.expectedFraming} (9:16)`,
+      cameraMovement:
+        assignedOutdoorAngle?.cameraMovement ||
+        rawSc?.cameraMovement ||
+        bp.expectedCameraAxis,
+      actionDescription:
+        rawSc?.actionDescription ||
+        (isIntro
+          ? "Cầm/giới thiệu cụm đồ nhá hàng trước khi biến hình"
+          : bp.requiredActionBeats.map((b) => b.labelVi).join(" → ")),
+      expressionAndGaze:
+        rawSc?.expressionAndGaze ||
+        (isIntro
+          ? "Mặt mộc tươi tắn, ánh mắt thân thiện nhìn camera"
+          : "Biểu cảm tự nhiên theo nhịp Template, ánh mắt chuyển động có lý do"),
+      microActions: (rawSc?.microActions ?? []).slice(0, 3),
+      productFocus: (rawSc?.productFocus ?? []).slice(0, 3),
+      speakingMode: "silent_broll",
+      voice: "",
+      onScreenText: resolvedOnScreenText,
+      imagePrompt: resolvedImagePrompt,
+      veoVideoPrompt: resolvedVeoPrompt,
+      transitionHint: bp.expectedTransitionHint,
+      makeupPresetId: isIntro ? "bare_face" : null,
+      hairPresetId: null,
+      nailPresetId,
+      assignedWardrobeItemId: assignedSet?.id ?? null,
+      sceneRole: isIntro ? "intro_bundle" : "look_tryon",
+      framingEnum: isIntro ? "medium_closeup_intro" : bp.expectedFraming,
+      cameraAxisEnum: bp.expectedCameraAxis,
+      actionBeats: structuredBeats,
+      actingMode,
+      motionPlan,
+      promptSource: "ai",
+    });
+  }
+
+  return normalizedScenes;
 }
 
 const HOOK_THEME_DIRECTIVES: Record<LookbookHookTheme, string> = {
@@ -361,17 +653,12 @@ Design a high-retention **Multi-Set Try-On Haul / Lookbook** vertical 9:16 story
 - REQUIRED Makeup for Look scenes (${activeMakeupMeta?.name}): ${softenGlassSkinDirective(activeMakeupMeta?.englishDirective)} (SUPERSEDES any bare-face/no-makeup in Character DNA; Intro scene uses bare face)
 - REQUIRED Hairstyle (${activeHairMeta?.name}): ${activeHairMeta?.englishDirective}
 - Nails Lock: ${nailDirective}
-${
-  backgroundType === "outdoor_custom"
-    ? isDynamicOutdoor
-      ? `- Outdoor Travel Vlog Environment (SAME location & lighting, DIVERSE camera angles across Looks — HIGHEST PRIORITY OVERRIDE): "${resolvedBgLabel}" — keep the EXACT same outdoor location, sky color, scenery palette, and natural ambient daylight across all scenes so it feels like one cohesive real trip, while giving EACH Look its own fresh camera angle & movement below.
-- CRITICAL ENVIRONMENT OVERRIDE: STRICTLY IGNORE & REPLACE any indoor apartment room, warm off-white walls, dark walnut wood flooring, locked static tripod, or indoor doorway references inside the Blueprint template below.
-- ASSIGNED PER-LOOK CAMERA ANGLES (MUST APPLY EXACTLY IN EACH LOOK'S shotType, cameraMovement, imagePrompt & veoVideoPrompt):
-${buildOutdoorDynamicAnglesBlock(orderedSets.length)}`
-      : `- Locked Outdoor / Custom Environment (IDENTICAL across ALL scenes — HIGHEST PRIORITY OVERRIDE): "${resolvedBgLabel}" — stationary vertical 9:16 camera, exact same outdoor/custom location, ground surface, background scenery, natural ambient lighting, and framing across every scene.
-- CRITICAL ENVIRONMENT OVERRIDE: STRICTLY IGNORE & REPLACE any indoor apartment room, warm off-white walls, dark walnut wood flooring, or indoor doorway references inside the Blueprint template below. Adapt the exact camera rhythm, pose beats, and transitions naturally to "${resolvedBgLabel}" (e.g., for doorway_walk_editorial, step smoothly into frame from the left side along the outdoor pathway instead of an apartment doorway).`
-    : `- Locked Background Room (IDENTICAL across ALL scenes): "${resolvedBgLabel}" — stationary vertical 9:16 camera, exact same walls, dark walnut floor, lighting, and framing across every scene.`
-}
+${buildLookbookEnvironmentPromptBlock({
+  backgroundType,
+  outdoorCameraMode,
+  resolvedBgLabel,
+  setCount: orderedSets.length,
+})}
 
 === SELECTED OUTFIT SETS (${orderedSets.length} looks — STRICT 1:1 ORDER) ===
 ${setsManifest}
@@ -396,143 +683,32 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
 2. Each Look scene MUST embed ONLY the EXACT \`English Visual Lock\` of its assigned outfit set (ZERO bleed from other Looks).
 3. Set \`durationSec\` = ${bp.targetLookSec} (target kept duration >=85% of ${bp.clipDurationSec}s clip) for EVERY Look scene and include the exact 3-beat second-by-second timeline matching ${bp.blueprintVersion} in every \`veoVideoPrompt\`.
 4. **LOOK 1 (ROOM ANCHOR) ANTI-STIFFNESS RULE (CRITICAL):** Look 1 anchors ONLY the room/environment architecture, lighting, and camera distance — NEVER a stiff straight-on mannequin/ID-photo pose or blank deadpan face! For Look 1's \`imagePrompt\`, \`actionDescription\`, and \`expressionAndGaze\`, ALWAYS direct KOC Xu into a relaxed, candid stance expressing Look 1's assigned unique expression.
-5. **ANTI-AI REAL-TIME VEO 3 PACING RULE (CRITICAL):** In every \`veoVideoPrompt\`, NEVER use slow-motion trigger words like "smoothly", "gracefully", "delicately", "unhurried", "slow push-in", or "cinematic". Always write crisp **real-time 1.0x everyday walking/moving speed** as candid handheld iPhone 30fps TikTok footage filmed by a friend (subtle real handheld camera motion, authentic wind blowing hair/fabric). Keep 2–3 natural, relatable expression shifts per 8s clip (NEVER robotic anatomical face-scripting like "lip corners lift first").
+5. **ANTI-AI REAL-TIME VEO 3 PACING RULE (CRITICAL):** In every \`veoVideoPrompt\`, NEVER use slow-motion trigger words like "smoothly", "gracefully", "delicately", "unhurried", "slow push-in", or "cinematic". Always write crisp **real-time 1.0x everyday walking/moving speed**. Respect the locked camera rule above (${isDynamicOutdoor ? "candid handheld iPhone movement + ambient outdoor breeze" : backgroundType === "outdoor_custom" ? "stationary locked tripod — ZERO handheld camera shake" : "stationary locked tripod indoors — ZERO handheld shake, ZERO outdoor wind"}). Allow calm observing poise or natural smiles with release (NEVER robotic muscle scripting like "lip corners lift first").
 6. Keep all Vietnamese text natural, Gen-Z Hanoi anti-hype (NO "siêu phẩm", "xin chào mọi người", "không thể bỏ qua").`,
         }),
       { label: "Agent03-LookbookMultiSet", perModelTimeoutMs: 18_000, totalBudgetMs: 45_000 }
     );
 
-    // Deterministic structured normalization enforcing 100% Blueprint fields for >98.00/100 fidelity
-    const normalizedScenes: VideoBriefScene[] = [];
-    for (let idx = 0; idx < totalScenes; idx++) {
-      const isIntro = includeIntroBundle && idx === 0;
-      const lookIndex = includeIntroBundle ? idx - 1 : idx;
-      const assignedSet = isIntro ? null : orderedSets[lookIndex];
-      const rawSc = object.scenes[idx];
-
-      const structuredBeats: SceneActionBeat[] = isIntro
-        ? [
-            {
-              startSec: 0,
-              endSec: 2.0,
-              beatType:
-                introStyle === "rack_touch" ? "intro_rack_reveal" : "intro_arm_bundle_hold",
-              description:
-                introStyle === "rack_touch"
-                  ? "Đứng cạnh giá treo chữ A lướt tay chạm nhẹ các set đồ"
-                  : "Ôm gọn chồng đồ trước ngực khoe bảng màu các set (0 móc treo)",
-            },
-            {
-              startSec: 2.0,
-              endSec: 4.0,
-              beatType: "intro_beat_trigger",
-              description: "Nháy mắt / nghiêng đầu cười tinh nghịch tạo nhịp chuyển vào Look 1",
-            },
-          ]
-        : bp.requiredActionBeats.map((rb) => ({
-            startSec: rb.startSec,
-            endSec: rb.endSec,
-            beatType: rb.beatType,
-            description: rb.labelVi,
-          }));
-
-      const fallbackText =
-        hookTheme === "clean_no_text"
-          ? ""
-          : isIntro
-            ? `${orderedSets.length} set phối đồ 1m67`
-            : `Look ${lookIndex + 1} · ${(assignedSet?.colorTags.slice(0, 2).join(" + ") || "OOTD")}`;
-
-      const rawText = (rawSc?.onScreenText || "").trim();
-      const resolvedOnScreenText =
-        hookTheme === "clean_no_text"
-          ? ""
-          : rawText && rawText.split(/\s+/).length <= 12
-            ? rawText
-            : fallbackText;
-
-      const defaultTitle = isIntro
-        ? `Intro Nhá Hàng (${introStyle === "rack_touch" ? "Giá Treo Chữ A" : "Ôm Chồng Đồ"})`
-        : `Look ${lookIndex + 1}: ${assignedSet?.name.slice(0, 38) || `Set ${lookIndex + 1}`}`;
-
-      const resolvedImagePrompt =
-        rawSc?.imagePrompt && rawSc.imagePrompt.trim().length >= 30
-          ? rawSc.imagePrompt.trim()
-          : isIntro
-            ? `${introDirective} Photorealistic 9:16 vertical 4K fashion photo of KOC Xu (${heightText}/${weightKg}kg) in ${resolvedBgLabel}, fresh bare face, nails: ${nailDirective}.`
-            : `Photorealistic 9:16 vertical 4K fashion photo of KOC Xu (${heightText}/${weightKg}kg) wearing ${assignedSet?.englishVisualLock || "outfit"}, framing ${bp.expectedFraming} in ${backgroundType === "outdoor_custom" ? `outdoor/custom setting ${resolvedBgLabel}` : `locked room ${resolvedBgLabel}`}, nails: ${nailDirective}.`;
-
-      const assignedOutdoorAngle =
-        isDynamicOutdoor && !isIntro
-          ? OUTDOOR_TRAVEL_CAMERA_ANGLES[
-              lookIndex % OUTDOOR_TRAVEL_CAMERA_ANGLES.length
-            ]
-          : null;
-
-      const isRef40Look =
-        templateId === "doorway_walk_editorial" && !isIntro;
-      const resolvedVeoPrompt = isRef40Look
-        ? buildRef40IngredientsVeoPrompt({
-            outfitSummary: assignedSet?.englishVisualLock || assignedSet?.name,
-            kocHeightCm: heightCm,
-            kocWeightKg: weightKg,
-            hairDirective: activeHairMeta?.englishDirective,
-            roomLabel: resolvedBgLabel,
-            backgroundType,
-            outdoorCameraMode,
-            cameraAngleDirective: assignedOutdoorAngle?.enDirective,
-          })
-        : rawSc?.veoVideoPrompt && rawSc.veoVideoPrompt.trim().length >= 30
-          ? rawSc.veoVideoPrompt.trim()
-          : bp.requiredActionBeats.map((b) => b.enDirective).join("\n");
-
-      normalizedScenes.push({
-        sceneNumber: idx + 1,
-        title: rawSc?.title?.trim() || defaultTitle,
-        durationSec: isIntro
-          ? 1.8
-          : isRef40Look
-            ? bp.clipDurationSec
-            : bp.targetLookSec,
-        recommendedClipSec: isIntro ? 4 : bp.clipDurationSec,
-        purpose: isIntro
-          ? `Intro Tease (${introStyle === "rack_touch" ? "Giá chữ A" : "Ôm chồng đồ"})`
-          : `Lookbook Try-On — Look ${lookIndex + 1}`,
-        shotType: isIntro
-          ? "Medium-full 9:16 (Intro)"
-          : rawSc?.shotType || `${bp.expectedFraming} (9:16)`,
-        cameraMovement: rawSc?.cameraMovement || bp.expectedCameraAxis,
-        actionDescription:
-          rawSc?.actionDescription ||
-          (isIntro
-            ? "Cầm/giới thiệu cụm đồ nhá hàng trước khi biến hình"
-            : bp.requiredActionBeats.map((b) => b.labelVi).join(" → ")),
-        expressionAndGaze:
-          rawSc?.expressionAndGaze ||
-          (isIntro
-            ? "Mặt mộc tươi tắn, nháy mắt tinh nghịch nhìn camera"
-            : "Biểu cảm tự nhiên theo nhịp Template, ánh mắt chuyển động linh hoạt"),
-        microActions: (rawSc?.microActions ?? []).slice(0, 3),
-        productFocus: (rawSc?.productFocus ?? []).slice(0, 3),
-        speakingMode: "silent_broll",
-        voice: "",
-        onScreenText: resolvedOnScreenText,
-        imagePrompt: resolvedImagePrompt,
-        veoVideoPrompt: resolvedVeoPrompt,
-        transitionHint: bp.expectedTransitionHint,
-        // Per-scene overrides: Intro defaults to bare_face (mặt mộc)
-        makeupPresetId: isIntro ? "bare_face" : null,
-        hairPresetId: null,
-        nailPresetId,
-        // Structured fields for strict >98.00/100 Blueprint Fidelity evaluation
-        assignedWardrobeItemId: assignedSet?.id ?? null,
-        sceneRole: isIntro ? "intro_bundle" : "look_tryon",
-        framingEnum: isIntro ? "medium_closeup_intro" : bp.expectedFraming,
-        cameraAxisEnum: bp.expectedCameraAxis,
-        actionBeats: structuredBeats,
-        actingMode,
-      });
-    }
+    // Deterministic structured normalization shared by POST & PATCH
+    const normalizedScenes = normalizeLookbookScenes({
+      rawScenes: object.scenes,
+      orderedSets,
+      templateId,
+      hookTheme,
+      includeIntroBundle,
+      introStyle,
+      actingMode,
+      nailPresetId,
+      nailDirective,
+      heightCm,
+      weightKg,
+      heightText,
+      hairDirective: activeHairMeta?.englishDirective,
+      backgroundType,
+      outdoorCameraMode,
+      resolvedBgLabel,
+      introDirective,
+    });
 
     const lookbookConfig: LookbookCampaignConfig = {
       isLookbook: true,
@@ -905,13 +1081,13 @@ Regenerate the complete **${totalScenes}-scene** vertical 9:16 Lookbook storyboa
 - REQUIRED Makeup for Look scenes (${activeMakeupMeta?.name}): ${softenGlassSkinDirective(activeMakeupMeta?.englishDirective)} (SUPERSEDES any bare-face/no-makeup in Character DNA; Intro scene uses bare face)
 - REQUIRED Hairstyle (${activeHairMeta?.name}): ${activeHairMeta?.englishDirective}
 - Nails Lock: ${nailDirective}
-${
-  patchBackgroundType === "outdoor_custom"
-    ? isPatchDynamicOutdoor
-      ? `- Outdoor Travel Vlog Environment (SAME location & lighting, DIVERSE camera angles — HIGHEST PRIORITY OVERRIDE): "${resolvedBgLabel}" — STRICTLY IGNORE any indoor apartment walls, dark walnut wood flooring, locked static tripod, or indoor doorway references inside the Blueprint below. Apply each Look's assigned camera angle:\n${buildOutdoorDynamicAnglesBlock(stylingSets.length)}`
-      : `- Locked Outdoor / Custom Environment (HIGHEST PRIORITY OVERRIDE): "${resolvedBgLabel}" — STRICTLY IGNORE any indoor apartment walls, dark walnut wood flooring, or indoor doorway references inside the Blueprint below; adapt all poses & camera beats naturally to "${resolvedBgLabel}".`
-    : `- Locked Room: "${resolvedBgLabel}"`
-}
+${buildLookbookEnvironmentPromptBlock({
+  backgroundType: patchBackgroundType,
+  outdoorCameraMode: patchOutdoorCameraMode,
+  resolvedBgLabel,
+  setCount: stylingSets.length,
+  category: product.category || "dress",
+})}
 - Sets (${stylingSets.length}):
 ${setsManifest}
 - Blueprint:
@@ -922,132 +1098,38 @@ ${patchChoreographyBlock ? `\n${patchChoreographyBlock}\n` : ""}${introDirective
 - Hook Theme: ${HOOK_THEME_DIRECTIVES[hookTheme]}
 ${patchMainIdea ? `- User Main Concept / Core Theme (align hook, concept & Look onScreenText): "${patchMainIdea}"` : ""}
 ${prevCfg?.customHookHint ? `- Custom Hook Hint: "${prevCfg.customHookHint}"` : ""}
-- Mode: visual_music_only (0% speech, natural varied candid reactions at real-time 1.0x brisk everyday pace — STRICTLY NO slow-motion words like "gracefully/delicately/cinematic/slow push-in", candid handheld iPhone 30fps TikTok vlog look, 0% BGM).
+- Mode: visual_music_only (0% speech, natural varied reactions at real-time 1.0x everyday pace — STRICTLY NO slow-motion words like "gracefully/delicately/cinematic/slow push-in", 0% BGM; follow exact camera rule above: ${isPatchDynamicOutdoor ? "candid handheld travel vlog" : "stationary locked tripod with ZERO handheld shake"}).
 - Keep each scene's \`imagePrompt\` and \`veoVideoPrompt\` concise (2–3 crisp sentences, <= 70 words each) so all ${totalScenes} scenes return fast and cleanly.`,
         }),
       { label: "Agent03-LookbookRegenerate", perModelTimeoutMs: 18_000, totalBudgetMs: 45_000 }
     );
 
     const expectedWardrobeIds = stylingSets.map((s, idx) => s.wardrobeItemId ?? idx + 1);
-    const normalizedScenes: VideoBriefScene[] = [];
-    for (let idx = 0; idx < totalScenes; idx++) {
-      const isIntro = includeIntroBundle && idx === 0;
-      const lookIndex = includeIntroBundle ? idx - 1 : idx;
-      const assignedSet = isIntro ? null : stylingSets[lookIndex];
-      const assignedId = isIntro ? null : expectedWardrobeIds[lookIndex];
-      const rawSc = object.scenes[idx] ?? object.scenes[object.scenes.length - 1];
-
-      const structuredBeats: SceneActionBeat[] = isIntro
-        ? [
-            {
-              startSec: 0,
-              endSec: 2.0,
-              beatType: introStyle === "rack_touch" ? "intro_rack_reveal" : "intro_arm_bundle_hold",
-              description:
-                introStyle === "rack_touch"
-                  ? "Đứng cạnh giá treo chữ A lướt tay chạm nhẹ các set đồ"
-                  : "Ôm gọn chồng đồ trước ngực khoe bảng màu các set (0 móc treo)",
-            },
-            {
-              startSec: 2.0,
-              endSec: 4.0,
-              beatType: "intro_beat_trigger",
-              description: "Nháy mắt / nghiêng đầu cười tinh nghịch tạo nhịp chuyển vào Look 1",
-            },
-          ]
-        : bp.requiredActionBeats.map((rb) => ({
-            startSec: rb.startSec,
-            endSec: rb.endSec,
-            beatType: rb.beatType,
-            description: rb.labelVi,
-          }));
-
-      const fallbackText =
-        hookTheme === "clean_no_text"
-          ? ""
-          : isIntro
-            ? `${stylingSets.length} set phối đồ ${heightText}`
-            : `Look ${lookIndex + 1} · OOTD`;
-      const rawText = (rawSc?.onScreenText || "").trim();
-      const resolvedOnScreenText =
-        hookTheme === "clean_no_text"
-          ? ""
-          : rawText && rawText.split(/\s+/).length <= 12
-            ? rawText
-            : fallbackText;
-
-      const patchOutdoorAngle =
-        isPatchDynamicOutdoor && !isIntro
-          ? OUTDOOR_TRAVEL_CAMERA_ANGLES[
-              lookIndex % OUTDOOR_TRAVEL_CAMERA_ANGLES.length
-            ]
-          : null;
-
-      const isRef40Look =
-        mergedTemplateId === "doorway_walk_editorial" && !isIntro;
-      const resolvedPatchVeoPrompt = isRef40Look
-        ? buildRef40IngredientsVeoPrompt({
-            outfitSummary: assignedSet?.englishVisualLock || assignedSet?.name,
-            kocHeightCm: heightCm,
-            kocWeightKg: weightKg,
-            hairDirective: activeHairMeta?.englishDirective,
-            roomLabel: resolvedBgLabel,
-            backgroundType: patchBackgroundType,
-            outdoorCameraMode: patchOutdoorCameraMode,
-            cameraAngleDirective: patchOutdoorAngle?.enDirective,
-          })
-        : rawSc?.veoVideoPrompt && rawSc.veoVideoPrompt.trim().length >= 30
-          ? rawSc.veoVideoPrompt.trim()
-          : bp.requiredActionBeats.map((b) => b.enDirective).join("\n");
-
-      normalizedScenes.push({
-        sceneNumber: idx + 1,
-        title:
-          rawSc?.title?.trim() ||
-          (isIntro
-            ? `Intro Nhá Hàng (${introStyle === "rack_touch" ? "Giá Treo Chữ A" : "Ôm Chồng Đồ"})`
-            : `Look ${lookIndex + 1}: ${assignedSet?.name.slice(0, 38) || `Set ${lookIndex + 1}`}`),
-        durationSec: isIntro
-          ? 1.8
-          : isRef40Look
-            ? bp.clipDurationSec
-            : bp.targetLookSec,
-        recommendedClipSec: isIntro ? 4 : bp.clipDurationSec,
-        purpose: isIntro
-          ? `Intro Tease (${introStyle === "rack_touch" ? "Giá chữ A" : "Ôm chồng đồ"})`
-          : `Lookbook Try-On — Look ${lookIndex + 1}`,
-        shotType: isIntro ? "Medium-full 9:16 (Intro)" : rawSc?.shotType || `${bp.expectedFraming} (9:16)`,
-        cameraMovement: rawSc?.cameraMovement || bp.expectedCameraAxis,
-        actionDescription:
-          rawSc?.actionDescription ||
-          (isIntro
-            ? "Cầm/giới thiệu cụm đồ nhá hàng trước khi biến hình"
-            : bp.requiredActionBeats.map((b) => b.labelVi).join(" → ")),
-        expressionAndGaze:
-          rawSc?.expressionAndGaze ||
-          (isIntro ? "Mặt mộc tươi tắn, nháy mắt tinh nghịch" : "Biểu cảm tự nhiên theo nhịp Template"),
-        microActions: (rawSc?.microActions ?? []).slice(0, 3),
-        productFocus: (rawSc?.productFocus ?? []).slice(0, 3),
-        speakingMode: "silent_broll",
-        voice: "",
-        onScreenText: resolvedOnScreenText,
-        imagePrompt:
-          rawSc?.imagePrompt && rawSc.imagePrompt.trim().length >= 30
-            ? rawSc.imagePrompt.trim()
-            : `Photorealistic 9:16 vertical 4K fashion photo of KOC Xu (${heightText}/${weightKg}kg) wearing ${assignedSet?.englishVisualLock || "outfit"} in ${resolvedBgLabel}, nails: ${nailDirective}.`,
-        veoVideoPrompt: resolvedPatchVeoPrompt,
-        transitionHint: bp.expectedTransitionHint,
-        makeupPresetId: isIntro ? "bare_face" : null,
-        hairPresetId: null,
-        nailPresetId,
-        assignedWardrobeItemId: assignedId,
-        sceneRole: isIntro ? "intro_bundle" : "look_tryon",
-        framingEnum: isIntro ? "medium_closeup_intro" : bp.expectedFraming,
-        cameraAxisEnum: bp.expectedCameraAxis,
-        actionBeats: structuredBeats,
-        actingMode,
-      });
-    }
+    const orderedPatchSets: LookbookSetDescriptor[] = stylingSets.map((s, idx) => ({
+      id: expectedWardrobeIds[idx],
+      name: s.name,
+      englishVisualLock: stripWardrobePositionTag(s.englishVisualLock),
+      colorTags: [],
+    }));
+    const normalizedScenes = normalizeLookbookScenes({
+      rawScenes: object.scenes,
+      orderedSets: orderedPatchSets,
+      templateId: mergedTemplateId,
+      hookTheme,
+      includeIntroBundle,
+      introStyle,
+      actingMode,
+      nailPresetId,
+      nailDirective,
+      heightCm,
+      weightKg,
+      heightText,
+      hairDirective: activeHairMeta?.englishDirective,
+      backgroundType: patchBackgroundType,
+      outdoorCameraMode: patchOutdoorCameraMode,
+      resolvedBgLabel,
+      introDirective,
+    });
 
     const nextLookbookConfig: LookbookCampaignConfig = {
       isLookbook: true,

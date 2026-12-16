@@ -3,6 +3,17 @@ import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { kocProfiles, products, videoAssets, videoBriefs } from "@/db/schema";
 import { generateStructuredVideoBrief } from "@/lib/ai/creative-director";
+import {
+  computeBriefVersion,
+  computeSceneFingerprint,
+} from "@/lib/ai/skills/human-realism-critic.skill";
+import {
+  OptimisticLockConflictError,
+  checkBriefMediaLock,
+  checkSceneMediaLock,
+  sanitizeAllowedScenePatch,
+  updateVideoBriefAtomic,
+} from "@/lib/db/optimistic-jsonb";
 import { deleteMediaUrl } from "@/lib/storage";
 import {
   VIDEO_SCENARIOS,
@@ -200,8 +211,13 @@ export async function POST(
   }
 }
 
-export async function PATCH(request: Request) {
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
   try {
+    const { id } = await context.params;
+    const productId = Number(id);
     const body = (await request.json()) as {
       briefId?: number;
       playbookId?: string | null;
@@ -224,10 +240,185 @@ export async function PATCH(request: Request) {
       hairPresetId?: string | null;
       status?: "draft" | "approved";
       scenes?: VideoBriefScene[];
+      expectedBriefVersion?: string | null;
+      scenePatch?: {
+        sceneNumber: number;
+        patch: Partial<VideoBriefScene>;
+        expectedSceneFingerprint?: string | null;
+      };
     };
 
+    if (!Number.isInteger(productId) || productId <= 0) {
+      return NextResponse.json({ error: "productId không hợp lệ." }, { status: 400 });
+    }
     if (!body.briefId) {
       return NextResponse.json({ error: "Thiếu briefId." }, { status: 400 });
+    }
+
+    const db = getDb();
+
+    // R02: Isolated single-scene patch with required version token, whitelisted fields,
+    // write-time media lock check, and conditional DB Compare-And-Swap.
+    if (body.scenePatch) {
+      const targetSceneNumber = Number(body.scenePatch.sceneNumber);
+      if (!Number.isInteger(targetSceneNumber) || targetSceneNumber <= 0) {
+        return NextResponse.json(
+          { error: "Thiếu sceneNumber hợp lệ cho scenePatch." },
+          { status: 400 }
+        );
+      }
+
+      const expectedFp =
+        typeof body.scenePatch.expectedSceneFingerprint === "string"
+          ? body.scenePatch.expectedSceneFingerprint.trim()
+          : "";
+      if (!expectedFp) {
+        return NextResponse.json(
+          {
+            error:
+              "Thiếu mã phiên bản cảnh (expectedSceneFingerprint). Hãy tải lại trang trước khi áp dụng.",
+          },
+          { status: 400 }
+        );
+      }
+
+      const cleanPatch = sanitizeAllowedScenePatch(body.scenePatch.patch);
+      if (Object.keys(cleanPatch).length === 0) {
+        return NextResponse.json(
+          { error: "Không có trường hợp lệ nào được phép cập nhật trong scenePatch." },
+          { status: 400 }
+        );
+      }
+
+      type ScenePatchDecision =
+        | { kind: "not_found" }
+        | { kind: "locked"; reasonVi: string; latestScene: VideoBriefScene }
+        | { kind: "conflict"; latestScene: VideoBriefScene }
+        | { kind: "ok"; mergedTarget: VideoBriefScene };
+
+      const atomicResult = await updateVideoBriefAtomic<ScenePatchDecision>({
+        briefId: body.briefId,
+        productId,
+        requireMediaUnlocked: { scope: "scene", sceneNumber: targetSceneNumber },
+        computeNext: async (latestBrief) => {
+          const currentScenes = Array.isArray(latestBrief.scenes)
+            ? latestBrief.scenes
+            : [];
+          const targetIdx = currentScenes.findIndex(
+            (s) => s.sceneNumber === targetSceneNumber
+          );
+          if (targetIdx === -1) {
+            return { skip: true, result: { kind: "not_found" } };
+          }
+          const currentTarget = currentScenes[targetIdx];
+
+          // Write-time media lock check (R02): prevents overwriting after media approval or clip upload
+          const [latestAsset] = await db
+            .select()
+            .from(videoAssets)
+            .where(eq(videoAssets.briefId, latestBrief.id))
+            .limit(1);
+          const lock = checkSceneMediaLock(latestAsset, targetSceneNumber);
+          if (lock.locked) {
+            return {
+              skip: true,
+              result: {
+                kind: "locked",
+                reasonVi:
+                  lock.reasonVi ||
+                  "Cảnh hoặc chiến dịch đã khóa media — không thể ghi đè prompt.",
+                latestScene: currentTarget,
+              },
+            };
+          }
+
+          // Re-check target scene fingerprint on every CAS attempt:
+          // - If ANOTHER scene changed concurrently, target fingerprint STILL matches -> merge cleanly!
+          // - If THIS SAME scene changed concurrently -> conflict 409!
+          const currentFingerprint = computeSceneFingerprint(currentTarget);
+          if (expectedFp !== currentFingerprint) {
+            return {
+              skip: true,
+              result: { kind: "conflict", latestScene: currentTarget },
+            };
+          }
+
+          const mergedTarget: VideoBriefScene = {
+            ...currentTarget,
+            ...cleanPatch,
+            sceneNumber: currentTarget.sceneNumber,
+          };
+          const nextScenes = currentScenes.map((s, idx) =>
+            idx === targetIdx ? mergedTarget : s
+          );
+          const nextTotalDuration = Math.max(
+            4,
+            Math.min(
+              48,
+              Math.round(
+                nextScenes.reduce((sum, s) => sum + (Number(s.durationSec) || 8), 0)
+              )
+            )
+          );
+
+          return {
+            setValues: {
+              scenes: nextScenes,
+              totalDurationSec: nextTotalDuration,
+            },
+            result: { kind: "ok", mergedTarget },
+          };
+        },
+      });
+
+      if (!atomicResult.brief || !atomicResult.result) {
+        return NextResponse.json(
+          { error: "Không tìm thấy Video Brief tương ứng với sản phẩm." },
+          { status: 404 }
+        );
+      }
+
+      if (atomicResult.result.kind === "not_found") {
+        return NextResponse.json(
+          { error: `Không tìm thấy cảnh SC-0${targetSceneNumber}.` },
+          { status: 404 }
+        );
+      }
+
+      if (atomicResult.result.kind === "locked") {
+        return NextResponse.json(
+          {
+            error: atomicResult.result.reasonVi,
+            conflict: true,
+            locked: true,
+            latestScene: atomicResult.result.latestScene,
+            latestBrief: atomicResult.brief,
+            latestBriefVersion: computeBriefVersion(atomicResult.brief),
+          },
+          { status: 409 }
+        );
+      }
+
+      if (atomicResult.result.kind === "conflict") {
+        return NextResponse.json(
+          {
+            error:
+              "Cảnh này đã thay đổi ở tab hoặc lượt sửa khác. Bản nháp của bạn vẫn được giữ — hãy đối chiếu bản mới nhất trước khi áp dụng.",
+            conflict: true,
+            latestScene: atomicResult.result.latestScene,
+            latestBrief: atomicResult.brief,
+            latestBriefVersion: computeBriefVersion(atomicResult.brief),
+          },
+          { status: 409 }
+        );
+      }
+
+      return NextResponse.json({
+        brief: atomicResult.brief,
+        briefVersion: computeBriefVersion(atomicResult.brief),
+        scene: atomicResult.result.mergedTarget,
+        sceneFingerprint: computeSceneFingerprint(atomicResult.result.mergedTarget),
+      });
     }
 
     const syncedTotalDurationSec =
@@ -255,105 +446,172 @@ export async function PATCH(request: Request) {
           ? Math.round(body.sceneCount)
           : undefined;
 
-    const db = getDb();
+    const expectedBriefVersion =
+      typeof body.expectedBriefVersion === "string"
+        ? body.expectedBriefVersion.trim()
+        : "";
+
+    // R02: Whole-brief PATCH with productId ownership check, expectedBriefVersion guard, and conditional CAS
+    type FullPatchDecision =
+      | { kind: "conflict" }
+      | { kind: "locked" }
+      | { kind: "ok"; prevBackgroundUrl: string | null };
+
+    const fullAtomic = await updateVideoBriefAtomic<FullPatchDecision>({
+      briefId: body.briefId,
+      productId,
+      ...(body.scenes !== undefined
+        ? { requireMediaUnlocked: { scope: "brief" as const } }
+        : {}),
+      computeNext: async (latestBrief) => {
+        if (body.scenes !== undefined) {
+          const [latestAsset] = await db
+            .select()
+            .from(videoAssets)
+            .where(eq(videoAssets.briefId, latestBrief.id))
+            .limit(1);
+          if (checkBriefMediaLock(latestAsset).locked) {
+            return { skip: true, result: { kind: "locked" } };
+          }
+        }
+        if (
+          expectedBriefVersion &&
+          expectedBriefVersion !== computeBriefVersion(latestBrief)
+        ) {
+          return { skip: true, result: { kind: "conflict" } };
+        }
+        return {
+          setValues: {
+            ...(body.playbookId !== undefined
+              ? { playbookId: body.playbookId || null }
+              : {}),
+            ...(normalizedSceneCount !== undefined
+              ? { sceneCount: normalizedSceneCount }
+              : {}),
+            ...(body.customNotes !== undefined
+              ? { customNotes: body.customNotes?.trim() || null }
+              : {}),
+            ...(body.aestheticStyle !== undefined
+              ? { aestheticStyle: body.aestheticStyle }
+              : {}),
+            ...(body.targetAudience !== undefined
+              ? { targetAudience: body.targetAudience }
+              : {}),
+            ...(body.conceptSummary !== undefined
+              ? { conceptSummary: body.conceptSummary }
+              : {}),
+            ...(body.hook3s !== undefined ? { hook3s: body.hook3s } : {}),
+            ...(body.cta !== undefined ? { cta: body.cta } : {}),
+            ...(body.voiceoverScript !== undefined
+              ? { voiceoverScript: body.voiceoverScript }
+              : {}),
+            ...(body.deliveryMode !== undefined &&
+            DELIVERY_MODES.some((d) => d.id === body.deliveryMode)
+              ? { deliveryMode: body.deliveryMode }
+              : {}),
+            ...(body.asmrPreset !== undefined &&
+            ASMR_PRESETS.some((a) => a.id === body.asmrPreset)
+              ? { asmrPreset: body.asmrPreset }
+              : {}),
+            ...(body.bgmTrackUrl !== undefined
+              ? { bgmTrackUrl: body.bgmTrackUrl }
+              : {}),
+            ...(body.audioBeatMap !== undefined
+              ? { audioBeatMap: body.audioBeatMap }
+              : {}),
+            ...(syncedTotalDurationSec !== undefined
+              ? { totalDurationSec: syncedTotalDurationSec }
+              : {}),
+            ...(body.backgroundImageUrl !== undefined
+              ? { backgroundImageUrl: body.backgroundImageUrl }
+              : {}),
+            ...(body.backgroundLabel !== undefined
+              ? { backgroundLabel: body.backgroundLabel }
+              : {}),
+            ...(body.makeupPresetId !== undefined
+              ? { makeupPresetId: body.makeupPresetId }
+              : {}),
+            ...(body.hairPresetId !== undefined
+              ? { hairPresetId: body.hairPresetId }
+              : {}),
+            ...(body.status === "draft" || body.status === "approved"
+              ? { status: body.status }
+              : {}),
+            ...(body.scenes !== undefined ? { scenes: body.scenes } : {}),
+          },
+          result: {
+            kind: "ok",
+            prevBackgroundUrl: latestBrief.backgroundImageUrl?.trim() || null,
+          },
+        };
+      },
+    });
+
+    if (!fullAtomic.brief || !fullAtomic.result) {
+      return NextResponse.json(
+        { error: "Không tìm thấy Video Brief tương ứng với sản phẩm." },
+        { status: 404 }
+      );
+    }
+
+    if (fullAtomic.result.kind === "locked") {
+      return NextResponse.json(
+        {
+          error:
+            "Bộ ảnh hoặc video hoàn chỉnh đã được duyệt khóa — không thể ghi đè danh sách cảnh vào DB. Bản nháp của bạn vẫn được giữ.",
+          conflict: true,
+          locked: true,
+          latestBrief: fullAtomic.brief,
+          latestBriefVersion: computeBriefVersion(fullAtomic.brief),
+        },
+        { status: 409 }
+      );
+    }
+
+    if (fullAtomic.result.kind === "conflict") {
+      return NextResponse.json(
+        {
+          error:
+            "Kịch bản đã được lưu mới ở tab hoặc lượt thao tác khác. Bản nháp hiện tại của bạn vẫn được giữ — hãy kiểm tra bản mới nhất trước khi lưu đè.",
+          conflict: true,
+          latestBrief: fullAtomic.brief,
+          latestBriefVersion: computeBriefVersion(fullAtomic.brief),
+        },
+        { status: 409 }
+      );
+    }
 
     // Clean up replaced custom/outdoor background image on R2 (never delete protected KOC home backgrounds)
-    let staleCustomBgUrl: string | null = null;
     if (body.backgroundImageUrl !== undefined) {
-      const [[existingBrief], [kocRow]] = await Promise.all([
-        db
-          .select({ backgroundImageUrl: videoBriefs.backgroundImageUrl })
-          .from(videoBriefs)
-          .where(eq(videoBriefs.id, body.briefId))
-          .limit(1),
-        db
-          .select({ homeBackgrounds: kocProfiles.homeBackgrounds })
-          .from(kocProfiles)
-          .limit(1),
-      ]);
-      const prevUrl = existingBrief?.backgroundImageUrl?.trim() || null;
+      const prevUrl = fullAtomic.result.prevBackgroundUrl;
       const nextUrl = body.backgroundImageUrl?.trim() || null;
       if (prevUrl && prevUrl !== nextUrl) {
+        const [kocRow] = await db
+          .select({ homeBackgrounds: kocProfiles.homeBackgrounds })
+          .from(kocProfiles)
+          .limit(1);
         const protectedHomeUrls = new Set(
           (kocRow?.homeBackgrounds ?? [])
             .map((bg) => bg.imageUrl?.trim())
             .filter((u): u is string => Boolean(u))
         );
         if (!protectedHomeUrls.has(prevUrl)) {
-          staleCustomBgUrl = prevUrl;
+          await deleteMediaUrl(prevUrl).catch(() => {});
         }
       }
     }
 
-    const [updated] = await db
-      .update(videoBriefs)
-      .set({
-        ...(body.playbookId !== undefined
-          ? { playbookId: body.playbookId || null }
-          : {}),
-        ...(normalizedSceneCount !== undefined
-          ? { sceneCount: normalizedSceneCount }
-          : {}),
-        ...(body.customNotes !== undefined
-          ? { customNotes: body.customNotes?.trim() || null }
-          : {}),
-        ...(body.aestheticStyle !== undefined
-          ? { aestheticStyle: body.aestheticStyle }
-          : {}),
-        ...(body.targetAudience !== undefined
-          ? { targetAudience: body.targetAudience }
-          : {}),
-        ...(body.conceptSummary !== undefined
-          ? { conceptSummary: body.conceptSummary }
-          : {}),
-        ...(body.hook3s !== undefined ? { hook3s: body.hook3s } : {}),
-        ...(body.cta !== undefined ? { cta: body.cta } : {}),
-        ...(body.voiceoverScript !== undefined
-          ? { voiceoverScript: body.voiceoverScript }
-          : {}),
-        ...(body.deliveryMode !== undefined &&
-        DELIVERY_MODES.some((d) => d.id === body.deliveryMode)
-          ? { deliveryMode: body.deliveryMode }
-          : {}),
-        ...(body.asmrPreset !== undefined &&
-        ASMR_PRESETS.some((a) => a.id === body.asmrPreset)
-          ? { asmrPreset: body.asmrPreset }
-          : {}),
-        ...(body.bgmTrackUrl !== undefined
-          ? { bgmTrackUrl: body.bgmTrackUrl }
-          : {}),
-        ...(body.audioBeatMap !== undefined
-          ? { audioBeatMap: body.audioBeatMap }
-          : {}),
-        ...(syncedTotalDurationSec !== undefined
-          ? { totalDurationSec: syncedTotalDurationSec }
-          : {}),
-        ...(body.backgroundImageUrl !== undefined
-          ? { backgroundImageUrl: body.backgroundImageUrl }
-          : {}),
-        ...(body.backgroundLabel !== undefined
-          ? { backgroundLabel: body.backgroundLabel }
-          : {}),
-        ...(body.makeupPresetId !== undefined
-          ? { makeupPresetId: body.makeupPresetId }
-          : {}),
-        ...(body.hairPresetId !== undefined
-          ? { hairPresetId: body.hairPresetId }
-          : {}),
-        ...(body.status === "draft" || body.status === "approved"
-          ? { status: body.status }
-          : {}),
-        ...(body.scenes !== undefined ? { scenes: body.scenes } : {}),
-      })
-      .where(eq(videoBriefs.id, body.briefId))
-      .returning();
-
-    if (staleCustomBgUrl) {
-      await deleteMediaUrl(staleCustomBgUrl).catch(() => {});
-    }
-
-    return NextResponse.json({ brief: updated });
+    return NextResponse.json({
+      brief: fullAtomic.brief,
+      briefVersion: computeBriefVersion(fullAtomic.brief),
+    });
   } catch (error) {
+    if (error instanceof OptimisticLockConflictError) {
+      return NextResponse.json(
+        { error: error.message, conflict: true },
+        { status: 409 }
+      );
+    }
     const message =
       error instanceof Error ? error.message : "Cập nhật Video Brief thất bại.";
     return NextResponse.json({ error: message }, { status: 500 });

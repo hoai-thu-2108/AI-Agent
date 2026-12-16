@@ -9,6 +9,12 @@ import {
 import { formatFriendlyAiError } from "@/lib/ai/clients";
 import { isLookbookCampaign } from "@/lib/lookbook-blueprints";
 import { checkWardrobeCropReady } from "@/lib/wardrobe-crop";
+import { extractSceneOpeningMotionContext } from "@/lib/ai/skills/human-realism.skill";
+import {
+  OptimisticLockConflictError,
+  updateVideoAssetAtomic,
+  updateVideoBriefAtomic,
+} from "@/lib/db/optimistic-jsonb";
 import { deleteMediaUrl } from "@/lib/storage";
 import {
   DEFAULT_MAKEUP_PRESETS,
@@ -179,6 +185,7 @@ export async function POST(request: Request) {
         makeupPreset: resolvedMakeup,
       });
 
+      const openingCtx = extractSceneOpeningMotionContext(scene);
       const qaReport = await evaluateTryOnFidelity({
         tryOnImageUrl: targetAngleUrl,
         kocFaceUrl: isIntro ? koc.faceImageUrl : (resolvedFaceRef.url || koc.faceImageUrl),
@@ -192,27 +199,62 @@ export async function POST(request: Request) {
         makeupPreset: resolvedMakeup,
         hairPreset: resolvedHair,
         overrideProductImage,
+        plannedStartingPose: openingCtx.plannedStartingPose,
+        plannedOpeningAction: openingCtx.plannedOpeningAction,
+        sceneFraming: openingCtx.sceneFraming,
       });
 
-      // Persist per-scene QA report into video_assets.sceneAssets JSONB
-      const updatedScenes: SceneAsset[] = brief.scenes.map((s) => {
-        const existing = asset.sceneAssets.find(
-          (sa) => sa.sceneNumber === s.sceneNumber
-        );
-        if (s.sceneNumber !== body.sceneNumber) {
-          return existing ?? { sceneNumber: s.sceneNumber, status: "idle" };
-        }
-        return {
-          ...(existing ?? { sceneNumber: s.sceneNumber, status: "image_ready" }),
-          qaReport,
-        };
+      // R01: Atomic Compare-And-Swap write on video_assets.sceneAssets + mid-flight media change guard
+      const atomicSave = await updateVideoAssetAtomic<{
+        mediaChanged: boolean;
+      }>({
+        assetId: asset.id,
+        computeNext: (latestAsset) => {
+          const baseSceneAssets = latestAsset.sceneAssets ?? [];
+          const currentTarget = baseSceneAssets.find(
+            (sa) => sa.sceneNumber === body.sceneNumber
+          );
+          if (!currentTarget || currentTarget.angleImageUrl !== targetAngleUrl) {
+            return { skip: true, result: { mediaChanged: true } };
+          }
+
+          const updatedScenes: SceneAsset[] = brief.scenes.map((s) => {
+            const existing = baseSceneAssets.find(
+              (sa) => sa.sceneNumber === s.sceneNumber
+            );
+            if (s.sceneNumber !== body.sceneNumber) {
+              return existing ?? { sceneNumber: s.sceneNumber, status: "idle" };
+            }
+            return {
+              ...(existing ?? { sceneNumber: s.sceneNumber, status: "image_ready" }),
+              qaReport,
+            };
+          });
+
+          return {
+            nextSceneAssets: updatedScenes,
+            result: { mediaChanged: false },
+          };
+        },
       });
 
-      const [updatedAsset] = await db
-        .update(videoAssets)
-        .set({ sceneAssets: updatedScenes, updatedAt: new Date() })
-        .where(eq(videoAssets.id, asset.id))
-        .returning();
+      if (atomicSave.result?.mediaChanged) {
+        const staleReasonVi =
+          "Ảnh cảnh đã bị thay đổi trong lúc AI Vision đang chấm QA — kết quả cũ đã bị đánh dấu stale và bỏ qua.";
+        return NextResponse.json({
+          sceneNumber: body.sceneNumber,
+          stale: true,
+          staleReasonVi,
+          qaReport: {
+            ...qaReport,
+            stale: true,
+            staleReasonVi,
+          },
+          videoAsset: atomicSave.videoAsset ?? asset,
+        });
+      }
+
+      const updatedAsset = atomicSave.videoAsset ?? asset;
 
       // Auto-sync QA fullFixedPrompt back into video_briefs.scenes[i].imagePrompt
       // Only for Legacy Review scenes; Lookbook scenes compose the full 4-ref prompt
@@ -220,21 +262,33 @@ export async function POST(request: Request) {
       let updatedBrief = null;
       const fixedPrompt = qaReport.fullFixedPrompt?.trim();
       if (fixedPrompt && !isLookbook) {
-        const updatedBriefScenes = brief.scenes.map((s) =>
-          s.sceneNumber === body.sceneNumber
-            ? { ...s, imagePrompt: fixedPrompt }
-            : s
-        );
-        const [savedBrief] = await db
-          .update(videoBriefs)
-          .set({ scenes: updatedBriefScenes })
-          .where(eq(videoBriefs.id, brief.id))
-          .returning();
-        updatedBrief = savedBrief ?? null;
+        const briefSave = await updateVideoBriefAtomic<boolean>({
+          briefId: brief.id,
+          productId: brief.productId,
+          computeNext: (latestBrief) => {
+            const latestScenes = Array.isArray(latestBrief.scenes)
+              ? latestBrief.scenes
+              : [];
+            if (!latestScenes.some((s) => s.sceneNumber === body.sceneNumber)) {
+              return { skip: true, result: false };
+            }
+            const nextBriefScenes = latestScenes.map((s) =>
+              s.sceneNumber === body.sceneNumber
+                ? { ...s, imagePrompt: fixedPrompt }
+                : s
+            );
+            return {
+              setValues: { scenes: nextBriefScenes },
+              result: true,
+            };
+          },
+        });
+        updatedBrief = briefSave.brief ?? null;
       }
 
       return NextResponse.json({
         sceneNumber: body.sceneNumber,
+        stale: false,
         qaReport,
         videoAsset: updatedAsset,
         ...(updatedBrief ? { brief: updatedBrief } : {}),
@@ -332,26 +386,6 @@ export async function POST(request: Request) {
       [asset] = await db.select().from(videoAssets).where(eq(videoAssets.briefId, brief.id)).limit(1);
     }
 
-    const previousAngleUrl =
-      asset.sceneAssets.find((sa) => sa.sceneNumber === body.sceneNumber)
-        ?.angleImageUrl ?? null;
-
-    const updatedScenes: SceneAsset[] = brief.scenes.map((s) => {
-      const existing = asset.sceneAssets.find(
-        (sa) => sa.sceneNumber === s.sceneNumber
-      );
-      if (s.sceneNumber !== body.sceneNumber) {
-        return existing ?? { sceneNumber: s.sceneNumber, status: "idle" };
-      }
-      return {
-        ...(existing ?? { sceneNumber: s.sceneNumber }),
-        angleImageUrl,
-        qaReport: null, // Reset stale QA when new image is uploaded
-        status: existing?.videoUrl ? "done" : "image_ready",
-        errorMessage: null,
-      };
-    });
-
     // In Lookbook mode, the first uploaded Look (Look 1) becomes the Room Anchor (`masterTryOnImageUrl`)
     const isLook1Scene =
       isLookbook &&
@@ -359,20 +393,49 @@ export async function POST(request: Request) {
       brief.scenes.find((s) => s.sceneRole !== "intro_bundle")?.sceneNumber ===
         body.sceneNumber;
 
-    const nextMasterUrl =
-      isLook1Scene
-        ? angleImageUrl
-        : asset.masterTryOnImageUrl;
+    // R01: Atomic Compare-And-Swap update on video_assets.sceneAssets so concurrent uploads/QA never overwrite each other
+    const atomicAngleUpdate = await updateVideoAssetAtomic<{
+      previousAngleUrl: string | null;
+      nextMasterUrl: string | null;
+    }>({
+      assetId: asset.id,
+      computeNext: (latestAsset) => {
+        const baseScenes = latestAsset.sceneAssets ?? [];
+        const previousAngleUrl =
+          baseScenes.find((sa) => sa.sceneNumber === body.sceneNumber)
+            ?.angleImageUrl ?? null;
 
-    const [updated] = await db
-      .update(videoAssets)
-      .set({
-        sceneAssets: updatedScenes,
-        masterTryOnImageUrl: nextMasterUrl,
-        updatedAt: new Date(),
-      })
-      .where(eq(videoAssets.id, asset.id))
-      .returning();
+        const updatedScenes: SceneAsset[] = brief.scenes.map((s) => {
+          const existing = baseScenes.find(
+            (sa) => sa.sceneNumber === s.sceneNumber
+          );
+          if (s.sceneNumber !== body.sceneNumber) {
+            return existing ?? { sceneNumber: s.sceneNumber, status: "idle" };
+          }
+          return {
+            ...(existing ?? { sceneNumber: s.sceneNumber }),
+            angleImageUrl,
+            qaReport: null, // Reset stale QA & motionReadiness when new image is uploaded/generated
+            status: existing?.videoUrl ? "done" : "image_ready",
+            errorMessage: null,
+          };
+        });
+
+        const nextMasterUrl = isLook1Scene
+          ? angleImageUrl
+          : latestAsset.masterTryOnImageUrl;
+
+        return {
+          nextSceneAssets: updatedScenes,
+          ...(isLook1Scene ? { nextMasterTryOnImageUrl: nextMasterUrl } : {}),
+          result: { previousAngleUrl, nextMasterUrl },
+        };
+      },
+    });
+
+    const updated = atomicAngleUpdate.videoAsset ?? asset;
+    const previousAngleUrl = atomicAngleUpdate.result?.previousAngleUrl ?? null;
+    const nextMasterUrl = atomicAngleUpdate.result?.nextMasterUrl ?? null;
 
     if (
       previousAngleUrl &&
@@ -384,6 +447,12 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ videoAsset: updated });
   } catch (error) {
+    if (error instanceof OptimisticLockConflictError) {
+      return NextResponse.json(
+        { error: error.message, conflict: true },
+        { status: 409 }
+      );
+    }
     const formatted = formatFriendlyAiError(
       error,
       "Tạo ảnh góc quay thất bại.",

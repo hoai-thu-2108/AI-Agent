@@ -14,10 +14,10 @@ import { LOOKBOOK_BLUEPRINTS } from "@/lib/lookbook-blueprints";
  */
 export const ANTI_AI_EXPRESSIVE_BANK = `=== ANTI-AI EXPRESSIVE ACTING & FINGER CHOREOGRAPHY BANK (ZERO ROBOTIC AI FACE) ===
 - STRICT ANTI-AI FACE RULE: FORBID constant staring straight into the lens with a frozen identical half-smile. Vary eyes, mouth, head angle, and posture organically across seconds and across scenes:
-  * EYE GAZE VARIATIONS (rotate naturally): brief relaxed eye-close enjoying the moment, playful quick single-eye wink, candid glance off-camera left/right, eyes following own hand movement, looking down at garment/shoes/bag then lifting gaze back up, genuine crescent eye-smile ("mắt cười híp"), bright surprised-delighted widening.
-  * MOUTH & EXPRESSION VARIATIONS (rotate naturally, lips stay closed/silent in B-roll): warm open bright smile, playful subtle pout/chu-mỏ, soft bashful pursed smile ("cười chúm chím"), poised cool chic editorial neutrality ("nghiêm nghị sang"), tiny playful lip-pout ("bĩu môi nhẹ"), confident half-smirk.
-  * BODY & SILHOUETTE VARIATIONS (rotate across scenes): relaxed weight-shift contrapposto, crossed-ankle / crossed-leg pose, 3/4 side profile turn, near-back turn glancing playfully back over shoulder toward camera, casual hand tucked into trouser/skirt pocket, one hand resting lightly on hip, sweeping/tucking hair behind ear, fingertips grazing lapel/hem/belt.
-  * FINGER MICRO-CHOREOGRAPHY (NATURAL FLEXIBLE FINGERS — ZERO STIFF MITTENS): fingers curve softly at varied angles (never glued together flat), thumb and index lightly pinch bag strap or sunglasses temple, ring/pinky relaxed softly curled, gentle fingertip glide along fabric weave/buttons/waistband, smooth unhurried transitions so anatomy stays 100% realistic.`;
+  * EYE GAZE VARIATIONS (rotate naturally): brief relaxed eye-close, candid glance off-camera left/right, eyes following own hand movement, looking down at garment/shoes/bag then lifting gaze back up, genuine crescent eye-smile ("mắt cười híp"), bright surprised-delighted widening.
+  * MOUTH & EXPRESSION VARIATIONS (0% speech/talking; follow active deliveryMode mouth lock): calm neutral poise, observing focus, relaxed closed-lip smile, gentle softening release; when visual_music_only allows, natural open smile or playful subtle pout.
+  * BODY & SILHOUETTE VARIATIONS (rotate across scenes): weight-bearing leg shift before stepping, crossed-ankle poise, 3/4 side profile turn, near-back turn glancing back over shoulder, one hand resting lightly on hip or in pocket (only if garment has pockets), hair tuck behind ear, fingertips grazing lapel/hem/belt.
+  * FINGER MICRO-CHOREOGRAPHY (NATURAL FLEXIBLE FINGERS — ZERO STIFF MITTENS): fingers curve softly at varied angles (never glued together flat), thumb and index lightly pinch bag strap or real accessory, ring/pinky relaxed softly curled, gentle fingertip glide along fabric weave/buttons/waistband, smooth unhurried transitions so anatomy stays 100% realistic.`;
 
 export function getActingModeVeoDirective(
   actingMode?: ActingMode | null,
@@ -97,7 +97,7 @@ function buildRefMovementLibraryBlock(
     category === "dress"
       ? `- Product Interactions (Dress — from 39 refs): light two-finger skirt-hem lift & float letting ruffles/pleats sway with exact hemline locked (ref-11, 14, 16); controlled 35–55° waist/skirt turn (ref-12); adjusting off-the-shoulder/neckline edge neatly (ref-20, 21); fingertips tracing waistline/corset/pleats & pausing on lace detail (ref-03, 36); sweeping long hair to one side to reveal neckline/back strap (ref-23); natural seated hem-smoothing reflex (ref-24); smooth Self-Zoom stepping closer to show weave/lace (ref-12, 36).`
       : category === "footwear"
-        ? `- Product Interactions (Footwear — from 39 refs): grounded 2-step walk with crisp floor shadows; playful toe-point & light rhythmic heel-tap on walnut floor (ref-37); seated cafe POV subtle ankle-tilt & heel-lift showing toe box & straps (ref-06, 08); playful single-heel lift back ("co 1 chân sau") revealing chunky sole/heel silhouette (ref-07, 21).`
+        ? `- Product Interactions (Footwear — from 39 refs): weight-transfer step with crisp floor/ground contact shadows; neat toe-point & light heel-tap on the ground/floor (ref-37); seated cafe POV subtle ankle-tilt & heel-lift showing toe box & straps (ref-06, 08); controlled single-heel lift back revealing sole/heel silhouette (ref-07, 21).`
         : `- Product Interactions (Clothing — from 39 refs): opening arms 30° to show fit & waist gap (ref-02, 15); gently pinching/stretching sleeve or hem closer to camera to prove fabric quality (ref-05); adjusting collar/cuff/strap once then releasing naturally (ref-17, 20); casual hands-in-pocket contrapposto stance (ref-20, 23); 3/4 turn smoothing side seam & pausing to inspect stitching (ref-02, 04).`;
 
   const expressionBank = isUpbeatOrDanceFriendly
@@ -166,10 +166,14 @@ export function getVeoPromptCraftSkill(
        - Lip-Sync: "${VIETNAMESE_LIP_SYNC_DIRECTIVE}"
        - Exact Dialogue line: Dialogue (Vietnamese): "<chính xác nội dung trường voice của cảnh này>"
    - **Với cảnh \`speakingMode: "silent_broll"\` (Toàn thân khoe dáng / Cận chất vải):**
-     * Giữ môi khép mỉm cười tự nhiên suốt 8 giây: "Her lips remain completely closed and relaxed in a soft natural smile throughout the clip — strictly no talking, no mouth opening, no lip movement, zero speech, zero background music."`
-      : `2. KHÓA MÔI IM LẶNG (STRICT CLOSED-LIP LOCK — CHẾ ĐỘ ${deliveryMode === "visual_music_only" ? "VISUAL + NHẠC NỀN" : "VOICEOVER ĐỌC NỀN"}):
+     * Giữ môi khép thư giãn suốt clip (0% thoại): "Her lips remain naturally closed and relaxed throughout the clip — strictly no talking, no mouth opening, no lip movement, zero speech, zero background music."`
+      : deliveryMode === "visual_music_only"
+        ? `2. CHẾ ĐỘ VISUAL + NHẠC NỀN (0% THOẠI · BIỂU CẢM TỰ NHIÊN KHÔNG ĐÓNG BĂNG):
+   - MỌI cảnh đặt \`speakingMode: "silent_broll"\` và \`voice: ""\`.
+   - MỌI \`veoVideoPrompt\` PHẢI khóa 0% thoại & 0% BGM: "0% speech, strictly NO talking, NO singing, NO fake lip-sync, zero background music — while natural facial expressions (calm observing focus, soft closed-lip smile, or brief genuine smile with relaxed release) follow the scene's gaze and intent naturally."`
+        : `2. KHÓA MÔI IM LẶNG (STRICT CLOSED-LIP LOCK — CHẾ ĐỘ VOICEOVER ĐỌC NỀN):
    - MỌI cảnh đều đặt \`speakingMode: "silent_broll"\`.
-   - MỌI \`veoVideoPrompt\` PHẢI ghi rõ: "the exact 21-year-old Vietnamese woman from the first frame keeps her lips naturally closed with relaxed authentic smile and natural eye blinking — strictly NO talking, NO mouth opening, NO lip movement, NO singing, zero spoken dialogue, zero background music."`;
+   - MỌI \`veoVideoPrompt\` PHẢI ghi rõ: "the exact 21-year-old Vietnamese woman from the first frame keeps her lips naturally closed and relaxed with soft poise and natural eye blinking — strictly NO talking, NO mouth opening, NO open-tooth grin, NO singing, zero spoken dialogue, zero background music."`;
 
   // SELECTIVE INJECTION 2: Exact ASMR Foley layer ONLY for active asmrPreset
   const asmrBranch =
@@ -209,10 +213,10 @@ ${buildRefMovementLibraryBlock(category, options)}`;
 }
 
 export function getTryOnPromptCraftSkill(category: ProductCategory): string {
-  const baseCraft = `EXPERT 4K GOOGLE FLOW TRY-ON CRAFT (ANTI-AI VERIFIED):
-- Ultra-sharp 4K candid fashion photography (vertical 9:16), authentic smartphone/35mm daylight aesthetics, realistic skin micro-texture uniformly matched across face, neck, arms, and legs—strictly ZERO plastic/porcelain AI sheen and ZERO identity/scale drift.
-- Editorial-natural contrapposto pose with genuine life (asymmetric weight shift onto one leg, one hand casually smoothing fabric/pocket or holding bag, subtle natural head tilt and relaxed effortless expression)—STRICTLY AVOID stiff passport standing or frozen robotic hands.
-- Strictly preserve 100% of the locked background environment, soft natural daylight, grounded floor contact shadows, paired styling outfit/shoes/bag, makeup tone, and hairstyle.`;
+  const baseCraft = `EXPERT 4K GOOGLE FLOW TRY-ON CRAFT (ANTI-AI VERIFIED · MOTION-READY):
+- Ultra-sharp 4K candid fashion photography (vertical 9:16), authentic smartphone/35mm daylight aesthetics, realistic skin micro-texture matching Xu's authentic fair-rosy complexion uniformly across face, neck, arms, and legs—strictly ZERO plastic/porcelain AI sheen, ZERO added blemishes/freckles, and ZERO identity/scale drift.
+- Motion-ready contrapposto pose with clear weight-bearing leg, grounded floor/ground contact shadows, hands touching only real visible garment details or props (never hovering mid-air), and clear framing margin for the planned opening movement—STRICTLY AVOID stiff passport standing or frozen robotic hands.
+- Strictly preserve 100% of the locked background environment, directional natural daylight, grounded contact shadows, paired styling outfit/shoes/bag, makeup tone, and hairstyle.`;
 
   if (category === "footwear") {
     return `${baseCraft}\n- FOOTWEAR FIDELITY: Full-body framing including the entire shoes down to crisp floor contact shadows and realistic specular highlights on leather/patent surfaces; preserve exact toe shape, heel height, straps/laces, and sole thickness with natural slender 167cm/48kg leg and ankle anatomy.`;

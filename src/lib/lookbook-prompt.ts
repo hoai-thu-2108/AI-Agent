@@ -38,11 +38,15 @@ export function softenGlassSkinDirective(directive?: string | null): string {
   return raw
     .replace(
       /\bluminous\s+glass[- ]skin\s+base\b/gi,
-      "healthy natural dewy skin finish with visible micro-texture (never overexposed, bleached, or porcelain-plastic)"
+      "natural authentic skin finish matching Xu's true complexion with visible fine pores and real micro-texture (never overexposed, bleached, or porcelain-plastic)"
     )
     .replace(
       /\bglass[- ]skin\b/gi,
-      "healthy natural dewy skin with realistic pores and warm undertone"
+      "natural authentic skin with realistic fine pores and subtle daylight shading"
+    )
+    .replace(
+      /\b(?:satin-matte\s+)?luminous\s+(?:fair-rosy\s+)?skin\b/gi,
+      "authentic fair-rosy skin with realistic fine pores and soft natural daylight shading"
     );
 }
 
@@ -244,7 +248,7 @@ export function buildLookbookFlowImagePrompt(
     `=== NON-NEGOTIABLE 100% EXACT KOC FACE IDENTITY, PROPORTIONS, SKIN, HAIR, MAKEUP & NAILS LOCK (HIGHEST PRIORITY) ===`,
     `- EXACT FACE LOCK (ZERO DRIFT — ANTI-DOUYIN / ANTI-DOLL FACE): The woman in the output MUST be a 100% IDENTICAL, unmistakable match to Reference 1 (KOC Face Lock) and Reference 2 (${heightCm}cm / ${weightKg}kg). Preserve verbatim her EXACT natural almond eye shape (do NOT enlarge into round doll/anime/Douyin eyes), eyelid fold, eyebrow arch, natural nose bridge & soft tip, lip shape & fullness, softer natural jawline & chin (do NOT sharpen into an artificial pointy V-line chin), and hairline. Even when wearing a hat or standing at a full-body outdoor distance, keep her face 100% faithful to Reference 1 (never let hat brim shadows or Reference 4's model face alter her features).`,
     `- EXACT HEAD-TO-BODY & TALL SLENDER 1m67/48kg PROPORTION LOCK (~7.5–8 HEAD RATIO): Render her with unmistakable tall, lean fashion-model proportions matching ${heightCm}cm / ${weightKg}kg: a SMALL, delicate head (~12% of total standing height, ~7.5–8 head-to-body ratio — NEVER oversized/bobblehead even when wearing a wide-brim hat or copying from the close-up face reference), narrow delicate shoulders, slender arms, slim cinched waist, and LONG, lean, straight legs accounting for ~52–54% of total body height. Shoot from a flattering chest/waist-to-eye-level 35mm–50mm perspective (NEVER high-angle top-down camera that enlarges the head and shortens the legs, and NEVER thicken or shorten her legs under boots, skirts, or ruffled/tiered outfits).`,
-    `- NATURAL REALISTIC SKIN TONE & TEXTURE LOCK: Preserve 100% of Xu's authentic warm-rosy natural skin tone from Reference 1 & Reference 2 UNIFORMLY matched across face, neck, arms, knees, and legs — realistic fine skin micro-texture, natural joint creases, and true ${isOutdoorCustom ? "natural outdoor ambient" : "room"} shadows. STRICTLY FORBIDDEN: bleached/overexposed pale whitewash, porcelain/plastic/airbrushed doll skin, Douyin whitening/smoothing filter, or copying the overly whitened skin tone of any model in Reference 4 (Outfit photo).`,
+    `- NATURAL REALISTIC SKIN TONE & UNRETOUCHED LIMB TEXTURE LOCK (RAW IPHONE LOOK): Preserve 100% of Xu's authentic natural fair-rosy Vietnamese skin tone from Reference 1 & Reference 2 UNIFORMLY matched across face, neck, collarbones, arms, hands, knees, and legs. Render unretouched real-human skin with visible fine pores, subtle natural skin grain, authentic wrist/knuckle/kneecap/ankle contours, and true ${isOutdoorCustom ? "natural outdoor ambient" : "room"} shading on thighs and arms (looks like a raw candid iPhone camera photo with zero beauty app). STRICTLY FORBIDDEN: bleached/overexposed pale whitewash, waxy/porcelain/plastic/airbrushed doll skin, smooth featureless legs or arms, added freckles/blemishes, Douyin whitening/smoothing filter, or copying the overly whitened skin tone of any model in Reference 4 (Outfit photo).`,
     `- STRICTLY FORBIDDEN (ZERO FACE-BLENDING OR ANCHOR FACE COPY): Do NOT generate a generic AI Vietnamese/Douyin face, do NOT alter or beauty-filter her facial bone structure, and STRICTLY IGNORE & DISCARD the head, face, identity, hairstyle, skin tone, and body of any model shown in Reference 4 (Outfit photo)${!isLook1 && roomAnchorUrl ? " AND strictly IGNORE the small full-body face in Reference 3 (Look 1 Anchor) — Reference 3 locks ONLY the environment & lighting; ALWAYS draw 100% of Xu's facial features directly from Reference 1 (close-up Face Lock) to prevent multi-generation face drift" : " or Reference 3 (Background Anchor)"}. Transfer ONLY the garments, footwear, bags, hats, AND every visible hair accessory (hair clips, bows, floral pins, headbands) & jewelry (rings, necklaces, earrings, bracelets) from Reference 4 onto Xu's exact face, hairstyle & tall slender body from Reference 1 & 2.`,
     characterDna
       ? `- Character DNA (facial bone structure & body proportions ONLY): ${characterDna}`
@@ -273,6 +277,9 @@ export function buildLookbookFlowImagePrompt(
           ? `- OUTDOOR CAMERA DISTANCE & WIDE-MEDIUM FRAME SCALE LOCK (CRITICAL — STEP FURTHER BACK, DO NOT FILL FRAME): Place KOC clearly further back from the camera in a breathable outdoor editorial wide-medium 35mm–50mm shot (slight chest/waist-level perspective to elongate legs naturally) so her full head-to-toe figure (including any hat and boots) occupies ONLY ~52–58% of the vertical 9:16 frame height, leaving expansive ~24–28% open sky/scenery headroom above her head and ~16–20% visible ground/meadow/pathway below her shoes — NEVER place her too large or too close (>65% frame height) so the outdoor landscape breathes and her tall slender ${heightCm}cm / ${weightKg}kg silhouette reads effortlessly.`
           : `- CAMERA DISTANCE & FRAME SCALE LOCK (CRITICAL — DO NOT ZOOM TOO CLOSE): Place KOC slightly stepped back at a natural 35mm eye-level tripod distance so her full head-to-toe figure occupies ~65–68% of the vertical 9:16 frame height, leaving generous ~18–20% clean empty wall headroom above her head and ~12–15% visible floor margin below her shoes — NEVER crop/zoom so tightly that her shoes touch the bottom edge or her body fills >75% of frame height.`,
     `- Action & Pose: ${scene.actionDescription}`,
+    scene.motionPlan?.startingPose
+      ? `- Start-Frame Motion Readiness: ${scene.motionPlan.startingPose}${scene.motionPlan.gazeTarget ? `; gaze: ${scene.motionPlan.gazeTarget}` : ""} (clear weight-bearing foot with grounded contact shadows, natural framing space for opening motion, hands holding only visible props).`
+      : null,
     scene.expressionAndGaze
       ? `- Expression & Eye Gaze: ${scene.expressionAndGaze}`
       : `- Expression & Eye Gaze: Bright lively eyes, warm relaxed closed-lip smile, gentle natural ±5° head tilt (NEVER blank deadpan expression).`,
@@ -289,10 +296,97 @@ export function buildLookbookFlowImagePrompt(
         ? `- OUTDOOR / CUSTOM BACKGROUND LOCK (CRITICAL): Place KOC naturally inside the EXACT environment from Reference 3 ("${resolvedBg}"), preserving identical scenery, ground surface, depth of field, and natural ambient daylight with grounded contact shadows. Do NOT generate indoor apartment walls or dark walnut wood flooring.`
         : `- ROOM BACKGROUND LOCK (CRITICAL): Place KOC inside the EXACT room from Reference 3 ("${resolvedBg}"), identical walls, walnut flooring, and natural daylight.`,
     ``,
-    `Photorealistic 9:16 vertical 4K fashion photograph, natural skin micro-texture, realistic fabric creases, grounded ${isOutdoorCustom ? "ground" : "floor"} contact shadows, ZERO text or watermarks.`,
+    `Raw unretouched candid 9:16 vertical iPhone 16 Pro photograph shot by a friend in natural daylight, authentic skin pores and realistic arm/hand/knee/leg contours (zero beauty-filter retouching, zero glossy magazine airbrushing), realistic fabric creases, grounded ${isOutdoorCustom ? "ground" : "floor"} contact shadows, ZERO text or watermarks.`,
   ]
     .filter((l) => l !== null)
     .join("\n");
+}
+
+export const REF40_USER_MANUAL_MARKER = "User Manual Direction (Preserved):";
+
+const REF40_AUDIO_LINE_RE =
+  /Quiet natural (?:outdoor atmosphere|room tone) and soft footsteps only,\s*0%\s*speech,\s*zero talking,\s*zero music\.?/i;
+
+function stripUntouchedRef40SystemSegments(text: string): string {
+  let body = text.trim();
+  if (!body) return "";
+  // Strip known untouched ref-40 camera header (both static tripod & dynamic travel variants)
+  body = body.replace(
+    /^Vertical 9:16 real-time 1\.0x(?:\s*\(\d+s\))?[^\n]*?(?:35mm perspective\.|(?=\s*A tall, slender young Vietnamese woman))\s*/i,
+    ""
+  );
+  // Strip known untouched ref-40 subject sentence referencing Ingredient 1 & Ingredient 2
+  body = body.replace(
+    /^A tall, slender young Vietnamese woman \([^)]*\)[^\n]*?(?:Ingredient\s*1[\s\S]*?Ingredient\s*2|Ingredient\s*2[\s\S]*?Ingredient\s*1)[^.\n]*\.\s*/i,
+    ""
+  );
+  // Strip known untouched system 4-beat ref-40 timeline sentences (4s / 6s / 8s)
+  body = body.replace(
+    /\b0\.0-(?:1\.2|1\.5|2\.0)s:\s*At everyday walking speed,\s*she steps (?:into frame from the left side along the pathway toward center frame|out from the open left doorway into center hallway),\s*eyes glancing briefly toward her step before lifting naturally to camera\.\s*/gi,
+    ""
+  );
+  body = body.replace(
+    /\b(?:1\.2-2\.6|1\.5-3\.5|2\.0-4\.8)s:\s*She pauses facing forward in center frame to show the outfit silhouette,\s*shifting weight onto her supporting leg[^.\n]*\.\s*/gi,
+    ""
+  );
+  body = body.replace(
+    /\b(?:2\.6-3\.6|3\.5-5\.5|4\.8-7\.2)s:\s*She pivots to her left,\s*revealing the back drape and natural fabric movement as she walks (?:out toward the left side of the frame|back toward the left doorway)\.\s*/gi,
+    ""
+  );
+  body = body.replace(
+    /\b(?:3\.6-4\.0|5\.5-6\.0|7\.2-8\.0)s:\s*Natural exit momentum (?:clearing the left edge of the frame calmly|passing calmly back into the doorway) \(zero new pose\)\.\s*/gi,
+    ""
+  );
+  // Strip any remaining system audio line
+  body = body.replace(new RegExp(REF40_AUDIO_LINE_RE.source, "gi"), "");
+  return body.replace(/\s{2,}/g, " ").trim();
+}
+
+/**
+ * R04: Extracts full, untruncated user manual instructions from:
+ * 1) A previously compiled ref-40 Ingredients prompt (containing REF40_USER_MANUAL_MARKER or legacy Custom direction:),
+ * 2) A copied ref-40 Ingredients prompt where user appended notes directly after the audio line (no marker),
+ * 3) A directly hand-edited ref-40 Ingredients prompt (stripping only untouched system header/timeline/audio boilerplate),
+ * 4) A First-Frame compiled Section 5 containing `- User Manual Direction (Preserved): ...`, or
+ * 5) Plain manual user prose.
+ * Never truncates user content (no 260-char slice).
+ */
+export function extractManualContentFromRef40Ingredients(rawPrompt: string): string {
+  const trimmed = (rawPrompt || "").trim();
+  if (!trimmed) return "";
+
+  const markerIdx = trimmed.indexOf(REF40_USER_MANUAL_MARKER);
+  if (markerIdx !== -1) {
+    const afterMarker = trimmed
+      .slice(markerIdx + REF40_USER_MANUAL_MARKER.length)
+      .trim();
+    return afterMarker
+      .replace(new RegExp(`\\n*${REF40_AUDIO_LINE_RE.source}\\s*$`, "i"), "")
+      .trim();
+  }
+
+  const legacyCustomMatch = trimmed.match(
+    /Custom direction:\s*([\s\S]*?)(?=\s+Quiet natural (?:outdoor atmosphere|room tone)|$)/i
+  );
+  if (legacyCustomMatch?.[1]?.trim()) {
+    return legacyCustomMatch[1].trim();
+  }
+
+  // Case 2: Copied ref-40 Ingredients prompt with direct user note appended after the system audio line
+  const audioMatch = trimmed.match(REF40_AUDIO_LINE_RE);
+  if (audioMatch && typeof audioMatch.index === "number") {
+    const beforeAudio = trimmed.slice(0, audioMatch.index).trim();
+    const afterAudio = trimmed
+      .slice(audioMatch.index + audioMatch[0].length)
+      .trim();
+    const customBefore = stripUntouchedRef40SystemSegments(beforeAudio);
+    const combined = [customBefore, afterAudio].filter(Boolean).join("\n").trim();
+    return combined;
+  }
+
+  // Case 3: Directly edited ref-40 Ingredients prompt without audio line
+  const stripped = stripUntouchedRef40SystemSegments(trimmed);
+  return stripped || trimmed;
 }
 
 export interface BuildRef40IngredientsVeoPromptParams {
@@ -300,27 +394,63 @@ export interface BuildRef40IngredientsVeoPromptParams {
   kocHeightCm?: number | null;
   kocWeightKg?: number | null;
   hairDirective?: string | null;
+  makeupDirective?: string | null;
   roomLabel?: string | null;
   backgroundType?: LookbookBackgroundType;
   outdoorCameraMode?: LookbookOutdoorCameraMode;
   cameraAngleDirective?: string | null;
+  clipSec?: 4 | 6 | 8;
+  closedLipOnly?: boolean;
+  customUserDirection?: string | null;
 }
 
 /**
- * Deterministic ~130–145 word cinematic Veo 3 prompt exclusively for
+ * Deterministic cinematic Veo 3 prompt exclusively for
  * Template 2 (`doorway_walk_editorial` / `ref-40`) using Google Flow's
- * `Ingredients to Video` mode (6s clip, 2 mandatory + 1 optional reference images).
- * Zero percentage math, zero "petite", zero long negative rules.
+ * `Ingredients to Video` mode (Ingredient 1 = outfit, Ingredient 2 = KOC face).
+ * Always reflects current clipSec, hair/makeup preset, camera mode, and mouth rule,
+ * while preserving 100% of untruncated manual user instructions (R04).
  */
 export function buildRef40IngredientsVeoPrompt(
   params: BuildRef40IngredientsVeoPromptParams
 ): string {
   const heightCm = params.kocHeightCm || 167;
   const weightKg = params.kocWeightKg || 48;
+  const clipSec: 4 | 6 | 8 = params.clipSec ?? 6;
   const isOutdoor = params.backgroundType === "outdoor_custom";
   const outfitLine = params.outfitSummary?.trim()
     ? `wearing the exact full outfit from Ingredient 1 (${params.outfitSummary.trim().slice(0, 140)})`
     : "wearing the exact full outfit, bag, and shoes from Ingredient 1";
+
+  const presetDetails: string[] = [];
+  if (params.hairDirective?.trim()) {
+    presetDetails.push(`hair: ${params.hairDirective.trim().slice(0, 90)}`);
+  }
+  if (params.makeupDirective?.trim()) {
+    presetDetails.push(
+      `makeup: ${softenGlassSkinDirective(params.makeupDirective.trim()).slice(0, 90)}`
+    );
+  }
+  const presetClause =
+    presetDetails.length > 0 ? ` (${presetDetails.join("; ")})` : "";
+
+  const smileClause = params.closedLipOnly
+    ? "with relaxed closed-lip poise (lips stay naturally closed, zero open-tooth grin)"
+    : "with a brief natural smile that softens";
+
+  const manualBlock = params.customUserDirection?.trim()
+    ? `\n${REF40_USER_MANUAL_MARKER} ${params.customUserDirection.trim()}`
+    : "";
+
+  const t =
+    clipSec === 4
+      ? { p1: "0.0-1.2s", p2: "1.2-2.6s", p3: "2.6-3.6s", p4: "3.6-4.0s" }
+      : clipSec === 8
+        ? { p1: "0.0-2.0s", p2: "2.0-4.8s", p3: "4.8-7.2s", p4: "7.2-8.0s" }
+        : { p1: "0.0-1.5s", p2: "1.5-3.5s", p3: "3.5-5.5s", p4: "5.5-6.0s" };
+
+  // Strict Ingredients role ordering: Ingredient 1 (outfit) BEFORE Ingredient 2 (face)
+  const subjectLine = `A tall, slender young Vietnamese woman (${heightCm}cm, ${weightKg}kg, long proportional legs) ${outfitLine}, with the exact face from Ingredient 2${presetClause}.`;
 
   if (isOutdoor) {
     const isDynamic = params.outdoorCameraMode === "dynamic_travel_angle";
@@ -329,30 +459,34 @@ export function buildRef40IngredientsVeoPrompt(
       : "in a natural outdoor fashion location matching the background reference with authentic ambient daylight and natural depth of field";
     const cameraLine = isDynamic
       ? params.cameraAngleDirective?.trim()
-        ? `Vertical 9:16 candid travel fashion lookbook shot ${locationLine}; ${params.cameraAngleDirective.trim()}`
-        : `Vertical 9:16 candid travel fashion lookbook shot with smooth subtle handheld/gimbal camera drift ${locationLine}, true-to-life 35mm perspective.`
-      : `Vertical 9:16 candid fashion lookbook shot on a locked eye-level static tripod ${locationLine}, true-to-life 35mm perspective.`;
+        ? `Vertical 9:16 real-time 1.0x (${clipSec}s) travel fashion lookbook shot ${locationLine}; ${params.cameraAngleDirective.trim()}`
+        : `Vertical 9:16 real-time 1.0x (${clipSec}s) handheld travel fashion lookbook shot ${locationLine}, true-to-life 35mm perspective.`
+      : `Vertical 9:16 real-time 1.0x (${clipSec}s) fashion lookbook shot on a locked eye-level static tripod ${locationLine} (zero handheld camera shake), true-to-life 35mm perspective.`;
 
-    return [
+    const core = [
       cameraLine,
-      `A tall, slender young Vietnamese woman (${heightCm}cm, ${weightKg}kg, long proportional legs) with the exact face from Ingredient 2 and ${outfitLine}.`,
-      `0.0-1.5s: She steps smoothly into frame from the left side along the pathway toward center frame with an effortless natural stride, eyes glancing briefly toward her step before lifting warmly to camera.`,
-      `1.5-3.5s: She pauses facing forward in center frame to showcase the outfit silhouette, shifting weight gracefully onto one hip, fingers lightly touching her bag strap or garment hem with a relaxed closed-lip smile and gentle shoulder angle.`,
-      `3.5-5.5s: She pivots smoothly to her left, revealing the back drape and natural fabric movement as she walks calmly out toward the left side of the frame.`,
-      `Quiet natural ambient outdoor atmosphere and soft footsteps only, closed lips, zero speech, zero music.`,
+      subjectLine,
+      `${t.p1}: At everyday walking speed, she steps into frame from the left side along the pathway toward center frame, eyes glancing briefly toward her step before lifting naturally to camera.`,
+      `${t.p2}: She pauses facing forward in center frame to show the outfit silhouette, shifting weight onto her supporting leg so her knee and hips settle naturally, fingers resting lightly on her bag strap or garment hem ${smileClause}.`,
+      `${t.p3}: She pivots to her left, revealing the back drape and natural fabric movement as she walks out toward the left side of the frame.`,
+      `${t.p4}: Natural exit momentum clearing the left edge of the frame calmly (zero new pose).`,
+      `Quiet natural outdoor atmosphere and soft footsteps only, 0% speech, zero talking, zero music.`,
     ].join(" ");
+    return `${core}${manualBlock}`;
   }
 
   const roomLine = params.roomLabel?.trim()
     ? `in a bright minimalist apartment hallway (${params.roomLabel.trim()}) with warm off-white walls, dark walnut wood flooring, and an open doorway on the left`
     : "in a bright minimalist apartment hallway with warm off-white walls, dark walnut wood flooring, and an open doorway on the left";
 
-  return [
-    `Vertical 9:16 candid fashion lookbook shot on a locked eye-level static tripod ${roomLine}, soft natural morning daylight, true-to-life 35mm perspective.`,
-    `A tall, slender young Vietnamese woman (${heightCm}cm, ${weightKg}kg, long proportional legs) with the exact face from Ingredient 2 and ${outfitLine}.`,
-    `0.0-1.5s: She steps smoothly out from the open left doorway into center hallway with an effortless natural stride, eyes glancing briefly toward her step before lifting warmly to camera.`,
-    `1.5-3.5s: She pauses facing forward in center frame to showcase the outfit silhouette, shifting weight gracefully onto one hip, fingers lightly touching her bag strap or garment hem with a relaxed closed-lip smile and gentle shoulder angle.`,
-    `3.5-5.5s: She pivots smoothly to her left, revealing the back drape and natural fabric movement as she walks calmly back through the left doorway.`,
-    `Quiet natural room tone and soft footsteps only, closed lips, zero speech, zero music.`,
+  const core = [
+    `Vertical 9:16 real-time 1.0x (${clipSec}s) fashion lookbook shot on a locked eye-level static tripod ${roomLine} (zero handheld shake, zero outdoor wind), soft natural morning daylight, true-to-life 35mm perspective.`,
+    subjectLine,
+    `${t.p1}: At everyday walking speed, she steps out from the open left doorway into center hallway, eyes glancing briefly toward her step before lifting naturally to camera.`,
+    `${t.p2}: She pauses facing forward in center frame to show the outfit silhouette, shifting weight onto her supporting leg with soft shoulders, fingers lightly touching her bag strap or garment hem ${smileClause}.`,
+    `${t.p3}: She pivots to her left, revealing the back drape and natural fabric movement as she walks back toward the left doorway.`,
+    `${t.p4}: Natural exit momentum passing calmly back into the doorway (zero new pose).`,
+    `Quiet natural room tone and soft footsteps only, 0% speech, zero talking, zero music.`,
   ].join(" ");
+  return `${core}${manualBlock}`;
 }

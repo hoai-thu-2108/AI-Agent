@@ -26,6 +26,39 @@ export {
   evaluateBriefQuality,
   type BriefQualityEvaluation,
 } from "./script-critic.skill";
+export {
+  extractSceneOpeningMotionContext,
+  getHumanRealismDirective,
+  isUpperBodyOnlyFraming,
+  normalizeMotionPlanV4,
+  resolveEffectiveClipSec,
+  resolveHumanRealismEnvironment,
+  sanitizeRealismCliches,
+  type HumanRealismContext,
+  type HumanRealismEnvironment,
+  type HumanRealismStage,
+  type NormalizeMotionPlanFallback,
+  type RawMotionPlanInput,
+  type SceneOpeningMotionContext,
+} from "./human-realism.skill";
+export {
+  REALISM_GROUP_WEIGHTS,
+  buildLocalRealismPatch,
+  computeBriefVersion,
+  computeImageQaFingerprint,
+  computeRealismScoreFromGroups,
+  computeSceneFingerprint,
+  evaluateBriefRealism,
+  evaluateSceneRealism,
+  stripNegatedAndQuotedSegments,
+  type BriefRealismEvaluation,
+  type EvaluateSceneRealismContext,
+  type LocalRealismPatchResult,
+  type RealismGroupKey,
+  type RealismGroupResult,
+  type RealismScoreBand,
+  type SceneRealismEvaluation,
+} from "./human-realism-critic.skill";
 
 export interface AgentSkillMeta {
   id: string;

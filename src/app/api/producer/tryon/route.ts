@@ -13,6 +13,7 @@ import {
   generateMasterTryOnImage,
 } from "@/lib/ai/video-producer";
 import { formatFriendlyAiError } from "@/lib/ai/clients";
+import { extractSceneOpeningMotionContext } from "@/lib/ai/skills/human-realism.skill";
 import { deleteMediaUrl } from "@/lib/storage";
 import {
   DEFAULT_MAKEUP_PRESETS,
@@ -138,6 +139,8 @@ export async function POST(request: Request) {
         makeupPreset: resolvedMakeup,
       });
 
+      const firstScene = brief.scenes[0];
+      const openingCtx = extractSceneOpeningMotionContext(firstScene);
       const qaReport = await evaluateTryOnFidelity({
         tryOnImageUrl: targetUrl,
         kocFaceUrl: resolvedFaceRef.url || koc.faceImageUrl,
@@ -148,10 +151,30 @@ export async function POST(request: Request) {
         stylingItems: product.stylingItems ?? [],
         makeupPreset: resolvedMakeup,
         hairPreset: resolvedHair,
+        plannedStartingPose: openingCtx.plannedStartingPose,
+        plannedOpeningAction: openingCtx.plannedOpeningAction,
+        sceneFraming: openingCtx.sceneFraming || "Full-body 9:16",
       });
 
+      // Re-verify masterTryOnImageUrl hasn't changed while Vision QA was running
+      const [latestAsset] = await db
+        .select()
+        .from(videoAssets)
+        .where(eq(videoAssets.id, existingAsset.id))
+        .limit(1);
+      if (!latestAsset || latestAsset.masterTryOnImageUrl !== targetUrl) {
+        const staleReasonVi =
+          "Ảnh Master Try-on đã thay đổi trong lúc AI Vision chấm QA — kết quả cũ đã bị bỏ qua.";
+        return NextResponse.json({
+          stale: true,
+          staleReasonVi,
+          qaReport: { ...qaReport, stale: true, staleReasonVi },
+          videoAsset: latestAsset ?? existingAsset,
+        });
+      }
+
       const updatedHistory: TryOnHistoryItem[] = (
-        existingAsset.tryOnHistory ?? []
+        latestAsset.tryOnHistory ?? []
       ).map((h) =>
         h.imageUrl === targetUrl ? { ...h, qaScore: qaReport.overallScore } : h
       );
@@ -163,10 +186,10 @@ export async function POST(request: Request) {
           tryOnHistory: updatedHistory,
           updatedAt: new Date(),
         })
-        .where(eq(videoAssets.id, existingAsset.id))
+        .where(eq(videoAssets.id, latestAsset.id))
         .returning();
 
-      return NextResponse.json({ videoAsset: updated });
+      return NextResponse.json({ stale: false, videoAsset: updated });
     }
 
     let masterTryOnUrl: string;

@@ -30,6 +30,7 @@ import {
   cropImageUrlOnClient,
 } from "@/lib/wardrobe-crop";
 import { LookbookCropModal } from "./LookbookCropModal";
+import { ImageMotionReadinessBadge } from "./HumanRealismPanel";
 import {
   DEFAULT_MAKEUP_PRESETS,
   KOC_HAIR_PRESETS,
@@ -1276,7 +1277,15 @@ export function LookbookStep3ImagesPanel({
           const sa: SceneAsset = activeAsset?.sceneAssets.find(
             (x) => x.sceneNumber === scene.sceneNumber
           ) ?? { sceneNumber: scene.sceneNumber, status: "idle" };
-          const qa = angleQaReports[scene.sceneNumber] ?? sa.qaReport ?? null;
+          const rawQa = angleQaReports[scene.sceneNumber] ?? sa.qaReport ?? null;
+          const qa =
+            rawQa &&
+            !rawQa.stale &&
+            (!rawQa.evaluatedImageUrl ||
+              !sa.angleImageUrl ||
+              rawQa.evaluatedImageUrl === sa.angleImageUrl)
+              ? rawQa
+              : null;
           const { item: assignedItem, index: itemIdx } =
             findAssignedItem(scene);
           const cropCheck = assignedItem
@@ -1652,6 +1661,15 @@ export function LookbookStep3ImagesPanel({
                         <li key={i}>{iss}</li>
                       ))}
                     </ul>
+                  )}
+                  {qa.motionReadiness && (
+                    <ImageMotionReadinessBadge
+                      motionReadiness={qa.motionReadiness}
+                      variant="light"
+                      onCopySuggestion={() =>
+                        onShowToast("Đã copy gợi ý chỉnh motion từ QA ảnh!")
+                      }
+                    />
                   )}
                   {(qa.fullFixedPrompt || qa.issues?.length > 0) && (
                     <div className="space-y-1.5">

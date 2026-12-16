@@ -3,6 +3,12 @@ import { z } from "zod";
 import { AI_MODELS, getGoogleProvider, runWithModelFallback } from "./clients";
 import { getVeoPromptCraftSkill, getViralHookPacingSkill } from "./skills";
 import {
+  getHumanRealismDirective,
+  normalizeMotionPlanV4,
+  resolveEffectiveClipSec,
+  resolveHumanRealismEnvironment,
+} from "./skills/human-realism.skill";
+import {
   assignCampaignChoreographyPlan,
   formatAssignedChoreographyPromptBlock,
 } from "./expression-choreography-bank";
@@ -67,19 +73,40 @@ const UNIVERSAL_POSE_DIVERSITY_BLOCK = `UNIVERSAL POSE & ACTION DIVERSITY RULES 
 - MANDATORY KEYFRAME POSE CHANGE: Every scene's \`imagePrompt\` MUST describe a starting pose, camera framing, and facial expression CLEARLY DIFFERENT from the neutral Master Try-on reference image (avoid cloning the exact standing Master Try-on pose across scenes).
 - BACKGROUND LOCK (CRITICAL): Every scene's \`imagePrompt\` MUST include an explicit \`BACKGROUND LOCK:\` clause keeping 100% identical walls, flooring, furniture, decor, lighting direction, and color temperature from the locked environment.`;
 
+const MotionPlanSchema = z
+  .object({
+    intent: z.string().optional(),
+    primaryAction: z.string().optional(),
+    startingPose: z.string().optional(),
+    gazeTarget: z.string().optional(),
+    expressionTrigger: z.string().optional(),
+    expressionRelease: z.string().optional(),
+    weightTransfer: z.string().optional(),
+    secondaryMotion: z.array(z.string()).optional(),
+    settleState: z.string().optional(),
+    cameraBehavior: z.string().optional(),
+    phases: z
+      .array(
+        z.object({
+          startSec: z.number().optional(),
+          endSec: z.number().optional(),
+          action: z.string().optional(),
+        })
+      )
+      .optional(),
+  })
+  .optional();
+
 const SceneSchema = z.object({
   sceneNumber: z.number().int().min(1),
   title: z
     .string()
     .describe("Tên ngắn của cảnh bằng tiếng Việt (VD: Trung-cận Hook nói thẳng nỗi lo)"),
-  durationSec: z.number().int().min(4).max(8),
+  durationSec: z.number().optional(),
   recommendedClipSec: z
     .number()
-    .int()
-    .min(4)
-    .max(8)
     .optional()
-    .describe("Thời lượng clip Veo 3 gợi ý cho cảnh này (4 hoặc 8 giây)"),
+    .describe("Thời lượng clip Veo 3 gợi ý cho cảnh này (4, 6 hoặc 8 giây)"),
   beatSyncCue: z
     .string()
     .optional()
@@ -143,6 +170,9 @@ const SceneSchema = z.object({
   transitionHint: z
     .enum(["hard_cut", "match_cut", "beat_drop", "dissolve", "one_take"])
     .describe("Gợi ý kiểu chuyển cảnh tối ưu sang cảnh kế tiếp cho Auto-Edit Studio"),
+  motionPlan: MotionPlanSchema.describe(
+    "Structured Human Realism V4 motion plan (1 clear physical intent, startingPose, weightTransfer, gazeTarget, settleState, phases within clip duration)"
+  ),
   imagePrompt: z
     .string()
     .describe(
@@ -176,6 +206,9 @@ const VideoBriefSchema = z.object({
 });
 
 const RecompiledScenePromptsSchema = z.object({
+  motionPlan: MotionPlanSchema.describe(
+    "Updated structured Human Realism V4 motion plan matching the user-edited scene intent & duration"
+  ),
   imagePrompt: z
     .string()
     .describe(
@@ -184,7 +217,7 @@ const RecompiledScenePromptsSchema = z.object({
   veoVideoPrompt: z
     .string()
     .describe(
-      "Detailed, production-grade English Veo 3 Image-to-Video prompt (9:16) matching the scene's exact durationSec (4s or 8s). MUST include: (1) KOC Identity, Makeup & Hair Lock; (2) STRICT PRODUCT & HEMLINE/SILHOUETTE LOCK (exact hemline/length anchor, zero dress tail/hem elongation or shortening, zero pattern morphing); (3) Verbatim Styling Lock items; (4) Camera, Framing & Environment/Lighting Lock; (5) Explicit second-by-second action & micro-action timeline ('0-2s:', '2-4s:', '4-6s:', '6-8s:' for 8s clips; '0-1.5s:', '1.5-3s:', '3-4s:' for 4s clips) incorporating all edited actions, eye gaze shifts, and micro-actions; (6) Lip-sync or closed-lip rules, active ASMR preset, and 0% BGM."
+      "Detailed, production-grade English Veo 3 Image-to-Video prompt (9:16) matching the scene's exact durationSec (4s, 6s, or 8s). MUST include: (1) KOC Identity, Makeup & Hair Lock; (2) STRICT PRODUCT & HEMLINE/SILHOUETTE LOCK (exact hemline/length anchor, zero dress tail/hem elongation or shortening, zero pattern morphing); (3) Verbatim Styling Lock items; (4) Camera, Framing & Environment/Lighting Lock; (5) Explicit second-by-second action & micro-action timeline ('0-2s:', '2-4s:', '4-6s:', '6-8s:' for 8s clips; '0-1.5s:', '1.5-3s:', '3-4s:' for 4s clips) incorporating all edited actions, eye gaze shifts, and micro-actions; (6) Lip-sync or closed-lip rules, active ASMR preset, and 0% BGM."
     ),
 });
 
@@ -312,6 +345,16 @@ export async function generateStructuredVideoBrief(params: {
     reviewChoreographyPlan,
     null
   );
+  const envForDirector = resolveHumanRealismEnvironment({
+    hasLockedBackground: Boolean(params.backgroundLabel),
+  });
+  const humanRealismBlock = getHumanRealismDirective({
+    stage: "storyboard",
+    category: params.category,
+    deliveryMode,
+    environment: envForDirector,
+    clipSec: 8,
+  });
 
   const { object } = await runWithModelFallback(
     AI_MODELS.creative,
@@ -406,26 +449,42 @@ ${getVeoPromptCraftSkill(params.category, {
   creativeStyleId: styleMeta.id,
   scenario: scenarioMeta.id,
   bpm: params.audioBeatMap?.bpm ?? null,
-})}`,
+})}
+
+${humanRealismBlock}`,
       }),
     { label: "Agent03-CreativeDirector", perModelTimeoutMs }
   );
 
-  // Normalize deliveryMode, speakingMode, recommendedClipSec (4 | 8), beatSyncCue & totalDurationSec
+  // Normalize deliveryMode, speakingMode, recommendedClipSec (4 | 6 | 8), motionPlan, beatSyncCue & totalDurationSec
   const normalizedScenes: VideoBriefScene[] = object.scenes.map((scene, idx) => {
     const isLipSync =
       deliveryMode === "veo_talking_head" && scene.speakingMode === "veo_lip_sync";
     const slice = beatSlices[idx];
-    const rawRecommended =
-      scene.recommendedClipSec ?? slice?.recommendedClipSec ?? scene.durationSec;
-    const recommendedClipSec: 4 | 8 = isLipSync
-      ? 8
-      : rawRecommended <= 5
-        ? 4
-        : 8;
+    const rawClip = scene.recommendedClipSec ?? slice?.recommendedClipSec ?? scene.durationSec;
+    const recommendedClipSec = resolveEffectiveClipSec({
+      scene: {
+        speakingMode: isLipSync ? "veo_lip_sync" : "silent_broll",
+        recommendedClipSec:
+          rawClip === 4 || rawClip === 6 || rawClip === 8 ? rawClip : undefined,
+        durationSec: scene.durationSec ?? slice?.recommendedClipSec ?? 8,
+      },
+      deliveryMode,
+    });
     const normalizedDurationSec = isLipSync
       ? 8
       : Math.max(4, Math.min(8, Math.round(scene.durationSec || recommendedClipSec)));
+
+    const motionPlan = normalizeMotionPlanV4(scene.motionPlan, recommendedClipSec, {
+      intent: scene.purpose || scene.title,
+      primaryAction: scene.actionDescription,
+      startingPose: "Grounded natural contrapposto stance matching scene framing",
+      gazeTarget: scene.expressionAndGaze,
+      settleState: isLipSync
+        ? "Finish spoken line cleanly by 7.2s and hold warm closed-lip smile 7.2-8.0s"
+        : "Settle smoothly into balanced stance with relaxed expression",
+      cameraBehavior: scene.cameraMovement,
+    });
 
     return {
       ...scene,
@@ -440,6 +499,8 @@ ${getVeoPromptCraftSkill(params.category, {
           : deliveryMode === "veo_talking_head" && !isLipSync
             ? ""
             : scene.voice,
+      motionPlan,
+      promptSource: "ai",
     };
   });
 
@@ -497,8 +558,9 @@ export async function recompileScenePrompts(params: {
 }): Promise<{
   imagePrompt: string;
   veoVideoPrompt: string;
-  recommendedClipSec: 4 | 8;
+  recommendedClipSec: 4 | 6 | 8;
   beatSyncCue?: string;
+  motionPlan: NonNullable<VideoBriefScene["motionPlan"]>;
 }> {
   const google = getGoogleProvider();
   const scenarioMeta = getScenarioMeta(params.scenario);
@@ -519,11 +581,11 @@ export async function recompileScenePrompts(params: {
     beatSlices.find((s) => s.sceneNumber === params.scene.sceneNumber) ||
     beatSlices[Math.max(0, Math.min(beatSlices.length - 1, params.scene.sceneNumber - 1))];
 
-  const effectiveClipSec: 4 | 8 = isLipSync
-    ? 8
-    : (params.scene.durationSec || matchedSlice?.recommendedClipSec || 8) <= 5
-      ? 4
-      : 8;
+  const effectiveClipSec = resolveEffectiveClipSec({
+    scene: params.scene,
+    deliveryMode: params.deliveryMode,
+    templateId: params.analysis.lookbookConfig?.templateId ?? null,
+  });
 
   const heightCm = params.kocHeightCm || 167;
   const weightKg = params.kocWeightKg || 48;
@@ -535,6 +597,20 @@ export async function recompileScenePrompts(params: {
   const environmentLockEnglish = params.backgroundLabel
     ? `Exact room/location from the locked reference background photo (${params.backgroundLabel}) — keep 100% identical walls, flooring, furniture, decor, lighting direction, and color temperature.`
     : scenarioMeta.englishEnvironmentLock;
+  const recompileRealism = getHumanRealismDirective({
+    stage: "recompile",
+    category: params.category,
+    sceneRole: params.scene.sceneRole,
+    deliveryMode: params.deliveryMode,
+    speakingMode: isLipSync ? "veo_lip_sync" : "silent_broll",
+    environment: resolveHumanRealismEnvironment({
+      backgroundType: params.analysis.lookbookConfig?.backgroundType ?? null,
+      outdoorCameraMode: params.analysis.lookbookConfig?.outdoorCameraMode ?? null,
+      hasLockedBackground: Boolean(params.backgroundLabel),
+    }),
+    templateId: params.analysis.lookbookConfig?.templateId ?? null,
+    clipSec: effectiveClipSec,
+  });
 
   const { object } = await runWithModelFallback(
     AI_MODELS.creative,
@@ -607,9 +683,30 @@ ${getVeoPromptCraftSkill(params.category, {
   creativeStyleId: styleMeta.id,
   scenario: scenarioMeta.id,
   bpm: params.audioBeatMap?.bpm ?? null,
-})}`,
+})}
+
+${recompileRealism}`,
       }),
     { label: "Agent03-SceneRecompile", perModelTimeoutMs: 15_000 }
+  );
+
+  const normalizedMotionPlan = normalizeMotionPlanV4(
+    object.motionPlan ?? params.scene.motionPlan,
+    effectiveClipSec,
+    {
+      templateId: params.analysis.lookbookConfig?.templateId ?? null,
+      sceneRole: params.scene.sceneRole,
+      intent: params.scene.purpose || params.scene.title,
+      primaryAction: params.scene.actionDescription,
+      startingPose:
+        params.scene.motionPlan?.startingPose ||
+        "Grounded stance matching scene shotType and Frame 1",
+      gazeTarget: params.scene.expressionAndGaze,
+      settleState: isLipSync
+        ? "Finish Vietnamese line by 7.2s and hold relaxed closed-lip smile"
+        : "Settle smoothly into poised balance",
+      cameraBehavior: params.scene.cameraMovement,
+    }
   );
 
   return {
@@ -617,6 +714,7 @@ ${getVeoPromptCraftSkill(params.category, {
     veoVideoPrompt: object.veoVideoPrompt.trim(),
     recommendedClipSec: effectiveClipSec,
     beatSyncCue: params.scene.beatSyncCue?.trim() || matchedSlice?.beatSyncCue || undefined,
+    motionPlan: normalizedMotionPlan,
   };
 }
 
@@ -685,6 +783,13 @@ export async function repairBriefIssues(params: {
     veoVideoPrompt: s.veoVideoPrompt,
   }));
 
+  const repairRealism = getHumanRealismDirective({
+    stage: "repair",
+    category: "clothing",
+    deliveryMode: params.deliveryMode,
+    clipSec: 8,
+  });
+
   const { object } = await runWithModelFallback(
     AI_MODELS.creative,
     (modelId, signal) =>
@@ -726,7 +831,8 @@ ${params.suggestions.length > 0 ? params.suggestions.map((s, i) => `${i + 1}. ${
    - \`voiceoverScript\` and every scene \`voice\` MUST be empty "".
    - Ensure Scene 1 has concise \`onScreenText\` (3–10 words).
 4. Keep \`imagePrompt\` and \`veoVideoPrompt\` rich and faithful to the original scene (only patch the broken constraints; do NOT shorten or strip product/background/styling locks).
-5. In \`patchedScenes\`, return ONLY scenes that actually changed.`,
+5. In \`patchedScenes\`, return ONLY scenes that actually changed.
+${repairRealism}`,
       }),
     { label: "Agent03b-ScriptRepair", perModelTimeoutMs: 22_000 }
   );

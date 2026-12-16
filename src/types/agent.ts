@@ -534,6 +534,47 @@ export interface ProductAnalysis {
   lookbookConfig?: LookbookCampaignConfig | null;
 }
 
+export type VeoInputMode = "first_frame" | "ingredients";
+
+export type MotionPlanStartEvidence =
+  | "planned"
+  | "image_qa"
+  | "user_confirmed"
+  | "unknown";
+
+export interface MotionPlanPhase {
+  startSec: number;
+  endSec: number;
+  action: string;
+}
+
+export interface MotionPlanV4 {
+  version: 4;
+  intent: string;
+  primaryAction: string;
+  startingPose: string;
+  startEvidence: MotionPlanStartEvidence;
+  gazeTarget?: string;
+  expressionTrigger?: string;
+  expressionRelease?: string;
+  weightTransfer?: string;
+  secondaryMotion?: string[];
+  settleState: string;
+  cameraBehavior?: string;
+  phases: MotionPlanPhase[];
+}
+
+export interface RealismFinding {
+  code: string;
+  severity: "error" | "warning" | "info";
+  evidence: string;
+  suggestionVi: string;
+  source: "plan" | "image" | "prompt" | "clip" | "edit";
+  startSec?: number;
+  endSec?: number;
+  confidence?: "low" | "medium" | "high";
+}
+
 export interface VideoBriefScene {
   sceneNumber: number;
   title: string;
@@ -564,6 +605,10 @@ export interface VideoBriefScene {
   transitionHint?: SceneTransitionHint; // Recommended edit transition for Auto-Edit Studio
   recommendedClipSec?: 4 | 6 | 8; // Recommended Veo 3 clip duration (4s, 6s, or 8s)
   beatSyncCue?: string; // Concise Vietnamese beat choreography cue for UI
+  /** Human Realism V4 structured motion plan (optional for legacy campaigns) */
+  motionPlan?: MotionPlanV4 | null;
+  /** Distinguish AI-generated vs manually edited scene text so system never silently overwrites manual copy */
+  promptSource?: "ai" | "user_edited";
   imagePrompt: string; // English prompt for generating this scene's angle image from Master Try-on
   veoVideoPrompt: string; // English prompt for Veo 3 Image-to-Video (locked KOC + garment fidelity)
 }
@@ -582,6 +627,37 @@ export interface TryOnQaCriteriaDetails {
   stylingAndAccessories?: QaCriterionDetail;
 }
 
+export type ImageReadinessStatus =
+  | "pass"
+  | "suspect"
+  | "fail"
+  | "occluded"
+  | "not_applicable";
+
+export interface ImageMotionReadinessCheck {
+  status: ImageReadinessStatus;
+  evidence: string;
+}
+
+export interface ImageMotionReadinessReport {
+  readyForVideo: boolean;
+  summaryVi: string;
+  observedPose: string;
+  observedGaze?: string | null;
+  observedHands?: string | null;
+  observedFeet?: string | null;
+  checks: {
+    skinToneAndTexture?: ImageMotionReadinessCheck;
+    lightingAndBackground?: ImageMotionReadinessCheck;
+    footGroundContact?: ImageMotionReadinessCheck;
+    posePlausibility?: ImageMotionReadinessCheck;
+    expressionNaturalness?: ImageMotionReadinessCheck;
+    handObjectInteraction?: ImageMotionReadinessCheck;
+    openingMotionFit?: ImageMotionReadinessCheck;
+  };
+  suggestedMotionAdjustmentVi?: string | null;
+}
+
 export interface TryOnQaReport {
   overallScore: number; // 0-100
   passed: boolean;
@@ -594,6 +670,13 @@ export interface TryOnQaReport {
   issues: string[];
   verdict: string;
   fullFixedPrompt?: string | null;
+  /** P1.2: Optional Human Realism & Motion Readiness evaluation (merged into existing Vision QA call) */
+  motionReadiness?: ImageMotionReadinessReport | null;
+  /** R01: Media URL that was actually evaluated so stale QA never attaches to a replaced image */
+  evaluatedImageUrl?: string | null;
+  /** R01: Marked true in response if image changed mid-Vision */
+  stale?: boolean;
+  staleReasonVi?: string | null;
 }
 
 export type SceneVideoStatus =
@@ -603,6 +686,51 @@ export type SceneVideoStatus =
   | "rendering_video"
   | "done"
   | "failed";
+
+export type MotionQaStatus = "complete" | "partial" | "unavailable" | "stale";
+
+export type MotionQaAttribution =
+  | "source_image"
+  | "motion_model"
+  | "lip_sync"
+  | "uncertain";
+
+export interface SceneMotionQaReport {
+  rubricVersion: string; // e.g. "motion-qa-v4.1"
+  clipVersion: string; // deterministic fingerprint of videoUrl
+  promptFingerprint?: string | null;
+  /** R05: Fingerprint of Step 03 image QA / motionReadiness at evaluation time */
+  imageQaFingerprint?: string | null;
+  status: MotionQaStatus;
+  /** Actual measured clip duration from media metadata (null when unmeasured) */
+  measuredDurationSec: number | null;
+  /** R05: Fallback planned duration used for timestamp clamping when measuredDurationSec is null */
+  estimatedDurationSec?: number | null;
+  /** R05: True when clip duration was not measured and finding timestamps are estimated */
+  timestampEstimated?: boolean;
+  summaryVi: string;
+  attribution: MotionQaAttribution;
+  attributionNoteVi: string;
+  findings: RealismFinding[];
+  /** Suggested prompt fix (already sanitized & checked by P1 local critic) */
+  suggestedFixPrompt?: string | null;
+  suggestedFixCriticScore?: number | null;
+  /** R05: True when clip observations are still valid, but suggestions depend on an older prompt or image QA */
+  suggestionsStale?: boolean;
+  /** R05: True when served from clip-observation cache (0 Vision calls) */
+  fromCache?: boolean;
+  /** R05: Context note for cache-refreshed suggestions returned in `results` */
+  suggestionNoteVi?: string | null;
+  /** R01: True in API response when the source clip changed mid-Vision */
+  stale?: boolean;
+  staleReasonVi?: string | null;
+  /** Stored passively for future P2.2 Auto-Director reuse; NOT applied to trim in P2.1 */
+  recommendedWindow?: { startSec: number; endSec: number } | null;
+  /** R05: Timestamp of the most recent response (including cache refresh) for out-of-order UI reconciliation */
+  respondedAt?: string | null;
+  checkedAt: string;
+  errorMessage?: string | null;
+}
 
 export interface SceneAsset {
   sceneNumber: number;
@@ -614,6 +742,8 @@ export interface SceneAsset {
   errorMessage?: string | null;
   /** Per-Look / Per-Scene AI Vision QA report (persisted in video_assets.sceneAssets JSONB) */
   qaReport?: TryOnQaReport | null;
+  /** P2.1: On-demand source clip Video Motion QA report (invalidated when clip changes) */
+  motionQa?: SceneMotionQaReport | null;
 }
 
 export interface SocialPostData {

@@ -8,8 +8,12 @@ import {
   startVeo3SceneRender,
 } from "@/lib/ai/video-producer";
 import { formatFriendlyAiError } from "@/lib/ai/clients";
+import {
+  OptimisticLockConflictError,
+  updateVideoAssetAtomic,
+} from "@/lib/db/optimistic-jsonb";
 import { deleteMediaUrl } from "@/lib/storage";
-import type { SceneAsset } from "@/types/agent";
+import { getKocDefaultNailPresetId, type SceneAsset } from "@/types/agent";
 
 export const maxDuration = 60;
 
@@ -57,40 +61,60 @@ export async function POST(request: Request) {
       (sa) => sa.sceneNumber === body.sceneNumber
     );
 
-    const updateScene = async (patch: Partial<SceneAsset>) => {
-      const nextScenes: SceneAsset[] = brief.scenes.map((s) => {
-        const existing = asset.sceneAssets.find(
-          (sa) => sa.sceneNumber === s.sceneNumber
-        );
-        if (s.sceneNumber !== body.sceneNumber) {
-          return existing ?? { sceneNumber: s.sceneNumber, status: "idle" };
-        }
-        return {
-          ...(existing ?? { sceneNumber: s.sceneNumber, status: "idle" }),
-          ...patch,
-        };
+    const updateScene = async (
+      patchOrFn:
+        | Partial<SceneAsset>
+        | ((existing: SceneAsset | undefined) => Partial<SceneAsset>)
+    ) => {
+      const atomic = await updateVideoAssetAtomic<SceneAsset | undefined>({
+        assetId: asset.id,
+        computeNext: (latestAsset) => {
+          const baseSceneAssets = latestAsset.sceneAssets ?? [];
+          const prevExisting = baseSceneAssets.find(
+            (sa) => sa.sceneNumber === body.sceneNumber
+          );
+          const patch =
+            typeof patchOrFn === "function" ? patchOrFn(prevExisting) : patchOrFn;
+
+          const nextScenes: SceneAsset[] = brief.scenes.map((s) => {
+            const existing = baseSceneAssets.find(
+              (sa) => sa.sceneNumber === s.sceneNumber
+            );
+            if (s.sceneNumber !== body.sceneNumber) {
+              return existing ?? { sceneNumber: s.sceneNumber, status: "idle" };
+            }
+            return {
+              ...(existing ?? { sceneNumber: s.sceneNumber, status: "idle" }),
+              ...patch,
+            };
+          });
+
+          return {
+            nextSceneAssets: nextScenes,
+            result: prevExisting,
+          };
+        },
       });
-
-      const [updated] = await db
-        .update(videoAssets)
-        .set({ sceneAssets: nextScenes, updatedAt: new Date() })
-        .where(eq(videoAssets.id, asset.id))
-        .returning();
-
-      return updated;
+      return {
+        videoAsset: atomic.videoAsset ?? asset,
+        previousSceneAsset: atomic.result,
+      };
     };
 
     if (body.action === "delete_video") {
-      if (currentSceneAsset?.videoUrl) {
-        await deleteMediaUrl(currentSceneAsset.videoUrl);
+      const { videoAsset: updated, previousSceneAsset } = await updateScene(
+        (existing) => ({
+          videoUrl: null,
+          veoOperationName: null,
+          mode: null,
+          motionQa: null,
+          status: existing?.angleImageUrl ? "image_ready" : "idle",
+          errorMessage: null,
+        })
+      );
+      if (previousSceneAsset?.videoUrl) {
+        await deleteMediaUrl(previousSceneAsset.videoUrl).catch(() => {});
       }
-      const updated = await updateScene({
-        videoUrl: null,
-        veoOperationName: null,
-        mode: null,
-        status: currentSceneAsset?.angleImageUrl ? "image_ready" : "idle",
-        errorMessage: null,
-      });
       return NextResponse.json({ videoAsset: updated });
     }
 
@@ -101,13 +125,22 @@ export async function POST(request: Request) {
           { status: 400 }
         );
       }
-      const oldVideoUrl = currentSceneAsset?.videoUrl;
-      const updated = await updateScene({
-        videoUrl: body.videoUrl,
-        mode: "manual_pro",
-        status: "done",
-        errorMessage: null,
-      });
+      const { videoAsset: updated, previousSceneAsset } = await updateScene(
+        (existing) => {
+          const prevUrl = existing?.videoUrl;
+          return {
+            videoUrl: body.videoUrl,
+            mode: "manual_pro",
+            motionQa:
+              prevUrl && prevUrl === body.videoUrl
+                ? existing?.motionQa ?? null
+                : null,
+            status: "done",
+            errorMessage: null,
+          };
+        }
+      );
+      const oldVideoUrl = previousSceneAsset?.videoUrl;
       if (oldVideoUrl && oldVideoUrl !== body.videoUrl) {
         await deleteMediaUrl(oldVideoUrl).catch(() => {});
       }
@@ -147,6 +180,7 @@ export async function POST(request: Request) {
       db.select().from(kocProfiles).limit(1),
     ]);
 
+    const lookbookCfg = product?.analysis?.lookbookConfig ?? null;
     const compiledVeoPrompt = product
       ? buildFullVeoScenePrompt({
           scene,
@@ -159,15 +193,25 @@ export async function POST(request: Request) {
           kocHeightCm: koc?.heightCm,
           kocWeightKg: koc?.weightKg,
           characterDna: koc?.characterDna,
-          makeupPresetId: brief.makeupPresetId,
+          makeupPresetId: scene.makeupPresetId || brief.makeupPresetId,
           makeupPresets: koc?.makeupPresets ?? [],
-          hairPresetId: brief.hairPresetId,
+          hairPresetId: scene.hairPresetId || brief.hairPresetId,
+          nailPresetId:
+            scene.nailPresetId ||
+            lookbookCfg?.nailPresetId ||
+            getKocDefaultNailPresetId(
+              koc?.makeupPresets,
+              koc?.defaultNailPresetId
+            ),
+          actingMode: scene.actingMode || lookbookCfg?.actingMode || undefined,
           scenario: brief.scenario,
           backgroundLabel: brief.backgroundLabel,
           backgroundImageUrl: brief.backgroundImageUrl,
           aestheticStyle: brief.aestheticStyle,
           deliveryMode: brief.deliveryMode,
           briefAsmrPreset: brief.asmrPreset,
+          inputMode: "first_frame",
+          hasAngleImage: Boolean(currentSceneAsset?.angleImageUrl),
         })
       : scene.veoVideoPrompt;
 
@@ -176,7 +220,7 @@ export async function POST(request: Request) {
       veoVideoPrompt: compiledVeoPrompt,
     });
 
-    const updated = await updateScene({
+    const { videoAsset: updated } = await updateScene({
       veoOperationName: operationName,
       mode: "api",
       status: "rendering_video",
@@ -185,6 +229,12 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ videoAsset: updated, operationName });
   } catch (error) {
+    if (error instanceof OptimisticLockConflictError) {
+      return NextResponse.json(
+        { error: error.message, conflict: true },
+        { status: 409 }
+      );
+    }
     const formatted = formatFriendlyAiError(
       error,
       "Khởi chạy Veo 3 thất bại.",
@@ -233,36 +283,45 @@ export async function GET(request: Request) {
       return NextResponse.json({ done: false, videoAsset: asset });
     }
 
-    const nextScenes: SceneAsset[] = asset.sceneAssets.map((s) => {
-      if (s.sceneNumber !== sceneNumber) return s;
-      if (poll.error) {
+    const atomicPoll = await updateVideoAssetAtomic<{
+      previousVideoUrl: string | null;
+    }>({
+      assetId: asset.id,
+      computeNext: (latestAsset) => {
+        const baseScenes = latestAsset.sceneAssets ?? [];
+        const current = baseScenes.find((s) => s.sceneNumber === sceneNumber);
+        if (!current || current.veoOperationName !== sceneAsset.veoOperationName) {
+          return { skip: true, result: { previousVideoUrl: null } };
+        }
+        const nextScenes: SceneAsset[] = baseScenes.map((s) => {
+          if (s.sceneNumber !== sceneNumber) return s;
+          if (poll.error) {
+            return {
+              ...s,
+              status: "failed",
+              errorMessage: poll.error,
+            };
+          }
+          return {
+            ...s,
+            status: "done",
+            videoUrl: poll.videoUrl ?? null,
+            motionQa: null,
+            errorMessage: null,
+          };
+        });
         return {
-          ...s,
-          status: "failed",
-          errorMessage: poll.error,
+          nextSceneAssets: nextScenes,
+          result: { previousVideoUrl: current.videoUrl ?? null },
         };
-      }
-      return {
-        ...s,
-        status: "done",
-        videoUrl: poll.videoUrl ?? null,
-        errorMessage: null,
-      };
+      },
     });
 
-    const [updated] = await db
-      .update(videoAssets)
-      .set({ sceneAssets: nextScenes, updatedAt: new Date() })
-      .where(eq(videoAssets.id, asset.id))
-      .returning();
+    const updated = atomicPoll.videoAsset ?? asset;
+    const prevUrl = atomicPoll.result?.previousVideoUrl ?? null;
 
-    if (
-      !poll.error &&
-      poll.videoUrl &&
-      sceneAsset.videoUrl &&
-      sceneAsset.videoUrl !== poll.videoUrl
-    ) {
-      await deleteMediaUrl(sceneAsset.videoUrl).catch(() => {});
+    if (!atomicPoll.skipped && !poll.error && poll.videoUrl && prevUrl && prevUrl !== poll.videoUrl) {
+      await deleteMediaUrl(prevUrl).catch(() => {});
     }
 
     return NextResponse.json({
@@ -272,6 +331,12 @@ export async function GET(request: Request) {
       videoAsset: updated,
     });
   } catch (error) {
+    if (error instanceof OptimisticLockConflictError) {
+      return NextResponse.json(
+        { error: error.message, conflict: true },
+        { status: 409 }
+      );
+    }
     const message =
       error instanceof Error ? error.message : "Kiểm tra tiến độ Veo 3 thất bại.";
     return NextResponse.json({ error: message }, { status: 500 });

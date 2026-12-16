@@ -1,6 +1,8 @@
 import { getScenarioMeta } from "@/lib/concept-library";
 import {
+  REF40_USER_MANUAL_MARKER,
   buildRef40IngredientsVeoPrompt,
+  extractManualContentFromRef40Ingredients,
   softenGlassSkinDirective,
 } from "@/lib/lookbook-prompt";
 import {
@@ -10,6 +12,12 @@ import {
   getActingModeVeoDirective,
 } from "@/lib/ai/skills/veo-prompt-craft.skill";
 import {
+  getHumanRealismDirective,
+  resolveEffectiveClipSec,
+  resolveHumanRealismEnvironment,
+  sanitizeRealismCliches,
+} from "@/lib/ai/skills/human-realism.skill";
+import {
   DEFAULT_MAKEUP_PRESETS,
   KOC_HAIR_PRESETS,
   KOC_NAIL_DEFAULT_MARKER_ID,
@@ -18,9 +26,11 @@ import {
   type AsmrPreset,
   type DeliveryMode,
   type KocMakeupPreset,
+  type MotionPlanV4,
   type ProductAnalysis,
   type ProductCategory,
   type StylingAccessoryItem,
+  type VeoInputMode,
   type VideoBriefScene,
 } from "@/types/agent";
 
@@ -46,12 +56,30 @@ export interface BuildVeoScenePromptParams {
   aestheticStyle?: string | null;
   deliveryMode?: DeliveryMode | null;
   briefAsmrPreset?: AsmrPreset | null;
+  inputMode?: VeoInputMode;
+  hasAngleImage?: boolean;
 }
 
 function hasExplicitSecondBySecondTimeline(prompt: string): boolean {
   const hasStart = /\b0(?:\.0)?\s*[-–]\s*[12](?:\.\d)?s\b/i.test(prompt);
   const hasNext = /\b[1234](?:\.\d)?\s*[-–]\s*[3456](?:\.\d)?s\b/i.test(prompt);
   return hasStart && hasNext;
+}
+
+function isPhraseAlreadyCovered(haystack: string, needle: string): boolean {
+  const cleanNeedle = needle
+    .toLowerCase()
+    .replace(/[^a-z0-9\u00c0-\u024f\s]/g, " ")
+    .trim();
+  if (!cleanNeedle) return true;
+  const cleanHaystack = haystack
+    .toLowerCase()
+    .replace(/[^a-z0-9\u00c0-\u024f\s]/g, " ");
+  if (cleanHaystack.includes(cleanNeedle)) return true;
+  const tokens = cleanNeedle.split(/\s+/).filter((t) => t.length >= 4);
+  if (tokens.length === 0) return false;
+  const hits = tokens.filter((t) => cleanHaystack.includes(t)).length;
+  return hits / tokens.length >= 0.6;
 }
 
 function buildCategoryAntiDriftLock(
@@ -67,51 +95,208 @@ function buildCategoryAntiDriftLock(
   return `- GARMENT LENGTH & FIT LOCK (CRITICAL): Keep EXACT garment hem length, waistline position, sleeve cuff length, collar/lapel cut, buttons/zippers, and trouser/skirt length 100% identical to Frame 1 throughout all ${clipSec} seconds — ZERO shortening into croptop, ZERO stretching, and ZERO silhouette morphing.`;
 }
 
+function buildTimelineFromMotionPlan(params: {
+  plan: MotionPlanV4;
+  clipSec: 4 | 6 | 8;
+  isLipSync: boolean;
+  isClosedLipMode: boolean;
+}): string {
+  const { plan, clipSec, isLipSync, isClosedLipMode } = params;
+  const lines: string[] = [];
+  if (plan.startingPose) {
+    lines.push(
+      `- Opening State: ${plan.startingPose}${plan.weightTransfer ? ` (${plan.weightTransfer})` : ""}.`
+    );
+  }
+  for (const phase of plan.phases) {
+    const startLabel = Number.isInteger(phase.startSec)
+      ? `${phase.startSec}`
+      : phase.startSec.toFixed(1);
+    const endLabel = Number.isInteger(phase.endSec)
+      ? `${phase.endSec}`
+      : phase.endSec.toFixed(1);
+    lines.push(`- ${startLabel}-${endLabel}s: ${phase.action}`);
+  }
+  if (plan.gazeTarget || plan.expressionTrigger || plan.expressionRelease) {
+    const gazeParts = [
+      plan.gazeTarget ? `Gaze: ${plan.gazeTarget}` : null,
+      plan.expressionTrigger ? `Reaction: ${plan.expressionTrigger}` : null,
+      plan.expressionRelease
+        ? `Release: ${plan.expressionRelease}`
+        : isClosedLipMode
+          ? "Release: settle into relaxed closed-lip poise"
+          : null,
+    ].filter(Boolean);
+    if (gazeParts.length > 0) {
+      lines.push(`- ${gazeParts.join(" | ")}`);
+    }
+  }
+  if (plan.secondaryMotion?.length) {
+    lines.push(`- Secondary Inertia: ${plan.secondaryMotion.join("; ")}`);
+  }
+  if (isLipSync && clipSec === 8 && !lines.some((l) => /7\.2/.test(l))) {
+    lines.push(
+      `- Finish the Vietnamese line cleanly by 7.2s, then soften into a relaxed closed-lip smile 7.2-8.0s.`
+    );
+  }
+  return lines.join("\n");
+}
+
+function extractCompiledVeoPromptMeta(rawPrompt: string): {
+  isCompiled: boolean;
+  compiledClipSec: number | null;
+  compiledAudioMode: "lip_sync" | "closed_lip" | "silent" | null;
+  section5Body: string;
+} {
+  if (!/^VERTICAL 9:16 IMAGE-TO-VIDEO PRODUCTION PROMPT\b/i.test(rawPrompt)) {
+    return {
+      isCompiled: false,
+      compiledClipSec: null,
+      compiledAudioMode: null,
+      section5Body: rawPrompt,
+    };
+  }
+  const clipMatch = rawPrompt.match(
+    /^VERTICAL 9:16 IMAGE-TO-VIDEO PRODUCTION PROMPT\s*\((\d+)s\s+CLIP/i
+  );
+  const compiledClipSec = clipMatch ? Number(clipMatch[1]) : null;
+  const audioHeaderMatch = rawPrompt.match(
+    /===\s*6\.\s*AUDIO,\s*(VIETNAMESE LIP-SYNC|CLOSED-LIP|SILENT PERFORMANCE)/i
+  );
+  const compiledAudioMode = audioHeaderMatch
+    ? /VIETNAMESE LIP-SYNC/i.test(audioHeaderMatch[1])
+      ? "lip_sync"
+      : /CLOSED-LIP/i.test(audioHeaderMatch[1])
+        ? "closed_lip"
+        : "silent"
+    : null;
+
+  const sec5Match = rawPrompt.match(
+    /===\s*5\.\s*SECOND-BY-SECOND ACTION & MICRO-ACTION TIMELINE[^\n]*===\s*\n([\s\S]*?)(?=\n\s*===\s*6\.|$)/i
+  );
+  const sec5Raw = (sec5Match?.[1] || "").trim();
+  // Strip builder-injected helper trailer lines so recompilation with the same snapshot is 100% idempotent
+  const cleanedLines = sec5Raw
+    .split("\n")
+    .filter((line) => {
+      const t = line.trim();
+      if (!t) return false;
+      if (/^-\s*Supporting Micro-Actions:/i.test(t)) return false;
+      if (/^-\s*Gaze & Expression Cue:/i.test(t)) return false;
+      return true;
+    });
+  return {
+    isCompiled: true,
+    compiledClipSec,
+    compiledAudioMode,
+    section5Body: cleanedLines.join("\n").trim(),
+  };
+}
+
+function timelineExceedsClipDuration(timeline: string, clipSec: number): boolean {
+  const matches = timeline.matchAll(/\b\d+(?:\.\d+)?\s*[-–]\s*(\d+(?:\.\d+)?)s\b/gi);
+  for (const m of matches) {
+    const end = Number(m[1]);
+    if (Number.isFinite(end) && end > clipSec + 0.1) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function buildRef40FirstFrameTimeline(params: {
+  scene: VideoBriefScene;
+  isOutdoorCustom: boolean;
+  clipSec?: 4 | 6 | 8;
+}): string {
+  const clipSec = params.clipSec ?? 6;
+  const focus = params.scene.productFocus?.length
+    ? params.scene.productFocus.join(", ")
+    : "garment drape, fit, and footwear";
+  const exitTarget = params.isOutdoorCustom
+    ? "walk calmly out toward the left side of the frame"
+    : "walk calmly toward the left doorway exit";
+  const t =
+    clipSec === 4
+      ? { p1: "0.0-1.2s", p2: "1.2-2.6s", p3: "2.6-3.6s", p4: "3.6-4.0s" }
+      : clipSec === 8
+        ? { p1: "0.0-2.0s", p2: "2.0-4.8s", p3: "4.8-7.2s", p4: "7.2-8.0s" }
+        : { p1: "0.0-1.5s", p2: "1.5-3.5s", p3: "3.5-5.5s", p4: "5.5-6.0s" };
+  return [
+    `- ${t.p1}: Begin physically from the attached Frame 1 standing stance (zero off-screen teleport), shift weight onto the supporting leg with natural eye contact toward camera.`,
+    `- ${t.p2}: Pause in center frame to showcase ${focus}, fingers lightly touching bag strap or garment edge with a brief natural smile that softens.`,
+    `- ${t.p3}: Pivot smoothly left, revealing back drape and natural fabric movement as she starts to ${exitTarget}.`,
+    `- ${t.p4}: Natural exit momentum clearing the frame calmly without inventing a new pose.`,
+  ].join("\n");
+}
+
 function synthesizeSecondBySecondTimeline(params: {
   scene: VideoBriefScene;
-  clipSec: 4 | 8;
+  clipSec: 4 | 6 | 8;
   isLipSync: boolean;
+  isClosedLipMode: boolean;
   category: ProductCategory;
+  isOutdoorCustom?: boolean;
 }): string {
-  const { scene, clipSec, isLipSync, category } = params;
+  const { scene, clipSec, isLipSync, isClosedLipMode, category } = params;
+  if (scene.motionPlan?.version === 4 && scene.motionPlan.phases?.length) {
+    return buildTimelineFromMotionPlan({
+      plan: scene.motionPlan,
+      clipSec,
+      isLipSync,
+      isClosedLipMode,
+    });
+  }
+
   const microList = (scene.microActions ?? []).map((m) => m.trim()).filter(Boolean);
-  const micro1 = microList[0] || "subtle weight shift onto one leg and natural eye blinking";
+  const micro1 = microList[0] || "natural weight shift onto supporting leg";
   const micro2 =
     microList[1] ||
     (category === "dress"
-      ? "fingertips lightly grazing waistline/fabric drape with natural inertia"
-      : "one hand lightly smoothing collar/sleeve or holding bag strap");
-  const micro3 = microList[2] || "soft hair tuck or relaxed shoulder settle";
+      ? "fingertips lightly grazing fabric drape with natural gravity inertia"
+      : "one hand lightly adjusting collar/sleeve or bag strap");
   const gaze =
     scene.expressionAndGaze?.trim() ||
-    "glance briefly toward the garment detail then return warm, relaxed eye contact to camera";
+    "glance toward garment detail then meet camera naturally";
   const focus =
     scene.productFocus?.length
       ? scene.productFocus.join(", ")
       : "garment texture, exact fit, and silhouette";
+  const settleSmile = isClosedLipMode
+    ? "relaxed closed-lip poise"
+    : "soft natural expression settling cleanly";
 
   if (clipSec === 4) {
     return [
-      `- 0-1.5s: Immediately break stillness within 0.3s from Frame 1 (${scene.shotType}) with a natural eye blink, relaxed shoulder drop, gentle contrapposto weight shift onto one hip, and a warm genuine closed-lip smile brightening her eyes — NEVER hold a frozen mannequin stance or blank deadpan face; initiate (${scene.cameraMovement}) with authentic micro-action (${micro1}).`,
-      `- 1.5-3.0s: Execute the primary action smoothly (${scene.actionDescription}), highlighting ${focus} with realistic fabric/hair inertia while keeping exact garment length/hemline locked; lively expressive gaze (${gaze}) and natural micro-action (${micro2}).`,
-      `- 3.0-4.0s: Smooth poised recovery with relaxed shoulders, soft natural closed-lip smile, and steady hold for clean cut.`,
+      `- 0-1.5s: Start from Frame 1 (${scene.shotType}) with weight transfer onto supporting leg (${micro1}) and camera/garment gaze (${gaze}).`,
+      `- 1.5-3.0s: Execute primary action (${scene.actionDescription}) showcasing ${focus} with ${micro2} and locked hemline.`,
+      `- 3.0-4.0s: Settle into balanced posture with ${settleSmile} for clean cut.`,
+    ].join("\n");
+  }
+
+  if (clipSec === 6) {
+    return [
+      `- 0.0-1.5s: Begin physically from Frame 1 (${scene.shotType}) with weight shift (${micro1}) and motivated gaze (${gaze}).`,
+      `- 1.5-3.5s: Execute primary reveal (${scene.actionDescription}) highlighting ${focus} with ${micro2} and locked garment fit.`,
+      `- 3.5-5.5s: Follow-through transition revealing secondary silhouette/back drape while keeping hemline 100% locked.`,
+      `- 5.5-6.0s: Natural momentum settle into ${settleSmile} for cut.`,
     ].join("\n");
   }
 
   if (isLipSync) {
     return [
-      `- 0-2s: Start cleanly from Frame 1 chest-up medium close-up; begin speaking the Vietnamese line naturally with gentle head tilt, relaxed eye contact, and subtle opening micro-action (${micro1}).`,
-      `- 2-4s: Continue speaking at calm conversational Hanoi pacing (~3 words/sec); one hand makes a relaxed tactile gesture toward ${focus} (${micro2}) while the other hand stays naturally anchored.`,
-      `- 4-6s: Deliver key phrase with warm authentic expression (${gaze}), subtle eyebrow raise on emphasized words, natural irregular blinking, and subtle micro-action (${micro3}).`,
-      `- 6-8s: Finish the final Vietnamese words cleanly by 7.2s; from 7.2-8.0s softly close lips into a warm, relaxed smile while holding gentle eye contact for a clean edit cut.`,
+      `- 0-2s: Start cleanly from Frame 1 chest-up medium close-up; speak opening Vietnamese words naturally with subtle head tilt and ${micro1}.`,
+      `- 2-4s: Continue conversational Hanoi pacing (~3 words/sec); one hand gestures lightly toward ${focus} (${micro2}) while the other hand rests naturally.`,
+      `- 4-6s: Deliver key phrase with natural expression (${gaze}) and organic eye blinking.`,
+      `- 6-8s: Finish final Vietnamese words cleanly by 7.2s; 7.2-8.0s relax lips into a warm closed-lip smile holding eye contact.`,
     ].join("\n");
   }
 
   return [
-    `- 0-2s: Immediately come alive within 0.3s from Frame 1 (${scene.shotType}) with natural eye blinking, subtle breathing, relaxed shoulder drop, gentle weight shift, and a warm approachable smile brightening her eyes (NEVER stiff mannequin posture or blank deadpan stare); camera begins ${scene.cameraMovement} with opening micro-action (${micro1}).`,
-    `- 2-4s: Perform the core fashion action smoothly (${scene.actionDescription}), showcasing ${focus} with authentic micro-action (${micro2}) and realistic fabric drape/inertia — strictly keeping garment silhouette and hemline length 100% locked to Frame 1.`,
-    `- 4-6s: Follow through into secondary angle/detail reveal with natural gaze transition (${gaze}) and authentic human micro-action (${micro3}) so neither hand freezes statically.`,
-    `- 6-8s: Smooth poised recovery settling into the most flattering silhouette stance with a warm, effortless closed-lip smile and steady hold for clean cut.`,
+    `- 0-2s: Start cleanly from Frame 1 (${scene.shotType}) with weight transfer onto supporting leg (${micro1}) and natural gaze (${gaze}).`,
+    `- 2-4.5s: Execute primary fashion action (${scene.actionDescription}) showcasing ${focus} with ${micro2} and locked hemline/silhouette.`,
+    `- 4.5-6.5s: Motivated detail reveal with natural fabric/hair inertia and gaze shift.`,
+    `- 6.5-8s: Poised recovery into balanced stance with ${settleSmile} for clean cut.`,
   ].join("\n");
 }
 
@@ -123,18 +308,43 @@ function synthesizeSecondBySecondTimeline(params: {
  */
 export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): string {
   const { scene } = params;
-  const clipSec: 4 | 8 =
-    scene.speakingMode === "veo_lip_sync" &&
-    params.deliveryMode === "veo_talking_head"
-      ? 8
-      : (scene.recommendedClipSec ?? scene.durationSec ?? 8) <= 5
-        ? 4
-        : 8;
+  const lookbookConfig = params.productAnalysis?.lookbookConfig ?? null;
+  const isLookbookScene = Boolean(lookbookConfig?.isLookbook);
+  const isOutdoorCustom =
+    isLookbookScene && lookbookConfig?.backgroundType === "outdoor_custom";
+  const isDynamicOutdoorAngle =
+    isOutdoorCustom && lookbookConfig?.outdoorCameraMode === "dynamic_travel_angle";
+  const effectiveDeliveryMode: DeliveryMode =
+    params.deliveryMode || (isLookbookScene ? "visual_music_only" : "voiceover_broll");
+  const clipSec = resolveEffectiveClipSec({
+    scene,
+    deliveryMode: effectiveDeliveryMode,
+    templateId: lookbookConfig?.templateId ?? null,
+  });
   const isLipSync =
-    params.deliveryMode === "veo_talking_head" &&
+    effectiveDeliveryMode === "veo_talking_head" &&
     scene.speakingMode === "veo_lip_sync";
+  const isClosedLipMode = !isLipSync && effectiveDeliveryMode !== "visual_music_only";
   const effectiveAsmr: AsmrPreset =
     scene.asmrPreset || params.briefAsmrPreset || "none";
+  const isRef40Look =
+    isLookbookScene &&
+    lookbookConfig?.templateId === "doorway_walk_editorial" &&
+    scene.sceneRole !== "intro_bundle";
+  const effectiveInputMode: VeoInputMode =
+    params.inputMode ?? (isRef40Look ? "ingredients" : "first_frame");
+  const effectiveEnvironment = resolveHumanRealismEnvironment({
+    isOutdoorCustom,
+    backgroundType: lookbookConfig?.backgroundType ?? null,
+    outdoorCameraMode: lookbookConfig?.outdoorCameraMode ?? null,
+    hasLockedBackground: Boolean(params.backgroundImageUrl || isLookbookScene),
+  });
+  const sanitizeOpts = {
+    allowHandheld: effectiveEnvironment === "outdoor_dynamic",
+    allowOutdoorWind: isOutdoorCustom,
+    closedLipOnly: isClosedLipMode,
+  };
+  const isUserEdited = scene.promptSource === "user_edited";
 
   const heightCm = params.kocHeightCm || 167;
   const weightKg = params.kocWeightKg || 48;
@@ -160,26 +370,14 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
     KOC_HAIR_PRESETS[0];
   const nailDirective = resolveNailPresetDirective(resolvedNailId);
 
-  const lookbookConfig = params.productAnalysis?.lookbookConfig ?? null;
-  const isLookbookScene = Boolean(lookbookConfig?.isLookbook);
-  const isOutdoorCustom =
-    isLookbookScene && lookbookConfig?.backgroundType === "outdoor_custom";
-  const isDynamicOutdoorAngle =
-    isOutdoorCustom && lookbookConfig?.outdoorCameraMode === "dynamic_travel_angle";
-  const effectiveActingMode: ActingMode =
-    scene.actingMode ||
-    params.actingMode ||
-    lookbookConfig?.actingMode ||
-    (isLookbookScene ? "template_clone" : "expressive_anti_ai");
-
   const scenarioMeta = getScenarioMeta(params.scenario);
   const environmentLock = isDynamicOutdoorAngle
-    ? `KEEP the SAME outdoor location, sky color, scenery, and natural ambient daylight from Frame 1 ("${params.backgroundLabel || "Outdoor / Custom location"}") with candid real-time handheld smartphone camera movement (${scene.cameraMovement || "natural friend-filmed pan/step-in/pull-back with subtle real hand micro-shake"}) — NEVER slow-motion 3D gimbal glide, ZERO sudden location jump, lighting flicker, or indoor room replacement.`
+    ? `KEEP the SAME outdoor location, sky color, scenery, and natural ambient daylight from Frame 1 ("${params.backgroundLabel || "Outdoor / Custom location"}") with real-time handheld smartphone movement (${scene.cameraMovement || "natural pan/step-in"}) — ZERO location jump, lighting flicker, or indoor room replacement.`
     : isOutdoorCustom
-      ? `LOCK 100% of the exact outdoor/custom environment from Frame 1 ("${params.backgroundLabel || "Outdoor / Custom location"}") — identical scenery, ground surface, natural ambient daylight, and depth of field. ZERO background shift, lighting flicker, or indoor room replacement.`
+      ? `LOCK 100% of the exact outdoor/custom environment from Frame 1 ("${params.backgroundLabel || "Outdoor / Custom location"}") — stationary locked tripod (ZERO handheld shake), identical scenery, ground surface, natural daylight, and unified gentle outdoor breeze. ZERO indoor room replacement.`
       : params.backgroundImageUrl
-        ? `LOCK 100% of the exact room/location from Frame 1 ("${params.backgroundLabel || "Locked background"}") — identical walls, walnut flooring, furniture, decor, and soft directional daylight. ZERO background shift, lighting change, or warping.`
-        : `LOCK 100% of the exact environment and lighting from Frame 1 (${scenarioMeta.englishEnvironmentLock}). ZERO background shift or lighting flicker.`;
+        ? `LOCK 100% of the exact room/location from Frame 1 ("${params.backgroundLabel || "Locked background"}") — stationary locked tripod (ZERO handheld shake, ZERO outdoor wind), identical walls, walnut flooring, furniture, and directional daylight.`
+        : `LOCK 100% of the exact environment and lighting from Frame 1 (${scenarioMeta.englishEnvironmentLock}). ZERO background shift, handheld shake (when static), or lighting flicker.`;
 
   // For Lookbook scenes, isolate strictly to the assigned Look's outfit item (never leak other Looks)
   const validStyling = (params.stylingItems ?? [])
@@ -198,73 +396,170 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
       ? validStyling[0] ?? null
       : null;
 
+  const effectiveActingMode: ActingMode =
+    scene.actingMode ||
+    params.actingMode ||
+    lookbookConfig?.actingMode ||
+    (isLookbookScene ? "template_clone" : "expressive_anti_ai");
+
   const rawPrompt = (scene.veoVideoPrompt || "").trim();
 
-  // Isolated override ONLY for Template 2 (doorway_walk_editorial / ref-40) Look scenes:
-  // Google Flow "Ingredients to Video" needs a lean ~135-word cinematic prompt with ZERO Frames-to-Video boilerplate.
-  if (
-    isLookbookScene &&
-    lookbookConfig?.templateId === "doorway_walk_editorial" &&
-    scene.sceneRole !== "intro_bundle"
-  ) {
-    if (rawPrompt && /Ingredient\s*1/i.test(rawPrompt) && rawPrompt.length >= 120) {
-      return rawPrompt;
+  // R04: Unpack already-compiled prompts instead of returning early so changing
+  // inputMode (Ingredients <-> First Frame), deliveryMode, clipSec, or presets
+  // always recompiles from the current snapshot while keeping identical configs
+  // byte-for-byte stable and preserving user_edited content.
+  const compiledMeta = extractCompiledVeoPromptMeta(rawPrompt);
+  const unpackedRaw = compiledMeta.isCompiled
+    ? compiledMeta.section5Body
+    : rawPrompt;
+
+  // Dual-path handling for Template 2 (doorway_walk_editorial / ref-40) Look scenes:
+  // - Ingredients mode (Google Flow / Extension): ALWAYS recompile system framing/duration/preset/audio
+  //   with Ingredient 1 (outfit) -> Ingredient 2 (face) order, while preserving 100% of untruncated
+  //   user manual instructions (no early return, no 260-char slice).
+  // - First-frame mode (API single-image): continue through standard Frame-1 assembly without Ingredient 1/2
+  //   or doorway teleport, preserving 100% of untruncated manual content.
+  if (isRef40Look && effectiveInputMode === "ingredients") {
+    let customUserDirection: string | null = null;
+    if (isUserEdited && unpackedRaw) {
+      const markerIdx = unpackedRaw.indexOf(REF40_USER_MANUAL_MARKER);
+      if (markerIdx !== -1) {
+        customUserDirection = unpackedRaw
+          .slice(markerIdx + REF40_USER_MANUAL_MARKER.length)
+          .trim();
+      } else if (/Ingredient\s*[12]/i.test(unpackedRaw)) {
+        customUserDirection = extractManualContentFromRef40Ingredients(unpackedRaw);
+      } else {
+        customUserDirection = unpackedRaw.trim();
+      }
+      if (!customUserDirection) customUserDirection = null;
     }
+
     return buildRef40IngredientsVeoPrompt({
       outfitSummary: activeLookItem?.englishVisualLock || activeLookItem?.name || scene.title,
       kocHeightCm: heightCm,
       kocWeightKg: weightKg,
       hairDirective: activeHair?.englishDirective,
+      makeupDirective: activeMakeup?.englishDirective,
       roomLabel: params.backgroundLabel,
       backgroundType: lookbookConfig?.backgroundType,
       outdoorCameraMode: lookbookConfig?.outdoorCameraMode,
       cameraAngleDirective: scene.cameraMovement,
+      clipSec,
+      closedLipOnly: isClosedLipMode,
+      customUserDirection,
     });
   }
 
-  const hasTimeline = hasExplicitSecondBySecondTimeline(rawPrompt);
+  const hasIngredientsOrTeleportInRaw =
+    isRef40Look &&
+    effectiveInputMode === "first_frame" &&
+    (/Ingredient\s*[12]/i.test(unpackedRaw) ||
+      /\b0(?:\.0)?\s*[-–]\s*1\.[25]s:[^\n]*steps?\s+(?:smoothly\s+)?(?:out\s+from|into\s+frame)/i.test(
+        unpackedRaw
+      ));
 
-  const timelineSection = hasTimeline
+  const currentAudioMode: "lip_sync" | "closed_lip" | "silent" = isLipSync
+    ? "lip_sync"
+    : isClosedLipMode
+      ? "closed_lip"
+      : "silent";
+  const shouldResynthesizeCompiledTimeline =
+    compiledMeta.isCompiled &&
+    !isUserEdited &&
+    ((compiledMeta.compiledClipSec !== null &&
+      compiledMeta.compiledClipSec !== clipSec) ||
+      (compiledMeta.compiledAudioMode !== null &&
+        compiledMeta.compiledAudioMode !== currentAudioMode) ||
+      timelineExceedsClipDuration(unpackedRaw, clipSec));
+
+  const effectiveSourceForTimeline = shouldResynthesizeCompiledTimeline
+    ? ""
+    : unpackedRaw;
+
+  const customNoteFromUserIngredients =
+    isUserEdited && hasIngredientsOrTeleportInRaw
+      ? (() => {
+          const extracted = extractManualContentFromRef40Ingredients(unpackedRaw);
+          if (!extracted) return null;
+          // Strip only system Ingredient 1/2 references if any remained, preserving 100% of user text
+          return extracted
+            .replace(/\bfrom\s+Ingredient\s*[12]\b/gi, "from Frame 1")
+            .replace(/\bIngredient\s*[12]\b/gi, "Frame 1")
+            .trim();
+        })()
+      : null;
+
+  const cleanRawForTimeline = hasIngredientsOrTeleportInRaw
+    ? ""
+    : isUserEdited
+      ? effectiveSourceForTimeline
+      : sanitizeRealismCliches(effectiveSourceForTimeline, sanitizeOpts);
+
+  const hasTimeline = hasExplicitSecondBySecondTimeline(cleanRawForTimeline);
+  const uncoveredMicroActions = (scene.microActions ?? [])
+    .map((m) => m.trim())
+    .filter((m) => m && !isPhraseAlreadyCovered(cleanRawForTimeline, m));
+  const needsGazeLine =
+    Boolean(scene.expressionAndGaze?.trim()) &&
+    !isPhraseAlreadyCovered(cleanRawForTimeline, scene.expressionAndGaze!);
+
+  const timelineSection = hasIngredientsOrTeleportInRaw
     ? [
         `=== 5. SECOND-BY-SECOND ACTION & MICRO-ACTION TIMELINE (${clipSec}s) ===`,
-        rawPrompt,
-        scene.microActions?.length
-          ? `- Reinforced Micro-Actions (keep hands alive, zero frozen poses): ${scene.microActions.join("; ")}`
-          : null,
-        scene.expressionAndGaze?.trim()
-          ? `- Expression & Eye Gaze Cue: ${scene.expressionAndGaze.trim()}`
+        buildRef40FirstFrameTimeline({ scene, isOutdoorCustom, clipSec }),
+        customNoteFromUserIngredients
+          ? `- ${REF40_USER_MANUAL_MARKER} ${customNoteFromUserIngredients}`
           : null,
       ]
         .filter(Boolean)
         .join("\n")
-    : [
-        `=== 5. SECOND-BY-SECOND ACTION & MICRO-ACTION TIMELINE (${clipSec}s) ===`,
-        synthesizeSecondBySecondTimeline({
-          scene,
-          clipSec,
-          isLipSync,
-          category: params.productCategory,
-        }),
-        rawPrompt ? `- Additional Scene Motion Direction: ${rawPrompt}` : null,
-      ]
-        .filter(Boolean)
-        .join("\n");
+    : hasTimeline
+      ? [
+          `=== 5. SECOND-BY-SECOND ACTION & MICRO-ACTION TIMELINE (${clipSec}s) ===`,
+          cleanRawForTimeline,
+          uncoveredMicroActions.length > 0
+            ? `- Supporting Micro-Actions: ${uncoveredMicroActions.join("; ")}`
+            : null,
+          needsGazeLine
+            ? `- Gaze & Expression Cue: ${sanitizeRealismCliches(scene.expressionAndGaze!.trim(), sanitizeOpts)}`
+            : null,
+        ]
+          .filter(Boolean)
+          .join("\n")
+      : [
+          `=== 5. SECOND-BY-SECOND ACTION & MICRO-ACTION TIMELINE (${clipSec}s) ===`,
+          synthesizeSecondBySecondTimeline({
+            scene,
+            clipSec,
+            isLipSync,
+            isClosedLipMode,
+            category: params.productCategory,
+            isOutdoorCustom,
+          }),
+          cleanRawForTimeline &&
+          !isPhraseAlreadyCovered(cleanRawForTimeline, scene.actionDescription || "")
+            ? `- Additional Motion Direction: ${cleanRawForTimeline}`
+            : null,
+        ]
+          .filter(Boolean)
+          .join("\n");
 
   const asmrText =
     effectiveAsmr !== "none" ? ASMR_FOLEY_PROMPTS[effectiveAsmr] : null;
 
   const audioSectionLines: string[] = [
-    `=== 6. AUDIO, ${isLipSync ? "VIETNAMESE LIP-SYNC" : "CLOSED-LIP"} & ANTI-AI QUALITY LOCK ===`,
+    `=== 6. AUDIO, ${isLipSync ? "VIETNAMESE LIP-SYNC" : isClosedLipMode ? "CLOSED-LIP" : "SILENT PERFORMANCE"} & ANTI-AI QUALITY LOCK ===`,
   ];
 
   if (isLipSync) {
-    if (!rawPrompt.includes("Northern Vietnamese (Hanoi)")) {
+    if (!cleanRawForTimeline.includes("Northern Vietnamese (Hanoi)")) {
       audioSectionLines.push(`- Voice DNA: ${XU_VOICE_DNA_LOCK}`);
     }
-    if (!rawPrompt.includes("Authentic Vietnamese lip-sync")) {
+    if (!cleanRawForTimeline.includes("Authentic Vietnamese lip-sync")) {
       audioSectionLines.push(`- Lip-Sync Articulation: ${VIETNAMESE_LIP_SYNC_DIRECTIVE}`);
     }
-    if (scene.voice?.trim() && !rawPrompt.includes(scene.voice.trim())) {
+    if (scene.voice?.trim() && !cleanRawForTimeline.includes(scene.voice.trim())) {
       audioSectionLines.push(`- Dialogue (Vietnamese): "${scene.voice.trim()}"`);
     }
     audioSectionLines.push(
@@ -272,9 +567,18 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
         ? `- Subtle ASMR Foley: ${asmrText} Keep ambient/fabric foley very low (10-15%) strictly underneath her voice.`
         : `- Room Acoustics: Clean intimate quiet apartment acoustics, zero studio reverb.`
     );
+  } else if (isClosedLipMode) {
+    audioSectionLines.push(
+      `- STRICT CLOSED-LIP LOCK (0% SPEECH): Lips stay naturally closed and relaxed throughout the clip — strictly NO talking, NO mouth opening, NO open-tooth grin, NO singing, zero spoken dialogue.`
+    );
+    audioSectionLines.push(
+      asmrText
+        ? `- Natural ASMR Foley (40-60%): ${asmrText}`
+        : `- Ambient Audio: Quiet subtle natural room tone only, zero speech, zero artificial SFX.`
+    );
   } else {
     audioSectionLines.push(
-      `- SILENT PERFORMANCE LOCK (0% SPEECH, FULL NATURAL EXPRESSION): Strictly NO talking, NO speaking, NO singing, zero spoken dialogue — while facial expressions (bright open smiles, playful pouts, cool chic neutrality, half-smirks, winks, natural micro-movements) follow Section 5's exact acting cue freely without freezing her mouth into one identical smile.`
+      `- SILENT PERFORMANCE LOCK (0% SPEECH, NATURAL EXPRESSION): Strictly NO talking, NO speaking, NO singing, zero spoken dialogue — allow Section 5's calm poise or brief motivated smile with natural release freely (zero frozen grin).`
     );
     audioSectionLines.push(
       asmrText
@@ -283,11 +587,29 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
     );
   }
 
+  const realismBlock = getHumanRealismDirective({
+    stage: "video",
+    category: params.productCategory,
+    sceneRole: scene.sceneRole,
+    inputMode: effectiveInputMode,
+    deliveryMode: effectiveDeliveryMode,
+    speakingMode: scene.speakingMode,
+    framing: scene.shotType,
+    environment: effectiveEnvironment,
+    templateId: lookbookConfig?.templateId ?? null,
+    actingMode: effectiveActingMode,
+    clipSec,
+    motionPlan: scene.motionPlan ?? null,
+  });
+
   audioSectionLines.push(
     `- STRICT AUDIO RULE: 0% background music (BGM) — post-production adds music separately.`,
-    isOutdoorCustom
-      ? `- ANTI-AI REALISM, REAL-TIME SPEED & HANDHELD IPHONE LOOK (CRITICAL): Real-time 1.0x brisk everyday human movement speed (STRICTLY NO slow-motion, NO dreamy floating/gliding motion, NO robotic 3D gimbal pan). Raw candid handheld iPhone 30fps TikTok footage filmed by a friend with subtle natural hand micro-shake, authentic outdoor wind moving hair/skirt/grass unevenly, slightly unpolished real daylight exposure, realistic skin micro-texture uniformly matched across face, neck, arms, and legs (ZERO plastic/waxy/porcelain AI sheen), grounded contact shadows, ZERO garment morphing, ZERO hemline/tail length drift, ZERO flickering, ZERO text overlays, ZERO watermarks.`
-      : `- ANTI-AI REALISM & REAL-TIME SPEED LOCK: Real-time 1.0x crisp everyday human movement pace (STRICTLY NO slow-motion or floaty dreamy motion). Authentic 9:16 vertical smartphone UGC daylight look, realistic skin micro-texture uniformly matched across face, neck, arms, and legs (ZERO plastic/waxy/porcelain skin, ZERO overexposed bleached whitewash), true fabric creases and grounded floor contact shadows, ZERO garment morphing, ZERO hemline/tail length drift, ZERO flickering, ZERO text overlays, ZERO watermarks.`
+    effectiveEnvironment === "outdoor_dynamic"
+      ? `- REAL-TIME HANDHELD LOOK: Real-time 1.0x everyday walking/moving pace (NO slow-motion), raw handheld 30fps smartphone look, unified outdoor wind on hair/fabric, realistic skin pores/micro-texture matching Frame 1, grounded contact shadows, ZERO garment/hemline drift, ZERO text/watermarks.`
+      : effectiveEnvironment === "outdoor_locked"
+        ? `- REAL-TIME LOCKED OUTDOOR LOOK: Real-time 1.0x everyday pace (NO slow-motion), stationary locked tripod (ZERO handheld camera shake), natural outdoor daylight & subtle ambient breeze, realistic skin micro-texture matching Frame 1, grounded contact shadows, ZERO garment/hemline drift, ZERO text/watermarks.`
+        : `- REAL-TIME LOCKED INDOOR LOOK: Real-time 1.0x everyday pace (NO slow-motion), stationary locked framing (ZERO handheld shake when tripod-locked, ZERO outdoor wind), realistic skin micro-texture matching Frame 1, grounded floor contact shadows, ZERO garment/hemline drift, ZERO text/watermarks.`,
+    realismBlock
   );
 
   return [
@@ -333,9 +655,20 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
     `- Nails: ${nailDirective}`,
     ``,
     getActingModeVeoDirective(
-      effectiveActingMode,
-      lookbookConfig?.templateId ?? null,
-      isLookbookScene && effectiveActingMode === "expressive_anti_ai"
+      scene.sceneRole === "intro_bundle" ||
+        (lookbookConfig?.templateId === "doorway_walk_editorial" &&
+          effectiveInputMode === "first_frame")
+        ? "expressive_anti_ai"
+        : effectiveActingMode,
+      scene.sceneRole === "intro_bundle" ||
+        (lookbookConfig?.templateId === "doorway_walk_editorial" &&
+          effectiveInputMode === "first_frame")
+        ? null
+        : (lookbookConfig?.templateId ?? null),
+      scene.sceneRole === "intro_bundle" ||
+        (lookbookConfig?.templateId === "doorway_walk_editorial" &&
+          effectiveInputMode === "first_frame") ||
+        (isLookbookScene && effectiveActingMode === "expressive_anti_ai")
         ? { compactForScene: true, sceneExpression: scene.expressionAndGaze }
         : undefined
     ),

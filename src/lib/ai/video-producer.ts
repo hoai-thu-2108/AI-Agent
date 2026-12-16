@@ -7,7 +7,11 @@ import {
   getGoogleProvider,
   runWithModelFallback,
 } from "./clients";
-import { getQaDefectRubricSkill, getTryOnPromptCraftSkill } from "./skills";
+import {
+  getQaDefectRubricSkill,
+  getTryOnPromptCraftSkill,
+  isUpperBodyOnlyFraming,
+} from "./skills";
 import {
   generateCloudflareFluxImage,
   isCloudflareImageConfigured,
@@ -21,6 +25,9 @@ import {
   stripWardrobePositionTag,
 } from "@/lib/lookbook-prompt";
 import type {
+  ImageMotionReadinessCheck,
+  ImageMotionReadinessReport,
+  ImageReadinessStatus,
   ProductAnalysis,
   ProductCategory,
   StylingAccessoryItem,
@@ -42,6 +49,36 @@ const QaCriterionDetailSchema = z.object({
       "Câu lệnh sửa lỗi ngắn gọn bằng tiếng Anh để ghép thẳng vào prompt tạo lại Try-on nếu score < 100; để chuỗi rỗng '' nếu score === 100"
     ),
 });
+
+const MotionCheckSchema = z
+  .object({
+    status: z.string().optional(),
+    evidence: z.string().optional(),
+  })
+  .optional();
+
+const MotionReadinessSchema = z
+  .object({
+    readyForVideo: z.boolean().optional(),
+    summaryVi: z.string().optional(),
+    observedPose: z.string().optional(),
+    observedGaze: z.string().optional(),
+    observedHands: z.string().optional(),
+    observedFeet: z.string().optional(),
+    checks: z
+      .object({
+        skinToneAndTexture: MotionCheckSchema,
+        lightingAndBackground: MotionCheckSchema,
+        footGroundContact: MotionCheckSchema,
+        posePlausibility: MotionCheckSchema,
+        expressionNaturalness: MotionCheckSchema,
+        handObjectInteraction: MotionCheckSchema,
+        openingMotionFit: MotionCheckSchema,
+      })
+      .optional(),
+    suggestedMotionAdjustmentVi: z.string().optional(),
+  })
+  .optional();
 
 const TryOnQaSchema = z.object({
   overallScore: z.number().int().min(0).max(100),
@@ -98,7 +135,197 @@ const TryOnQaSchema = z.object({
     .describe(
       "Nếu overallScore < 85 hoặc có bất kỳ lỗi nào: viết 1 FULL FIXED PROMPT tiếng Anh hoàn chỉnh (ready-to-paste vào Google Flow / Whisk) để tạo lại TỪ ĐẦU bằng Ảnh KOC gốc + Ảnh sản phẩm gốc (tuyệt đối KHÔNG sửa đè lên ảnh lỗi), đã vá chặt toàn bộ các điểm sai lệch về mặt KOC, họa tiết, form dáng, màu sắc và đồ phối. Để chuỗi rỗng nếu ảnh đã đạt chuẩn >= 85 không có lỗi."
     ),
+  motionReadiness: MotionReadinessSchema.describe(
+    "Đánh giá bổ sung độ tự nhiên và khả năng bắt đầu chuyển động video từ ảnh tĩnh (chỉ nêu bằng chứng nhìn thấy, đánh dấu occluded nếu chân/tay bị khuất)"
+  ),
 });
+
+const VALID_READINESS_STATUS = new Set<ImageReadinessStatus>([
+  "pass",
+  "suspect",
+  "fail",
+  "occluded",
+  "not_applicable",
+]);
+
+function normalizeReadinessCheck(
+  raw?: { status?: string; evidence?: string } | null
+): ImageMotionReadinessCheck | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const rawStatus = typeof raw.status === "string" ? raw.status.trim().toLowerCase() : "";
+  const status: ImageReadinessStatus = VALID_READINESS_STATUS.has(
+    rawStatus as ImageReadinessStatus
+  )
+    ? (rawStatus as ImageReadinessStatus)
+    : "suspect";
+  const evidence = typeof raw.evidence === "string" ? raw.evidence.trim() : "";
+  if (!evidence && !rawStatus) return undefined;
+  return {
+    status,
+    evidence: evidence || "Không có ghi chú thêm.",
+  };
+}
+
+export interface NormalizeImageMotionReadinessContext {
+  sceneFraming?: string | null;
+  plannedStartingPose?: string | null;
+  plannedOpeningAction?: string | null;
+}
+
+const OFF_SCREEN_ENTRY_RE =
+  /\b(?:steps?|walks?|enters?)\s+(?:smoothly\s+)?(?:into\s+(?:the\s+)?frame|in\s+from\s+(?:the\s+)?(?:left|right|off[- ]?screen|doorway)|out\s+from\s+(?:the\s+)?(?:open\s+)?(?:left|right)?\s*doorway|from\s+(?:off[- ]?screen|outside\s+(?:the\s+)?frame|the\s+(?:left|right)\s+(?:side|edge)))|bước\s+(?:từ\s+ngoài\s+khung|vào\s+khung|từ\s+cửa\s+vào)/i;
+
+const CENTERED_STANDING_POSE_RE =
+  /\b(?:standing\s+(?:already\s+)?(?:in\s+)?(?:the\s+)?center|centered\s+in\s+(?:the\s+)?frame|center[- ]?frame\s+(?:standing|stance)|already\s+at\s+center|đứng\s+(?:sẵn\s+)?(?:ở\s+)?giữa\s+khung)\b/i;
+
+const FEET_UNSEEN_EVIDENCE_RE =
+  /\b(?:not\s+visible|out\s+of\s+frame|cropped\s+out|occluded|hidden|cut\s+off|outside\s+(?:the\s+)?frame|unverified|chưa\s+nhìn\s+thấy|khuất|ngoài\s+khung|che\s+chân|cắt\s+chân|chưa\s+xác\s+minh)\b/i;
+
+/**
+ * Pure normalizer for optional Vision Motion Readiness output (P1.2 + R03).
+ * Returns null when Vision omitted/failed the block (never invents fake scores).
+ * Enforces visible-only ground-contact checks and center-frame vs off-screen walk-in contradiction guard.
+ */
+export function normalizeImageMotionReadiness(
+  raw: unknown,
+  ctx?: NormalizeImageMotionReadinessContext
+): ImageMotionReadinessReport | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const observedPose =
+    typeof obj.observedPose === "string" ? obj.observedPose.trim() : "";
+  const summaryVi =
+    typeof obj.summaryVi === "string" ? obj.summaryVi.trim() : "";
+  const rawChecks =
+    obj.checks && typeof obj.checks === "object"
+      ? (obj.checks as Record<string, { status?: string; evidence?: string } | undefined>)
+      : {};
+
+  const checks: ImageMotionReadinessReport["checks"] = {
+    ...(normalizeReadinessCheck(rawChecks.skinToneAndTexture)
+      ? { skinToneAndTexture: normalizeReadinessCheck(rawChecks.skinToneAndTexture) }
+      : {}),
+    ...(normalizeReadinessCheck(rawChecks.lightingAndBackground)
+      ? { lightingAndBackground: normalizeReadinessCheck(rawChecks.lightingAndBackground) }
+      : {}),
+    ...(normalizeReadinessCheck(rawChecks.footGroundContact)
+      ? { footGroundContact: normalizeReadinessCheck(rawChecks.footGroundContact) }
+      : {}),
+    ...(normalizeReadinessCheck(rawChecks.posePlausibility)
+      ? { posePlausibility: normalizeReadinessCheck(rawChecks.posePlausibility) }
+      : {}),
+    ...(normalizeReadinessCheck(rawChecks.expressionNaturalness)
+      ? { expressionNaturalness: normalizeReadinessCheck(rawChecks.expressionNaturalness) }
+      : {}),
+    ...(normalizeReadinessCheck(rawChecks.handObjectInteraction)
+      ? { handObjectInteraction: normalizeReadinessCheck(rawChecks.handObjectInteraction) }
+      : {}),
+    ...(normalizeReadinessCheck(rawChecks.openingMotionFit)
+      ? { openingMotionFit: normalizeReadinessCheck(rawChecks.openingMotionFit) }
+      : {}),
+  };
+
+  const hasAnyCheck = Object.keys(checks).length > 0;
+  if (!observedPose && !summaryVi && !hasAnyCheck) {
+    return null;
+  }
+
+  let observedFeet =
+    typeof obj.observedFeet === "string" && obj.observedFeet.trim()
+      ? obj.observedFeet.trim()
+      : null;
+
+  // R03 Guard 1: Never allow `footGroundContact: pass` when framing crops feet or evidence says feet are occluded/unseen
+  const upperBodyOnly = isUpperBodyOnlyFraming(ctx?.sceneFraming);
+  const feetMentionedUnseen =
+    FEET_UNSEEN_EVIDENCE_RE.test(observedFeet || "") ||
+    FEET_UNSEEN_EVIDENCE_RE.test(checks.footGroundContact?.evidence || "");
+
+  if (upperBodyOnly || feetMentionedUnseen) {
+    const existingStatus = checks.footGroundContact?.status;
+    if (!existingStatus || existingStatus === "pass" || existingStatus === "suspect") {
+      checks.footGroundContact = {
+        status: upperBodyOnly && !/khuất|che|hidden|occluded/i.test(observedFeet || "")
+          ? "not_applicable"
+          : "occluded",
+        evidence:
+          checks.footGroundContact?.evidence &&
+          FEET_UNSEEN_EVIDENCE_RE.test(checks.footGroundContact.evidence)
+            ? checks.footGroundContact.evidence
+            : upperBodyOnly
+              ? "Khung hình cận/nửa người không thấy chân — chưa xác minh tiếp xúc sàn."
+              : "Chân/giày bị che khuất hoặc cắt khung — chưa xác minh điểm tiếp xúc nền.",
+      };
+    }
+    if (!observedFeet || !FEET_UNSEEN_EVIDENCE_RE.test(observedFeet)) {
+      observedFeet = upperBodyOnly
+        ? "Ngoài khung hình (cận cảnh/nửa người — chưa xác minh)"
+        : "Khuất / bị cắt khung (chưa xác minh)";
+    }
+  }
+
+  let suggestedMotionAdjustmentVi =
+    typeof obj.suggestedMotionAdjustmentVi === "string" &&
+    obj.suggestedMotionAdjustmentVi.trim()
+      ? obj.suggestedMotionAdjustmentVi.trim()
+      : null;
+
+  // R03 Guard 2: Catch center-frame static pose vs off-screen walk-in opening action contradiction
+  const openingActionText = (ctx?.plannedOpeningAction || "").trim();
+  const hasOffScreenEntry = OFF_SCREEN_ENTRY_RE.test(openingActionText);
+  const imageAlreadyCentered =
+    CENTERED_STANDING_POSE_RE.test(observedPose) ||
+    CENTERED_STANDING_POSE_RE.test(checks.openingMotionFit?.evidence || "");
+
+  let forcedNotReady = false;
+  if (hasOffScreenEntry && imageAlreadyCentered) {
+    forcedNotReady = true;
+    checks.openingMotionFit = {
+      status: "fail",
+      evidence:
+        checks.openingMotionFit?.evidence &&
+        checks.openingMotionFit.status === "fail"
+          ? checks.openingMotionFit.evidence
+          : "Ảnh nguồn đã đứng sẵn ở giữa khung hình, mâu thuẫn với hành động mở cảnh giây 0 yêu cầu bước từ ngoài khung/cửa vào.",
+    };
+    if (!suggestedMotionAdjustmentVi) {
+      suggestedMotionAdjustmentVi =
+        "Ảnh đang đứng sẵn giữa khung: đổi hành động 0.0s sang chuyển trọng tâm tại chỗ (First Frame) hoặc chuyển sang chế độ Ingredients nếu muốn bước từ ngoài khung vào.";
+    }
+  }
+
+  const checkValues = Object.values(checks);
+  const hasFailCheck = checkValues.some((c) => c?.status === "fail");
+  const readyForVideo =
+    forcedNotReady || hasFailCheck
+      ? false
+      : typeof obj.readyForVideo === "boolean"
+        ? obj.readyForVideo
+        : true;
+
+  return {
+    readyForVideo,
+    summaryVi:
+      forcedNotReady
+        ? "Ảnh đang đứng giữa khung, không khớp hành động mở cảnh bước từ ngoài khung vào."
+        : summaryVi ||
+          (readyForVideo
+            ? "Tư thế và ánh sáng đạt chuẩn để bắt đầu quay Veo 3."
+            : "Cần chỉnh lại tư thế ảnh hoặc chỉ dẫn chuyển động mở cảnh."),
+    observedPose: observedPose || "Chưa ghi nhận rõ tư thế",
+    observedGaze:
+      typeof obj.observedGaze === "string" && obj.observedGaze.trim()
+        ? obj.observedGaze.trim()
+        : null,
+    observedHands:
+      typeof obj.observedHands === "string" && obj.observedHands.trim()
+        ? obj.observedHands.trim()
+        : null,
+    observedFeet,
+    checks,
+    suggestedMotionAdjustmentVi,
+  };
+}
 
 async function fetchStylingReferenceImages(
   stylingItems: StylingAccessoryItem[] | undefined,
@@ -254,8 +481,8 @@ export async function generateMasterTryOnImage(params: {
   const stylingInputDesc =
     stylingRefs.length > 0
       ? `\n- Next ${stylingRefs.length} image(s): PAIRED STYLING & ACCESSORIES REFERENCE PHOTOS (${stylingRefs
-          .map((r, i) => `Styling Ref #${i + 1}: ${r.item.name}`)
-          .join("; ")}) — MUST match each item's exact color, texture, and shape 100%.`
+        .map((r, i) => `Styling Ref #${i + 1}: ${r.item.name}`)
+        .join("; ")}) — MUST match each item's exact color, texture, and shape 100%.`
       : "";
 
   const prompt = `STRICT FASHION VIRTUAL TRY-ON TASK (9:16 vertical portrait, photorealistic editorial photography).
@@ -266,28 +493,24 @@ INPUT IMAGES:
 ${extraImgs.length > 0 ? "- Next image: Additional KOC angle reference for facial & hair consistency.\n" : ""}- Product image(s): The REAL hero fashion product to dress the KOC in.${stylingInputDesc}${bgImage ? `\n- FINAL IMAGE: LOCKED BACKGROUND REFERENCE PHOTO (${params.backgroundLabel || "KOC Room / Location"}).` : ""}
 
 NON-NEGOTIABLE RULES:
-1. LOCK KOC IDENTITY 100%: The person in the output MUST be the exact same KOC from the KOC reference images. Character DNA: ${params.characterDna}. Do NOT alter her/his facial bone structure, eye shape, nose bridge, lip shape, jawline, ethnicity, or body proportions.${
-    params.makeupPreset || params.hairPreset
-      ? `\n   ${params.faceRefHasMakeup ? "MAKEUP & HAIR LOCK (MATCH IMAGE 2 MAKEUP + APPLY REQUIRED HAIRSTYLE)" : 'MAKEUP & HAIR OVERRIDE (SUPERSEDES ANY DEFAULT "NO-MAKEUP" / BARE FACE IN REFERENCE IMAGES OR CHARACTER DNA)'}:${
-          params.makeupPreset
-            ? `\n   - REQUIRED MAKEUP (${params.makeupPreset.name}): ${softenGlassSkinDirective(params.makeupPreset.englishDirective)} — ${params.faceRefHasMakeup ? "preserve this exact makeup tone from Image 2 on Xu's identical facial bone structure." : "apply this exact makeup look faithfully on top of Xu's identical facial bone structure."}`
-            : ""
-        }${
-          params.hairPreset
-            ? `\n   - REQUIRED HAIRSTYLE (${params.hairPreset.name}): ${params.hairPreset.englishDirective}`
-            : ""
-        }`
+1. LOCK KOC IDENTITY 100%: The person in the output MUST be the exact same KOC from the KOC reference images. Character DNA: ${params.characterDna}. Do NOT alter her/his facial bone structure, eye shape, nose bridge, lip shape, jawline, ethnicity, or body proportions.${params.makeupPreset || params.hairPreset
+      ? `\n   ${params.faceRefHasMakeup ? "MAKEUP & HAIR LOCK (MATCH IMAGE 2 MAKEUP + APPLY REQUIRED HAIRSTYLE)" : 'MAKEUP & HAIR OVERRIDE (SUPERSEDES ANY DEFAULT "NO-MAKEUP" / BARE FACE IN REFERENCE IMAGES OR CHARACTER DNA)'}:${params.makeupPreset
+        ? `\n   - REQUIRED MAKEUP (${params.makeupPreset.name}): ${softenGlassSkinDirective(params.makeupPreset.englishDirective)} — ${params.faceRefHasMakeup ? "preserve this exact makeup tone from Image 2 on Xu's identical facial bone structure." : "apply this exact makeup look faithfully on top of Xu's identical facial bone structure."}`
+        : ""
+      }${params.hairPreset
+        ? `\n   - REQUIRED HAIRSTYLE (${params.hairPreset.name}): ${params.hairPreset.englishDirective}`
+        : ""
+      }`
       : ""
-  }
+    }
 2. LOCK HERO PRODUCT DESIGN 100%: Dress the KOC in the EXACT product shown in the product reference image(s): ${params.productAnalysis.englishProductLockPrompt}.
    MUST preserve verbatim: ${lockList}.
    ZERO hallucination, ZERO simplified prints, ZERO changed patterns, ZERO altered seams, buttons, neckline, sleeve length, or footwear shape.${stylingLockBlock}
 ${settingRuleNum}. CONSISTENT SETTING & LIGHTING (${params.backgroundLabel || scenarioMeta.label} · ${params.aestheticStyle}):
-   ${
-     bgImage
-       ? "LOCK BACKGROUND 100%: Place the KOC naturally standing inside the EXACT room/location shown in the FINAL Background Reference Image. Preserve the exact wall color, furniture, doorway/mirror layout, floor perspective, and natural light direction from the background image (natural shadows on the floor, realistic scale). Do NOT invent a different room or alter the background architecture."
-       : scenarioMeta.englishEnvironmentLock
-   }
+   ${bgImage
+      ? "LOCK BACKGROUND 100%: Place the KOC naturally standing inside the EXACT room/location shown in the FINAL Background Reference Image. Preserve the exact wall color, furniture, doorway/mirror layout, floor perspective, and natural light direction from the background image (natural shadows on the floor, realistic scale). Do NOT invent a different room or alter the background architecture."
+      : scenarioMeta.englishEnvironmentLock
+    }
    Vertical 9:16 framing, sharp focus on garment texture and patterns, full-body shot from head to toe.
    ${getTryOnPromptCraftSkill(params.productCategory || "clothing")}${feedbackBlock}`;
 
@@ -335,7 +558,7 @@ ${settingRuleNum}. CONSISTENT SETTING & LIGHTING (${params.backgroundLabel || sc
 
     const isQaRepair = Boolean(
       (params.previousQaIssues && params.previousQaIssues.length > 0) ||
-        params.regenerationNotes?.trim()
+      params.regenerationNotes?.trim()
     );
 
     try {
@@ -437,6 +660,12 @@ export async function evaluateTryOnFidelity(params: {
   hairPreset?: { id: string; name: string; englishDirective: string } | null;
   /** Optional pre-cropped single-Look outfit image (EXIF-normalized, fail-closed) */
   overrideProductImage?: { mimeType: string; data: string } | null;
+  /** R03: Separate planned starting pose vs 0s timeline opening action & framing */
+  plannedStartingPose?: string | null;
+  plannedOpeningAction?: string | null;
+  /** Legacy alias kept for backward compatibility */
+  plannedOpeningMotion?: string | null;
+  sceneFraming?: string | null;
 }): Promise<TryOnQaReport> {
   const google = getGoogleProvider();
   const stylingItems = params.stylingItems ?? [];
@@ -461,22 +690,22 @@ export async function evaluateTryOnFidelity(params: {
   const stylingImageLines =
     stylingRefs.length > 0
       ? `\n${stylingRefs
-          .map(
-            (ref, idx) =>
-              `- Ảnh ${idx + 4}: Ảnh tham chiếu đồ phối [${ref.item.slot}] ${ref.item.name} (${ref.item.englishVisualLock})`
-          )
-          .join("\n")}`
+        .map(
+          (ref, idx) =>
+            `- Ảnh ${idx + 4}: Ảnh tham chiếu đồ phối [${ref.item.slot}] ${ref.item.name} (${ref.item.englishVisualLock})`
+        )
+        .join("\n")}`
       : "";
 
   const stylingChecklistBlock = hasStylingItems
     ? `\n\nDanh sách ĐỒ PHỐI & PHỤ KIỆN ĐI KÈM BẮT BUỘC KHỚP 100%:\n${stylingItems
-        .map((item, idx) => {
-          const refImgNum = stylingRefIndexById.get(item.id);
-          const refNote =
-            refImgNum !== undefined ? ` (đối chiếu Ảnh ${refImgNum})` : "";
-          return `${idx + 1}. [${item.slot}] ${item.name} — ${item.englishVisualLock}${refNote}`;
-        })
-        .join("\n")}`
+      .map((item, idx) => {
+        const refImgNum = stylingRefIndexById.get(item.id);
+        const refNote =
+          refImgNum !== undefined ? ` (đối chiếu Ảnh ${refImgNum})` : "";
+        return `${idx + 1}. [${item.slot}] ${item.name} — ${item.englishVisualLock}${refNote}`;
+      })
+      .join("\n")}`
     : "";
 
   const totalImages = 3 + stylingRefs.length;
@@ -484,25 +713,21 @@ export async function evaluateTryOnFidelity(params: {
   const makeupHairQaBlock =
     params.makeupPreset || params.hairPreset
       ? `\n\nQUY TẮC BẮT BUỘC VỀ MAKEUP & KIỂU TÓC ĐÃ CHỌN (CỰC KỲ QUAN TRỌNG):
-${
-  params.faceRefHasMakeup
-    ? `- Ảnh 2 (chân dung KOC gốc) ĐÃ LÀ ảnh chân dung KOC Xu trang điểm đúng tone "${params.makeupPreset?.name || ""}" — dùng để đối chiếu CẢ cấu trúc xương mặt gốc LẪN độ chuẩn lớp makeup.`
-    : `- Ảnh 2 (chân dung KOC gốc) là ảnh mặt mộc/tự nhiên — CHỈ dùng để đối chiếu CẤU TRÚC XƯƠNG MẶT & ĐƯỜNG NÉT GỐC (hình dáng mắt, sống mũi, khuôn môi, gò má, đường viền hàm, cằm).`
-}
-${
-  params.makeupPreset
-    ? `- Tone Makeup NGƯỜI DÙNG ĐÃ CHỦ ĐỘNG CHỌN cho ảnh này: "${params.makeupPreset.name}" (${params.makeupPreset.englishDirective}).`
-    : ""
-}${
-  params.hairPreset
-    ? `\n- Kiểu Tóc NGƯỜI DÙNG ĐÃ CHỦ ĐỘNG CHỌN cho ảnh này: "${params.hairPreset.name}" (${params.hairPreset.englishDirective}).`
-    : ""
-}
-${
-  params.faceRefHasMakeup
-    ? `- ĐỐI CHIẾU MAKEUP & KIỂU TÓC: Ảnh 2 ĐÃ có sẵn đúng tone makeup "${params.makeupPreset?.name || ""}" — hãy đối chiếu CẢ cấu trúc xương mặt gốc LẪN độ khớp lớp makeup. TUYỆT ĐỐI KHÔNG trừ điểm "kocIdentityMatch" chỉ vì kiểu tóc khác với Ảnh 2 nếu kiểu tóc đã khớp Kiểu Tóc người dùng chọn.`
-    : `- TUYỆT ĐỐI KHÔNG TRỪ ĐIỂM "kocIdentityMatch" chỉ vì lớp trang điểm (son đậm/tây, kẻ mắt, đánh khối, má hồng, chân mày) hoặc kiểu tóc khác với ảnh mặt mộc gốc ở Ảnh 2! Chỉ trừ điểm "kocIdentityMatch" nếu biến dạng cấu trúc gương mặt thành người khác.`
-}
+${params.faceRefHasMakeup
+        ? `- Ảnh 2 (chân dung KOC gốc) ĐÃ LÀ ảnh chân dung KOC Xu trang điểm đúng tone "${params.makeupPreset?.name || ""}" — dùng để đối chiếu CẢ cấu trúc xương mặt gốc LẪN độ chuẩn lớp makeup.`
+        : `- Ảnh 2 (chân dung KOC gốc) là ảnh mặt mộc/tự nhiên — CHỈ dùng để đối chiếu CẤU TRÚC XƯƠNG MẶT & ĐƯỜNG NÉT GỐC (hình dáng mắt, sống mũi, khuôn môi, gò má, đường viền hàm, cằm).`
+      }
+${params.makeupPreset
+        ? `- Tone Makeup NGƯỜI DÙNG ĐÃ CHỦ ĐỘNG CHỌN cho ảnh này: "${params.makeupPreset.name}" (${params.makeupPreset.englishDirective}).`
+        : ""
+      }${params.hairPreset
+        ? `\n- Kiểu Tóc NGƯỜI DÙNG ĐÃ CHỦ ĐỘNG CHỌN cho ảnh này: "${params.hairPreset.name}" (${params.hairPreset.englishDirective}).`
+        : ""
+      }
+${params.faceRefHasMakeup
+        ? `- ĐỐI CHIẾU MAKEUP & KIỂU TÓC: Ảnh 2 ĐÃ có sẵn đúng tone makeup "${params.makeupPreset?.name || ""}" — hãy đối chiếu CẢ cấu trúc xương mặt gốc LẪN độ khớp lớp makeup. TUYỆT ĐỐI KHÔNG trừ điểm "kocIdentityMatch" chỉ vì kiểu tóc khác với Ảnh 2 nếu kiểu tóc đã khớp Kiểu Tóc người dùng chọn.`
+        : `- TUYỆT ĐỐI KHÔNG TRỪ ĐIỂM "kocIdentityMatch" chỉ vì lớp trang điểm (son đậm/tây, kẻ mắt, đánh khối, má hồng, chân mày) hoặc kiểu tóc khác với ảnh mặt mộc gốc ở Ảnh 2! Chỉ trừ điểm "kocIdentityMatch" nếu biến dạng cấu trúc gương mặt thành người khác.`
+      }
 - Khi viết "fixPrompt" và "fullFixedPrompt": TUYỆT ĐỐI KHÔNG dùng số thứ tự nội bộ "Image 1 / Image 2 / Image 3" (hãy gọi rõ vai trò là "KOC Face Lock Reference" và "Original Outfit Reference"), và BẮT BUỘC giữ nguyên tone Makeup ("${params.makeupPreset?.englishDirective || ""}") và Kiểu Tóc ("${params.hairPreset?.englishDirective || ""}") mà người dùng đã chọn!`
       : "";
 
@@ -511,6 +736,21 @@ ${
   const qaBgLabel =
     params.backgroundLabel?.trim() ||
     (isOutdoorCustomQa ? "Bối cảnh ngoài trời / Tùy chỉnh" : "Phòng cố định của Xu");
+
+  const effectiveOpeningAction =
+    params.plannedOpeningAction?.trim() ||
+    params.plannedOpeningMotion?.trim() ||
+    null;
+  const effectiveStartingPose = params.plannedStartingPose?.trim() || null;
+  const motionReadinessPromptBlock =
+    effectiveOpeningAction || effectiveStartingPose || params.sceneFraming
+      ? `\nKIỂM TRA ĐỘ SẴN SÀNG QUAY VIDEO (motionReadiness — R03):
+- Khung hình dự kiến (sceneFraming): "${params.sceneFraming || "9:16"}"
+${effectiveStartingPose ? `- Tư thế khởi đầu dự kiến (plannedStartingPose): "${effectiveStartingPose}"\n` : ""}- Hành động mở cảnh giây 0 trong timeline (plannedOpeningAction): "${effectiveOpeningAction || "Không có chỉ dẫn riêng"}"
+- QUY TẮC BẮT BUỘC:
+  + CHỈ xác nhận điểm tiếp xúc nhìn thấy trực tiếp trong Ảnh 1. Nếu khung hình cận/nửa người hoặc chân bị che khuất/cắt khung, đánh dấu footGroundContact là "occluded" hoặc "not_applicable" và ghi observedFeet là khuất/chưa xác minh — TUYỆT ĐỐI không tự khẳng định chân chạm đất.
+  + Đối chiếu TRỰC TIẾP vị trí & tư thế thực tế trong Ảnh 1 với "Hành động mở cảnh giây 0 trong timeline": nếu Ảnh 1 đã đứng sẵn giữa khung mà hành động 0s yêu cầu bước từ ngoài khung/cửa vào, đánh dấu openingMotionFit = "fail", readyForVideo = false và gợi ý chỉnh rõ trong suggestedMotionAdjustmentVi.`
+      : "";
 
   const { object } = await runWithModelFallback(
     AI_MODELS.text,
@@ -531,25 +771,23 @@ ${
 Hãy đối chiếu thật kỹ 3 ảnh sau:
 - Ảnh 1: Ảnh Intro KOC Xu (output cần chấm điểm)
 - Ảnh 2: Ảnh chân dung mặt mộc gốc KOC Xu (khóa cấu trúc xương mặt, mặt mộc tự nhiên & màu da thật)
-- Ảnh 3: ${
-                      isOutdoorCustomQa
-                        ? `Ảnh Bối cảnh ngoài trời / Look 1 Scene Anchor ("${qaBgLabel}" — khóa không gian, nền mặt đất, ánh sáng tự nhiên & góc máy)`
-                        : `Ảnh Phòng cố định / Look 1 Room Anchor (khóa góc máy, tường, sàn gỗ óc chó & ánh sáng)`
-                    }
+- Ảnh 3: ${isOutdoorCustomQa
+                    ? `Ảnh Bối cảnh ngoài trời / Look 1 Scene Anchor ("${qaBgLabel}" — khóa không gian, nền mặt đất, ánh sáng tự nhiên & góc máy)`
+                    : `Ảnh Phòng cố định / Look 1 Room Anchor (khóa góc máy, tường, sàn gỗ óc chó & ánh sáng)`
+                  }
 
 Chấm điểm trung thực (0-100) cho 4 tiêu chí theo đúng chuẩn Intro Lookbook:
 1. kocIdentityMatch: Độ giống khuôn mặt mộc gốc KOC Xu (Ảnh 2), đúng mặt mộc tự nhiên không trang điểm đậm, màu da ấm hồng thật (không trắng bệch/mịn nhựa AI) và tỷ lệ đầu nhỏ ~7.5 đầu trên dáng 1m67/48kg.
 2. patternAndPrintMatch: KOC mặc đúng bộ đồ ngủ/pijama thoải mái + chồng quần áo vắt gọn trên cẳng tay hoặc giá treo chữ A tự nhiên, TUYỆT ĐỐI KHÔNG có móc treo bay lơ lửng, không lỗi bàn tay/ngón tay.
 3. silhouetteAndCutMatch: Dáng người mảnh mai tự nhiên 1m67/48kg, tư thế cánh tay/bàn tay và tỷ lệ cơ thể chuẩn giải phẫu, không đứng đơ kiểu tượng sáp.
-4. colorAccuracy: ${
-                      isOutdoorCustomQa
-                        ? `Khớp 100% bối cảnh ngoài trời/tùy chỉnh ("${qaBgLabel}"), cảnh quan, bề mặt nền, góc máy và ánh sáng tự nhiên của Ảnh 3 (Scene Anchor / Ảnh bối cảnh). TUYỆT ĐỐI KHÔNG đòi hỏi tường trắng hay sàn gỗ trong nhà.`
-                        : `Khớp 100% kiến trúc phòng khách, tường kem, sàn gỗ óc chó, góc máy và ánh sáng tự nhiên của Ảnh 3 (Room Anchor / Phòng cố định).`
-                    }
+4. colorAccuracy: ${isOutdoorCustomQa
+                    ? `Khớp 100% bối cảnh ngoài trời/tùy chỉnh ("${qaBgLabel}"), cảnh quan, bề mặt nền, góc máy và ánh sáng tự nhiên của Ảnh 3 (Scene Anchor / Ảnh bối cảnh). TUYỆT ĐỐI KHÔNG đòi hỏi tường trắng hay sàn gỗ trong nhà.`
+                    : `Khớp 100% kiến trúc phòng khách, tường kem, sàn gỗ óc chó, góc máy và ánh sáng tự nhiên của Ảnh 3 (Room Anchor / Phòng cố định).`
+                  }
 
 QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi nào ("reason" là chuỗi rỗng ""), điểm của tiêu chí đó PHẢI nằm trong khoảng 92–100 (tuyệt đối không chấm 80–88 khi không phát hiện sai lệch).
 Điền đầy đủ "criteriaDetails" gồm score, reason (tiếng Việt nếu score < 100, chuỗi rỗng nếu 100) và fixPrompt (tiếng Anh ngắn gọn KHÔNG ghi "Image 1/2/3").
-Nếu overallScore < 85 hoặc có lỗi, viết "fullFixedPrompt" tiếng Anh ngắn gọn sửa đúng các lỗi vừa phát hiện (không dùng "Image 1/2/3").`
+Nếu overallScore < 85 hoặc có lỗi, viết "fullFixedPrompt" tiếng Anh ngắn gọn sửa đúng các lỗi vừa phát hiện (không dùng "Image 1/2/3").${motionReadinessPromptBlock}`
                   : `Bạn là hệ thống QA kiểm định chất lượng ảnh Try-on thời trang.
 Hãy đối chiếu thật khắt khe ${totalImages} ảnh sau:
 - Ảnh 1: Ảnh KOC mặc thử (Try-on output)
@@ -564,7 +802,7 @@ ${getQaDefectRubricSkill(params.productCategory || "clothing", hasStylingItems)}
 Hãy chấm điểm trung thực (0-100) cho độ giống KOC (kocIdentityMatch), độ khớp họa tiết/đường may (patternAndPrintMatch), phom dáng (silhouetteAndCutMatch), màu sắc (colorAccuracy)${hasStylingItems ? ", và độ khớp đồ phối & phụ kiện (stylingAndAccessoriesMatch)" : ""}.
 QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi nào ("reason" là chuỗi rỗng ""), điểm của tiêu chí đó PHẢI nằm trong khoảng 92–100 (tuyệt đối không chấm 80–88 khi không phát hiện sai lệch).
 Điền đầy đủ "criteriaDetails" gồm score, reason (tiếng Việt nếu score < 100, chuỗi rỗng nếu 100) và fixPrompt (tiếng Anh ngắn gọn để ghép thẳng vào prompt tạo lại nếu score < 100, chuỗi rỗng nếu 100 — KHÔNG ghi "Image 1/2/3").
-ĐẶC BIỆT (Cách 1 — Full Fixed Prompt): Nếu overallScore < 85 hoặc có lỗi, hãy viết "fullFixedPrompt" là một prompt tiếng Anh ĐẦY ĐỦ, hoàn chỉnh, copy dán thẳng vào Google Flow / Whisk cùng KOC Face Lock Reference + Original Outfit Reference để tạo lại từ đầu (KHÔNG dùng ảnh Try-on lỗi làm tham chiếu, KHÔNG ghi "Image 1/2/3"), khóa chặt Product Lock ("${stripWardrobePositionTag(params.productAnalysis.englishProductLockPrompt)}")${params.makeupPreset ? `, giữ nguyên Makeup "${params.makeupPreset.name}" (${params.makeupPreset.englishDirective})` : ""}${params.hairPreset ? `, giữ nguyên Kiểu tóc "${params.hairPreset.name}" (${params.hairPreset.englishDirective})` : ""} và nhấn mạnh sửa chính xác từng lỗi vừa phát hiện.`,
+ĐẶC BIỆT (Cách 1 — Full Fixed Prompt): Nếu overallScore < 85 hoặc có lỗi, hãy viết "fullFixedPrompt" là một prompt tiếng Anh ĐẦY ĐỦ, hoàn chỉnh, copy dán thẳng vào Google Flow / Whisk cùng KOC Face Lock Reference + Original Outfit Reference để tạo lại từ đầu (KHÔNG dùng ảnh Try-on lỗi làm tham chiếu, KHÔNG ghi "Image 1/2/3"), khóa chặt Product Lock ("${stripWardrobePositionTag(params.productAnalysis.englishProductLockPrompt)}")${params.makeupPreset ? `, giữ nguyên Makeup "${params.makeupPreset.name}" (${params.makeupPreset.englishDirective})` : ""}${params.hairPreset ? `, giữ nguyên Kiểu tóc "${params.hairPreset.name}" (${params.hairPreset.englishDirective})` : ""} và nhấn mạnh sửa chính xác từng lỗi vừa phát hiện.${motionReadinessPromptBlock}`,
               },
               {
                 type: "image",
@@ -586,7 +824,7 @@ QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi n�
           },
         ],
       }),
-    { label: "Agent04b-VisionQA", perModelTimeoutMs: 24_000 }
+    { label: "Agent04b-VisionQA", perModelTimeoutMs: 18_000, totalBudgetMs: 45_000 }
   );
 
   const normalizedDetails: TryOnQaCriteriaDetails = {
@@ -656,6 +894,12 @@ QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi n�
     };
   }
 
+  const motionReadiness = normalizeImageMotionReadiness(object.motionReadiness, {
+    sceneFraming: params.sceneFraming,
+    plannedStartingPose: effectiveStartingPose,
+    plannedOpeningAction: effectiveOpeningAction,
+  });
+
   return {
     overallScore: object.overallScore,
     passed: object.passed,
@@ -670,6 +914,8 @@ QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi n�
     issues: object.issues,
     verdict: object.verdict,
     fullFixedPrompt: object.fullFixedPrompt?.trim() || null,
+    evaluatedImageUrl: params.tryOnImageUrl,
+    ...(motionReadiness ? { motionReadiness } : {}),
   };
 }
 
@@ -753,20 +999,17 @@ NON-NEGOTIABLE RULES:
    - The woman's face MUST be a 100% IDENTICAL, unmistakable match to Reference 1 (KOC Face Lock).
    - Preserve verbatim her EXACT eye shape, eyelid fold, eyebrow arch, nose bridge & tip, lip shape & fullness, cheekbone & jawline contour, chin, and hairline.
    - EXACT HEAD-TO-BODY & SLENDER FIGURE LOCK (~7.5 HEAD RATIO): Keep a small delicate head proportional to her tall slender 167cm / 48kg frame (~7.5 head-to-body ratio), delicate narrow shoulders, slender arms, slim waist, and long straight legs — NEVER enlarge her head or thicken/shorten her frame under ruffled dresses.
-   - NATURAL REALISTIC SKIN TONE & TEXTURE LOCK: Preserve 100% of Xu's authentic warm-rosy natural skin tone from Reference 1 & Reference 2 uniformly across face, neck, arms, knees, and legs with real skin micro-texture and natural joint creases. STRICTLY FORBIDDEN: bleached/overexposed pale whitewash, porcelain/plastic/airbrushed AI skin, Douyin whitening filter, or copying the whitened skin tone of any model in Reference 3 (Outfit).
-   - Character DNA (bone structure & proportions ONLY): ${params.characterDna}.${
-     params.makeupPreset || params.hairPreset
-       ? `\n   - ${params.faceRefHasMakeup ? "MAKEUP & HAIR LOCK (MATCH REFERENCE 1 MAKEUP + APPLY REQUIRED HAIRSTYLE)" : "REQUIRED MAKEUP & HAIR OVERRIDE (SUPERSEDES ANY BARE-FACE / NO-MAKEUP LOOK IN REFERENCE 1 OR CHARACTER DNA)"}:${
-           params.makeupPreset
-             ? `\n     * Makeup (${params.makeupPreset.name}): ${softenGlassSkinDirective(params.makeupPreset.englishDirective)}`
-             : ""
-         }${
-           params.hairPreset
-             ? `\n     * Hairstyle (${params.hairPreset.name}): ${params.hairPreset.englishDirective}`
-             : ""
-         }`
-       : ""
-   }
+   - NATURAL REALISTIC SKIN TONE & UNRETOUCHED LIMB TEXTURE LOCK (RAW IPHONE LOOK): Preserve 100% of Xu's authentic natural fair-rosy Vietnamese skin tone from Reference 1 & Reference 2 uniformly across face, neck, collarbones, arms, hands, knees, and legs — unretouched real-human skin with visible fine pores, subtle natural skin grain, authentic wrist/knuckle/kneecap/ankle contours, and true ambient daylight shading on thighs and arms (raw candid iPhone camera photo, zero beauty-app smoothing). STRICTLY FORBIDDEN: bleached/overexposed pale whitewash, waxy/porcelain/plastic/airbrushed doll skin, smooth featureless limbs, added freckles/blemishes, Douyin whitening filter, or copying the whitened skin tone of any model in Reference 3 (Outfit).
+   - Character DNA (bone structure & proportions ONLY): ${params.characterDna}.${params.makeupPreset || params.hairPreset
+      ? `\n   - ${params.faceRefHasMakeup ? "MAKEUP & HAIR LOCK (MATCH REFERENCE 1 MAKEUP + APPLY REQUIRED HAIRSTYLE)" : "REQUIRED MAKEUP & HAIR OVERRIDE (SUPERSEDES ANY BARE-FACE / NO-MAKEUP LOOK IN REFERENCE 1 OR CHARACTER DNA)"}:${params.makeupPreset
+        ? `\n     * Makeup (${params.makeupPreset.name}): ${softenGlassSkinDirective(params.makeupPreset.englishDirective)}`
+        : ""
+      }${params.hairPreset
+        ? `\n     * Hairstyle (${params.hairPreset.name}): ${params.hairPreset.englishDirective}`
+        : ""
+      }`
+      : ""
+    }
    - STRICTLY FORBIDDEN: Do NOT average or blend her face with a generic AI Vietnamese face, do NOT apply beauty-filter reshaping, and NEVER copy or blend any facial features or whitened skin from the model in Reference 3 (Outfit) or Reference 4 (Room Anchor).
 2. LOCK SINGLE-LOOK OUTFIT & ACCESSORIES 100% (ZERO HALLUCINATION):
    - Dress KOC Xu ONLY in the exact outfit from Reference 3: ${cleanProductLock}.
@@ -775,13 +1018,12 @@ NON-NEGOTIABLE RULES:
    - Keep her 100% identical facial features from Reference 1, while posing her NATURALLY & EFFORTLESSLY (DO NOT copy a stiff straight-on passport/mannequin stance or blank deadpan stare): relaxed contrapposto weight shift (one foot slightly forward, soft asymmetric shoulders), natural hand placement (lightly resting on hip/pocket/bag strap/skirt hem or tucking hair), ${params.scene.expressionAndGaze?.trim() ? "and express THIS scene's exact Expression & Eye Gaze below (NEVER force a generic identical smile across all Looks)" : "subtle ±5° head tilt, bright lively eyes, and a warm genuine smile"}.
    - Framing: ${params.scene.shotType}. Camera: ${params.scene.cameraMovement}.
    - CAMERA DISTANCE & FRAME SCALE LOCK: Step KOC slightly back at natural 35mm tripod distance so her full head-to-toe figure occupies ~65–68% of the vertical 9:16 frame height (generous ~18–20% clean open ${isOutdoorCustomLookbook ? "background" : "empty wall"} headroom above head, ~12–15% visible ${isOutdoorCustomLookbook ? "ground/pathway" : "floor"} margin below shoes — NEVER zoom in so closely that she fills >75% of the frame).
-   - Pose & Action: ${params.scene.actionDescription}${expressionStr}${microActionsStr}
+   - Pose & Action: ${params.scene.actionDescription}${expressionStr}${microActionsStr}${params.scene.motionPlan?.startingPose ? `\n   - Start-Frame Motion Readiness: ${params.scene.motionPlan.startingPose} (grounded feet with contact shadows, clear space for intended motion, hands matching real visible props only).` : ""}
 4. LOCK ${isOutdoorCustomLookbook ? "OUTDOOR / CUSTOM ENVIRONMENT" : "ROOM"} & LIGHTING 100%:
-   - ${
-     isOutdoorCustomLookbook
-       ? `Place Xu naturally inside the EXACT outdoor/custom environment from Reference 4 ("${resolvedOutdoorBgLabel}" — identical scenery, ground surface, camera distance, depth of field, and natural ambient daylight with grounded contact shadows; do NOT replace with indoor apartment walls or dark walnut wood flooring).`
-       : `Place Xu naturally inside the EXACT room from Reference 4 (identical walls, walnut flooring, furniture, camera distance, and directional natural daylight with grounded floor shadows).`
-   }${previousQaFixBlock}
+   - ${isOutdoorCustomLookbook
+      ? `Place Xu naturally inside the EXACT outdoor/custom environment from Reference 4 ("${resolvedOutdoorBgLabel}" — identical scenery, ground surface, camera distance, depth of field, and natural ambient daylight with grounded contact shadows; do NOT replace with indoor apartment walls or dark walnut wood flooring).`
+      : `Place Xu naturally inside the EXACT room from Reference 4 (identical walls, walnut flooring, furniture, camera distance, and directional natural daylight with grounded floor shadows).`
+    }${previousQaFixBlock}
 ${params.scene.imagePrompt}`
     : `MULTI-ANGLE FASHION CONSISTENCY PHOTOGRAPHY (9:16 vertical frame).
 
@@ -794,17 +1036,16 @@ MANDATORY POSE & FRAMING CHANGE (CRITICAL — DO NOT DUPLICATE MASTER TRY-ON):
 - This keyframe MUST show a CLEARLY DIFFERENT body pose, camera distance/framing, angle, and facial expression compared to Image 1 (Master Try-on).
 - Target Shot Type & Framing: ${params.scene.shotType}
 - Camera Angle / Movement Intent: ${params.scene.cameraMovement}
-- Scene Action & Starting Pose: ${params.scene.actionDescription}${expressionStr}${microActionsStr}
+- Scene Action & Starting Pose: ${params.scene.actionDescription}${expressionStr}${microActionsStr}${params.scene.motionPlan?.startingPose ? `\n- Start-Frame Motion Readiness: ${params.scene.motionPlan.startingPose} (grounded feet with contact shadows, clear space for opening movement).` : ""}
 
 SCENE VISUAL DIRECTION (Scene ${params.scene.sceneNumber} — ${params.scene.title}):
 ${params.scene.imagePrompt}
 
 BACKGROUND LOCK (CRITICAL — 100% ENVIRONMENT CONTINUITY):
-- ${
-    bgImage
+- ${bgImage
       ? `LOCK 100% of the exact room/location architecture from Image 1 (Master Try-on) and the FINAL Background Reference Image (${params.backgroundLabel || scenarioMeta.label}): preserve the EXACT wall color/texture, flooring material, furniture/props/decor, doorway/window layout, and natural light direction. Only shift the camera perspective/depth-of-field naturally for "${params.scene.shotType}". NEVER invent a different room, swap walls/flooring, or change the lighting mood.`
       : `LOCK 100% of the exact location, wall color, flooring, furniture/props, and natural lighting direction shown in Image 1 (Master Try-on) (${scenarioMeta.label}: ${scenarioMeta.englishEnvironmentLock}). Only shift camera perspective/depth-of-field naturally for "${params.scene.shotType}". NEVER invent a different background or alter lighting.`
-  }
+    }
 
 STRICT IDENTITY & GARMENT LOCKS:
 - KOC Identity: ${params.characterDna}
@@ -816,67 +1057,67 @@ STRICT IDENTITY & GARMENT LOCKS:
   if (isCloudflareImageConfigured()) {
     const cfRefs: CloudflareFluxReferenceImage[] = params.lookbookBodyUrl
       ? [
-          {
-            data: kocFace.data,
-            mimeType: kocFace.mimeType,
-            role: "HIGHEST PRIORITY — Fixed KOC Xu original face lock (MUST match 100% identical eyes, nose, lips, jawline, skin tone, and hair)",
-          },
-          ...(extraImgs[0]
-            ? [
-                {
-                  data: extraImgs[0].data,
-                  mimeType: extraImgs[0].mimeType,
-                  role: "Fixed KOC Xu full-body proportions reference (1m67 / 48kg slender silhouette)",
-                },
-              ]
-            : []),
-          {
-            data: productImg.data,
-            mimeType: productImg.mimeType,
-            role: "THE ONLY OUTFIT for this Look — transfer ONLY garments & accessories 100% accurately; STRICTLY DISCARD any model's face/head/hair in this photo",
-          },
-          {
-            data: masterTryOn.data,
-            mimeType: masterTryOn.mimeType,
-            role: isOutdoorCustomLookbook
-              ? `Scene Anchor / Locked outdoor or custom background ("${resolvedOutdoorBgLabel}"), ground surface, camera distance, and natural ambient lighting ONLY (ignore any person/outfit in this image)`
-              : "Room Anchor / Locked background geometry, walnut floor, camera distance, and natural lighting ONLY (ignore any person/outfit in this image)",
-          },
-        ]
+        {
+          data: kocFace.data,
+          mimeType: kocFace.mimeType,
+          role: "HIGHEST PRIORITY — Fixed KOC Xu original face lock (MUST match 100% identical eyes, nose, lips, jawline, skin tone, and hair)",
+        },
+        ...(extraImgs[0]
+          ? [
+            {
+              data: extraImgs[0].data,
+              mimeType: extraImgs[0].mimeType,
+              role: "Fixed KOC Xu full-body proportions reference (1m67 / 48kg slender silhouette)",
+            },
+          ]
+          : []),
+        {
+          data: productImg.data,
+          mimeType: productImg.mimeType,
+          role: "THE ONLY OUTFIT for this Look — transfer ONLY garments & accessories 100% accurately; STRICTLY DISCARD any model's face/head/hair in this photo",
+        },
+        {
+          data: masterTryOn.data,
+          mimeType: masterTryOn.mimeType,
+          role: isOutdoorCustomLookbook
+            ? `Scene Anchor / Locked outdoor or custom background ("${resolvedOutdoorBgLabel}"), ground surface, camera distance, and natural ambient lighting ONLY (ignore any person/outfit in this image)`
+            : "Room Anchor / Locked background geometry, walnut floor, camera distance, and natural lighting ONLY (ignore any person/outfit in this image)",
+        },
+      ]
       : [
-          {
-            data: masterTryOn.data,
-            mimeType: masterTryOn.mimeType,
-            role: "Master Try-on reference (lock person, outfit, paired styling, and room continuity — change pose & camera framing as instructed)",
-          },
-          {
-            data: kocFace.data,
-            mimeType: kocFace.mimeType,
-            role: "Fixed KOC face reference (exact facial identity)",
-          },
-          {
-            data: productImg.data,
-            mimeType: productImg.mimeType,
-            role: "Original hero product reference (exact garment pattern, stitching, cut, and color)",
-          },
-          ...(bgImage
+        {
+          data: masterTryOn.data,
+          mimeType: masterTryOn.mimeType,
+          role: "Master Try-on reference (lock person, outfit, paired styling, and room continuity — change pose & camera framing as instructed)",
+        },
+        {
+          data: kocFace.data,
+          mimeType: kocFace.mimeType,
+          role: "Fixed KOC face reference (exact facial identity)",
+        },
+        {
+          data: productImg.data,
+          mimeType: productImg.mimeType,
+          role: "Original hero product reference (exact garment pattern, stitching, cut, and color)",
+        },
+        ...(bgImage
+          ? [
+            {
+              data: bgImage.data,
+              mimeType: bgImage.mimeType,
+              role: `Locked background reference (${params.backgroundLabel || "KOC Room"})`,
+            },
+          ]
+          : extraImgs[0]
             ? [
-                {
-                  data: bgImage.data,
-                  mimeType: bgImage.mimeType,
-                  role: `Locked background reference (${params.backgroundLabel || "KOC Room"})`,
-                },
-              ]
-            : extraImgs[0]
-              ? [
-                  {
-                    data: extraImgs[0].data,
-                    mimeType: extraImgs[0].mimeType,
-                    role: "KOC side-angle / 3/4 facial & hair consistency reference",
-                  },
-                ]
-              : []),
-        ];
+              {
+                data: extraImgs[0].data,
+                mimeType: extraImgs[0].mimeType,
+                role: "KOC side-angle / 3/4 facial & hair consistency reference",
+              },
+            ]
+            : []),
+      ];
 
     try {
       const cfResult = await generateCloudflareFluxImage({
@@ -912,46 +1153,46 @@ STRICT IDENTITY & GARMENT LOCKS:
     const ai = getGenAiClient();
     const geminiParts = params.lookbookBodyUrl
       ? [
-          { text: prompt },
-          { inlineData: { data: kocFace.data, mimeType: kocFace.mimeType } },
-          ...extraImgs.map((img) => ({
-            inlineData: { data: img.data, mimeType: img.mimeType },
-          })),
-          {
-            inlineData: {
-              data: productImg.data,
-              mimeType: productImg.mimeType,
-            },
+        { text: prompt },
+        { inlineData: { data: kocFace.data, mimeType: kocFace.mimeType } },
+        ...extraImgs.map((img) => ({
+          inlineData: { data: img.data, mimeType: img.mimeType },
+        })),
+        {
+          inlineData: {
+            data: productImg.data,
+            mimeType: productImg.mimeType,
           },
-          {
-            inlineData: {
-              data: masterTryOn.data,
-              mimeType: masterTryOn.mimeType,
-            },
+        },
+        {
+          inlineData: {
+            data: masterTryOn.data,
+            mimeType: masterTryOn.mimeType,
           },
-        ]
+        },
+      ]
       : [
-          { text: prompt },
-          {
-            inlineData: {
-              data: masterTryOn.data,
-              mimeType: masterTryOn.mimeType,
-            },
+        { text: prompt },
+        {
+          inlineData: {
+            data: masterTryOn.data,
+            mimeType: masterTryOn.mimeType,
           },
-          { inlineData: { data: kocFace.data, mimeType: kocFace.mimeType } },
-          ...extraImgs.map((img) => ({
-            inlineData: { data: img.data, mimeType: img.mimeType },
-          })),
-          {
-            inlineData: {
-              data: productImg.data,
-              mimeType: productImg.mimeType,
-            },
+        },
+        { inlineData: { data: kocFace.data, mimeType: kocFace.mimeType } },
+        ...extraImgs.map((img) => ({
+          inlineData: { data: img.data, mimeType: img.mimeType },
+        })),
+        {
+          inlineData: {
+            data: productImg.data,
+            mimeType: productImg.mimeType,
           },
-          ...(bgImage
-            ? [{ inlineData: { data: bgImage.data, mimeType: bgImage.mimeType } }]
-            : []),
-        ];
+        },
+        ...(bgImage
+          ? [{ inlineData: { data: bgImage.data, mimeType: bgImage.mimeType } }]
+          : []),
+      ];
 
     const response = await ai.models.generateContent({
       model: AI_MODELS.image,

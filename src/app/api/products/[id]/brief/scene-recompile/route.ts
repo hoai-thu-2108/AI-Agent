@@ -1,11 +1,21 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { kocProfiles, products, videoBriefs } from "@/db/schema";
+import { kocProfiles, products, videoAssets, videoBriefs } from "@/db/schema";
 import { recompileScenePrompts } from "@/lib/ai/creative-director";
+import {
+  computeBriefVersion,
+  computeSceneFingerprint,
+} from "@/lib/ai/skills/human-realism-critic.skill";
+import {
+  OptimisticLockConflictError,
+  checkSceneMediaLock,
+  updateVideoBriefAtomic,
+} from "@/lib/db/optimistic-jsonb";
 import {
   DEFAULT_MAKEUP_PRESETS,
   KOC_HAIR_PRESETS,
+  filterCleanMakeupPresets,
   type VideoBriefScene,
 } from "@/types/agent";
 
@@ -26,6 +36,8 @@ export async function POST(
       briefId?: number;
       sceneNumber?: number;
       scene?: VideoBriefScene;
+      previewOnly?: boolean;
+      expectedSceneFingerprint?: string | null;
     };
 
     if (!body.briefId || !body.sceneNumber || !body.scene) {
@@ -70,21 +82,29 @@ export async function POST(
       );
     }
 
-    const availableMakeups =
-      koc.makeupPresets && koc.makeupPresets.length > 0
-        ? koc.makeupPresets
-        : DEFAULT_MAKEUP_PRESETS;
+    const cleanMakeups = filterCleanMakeupPresets(koc.makeupPresets);
+    const availableMakeups = cleanMakeups.some((m) => m.id === "bare_face")
+      ? cleanMakeups
+      : [DEFAULT_MAKEUP_PRESETS[0], ...cleanMakeups];
+    const effectiveMakeupId = body.scene.makeupPresetId ?? brief.makeupPresetId;
+    const effectiveHairId = body.scene.hairPresetId ?? brief.hairPresetId;
     const selectedMakeup =
-      availableMakeups.find((m) => m.id === brief.makeupPresetId) ??
+      availableMakeups.find((m) => m.id === effectiveMakeupId) ??
       availableMakeups[0];
     const selectedHair =
-      KOC_HAIR_PRESETS.find((h) => h.id === brief.hairPresetId) ??
+      KOC_HAIR_PRESETS.find((h) => h.id === effectiveHairId) ??
       KOC_HAIR_PRESETS[0];
+
+    const rawDuration = Number(body.scene.durationSec);
+    const preservedDuration =
+      Number.isFinite(rawDuration) && rawDuration > 0
+        ? Math.round(Math.max(1, Math.min(12, rawDuration)) * 100) / 100
+        : 8;
 
     const normalizedInputScene: VideoBriefScene = {
       ...body.scene,
       sceneNumber: body.sceneNumber,
-      durationSec: Math.max(4, Math.min(8, Math.round(Number(body.scene.durationSec) || 8))),
+      durationSec: preservedDuration,
     };
 
     const existingScenes = Array.isArray(brief.scenes) ? brief.scenes : [];
@@ -96,6 +116,49 @@ export async function POST(
         { error: `Không tìm thấy cảnh SC-0${body.sceneNumber} trong Video Brief.` },
         { status: 404 }
       );
+    }
+
+    const baseSceneFingerprint =
+      (typeof body.expectedSceneFingerprint === "string" &&
+        body.expectedSceneFingerprint.trim()) ||
+      computeSceneFingerprint(existingScenes[targetIdx]);
+
+    if (
+      body.expectedSceneFingerprint &&
+      body.expectedSceneFingerprint.trim() !==
+        computeSceneFingerprint(existingScenes[targetIdx])
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Cảnh này đã thay đổi ở tab khác trước khi biên dịch lại. Bản nháp của bạn vẫn được giữ.",
+          conflict: true,
+          latestScene: existingScenes[targetIdx],
+          latestBrief: brief,
+          latestBriefVersion: computeBriefVersion(brief),
+        },
+        { status: 409 }
+      );
+    }
+
+    if (!body.previewOnly) {
+      const [asset] = await db
+        .select()
+        .from(videoAssets)
+        .where(eq(videoAssets.briefId, brief.id))
+        .limit(1);
+      const lock = checkSceneMediaLock(asset, body.sceneNumber);
+      if (lock.locked) {
+        return NextResponse.json(
+          {
+            error: lock.reasonVi,
+            conflict: true,
+            locked: true,
+            latestBrief: brief,
+          },
+          { status: 409 }
+        );
+      }
     }
 
     const compiled = await recompileScenePrompts({
@@ -126,45 +189,139 @@ export async function POST(
       veoVideoPrompt: compiled.veoVideoPrompt,
       recommendedClipSec: compiled.recommendedClipSec,
       beatSyncCue: compiled.beatSyncCue,
+      motionPlan: compiled.motionPlan,
     };
 
-    const updatedScenes = existingScenes.map((s, idx) =>
-      idx === targetIdx ? updatedScene : s
-    );
+    if (body.previewOnly) {
+      return NextResponse.json({
+        previewOnly: true,
+        proposedScene: updatedScene,
+        baseSceneFingerprint,
+      });
+    }
 
-    const updatedTotalDurationSec = Math.max(
-      4,
-      Math.min(
-        48,
-        Math.round(
-          updatedScenes.reduce((sum, s) => sum + (Number(s.durationSec) || 8), 0)
-        )
-      )
-    );
+    // R02: Write-time media lock + per-scene CAS so concurrent edits on OTHER scenes survive
+    type RecompileAtomicDecision =
+      | { kind: "not_found" }
+      | { kind: "locked"; reasonVi: string; latestScene: VideoBriefScene }
+      | { kind: "conflict"; latestScene: VideoBriefScene }
+      | { kind: "ok" };
 
-    const updatedVoiceoverScript =
-      brief.deliveryMode === "veo_talking_head"
-        ? updatedScenes
-            .filter((s) => s.speakingMode === "veo_lip_sync" && s.voice?.trim())
-            .map((s) => s.voice!.trim())
-            .join(" ")
-        : brief.voiceoverScript;
+    const atomicSave = await updateVideoBriefAtomic<RecompileAtomicDecision>({
+      briefId: brief.id,
+      productId,
+      requireMediaUnlocked: { scope: "scene", sceneNumber: body.sceneNumber },
+      computeNext: async (latestBrief) => {
+        const latestScenes = Array.isArray(latestBrief.scenes)
+          ? latestBrief.scenes
+          : [];
+        const latestIdx = latestScenes.findIndex(
+          (s) => s.sceneNumber === body.sceneNumber
+        );
+        if (latestIdx === -1) {
+          return { skip: true, result: { kind: "not_found" } };
+        }
+        const currentTarget = latestScenes[latestIdx];
+        const [latestAsset] = await db
+          .select()
+          .from(videoAssets)
+          .where(eq(videoAssets.briefId, latestBrief.id))
+          .limit(1);
+        const lock = checkSceneMediaLock(latestAsset, body.sceneNumber!);
+        if (lock.locked) {
+          return {
+            skip: true,
+            result: {
+              kind: "locked",
+              reasonVi:
+                lock.reasonVi ||
+                "Cảnh đã khóa media — không thể ghi đè prompt vào DB.",
+              latestScene: currentTarget,
+            },
+          };
+        }
+        if (computeSceneFingerprint(currentTarget) !== baseSceneFingerprint) {
+          return {
+            skip: true,
+            result: { kind: "conflict", latestScene: currentTarget },
+          };
+        }
 
-    const [updatedBrief] = await db
-      .update(videoBriefs)
-      .set({
-        scenes: updatedScenes,
-        totalDurationSec: updatedTotalDurationSec,
-        voiceoverScript: updatedVoiceoverScript,
-      })
-      .where(eq(videoBriefs.id, brief.id))
-      .returning();
+        const updatedScenes = latestScenes.map((s, idx) =>
+          idx === latestIdx ? updatedScene : s
+        );
+        const updatedTotalDurationSec = Math.max(
+          4,
+          Math.min(
+            48,
+            Math.round(
+              updatedScenes.reduce((sum, s) => sum + (Number(s.durationSec) || 8), 0)
+            )
+          )
+        );
+        const updatedVoiceoverScript =
+          latestBrief.deliveryMode === "veo_talking_head"
+            ? updatedScenes
+                .filter((s) => s.speakingMode === "veo_lip_sync" && s.voice?.trim())
+                .map((s) => s.voice!.trim())
+                .join(" ")
+            : latestBrief.voiceoverScript;
+
+        return {
+          setValues: {
+            scenes: updatedScenes,
+            totalDurationSec: updatedTotalDurationSec,
+            voiceoverScript: updatedVoiceoverScript,
+          },
+          result: { kind: "ok" },
+        };
+      },
+    });
+
+    if (atomicSave.result?.kind === "locked") {
+      return NextResponse.json(
+        {
+          error: atomicSave.result.reasonVi,
+          conflict: true,
+          locked: true,
+          proposedScene: updatedScene,
+          latestScene: atomicSave.result.latestScene,
+          latestBrief: atomicSave.brief,
+        },
+        { status: 409 }
+      );
+    }
+
+    if (atomicSave.result?.kind === "conflict" || !atomicSave.brief) {
+      return NextResponse.json(
+        {
+          error:
+            "Cảnh này vừa thay đổi ở tab khác trong lúc AI biên dịch lại. Bản đề xuất vẫn được giữ — vui lòng kiểm tra lại.",
+          conflict: true,
+          proposedScene: updatedScene,
+          latestScene:
+            atomicSave.result?.kind === "conflict"
+              ? atomicSave.result.latestScene
+              : null,
+          latestBrief: atomicSave.brief,
+        },
+        { status: 409 }
+      );
+    }
 
     return NextResponse.json({
-      brief: updatedBrief,
+      brief: atomicSave.brief,
+      briefVersion: computeBriefVersion(atomicSave.brief),
       scene: updatedScene,
+      sceneFingerprint: computeSceneFingerprint(updatedScene),
     });
   } catch (error) {
+    if (error instanceof OptimisticLockConflictError) {
+      return NextResponse.json(
+        { error: error.message, conflict: true },
+        { status: 409 }
+      );
+    }
     const message =
       error instanceof Error
         ? error.message
