@@ -1186,6 +1186,9 @@ export function assignCampaignChoreographyPlan(params: {
   return assignments;
 }
 
+const SMILE_CUE_RE =
+  /\b(?:smil(?:e|ing|ed)|grin(?:ning)?|open-tooth|toothy|eye-smile|crescent\s+eye|beam(?:ing)?)\b/i;
+
 /**
  * Formats the pre-assigned non-repeating choreography table into a compact directive block
  * for Agent 03 (`lookbook/route.ts` and `creative-director.ts`).
@@ -1201,31 +1204,44 @@ export function formatAssignedChoreographyPromptBlock(
   let lookCounter = 0;
 
   const rows = assignments.map((a) => {
+    const openHasSmile = SMILE_CUE_RE.test(a.openingExpression.enDirective);
+    const peakHasSmile = SMILE_CUE_RE.test(a.peakExpression.enDirective);
+    // Prevent stacking two consecutive smile cues in the same short clip
+    const openingExprText =
+      openHasSmile && peakHasSmile
+        ? "calm composed gaze with relaxed neutral lips (save the brief smile for the peak action only)"
+        : a.openingExpression.enDirective;
+    const anySmile = openHasSmile || peakHasSmile;
+
     if (a.isIntro) {
       const introMotion =
         introStyle === "rack_touch"
           ? "Wearing cozy home pajamas (bare face), one hand rests lightly on the hanging garments on the A-frame rack while ONLY the free arm lifts to waist/chest height and sweeps outward with relaxed fingers presenting the outfits"
           : "Wearing cozy home pajamas (bare face), one forearm is dedicated to holding the draped outfit bundle (0 hangers, never touching hair) while ONLY the free arm bends to align with the bundle and sweeps outward to present the outfits";
-      return `- SC-0${a.sceneNumber} [INTRO — PAJAMA HOME LOOK + SINGLE-INTENT REVEAL]: ${introMotion} | Opening (${a.openingExpression.id}): ${a.openingExpression.enDirective} -> Settle (${a.peakExpression.id}): ${a.peakExpression.enDirective}.`;
+      return `- SC-0${a.sceneNumber} [INTRO — PAJAMA HOME LOOK + SINGLE-INTENT REVEAL]: ${introMotion} | Opening (${a.openingExpression.id}): ${openingExprText} -> Peak (${a.peakExpression.id}): ${a.peakExpression.enDirective}${anySmile ? " -> Release briefly back to relaxed neutral lips at settle" : ""}.`;
     }
     lookCounter += 1;
     const secStr = a.secondaryAction
       ? ` | Supporting Action (${a.secondaryAction.id}): ${a.secondaryAction.enDirective}`
       : "";
     if (isPaperDoll) {
-      return `- SC-0${a.sceneNumber}: [0.0-1.7s Opening] ${a.openingExpression.enDirective} -> [1.7-3.5s Primary Action (${a.primaryAction.id})] ${a.primaryAction.enDirective} + ${a.peakExpression.enDirective} -> [3.5-4.0s] Smooth settle back to centered X=50% axis.`;
+      const releaseClause = anySmile
+        ? "Release the brief smile naturally back to relaxed neutral lips and cheeks while settling to centered X=50% axis."
+        : "Smooth settle with relaxed neutral expression back to centered X=50% axis.";
+      return `- SC-0${a.sceneNumber}: [0.0-1.5s Opening] ${openingExprText} -> [1.5-2.8s Primary Action (${a.primaryAction.id})] ${a.primaryAction.enDirective} + ${a.peakExpression.enDirective} -> [2.8-4.0s Settle & Release] ${releaseClause}`;
     }
     if (isHaulDetail) {
       // 8s ref-41 clip preserves mandatory 3 beats: chic_stance -> turn_360_hair_flip -> step_in_detail
       const beat2Action = a.secondaryAction
         ? `${a.secondaryAction.enDirective} (${a.secondaryAction.id})`
         : "controlled 180-360° turn with natural hair movement showing back fit";
-      return `- SC-0${a.sceneNumber} [8s · 3 REAL-TIME BEATS]: [0.0-2.8s Beat 1 Stance] ${a.openingExpression.enDirective} + ${a.primaryAction.enDirective} (${a.primaryAction.id}) -> [2.8-5.6s Beat 2 Turn] ${beat2Action} -> [5.6-8.0s Beat 3 Step-In Detail & Settle] step closer into chest-to-thigh detail with ${a.peakExpression.enDirective}.`;
+      return `- SC-0${a.sceneNumber} [8s · 3 REAL-TIME BEATS]: [0.0-2.8s Beat 1 Stance] ${openingExprText} + ${a.primaryAction.enDirective} (${a.primaryAction.id}) -> [2.8-5.6s Beat 2 Turn] ${beat2Action} -> [5.6-7.0s Beat 3 Step-In Detail] step closer into chest-to-thigh detail with ${a.peakExpression.enDirective} -> [7.0-8.0s Release] soften expression back to calm relaxed lips.`;
     }
-    return `- SC-0${a.sceneNumber}: Opening (${a.openingExpression.id}): ${a.openingExpression.enDirective} -> Primary Action (${a.primaryAction.id}): ${a.primaryAction.enDirective} -> Settle (${a.peakExpression.id}): ${a.peakExpression.enDirective}${secStr}.`;
+    return `- SC-0${a.sceneNumber}: Opening (${a.openingExpression.id}): ${openingExprText} -> Primary Action (${a.primaryAction.id}): ${a.primaryAction.enDirective} -> Brief Peak (${a.peakExpression.id}): ${a.peakExpression.enDirective}${anySmile ? " -> Release smile back to relaxed neutral lips before cut" : ""}${secStr}.`;
   });
 
   return `=== ASSIGNED REAL-TIME EXPRESSION & ACTION PLAN (1 CLEAR INTENT PER SCENE) ===
-PRIORITY RULE: Every movement runs at crisp real-time 1.0x everyday human speed (NO slow-motion, NO robotic muscle scripting). Keep 1 clear physical intent per scene with motivated gaze, weight transfer before foot movement, and natural resting/settling when time remains (never overload a 4-6s clip or repeat identical sequences across consecutive scenes):
+PRIORITY RULE: Every movement runs at crisp real-time 1.0x everyday human speed (NO slow-motion, NO robotic muscle scripting). Keep 1 clear physical intent per scene with motivated gaze, weight transfer before foot movement, and natural resting/settling when time remains.
+NATURAL SMILE & RELEASE RULE: Never stack two consecutive smile cues across adjacent beats or hold a smile for most of a clip. When a scene includes a smile, keep it brief (~0.8–1.2s) tied to a single action, then explicitly release back to calm relaxed lips before the clip ends (if Frame 1 starts smiling, ease gently out of it).
 ${rows.join("\n")}`;
 }

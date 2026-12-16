@@ -1649,12 +1649,37 @@ export function LookbookStep3ImagesPanel({
                 <div className="space-y-1.5 rounded-xl border border-violet-200 bg-violet-50/70 p-2.5 text-[11px]">
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-violet-900">
-                      QA Look: {qa.overallScore}/100 ({qa.passed ? "Đạt" : "Cần sửa"})
+                      QA Tổng hợp: {qa.overallScore}/100 ({qa.passed ? "Đạt" : "Cần sửa"})
                     </span>
                     <span className="text-[10px] text-zinc-600">
-                      KOC {qa.kocIdentityMatch}% · Form {qa.silhouetteAndCutMatch}% · Màu {qa.colorAccuracy}%
+                      Face {qa.kocIdentityMatch}%
+                      {qa.bodyProportionQa ? ` · Body ${qa.bodyProportionQa.score}%` : ""}
+                      {" "}· Form {qa.silhouetteAndCutMatch}% · Màu {qa.colorAccuracy}%
                     </span>
                   </div>
+                  {qa.bodyProportionQa && (
+                    <div
+                      className={`mt-1.5 rounded-lg border px-2 py-1 text-[10px] ${
+                        qa.bodyProportionQa.passed
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                          : "border-amber-200 bg-amber-50 text-amber-900"
+                      }`}
+                    >
+                      <strong>
+                        Body QA (Chuẩn Full-Body Xu · ngưỡng &gt;95%): {qa.bodyProportionQa.score}%{" "}
+                        ({qa.bodyProportionQa.score > 95 ? "Đạt" : "Cần sửa dáng"})
+                      </strong>
+                      {qa.bodyProportionQa.measurementMethodVi && (
+                        <div>Cách đo: {qa.bodyProportionQa.measurementMethodVi}</div>
+                      )}
+                      {qa.bodyProportionQa.unevaluatedReasonVi && (
+                        <div>Phần chưa đánh giá được: {qa.bodyProportionQa.unevaluatedReasonVi}</div>
+                      )}
+                      {qa.bodyProportionQa.occludedLandmarks.length > 0 && (
+                        <div>Mốc bị che: {qa.bodyProportionQa.occludedLandmarks.join(", ")}</div>
+                      )}
+                    </div>
+                  )}
                   {qa.issues?.length > 0 && (
                     <ul className="list-disc space-y-0.5 pl-4 text-[10px] text-rose-700">
                       {qa.issues.slice(0, 3).map((iss, i) => (

@@ -144,6 +144,7 @@ export async function POST(request: Request) {
       const qaReport = await evaluateTryOnFidelity({
         tryOnImageUrl: targetUrl,
         kocFaceUrl: resolvedFaceRef.url || koc.faceImageUrl,
+        kocFullBodyUrl: koc.fullBodyImageUrl,
         faceRefHasMakeup: resolvedFaceRef.isMakeupRef,
         productImageUrls: product.imageUrls,
         productAnalysis: product.analysis,

@@ -189,6 +189,7 @@ export async function POST(request: Request) {
       const qaReport = await evaluateTryOnFidelity({
         tryOnImageUrl: targetAngleUrl,
         kocFaceUrl: isIntro ? koc.faceImageUrl : (resolvedFaceRef.url || koc.faceImageUrl),
+        kocFullBodyUrl: koc.fullBodyImageUrl,
         faceRefHasMakeup: isIntro ? false : resolvedFaceRef.isMakeupRef,
         isIntroBundle: isIntro,
         backgroundLabel: brief.backgroundLabel,

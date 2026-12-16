@@ -13,6 +13,11 @@ import {
   isUpperBodyOnlyFraming,
 } from "./skills";
 import {
+  buildCameraFramingDirective,
+  buildKocBodyProportionLockDirective,
+  extractSingleMomentExpressionForStill,
+} from "./body-proportion-lock";
+import {
   generateCloudflareFluxImage,
   isCloudflareImageConfigured,
   type CloudflareFluxReferenceImage,
@@ -138,6 +143,23 @@ const TryOnQaSchema = z.object({
   motionReadiness: MotionReadinessSchema.describe(
     "Đánh giá bổ sung độ tự nhiên và khả năng bắt đầu chuyển động video từ ảnh tĩnh (chỉ nêu bằng chứng nhìn thấy, đánh dấu occluded nếu chân/tay bị khuất)"
   ),
+  bodyProportionQa: z
+    .object({
+      score: z.number().optional().default(0),
+      measurementMethodVi: z.string().optional().default(""),
+      verifiedMeasurementsVi: z.string().optional().default(""),
+      visionEstimateNoteVi: z.string().optional().default(""),
+      unevaluatedReasonVi: z.string().optional().default(""),
+      visibleLandmarks: z.array(z.string()).optional().default([]),
+      occludedLandmarks: z.array(z.string()).optional().default([]),
+      issues: z.array(z.string()).optional().default([]),
+      fixPrompt: z.string().optional().default(""),
+    })
+    .optional()
+    .nullable()
+    .describe(
+      "Chấm điểm RIÊNG độ khớp tỷ lệ cơ thể KOC Xu (1m67/48kg) so với ảnh full-body gốc (ngưỡng đạt > 95%, chỉ chấm mốc nhìn rõ, ghi rõ mốc bị che & phần chưa đánh giá được)"
+    ),
 });
 
 const VALID_READINESS_STATUS = new Set<ImageReadinessStatus>([
@@ -644,6 +666,8 @@ ${settingRuleNum}. CONSISTENT SETTING & LIGHTING (${params.backgroundLabel || sc
 export async function evaluateTryOnFidelity(params: {
   tryOnImageUrl: string;
   kocFaceUrl: string;
+  /** Original KOC Xu full-body photo (single source of truth for body proportions QA) */
+  kocFullBodyUrl?: string | null;
   /** True when kocFaceUrl is already the selected makeup preset portrait rather than bare face */
   faceRefHasMakeup?: boolean;
   /** True when evaluating a Lookbook Intro (bare-face pajama + arm-bundle/rack + locked room/location) */
@@ -671,9 +695,12 @@ export async function evaluateTryOnFidelity(params: {
   const stylingItems = params.stylingItems ?? [];
   const hasStylingItems = stylingItems.length > 0;
 
-  const [tryOnImg, kocFace, productImg, stylingRefs] = await Promise.all([
+  const [tryOnImg, kocFace, kocFullBody, productImg, stylingRefs] = await Promise.all([
     fetchMediaAsBase64(params.tryOnImageUrl),
     fetchMediaAsBase64(params.kocFaceUrl),
+    params.kocFullBodyUrl
+      ? fetchMediaAsBase64(params.kocFullBodyUrl).catch(() => null)
+      : Promise.resolve(null),
     params.overrideProductImage
       ? Promise.resolve(params.overrideProductImage)
       : fetchMediaAsBase64(params.productImageUrls[0]),
@@ -682,20 +709,36 @@ export async function evaluateTryOnFidelity(params: {
       : fetchStylingReferenceImages(stylingItems, 3),
   ]);
 
+  const fullBodyImgNum = kocFullBody ? 4 : null;
+  const stylingStartIndex = kocFullBody ? 5 : 4;
   const stylingRefIndexById = new Map<string, number>();
   stylingRefs.forEach((ref, idx) => {
-    stylingRefIndexById.set(ref.item.id, idx + 4);
+    stylingRefIndexById.set(ref.item.id, idx + stylingStartIndex);
   });
+
+  const fullBodyImageLine = kocFullBody
+    ? `\n- Ảnh ${fullBodyImgNum}: Ảnh FULL-BODY GỐC của KOC Xu (1m67 / 48kg — CHUẨN DUY NHẤT để khóa & chấm tỷ lệ vóc dáng: đầu/thân, đầu/vai, vai, hông, eo, thân trên, cánh tay, đùi, cẳng chân, khuỷu tay, cổ tay, đầu gối, mắt cá)`
+    : "";
 
   const stylingImageLines =
     stylingRefs.length > 0
       ? `\n${stylingRefs
         .map(
           (ref, idx) =>
-            `- Ảnh ${idx + 4}: Ảnh tham chiếu đồ phối [${ref.item.slot}] ${ref.item.name} (${ref.item.englishVisualLock})`
+            `- Ảnh ${idx + stylingStartIndex}: Ảnh tham chiếu đồ phối [${ref.item.slot}] ${ref.item.name} (${ref.item.englishVisualLock})`
         )
         .join("\n")}`
       : "";
+
+  const bodyQaPromptBlock = `\n\nKIỂM ĐỊNH RIÊNG TỶ LỆ VÓC DÁNG (bodyProportionQa — TÁCH BIỆT HOÀN TOÀN VỚI kocIdentityMatch (mặt) VÀ overallScore · NGƯỠNG ĐẠT > 95%):
+- Chuẩn duy nhất: ${kocFullBody ? `Ảnh ${fullBodyImgNum} (Ảnh full-body gốc của KOC Xu 1m67/48kg)` : "Ảnh full-body gốc trong hồ sơ KOC Xu (1m67/48kg)"}.
+- Quy tắc đo bắt buộc:
+  + Nếu Ảnh 1 là toàn thân có góc & tư thế tương đương: đưa chiều cao nhân vật trong Ảnh 1 và Ảnh full-body gốc về cùng tỷ lệ chiều cao trước khi so sánh (tách biệt với % nhân vật chiếm trong khung).
+  + CHỈ chấm các mốc nhìn rõ và đối chiếu được theo tư thế/góc nhìn thực tế (đầu/thân, đầu/vai, độ rộng vai & hông, vị trí & độ thon eo, chiều dài thân trên, cánh tay, đùi, cẳng chân, vị trí khuỷu tay, cổ tay, đầu gối, mắt cá).
+  + Cho phép thu ngắn biểu kiến tự nhiên do phối cảnh khi ngồi, xoay người, bước đi hoặc co chân.
+  + Diễn giải độ phồng tóc, mũ, áo khoác rộng/váy xòe theo lớp styling bên ngoài trên cùng khung xương mảnh — không nhầm lớp quần áo rộng thành thân người mập, nhưng PHẢI trừ điểm nếu đầu to bất thường, thân/chân bị nén lùn, vai thô hoặc tỷ lệ cẳng chân/đùi ngắn bất thường.
+  + Ghi rõ vào \`visibleLandmarks\` các mốc đo được, vào \`occludedLandmarks\` các mốc bị che/cắt khung (KHÔNG đoán mốc bị che), vào \`unevaluatedReasonVi\` nếu thiếu mốc hoặc góc nhìn không đủ tương đương để đo toàn thân, vào \`visionEstimateNoteVi\` ghi rõ đây là ước lượng thị giác của Vision (phân biệt với phép đo hình học kiểm chứng được).
+  + Nếu \`score <= 95\` phải ghi lỗi cụ thể vào \`issues\` + câu lệnh sửa tiếng Anh ngắn gọn vào \`fixPrompt\` (và đưa vào \`fullFixedPrompt\` kèm KOC Full-Body Reference).`;
 
   const stylingChecklistBlock = hasStylingItems
     ? `\n\nDanh sách ĐỒ PHỐI & PHỤ KIỆN ĐI KÈM BẮT BUỘC KHỚP 100%:\n${stylingItems
@@ -708,7 +751,7 @@ export async function evaluateTryOnFidelity(params: {
       .join("\n")}`
     : "";
 
-  const totalImages = 3 + stylingRefs.length;
+  const totalImages = 3 + (kocFullBody ? 1 : 0) + stylingRefs.length;
 
   const makeupHairQaBlock =
     params.makeupPreset || params.hairPreset
@@ -792,7 +835,7 @@ Nếu overallScore < 85 hoặc có lỗi, viết "fullFixedPrompt" tiếng Anh n
 Hãy đối chiếu thật khắt khe ${totalImages} ảnh sau:
 - Ảnh 1: Ảnh KOC mặc thử (Try-on output)
 - Ảnh 2: ${params.faceRefHasMakeup ? `Ảnh chân dung KOC gốc đã trang điểm đúng tone "${params.makeupPreset?.name || ""}" (khóa cấu trúc xương mặt & độ chuẩn makeup)` : "Ảnh chân dung KOC gốc (chỉ dùng khóa cấu trúc xương mặt & đường nét gốc)"}
-- Ảnh 3: Ảnh sản phẩm chính gốc${stylingImageLines}
+- Ảnh 3: Ảnh sản phẩm chính gốc${fullBodyImageLine}${stylingImageLines}
 
 Danh sách chi tiết sản phẩm chính BẮT BUỘC PHẢI KHỚP (bao gồm cả phụ kiện tóc như kẹp tóc/nơ/hoa cài/băng đô và trang sức như nhẫn/vòng cổ/khuyên tai nếu có trong ảnh gốc):
 ${params.productAnalysis.patternAndDesignLock.map((i) => `- ${stripWardrobePositionTag(i)}`).join("\n")}${stylingChecklistBlock}${makeupHairQaBlock}
@@ -802,7 +845,7 @@ ${getQaDefectRubricSkill(params.productCategory || "clothing", hasStylingItems)}
 Hãy chấm điểm trung thực (0-100) cho độ giống KOC (kocIdentityMatch), độ khớp họa tiết/đường may (patternAndPrintMatch), phom dáng (silhouetteAndCutMatch), màu sắc (colorAccuracy)${hasStylingItems ? ", và độ khớp đồ phối & phụ kiện (stylingAndAccessoriesMatch)" : ""}.
 QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi nào ("reason" là chuỗi rỗng ""), điểm của tiêu chí đó PHẢI nằm trong khoảng 92–100 (tuyệt đối không chấm 80–88 khi không phát hiện sai lệch).
 Điền đầy đủ "criteriaDetails" gồm score, reason (tiếng Việt nếu score < 100, chuỗi rỗng nếu 100) và fixPrompt (tiếng Anh ngắn gọn để ghép thẳng vào prompt tạo lại nếu score < 100, chuỗi rỗng nếu 100 — KHÔNG ghi "Image 1/2/3").
-ĐẶC BIỆT (Cách 1 — Full Fixed Prompt): Nếu overallScore < 85 hoặc có lỗi, hãy viết "fullFixedPrompt" là một prompt tiếng Anh ĐẦY ĐỦ, hoàn chỉnh, copy dán thẳng vào Google Flow / Whisk cùng KOC Face Lock Reference + Original Outfit Reference để tạo lại từ đầu (KHÔNG dùng ảnh Try-on lỗi làm tham chiếu, KHÔNG ghi "Image 1/2/3"), khóa chặt Product Lock ("${stripWardrobePositionTag(params.productAnalysis.englishProductLockPrompt)}")${params.makeupPreset ? `, giữ nguyên Makeup "${params.makeupPreset.name}" (${params.makeupPreset.englishDirective})` : ""}${params.hairPreset ? `, giữ nguyên Kiểu tóc "${params.hairPreset.name}" (${params.hairPreset.englishDirective})` : ""} và nhấn mạnh sửa chính xác từng lỗi vừa phát hiện.${motionReadinessPromptBlock}`,
+ĐẶC BIỆT (Cách 1 — Full Fixed Prompt): Nếu overallScore < 85 hoặc có lỗi, hãy viết "fullFixedPrompt" là một prompt tiếng Anh ĐẦY ĐỦ, hoàn chỉnh, copy dán thẳng vào Google Flow / Whisk cùng KOC Face Lock Reference + Original Outfit Reference để tạo lại từ đầu (KHÔNG dùng ảnh Try-on lỗi làm tham chiếu, KHÔNG ghi "Image 1/2/3"), khóa chặt Product Lock ("${stripWardrobePositionTag(params.productAnalysis.englishProductLockPrompt)}")${params.makeupPreset ? `, giữ nguyên Makeup "${params.makeupPreset.name}" (${params.makeupPreset.englishDirective})` : ""}${params.hairPreset ? `, giữ nguyên Kiểu tóc "${params.hairPreset.name}" (${params.hairPreset.englishDirective})` : ""} và nhấn mạnh sửa chính xác từng lỗi vừa phát hiện.${bodyQaPromptBlock}${motionReadinessPromptBlock}`,
               },
               {
                 type: "image",
@@ -816,6 +859,14 @@ QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi n�
                 type: "image",
                 image: `data:${productImg.mimeType};base64,${productImg.data}`,
               },
+              ...(kocFullBody
+                ? [
+                    {
+                      type: "image" as const,
+                      image: `data:${kocFullBody.mimeType};base64,${kocFullBody.data}`,
+                    },
+                  ]
+                : []),
               ...stylingRefs.map((ref) => ({
                 type: "image" as const,
                 image: `data:${ref.media.mimeType};base64,${ref.media.data}`,
@@ -900,6 +951,50 @@ QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi n�
     plannedOpeningAction: effectiveOpeningAction,
   });
 
+  const rawBodyQa = object.bodyProportionQa;
+  const bodyProportionQa =
+    rawBodyQa && typeof rawBodyQa.score === "number" && rawBodyQa.score > 0
+      ? (() => {
+          const roundedScore = Math.max(0, Math.min(100, Math.round(rawBodyQa.score)));
+          return {
+            score: roundedScore,
+            // Strictly > 95% threshold (95% does NOT pass; >= 96% passes)
+            passed: roundedScore > 95,
+            measurementMethodVi:
+              (rawBodyQa.measurementMethodVi || "").trim() ||
+              "Đối chiếu tỷ lệ các mốc cơ thể nhìn rõ với ảnh full-body gốc KOC Xu (1m67/48kg).",
+            verifiedMeasurementsVi: (rawBodyQa.verifiedMeasurementsVi || "").trim() || null,
+            visionEstimateNoteVi:
+              (rawBodyQa.visionEstimateNoteVi || "").trim() ||
+              "Ước lượng thị giác từ Vision QA đối chiếu với ảnh full-body gốc Xu.",
+            unevaluatedReasonVi: (rawBodyQa.unevaluatedReasonVi || "").trim() || null,
+            visibleLandmarks: (rawBodyQa.visibleLandmarks ?? [])
+              .map((s) => s.trim())
+              .filter(Boolean),
+            occludedLandmarks: (rawBodyQa.occludedLandmarks ?? [])
+              .map((s) => s.trim())
+              .filter(Boolean),
+            issues: (rawBodyQa.issues ?? []).map((s) => s.trim()).filter(Boolean),
+            fixPrompt: (rawBodyQa.fixPrompt || "").trim(),
+          };
+        })()
+      : kocFullBody
+        ? {
+            score: 0,
+            passed: false,
+            measurementMethodVi: "Chưa đo được tỷ lệ vóc dáng trong lượt Vision này.",
+            verifiedMeasurementsVi: null,
+            visionEstimateNoteVi:
+              "Model Vision không trả về kết quả bodyProportionQa (có thể do fallback model nhẹ hoặc góc nhìn thiếu mốc).",
+            unevaluatedReasonVi:
+              "Thiếu dữ liệu bodyProportionQa từ Vision — cần chấm lại hoặc kiểm tra trực quan so với ảnh full-body gốc Xu.",
+            visibleLandmarks: [],
+            occludedLandmarks: [],
+            issues: [],
+            fixPrompt: "",
+          }
+        : null;
+
   return {
     overallScore: object.overallScore,
     passed: object.passed,
@@ -910,6 +1005,7 @@ QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi n�
     ...(stylingScore !== undefined
       ? { stylingAndAccessoriesMatch: stylingScore }
       : {}),
+    ...(bodyProportionQa ? { bodyProportionQa } : {}),
     criteriaDetails: normalizedDetails,
     issues: object.issues,
     verdict: object.verdict,
@@ -998,7 +1094,7 @@ NON-NEGOTIABLE RULES:
 1. LOCK KOC FACE IDENTITY, ~7.5-HEAD PROPORTIONS & REALISTIC SKIN TONE 100% (ZERO DRIFT — IDENTICAL TO REFERENCE 1 & 2):
    - The woman's face MUST be a 100% IDENTICAL, unmistakable match to Reference 1 (KOC Face Lock).
    - Preserve verbatim her EXACT eye shape, eyelid fold, eyebrow arch, nose bridge & tip, lip shape & fullness, cheekbone & jawline contour, chin, and hairline.
-   - EXACT HEAD-TO-BODY & SLENDER FIGURE LOCK (~7.5 HEAD RATIO): Keep a small delicate head proportional to her tall slender 167cm / 48kg frame (~7.5 head-to-body ratio), delicate narrow shoulders, slender arms, slim waist, and long straight legs — NEVER enlarge her head or thicken/shorten her frame under ruffled dresses.
+   - ${buildKocBodyProportionLockDirective({ context: "image" })}
    - NATURAL REALISTIC SKIN TONE & UNRETOUCHED LIMB TEXTURE LOCK (RAW IPHONE LOOK): Preserve 100% of Xu's authentic natural fair-rosy Vietnamese skin tone from Reference 1 & Reference 2 uniformly across face, neck, collarbones, arms, hands, knees, and legs — unretouched real-human skin with visible fine pores, subtle natural skin grain, authentic wrist/knuckle/kneecap/ankle contours, and true ambient daylight shading on thighs and arms (raw candid iPhone camera photo, zero beauty-app smoothing). STRICTLY FORBIDDEN: bleached/overexposed pale whitewash, waxy/porcelain/plastic/airbrushed doll skin, smooth featureless limbs, added freckles/blemishes, Douyin whitening filter, or copying the whitened skin tone of any model in Reference 3 (Outfit).
    - Character DNA (bone structure & proportions ONLY): ${params.characterDna}.${params.makeupPreset || params.hairPreset
       ? `\n   - ${params.faceRefHasMakeup ? "MAKEUP & HAIR LOCK (MATCH REFERENCE 1 MAKEUP + APPLY REQUIRED HAIRSTYLE)" : "REQUIRED MAKEUP & HAIR OVERRIDE (SUPERSEDES ANY BARE-FACE / NO-MAKEUP LOOK IN REFERENCE 1 OR CHARACTER DNA)"}:${params.makeupPreset
@@ -1017,8 +1113,13 @@ NON-NEGOTIABLE RULES:
 3. NATURAL CANDID POSE & LIVELY EXPRESSION (ANTI-STIFFNESS):
    - Keep her 100% identical facial features from Reference 1, while posing her NATURALLY & EFFORTLESSLY (DO NOT copy a stiff straight-on passport/mannequin stance or blank deadpan stare): relaxed contrapposto weight shift (one foot slightly forward, soft asymmetric shoulders), natural hand placement (lightly resting on hip/pocket/bag strap/skirt hem or tucking hair), ${params.scene.expressionAndGaze?.trim() ? "and express THIS scene's exact Expression & Eye Gaze below (NEVER force a generic identical smile across all Looks)" : "subtle ±5° head tilt, bright lively eyes, and a warm genuine smile"}.
    - Framing: ${params.scene.shotType}. Camera: ${params.scene.cameraMovement}.
-   - CAMERA DISTANCE & FRAME SCALE LOCK: Step KOC slightly back at natural 35mm tripod distance so her full head-to-toe figure occupies ~65–68% of the vertical 9:16 frame height (generous ~18–20% clean open ${isOutdoorCustomLookbook ? "background" : "empty wall"} headroom above head, ~12–15% visible ${isOutdoorCustomLookbook ? "ground/pathway" : "floor"} margin below shoes — NEVER zoom in so closely that she fills >75% of the frame).
-   - Pose & Action: ${params.scene.actionDescription}${expressionStr}${microActionsStr}${params.scene.motionPlan?.startingPose ? `\n   - Start-Frame Motion Readiness: ${params.scene.motionPlan.startingPose} (grounded feet with contact shadows, clear space for intended motion, hands matching real visible props only).` : ""}
+   - ${buildCameraFramingDirective({
+     isOutdoorCustom: isOutdoorCustomLookbook,
+     shotType: params.scene.shotType,
+     cameraMovement: params.scene.cameraMovement,
+     resolvedBg: resolvedOutdoorBgLabel,
+   })}
+   - Pose & Action: ${params.scene.actionDescription}${params.scene.expressionAndGaze ? `\n   - Expression (Single Capture Moment): ${extractSingleMomentExpressionForStill(params.scene.expressionAndGaze)}` : ""}${microActionsStr}${params.scene.motionPlan?.startingPose ? `\n   - Start-Frame Motion Readiness: ${params.scene.motionPlan.startingPose} (grounded feet with contact shadows, clear space for intended motion, hands matching real visible props only).` : ""}
 4. LOCK ${isOutdoorCustomLookbook ? "OUTDOOR / CUSTOM ENVIRONMENT" : "ROOM"} & LIGHTING 100%:
    - ${isOutdoorCustomLookbook
       ? `Place Xu naturally inside the EXACT outdoor/custom environment from Reference 4 ("${resolvedOutdoorBgLabel}" — identical scenery, ground surface, camera distance, depth of field, and natural ambient daylight with grounded contact shadows; do NOT replace with indoor apartment walls or dark walnut wood flooring).`

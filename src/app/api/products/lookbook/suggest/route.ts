@@ -100,7 +100,7 @@ Hãy đề xuất nhanh:
 3. "customHookHint": 1 câu ý tưởng Hook TikTok 3 giây tự nhiên kiểu Gen-Z Hà Nội ${mainIdea ? "bám sát ý tưởng chủ đạo ở trên " : ""}(KHÔNG dùng "siêu phẩm", "xin chào mọi người", "không thể bỏ qua"; luôn tôn dáng ${heightText} / ${weightKg}kg).
 4. "reasonVi": 1 câu ngắn giải thích lý do chọn kiểu Hook này.`,
         }),
-      { label: "Lookbook-SuggestMeta", perModelTimeoutMs: 18_000 }
+      { label: "Lookbook-SuggestMeta", perModelTimeoutMs: 12_000, totalBudgetMs: 24_000 }
     );
 
     return NextResponse.json({

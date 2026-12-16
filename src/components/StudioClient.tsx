@@ -2551,12 +2551,20 @@ export function StudioClient({ productId }: { productId: number }) {
             const res = await fetch(`/api/products/${product.id}/analyze`, {
               method: "PATCH",
               headers: { "Content-Type": "application/json" },
+              signal: AbortSignal.timeout(25_000),
               body: JSON.stringify({ stylingItems: nextItems }),
             });
-            const json = (await res.json().catch(() => ({}))) as {
-              product?: Product;
-              error?: string;
-            };
+            const raw = await res.text();
+            let json: { product?: Product; error?: string } = {};
+            try {
+              json = JSON.parse(raw);
+            } catch {
+              throw new Error(
+                res.status === 504 || res.status === 502 || res.status === 503
+                  ? `Quá thời gian lưu danh sách Set Lookbook trên server (HTTP ${res.status}) — vui lòng thử lại.`
+                  : `Lưu danh sách Set Lookbook lỗi phản hồi (HTTP ${res.status}).`
+              );
+            }
             if (!res.ok || !json.product) {
               throw new Error(json.error || "Lưu danh sách Set Lookbook thất bại.");
             }
@@ -3445,6 +3453,7 @@ export function StudioClient({ productId }: { productId: number }) {
                   const res = await fetch("/api/products/lookbook", {
                     method: "PATCH",
                     headers: { "Content-Type": "application/json" },
+                    signal: AbortSignal.timeout(55_000),
                     body: JSON.stringify({
                       productId: product.id,
                       briefId: activeBrief.id,
@@ -3463,7 +3472,9 @@ export function StudioClient({ productId }: { productId: number }) {
                     j = JSON.parse(raw);
                   } catch {
                     throw new Error(
-                      `Sinh lại Storyboard lỗi phản hồi (HTTP ${res.status}).`
+                      res.status === 504 || res.status === 502 || res.status === 503
+                        ? `Quá thời gian xử lý trên server khi sinh lại Storyboard (HTTP ${res.status}) — dữ liệu cũ được giữ nguyên, vui lòng bấm thử lại.`
+                        : `Sinh lại Storyboard lỗi phản hồi (HTTP ${res.status}).`
                     );
                   }
                   if (!res.ok || !j.brief) {

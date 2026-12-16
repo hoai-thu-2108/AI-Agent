@@ -658,14 +658,38 @@ export interface ImageMotionReadinessReport {
   suggestedMotionAdjustmentVi?: string | null;
 }
 
+export interface BodyProportionQaReport {
+  /** 0–100 score strictly for measurable visible body proportion match against Xu's original Full-Body photo */
+  score: number;
+  /** Target strictly > 95% on measurable body ratios (95% is NOT passing; >= 96% passes) */
+  passed: boolean;
+  /** How comparison was performed (e.g. height-normalized full-body vs visible segments only for seated/cropped poses) */
+  measurementMethodVi: string;
+  /** Clearly separates verified measurements vs Vision estimates */
+  verifiedMeasurementsVi?: string | null;
+  visionEstimateNoteVi?: string | null;
+  /** Explicit note when key landmarks are occluded or pose/angle is non-comparable */
+  unevaluatedReasonVi?: string | null;
+  /** Landmarks clearly visible and measured in this frame (e.g. head-to-body, shoulder-to-head, waist, thighs, calves, knees, ankles) */
+  visibleLandmarks: string[];
+  /** Landmarks occluded by pose, clothing, or framing (NOT guessed or penalized) */
+  occludedLandmarks: string[];
+  /** Specific proportion deviations detected (empty when passed cleanly) */
+  issues: string[];
+  /** Concise English correction directive for regeneration */
+  fixPrompt: string;
+}
+
 export interface TryOnQaReport {
   overallScore: number; // 0-100
   passed: boolean;
-  kocIdentityMatch: number; // 0-100
+  kocIdentityMatch: number; // 0-100 (face identity only — reported separately from bodyProportionQa)
   patternAndPrintMatch: number; // 0-100
   silhouetteAndCutMatch: number; // 0-100
   colorAccuracy: number; // 0-100
   stylingAndAccessoriesMatch?: number; // 0-100
+  /** Dedicated Body Proportion QA vs Xu's original Full-Body reference photo (target > 95% on measurable ratios) */
+  bodyProportionQa?: BodyProportionQaReport | null;
   criteriaDetails?: TryOnQaCriteriaDetails;
   issues: string[];
   verdict: string;

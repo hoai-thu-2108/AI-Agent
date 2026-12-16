@@ -1,3 +1,8 @@
+import {
+  buildCameraFramingDirective,
+  buildKocBodyProportionLockDirective,
+  extractSingleMomentExpressionForStill,
+} from "@/lib/ai/body-proportion-lock";
 import { buildIntroBundlePromptDirective } from "@/lib/lookbook-blueprints";
 import {
   DEFAULT_MAKEUP_PRESETS,
@@ -73,9 +78,23 @@ export function buildConciseQaFixDirectives(
       // Sanitize any accidental QA-internal "Image 1/2/3" references to index-neutral role labels
       const cleaned = rawDirective
         .replace(/\bImage\s*2\b/gi, "KOC Face Lock Reference")
-        .replace(/\bImage\s*3\b/gi, "Original Outfit Reference");
+        .replace(/\bImage\s*3\b/gi, "Original Outfit Reference")
+        .replace(/\bImage\s*4\b/gi, "KOC Full-Body Reference");
       lines.push(`- [${label} · ${item.score}%] ${cleaned}`);
     }
+  }
+  const bodyQa = qaReport.bodyProportionQa;
+  // Strictly > 95% threshold: score <= 95 triggers body proportion repair
+  if (bodyQa && bodyQa.score <= 95) {
+    const bodyFix =
+      bodyQa.fixPrompt?.trim() ||
+      bodyQa.issues.join("; ").trim() ||
+      "Restore Xu's exact 1m67/48kg head-to-body, shoulder, waist, torso, and leg proportions from KOC Full-Body Reference.";
+    lines.push(
+      `- [Body Proportions · ${bodyQa.score}% (target >95%)] ${bodyFix
+        .replace(/\bImage\s*4\b/gi, "KOC Full-Body Reference")
+        .replace(/\bImage\s*2\b/gi, "KOC Face Lock Reference")}`
+    );
   }
   if (lines.length === 0 && qaReport.issues?.length) {
     for (const iss of qaReport.issues) {
@@ -200,29 +219,29 @@ export function buildLookbookFlowImagePrompt(
 
   const refChecklist = isIntro
     ? [
-        `1. KOC Face Lock photo (${resolvedName} front portrait${faceRef.isMakeupRef ? ` — "${faceRef.label}" makeup ref` : " — bare face"})`,
-        `2. KOC Full-Body photo (${heightCm}cm / ${weightKg}kg)`,
+        `1. KOC Face Lock photo (${resolvedName} front portrait — LOCKS 100% FACIAL IDENTITY${faceRef.isMakeupRef ? ` & "${faceRef.label}" makeup tone` : ""})`,
+        `2. KOC Full-Body photo (${heightCm}cm / ${weightKg}kg — LOCKS 100% BODY PROPORTIONS: head-to-body, shoulders, waist, hip, torso, arms, legs & joint positions)`,
         roomAnchorUrl
           ? isOutdoorCustom
-            ? `3. Look 1 Scene Anchor photo (LOCKS 100% identical outdoor/custom environment, ground surface, natural ambient lighting & camera distance)`
-            : `3. Look 1 Room Anchor photo (LOCKS 100% identical room lighting, walls, walnut floor & camera distance)`
+            ? `3. Look 1 Scene Anchor photo (LOCKS outdoor/custom environment, ground surface, natural ambient lighting & camera axis)`
+            : `3. Look 1 Room Anchor photo (LOCKS room lighting, walls, walnut floor & camera axis)`
           : isOutdoorCustom
-            ? `3. Outdoor / Custom Background photo ("${resolvedBg}")`
-            : `3. Fixed Room Background photo ("${resolvedBg}")`,
+            ? `3. Outdoor / Custom Background photo ("${resolvedBg}" — LOCKS environment & ambient daylight)`
+            : `3. Fixed Room Background photo ("${resolvedBg}" — LOCKS room architecture & daylight)`,
       ]
     : [
-        `1. KOC Face Lock photo (${resolvedName} front portrait${faceRef.isMakeupRef ? ` — ALREADY wearing "${faceRef.label}" makeup; lock BOTH exact facial structure & makeup tone` : " — 100% facial identity lock"})`,
-        `2. KOC Full-Body photo (${heightCm}cm / ${weightKg}kg proportions)`,
+        `1. KOC Face Lock photo (${resolvedName} front portrait — LOCKS 100% FACIAL IDENTITY${faceRef.isMakeupRef ? ` & "${faceRef.label}" makeup tone` : ""})`,
+        `2. KOC Full-Body photo (${heightCm}cm / ${weightKg}kg — LOCKS 100% BODY PROPORTIONS: head-to-body, head-to-shoulder, waist, hip, torso, arms, thighs, calves & elbow/wrist/knee/ankle alignment)`,
         !isLook1 && roomAnchorUrl
           ? isDynamicOutdoorAngle
             ? `3. Look 1 Scene Anchor photo (LOCKS SAME outdoor location, sky color, scenery & ambient daylight — shift camera angle/perspective naturally by 15–25° for "${scene.shotType}")`
             : isOutdoorCustom
-              ? `3. Look 1 Scene Anchor photo (LOCKS 100% identical outdoor/custom environment, camera distance, ground line & ambient daylight)`
-              : `3. Look 1 Room Anchor photo (LOCKS 100% identical room architecture, camera distance, floor line & daylight)`
+              ? `3. Look 1 Scene Anchor photo (LOCKS outdoor/custom environment, ground line & ambient daylight)`
+              : `3. Look 1 Room Anchor photo (LOCKS room architecture, floor line & daylight)`
           : isOutdoorCustom
-            ? `3. Outdoor / Custom Background photo ("${resolvedBg}")`
-            : `3. Fixed Room Background photo ("${resolvedBg}")`,
-        `4. Approved cropped outfit photo for ONLY this Look ("${assignedItem?.name || scene.title}")`,
+            ? `3. Outdoor / Custom Background photo ("${resolvedBg}" — LOCKS environment & ambient daylight)`
+            : `3. Fixed Room Background photo ("${resolvedBg}" — LOCKS room architecture & daylight)`,
+        `4. Approved cropped outfit photo for ONLY this Look ("${assignedItem?.name || scene.title}" — LOCKS ONLY garments, footwear, bags & accessories; discard any model face/body)`,
       ];
 
   const introBlock = isIntro
@@ -247,7 +266,7 @@ export function buildLookbookFlowImagePrompt(
     ``,
     `=== NON-NEGOTIABLE 100% EXACT KOC FACE IDENTITY, PROPORTIONS, SKIN, HAIR, MAKEUP & NAILS LOCK (HIGHEST PRIORITY) ===`,
     `- EXACT FACE LOCK (ZERO DRIFT — ANTI-DOUYIN / ANTI-DOLL FACE): The woman in the output MUST be a 100% IDENTICAL, unmistakable match to Reference 1 (KOC Face Lock) and Reference 2 (${heightCm}cm / ${weightKg}kg). Preserve verbatim her EXACT natural almond eye shape (do NOT enlarge into round doll/anime/Douyin eyes), eyelid fold, eyebrow arch, natural nose bridge & soft tip, lip shape & fullness, softer natural jawline & chin (do NOT sharpen into an artificial pointy V-line chin), and hairline. Even when wearing a hat or standing at a full-body outdoor distance, keep her face 100% faithful to Reference 1 (never let hat brim shadows or Reference 4's model face alter her features).`,
-    `- EXACT HEAD-TO-BODY & TALL SLENDER 1m67/48kg PROPORTION LOCK (~7.5–8 HEAD RATIO): Render her with unmistakable tall, lean fashion-model proportions matching ${heightCm}cm / ${weightKg}kg: a SMALL, delicate head (~12% of total standing height, ~7.5–8 head-to-body ratio — NEVER oversized/bobblehead even when wearing a wide-brim hat or copying from the close-up face reference), narrow delicate shoulders, slender arms, slim cinched waist, and LONG, lean, straight legs accounting for ~52–54% of total body height. Shoot from a flattering chest/waist-to-eye-level 35mm–50mm perspective (NEVER high-angle top-down camera that enlarges the head and shortens the legs, and NEVER thicken or shorten her legs under boots, skirts, or ruffled/tiered outfits).`,
+    `- ${buildKocBodyProportionLockDirective({ heightCm, weightKg, context: "image" })}`,
     `- NATURAL REALISTIC SKIN TONE & UNRETOUCHED LIMB TEXTURE LOCK (RAW IPHONE LOOK): Preserve 100% of Xu's authentic natural fair-rosy Vietnamese skin tone from Reference 1 & Reference 2 UNIFORMLY matched across face, neck, collarbones, arms, hands, knees, and legs. Render unretouched real-human skin with visible fine pores, subtle natural skin grain, authentic wrist/knuckle/kneecap/ankle contours, and true ${isOutdoorCustom ? "natural outdoor ambient" : "room"} shading on thighs and arms (looks like a raw candid iPhone camera photo with zero beauty app). STRICTLY FORBIDDEN: bleached/overexposed pale whitewash, waxy/porcelain/plastic/airbrushed doll skin, smooth featureless legs or arms, added freckles/blemishes, Douyin whitening/smoothing filter, or copying the overly whitened skin tone of any model in Reference 4 (Outfit photo).`,
     `- STRICTLY FORBIDDEN (ZERO FACE-BLENDING OR ANCHOR FACE COPY): Do NOT generate a generic AI Vietnamese/Douyin face, do NOT alter or beauty-filter her facial bone structure, and STRICTLY IGNORE & DISCARD the head, face, identity, hairstyle, skin tone, and body of any model shown in Reference 4 (Outfit photo)${!isLook1 && roomAnchorUrl ? " AND strictly IGNORE the small full-body face in Reference 3 (Look 1 Anchor) — Reference 3 locks ONLY the environment & lighting; ALWAYS draw 100% of Xu's facial features directly from Reference 1 (close-up Face Lock) to prevent multi-generation face drift" : " or Reference 3 (Background Anchor)"}. Transfer ONLY the garments, footwear, bags, hats, AND every visible hair accessory (hair clips, bows, floral pins, headbands) & jewelry (rings, necklaces, earrings, bracelets) from Reference 4 onto Xu's exact face, hairstyle & tall slender body from Reference 1 & 2.`,
     characterDna
@@ -269,20 +288,21 @@ export function buildLookbookFlowImagePrompt(
     ``,
     `=== FRAMING, CAMERA DISTANCE, POSE & ${isOutdoorCustom ? "SCENE ANCHOR" : "ROOM ANCHOR"} LOCK ===`,
     `- Shot / Framing: ${scene.shotType} (${scene.framingEnum || "full_body_centered"})${isDynamicOutdoorAngle && scene.cameraMovement ? ` · Camera Move Intent: ${scene.cameraMovement}` : ""}`,
-    isIntro && scene.framingEnum === "medium_closeup_intro"
-      ? `- CAMERA DISTANCE & FRAME SCALE LOCK (CRITICAL — DO NOT ZOOM TOO CLOSE): Place KOC at a relaxed natural 35mm medium/3-4 tripod distance leaving generous ~18–20% clean open ${isOutdoorCustom ? "background" : "empty wall"} headroom above her head and comfortable breathing room on both sides — NEVER crop or zoom tightly onto her face.`
-      : isDynamicOutdoorAngle
-        ? `- OUTDOOR TRAVEL VLOG CAMERA ANGLE & FRAME SCALE LOCK: Compose this Look using its assigned angle ("${scene.shotType}" / "${scene.cameraMovement}") within the SAME outdoor location ("${resolvedBg}"). Step KOC far enough back so her full head-to-toe figure (including any hat and boots) occupies ~52–60% of the vertical 9:16 frame height with generous open sky/scenery headroom and visible ground margin — even on a subtle high-angle or 3/4 side shot, keep her head small (~12% height) and her 167cm legs long and proportional.`
-        : isOutdoorCustom
-          ? `- OUTDOOR CAMERA DISTANCE & WIDE-MEDIUM FRAME SCALE LOCK (CRITICAL — STEP FURTHER BACK, DO NOT FILL FRAME): Place KOC clearly further back from the camera in a breathable outdoor editorial wide-medium 35mm–50mm shot (slight chest/waist-level perspective to elongate legs naturally) so her full head-to-toe figure (including any hat and boots) occupies ONLY ~52–58% of the vertical 9:16 frame height, leaving expansive ~24–28% open sky/scenery headroom above her head and ~16–20% visible ground/meadow/pathway below her shoes — NEVER place her too large or too close (>65% frame height) so the outdoor landscape breathes and her tall slender ${heightCm}cm / ${weightKg}kg silhouette reads effortlessly.`
-          : `- CAMERA DISTANCE & FRAME SCALE LOCK (CRITICAL — DO NOT ZOOM TOO CLOSE): Place KOC slightly stepped back at a natural 35mm eye-level tripod distance so her full head-to-toe figure occupies ~65–68% of the vertical 9:16 frame height, leaving generous ~18–20% clean empty wall headroom above her head and ~12–15% visible floor margin below her shoes — NEVER crop/zoom so tightly that her shoes touch the bottom edge or her body fills >75% of frame height.`,
+    `- ${buildCameraFramingDirective({
+      isOutdoorCustom,
+      isDynamicOutdoorAngle,
+      isIntroCloseup: isIntro && scene.framingEnum === "medium_closeup_intro",
+      shotType: scene.shotType,
+      cameraMovement: scene.cameraMovement,
+      resolvedBg,
+      heightCm,
+      weightKg,
+    })}`,
     `- Action & Pose: ${scene.actionDescription}`,
     scene.motionPlan?.startingPose
       ? `- Start-Frame Motion Readiness: ${scene.motionPlan.startingPose}${scene.motionPlan.gazeTarget ? `; gaze: ${scene.motionPlan.gazeTarget}` : ""} (clear weight-bearing foot with grounded contact shadows, natural framing space for opening motion, hands holding only visible props).`
       : null,
-    scene.expressionAndGaze
-      ? `- Expression & Eye Gaze: ${scene.expressionAndGaze}`
-      : `- Expression & Eye Gaze: Bright lively eyes, warm relaxed closed-lip smile, gentle natural ±5° head tilt (NEVER blank deadpan expression).`,
+    `- Expression & Eye Gaze (Single Capture Moment): ${extractSingleMomentExpressionForStill(scene.expressionAndGaze)}`,
     !isIntro
       ? `- ANTI-STIFFNESS & NATURAL CANDID POSE (CRITICAL — DO NOT CLONE PASSPORT/MANNEQUIN STANCE): Keep Xu's exact facial identity and centered ${isOutdoorCustom ? "standing spot" : "floor spot"}, but DO NOT copy a stiff straight-on standing pose or blank neutral face. Pose her NATURALLY like a real candid fashion KOC: relaxed contrapposto weight shift (one foot slightly forward, soft shoulder line), natural asymmetric hand placement (one hand lightly resting on hip/pocket/bag strap/skirt hem or gently tucking hair), ${scene.expressionAndGaze?.trim() ? "and express THIS scene's exact Expression & Eye Gaze above (NEVER force a generic identical smile across all Looks)" : "bright lively eyes, and a warm effortless smile"}.${isLook1 ? ` Look 1 ${isOutdoorCustom ? "Scene Anchor locks ONLY the outdoor/custom environment" : "Room Anchor locks ONLY the room architecture"}, camera tripod distance & lighting — NEVER a stiff frozen body.` : ""}`
       : null,
