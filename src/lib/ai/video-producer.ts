@@ -1,13 +1,13 @@
-import { generateObject } from "ai";
+import { zodSchema } from "ai";
 import { z } from "zod";
 import {
   AI_MODELS,
-  buildAiSdkGoogleOptions,
+  buildGenAiThinkingConfig,
   getGenAiClient,
   getGeminiApiKey,
   getRecommendedMaxOutputTokens,
   runCloudflareStructuredObject,
-  runWithModelFallback,
+  runWithKeyAndModelFallback,
 } from "./clients";
 import {
   getQaDefectRubricSkill,
@@ -800,41 +800,59 @@ QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi n�
     ...stylingRefs.map((ref) => ({ mimeType: ref.media.mimeType, base64: ref.media.data })),
   ];
 
-  const { object } = await runWithModelFallback(
+  const { $schema: _omitSchema, ...qaResponseJsonSchema } =
+    zodSchema(TryOnQaSchema).jsonSchema as Record<string, unknown>;
+
+  const { object } = await runWithKeyAndModelFallback(
+    "primary",
     "gemini-3-flash-preview",
-    (modelId, signal, googleProvider) =>
-      generateObject({
-        model: googleProvider(modelId),
-        maxRetries: 0,
-        maxTokens: getRecommendedMaxOutputTokens("deep"),
-        // Disable extra thinking tokens on 4-image Vision QA (`thinkingBudget: 0` for
-        // gemini-3-flash-preview) so structured JSON finishes well within the 24s window
-        // while keeping full Deep Strict model quality (no Flash Lite fallback).
-        providerOptions: buildAiSdkGoogleOptions(modelId, "vision_fast"),
-        abortSignal: signal,
-        schema: TryOnQaSchema,
-        messages: [
+    async (client, modelId, signal) => {
+      const response = await client.models.generateContent({
+        model: modelId,
+        contents: [
           {
             role: "user",
-            content: [
-              {
-                type: "text",
-                text: qaPromptText,
-              },
+            parts: [
+              { text: qaPromptText },
               ...qaImagesForCf.map((img) => ({
-                type: "image" as const,
-                image: `data:${img.mimeType};base64,${img.base64}`,
+                inlineData: {
+                  mimeType: img.mimeType,
+                  data: img.base64,
+                },
               })),
             ],
           },
         ],
-      }),
+        config: {
+          abortSignal: signal,
+          responseMimeType: "application/json",
+          responseJsonSchema: qaResponseJsonSchema,
+          maxOutputTokens: getRecommendedMaxOutputTokens("deep"),
+          // Use @google/genai directly so gemini-3.6-flash / 3.8-flash / 4-hydrogen
+          // receive `thinkingLevel: LOW` (unsupported by @ai-sdk/google v1.2, which left
+          // them on uncapped HIGH thinking and caused 18–24s timeouts on 4-image Vision QA),
+          // and gemini-3-flash-preview receives `thinkingBudget: 0`.
+          thinkingConfig: buildGenAiThinkingConfig(modelId, "vision_fast"),
+        },
+      });
+
+      const rawText = (response.text || "")
+        .replace(/^```json\s*/i, "")
+        .replace(/```\s*$/, "")
+        .trim();
+      if (!rawText) {
+        throw new Error(`[Agent04b-VisionQA] ${modelId} returned empty JSON.`);
+      }
+      const parsed = JSON.parse(rawText);
+      const validated = TryOnQaSchema.parse(parsed);
+      return { object: validated };
+    },
     {
       label: "Agent04b-VisionQA",
       agentId: "image_qa",
       tier: "deep",
       fallbacks: ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-4-hydrogen"],
-      perModelTimeoutMs: 24_000,
+      perModelTimeoutMs: 20_000,
       totalBudgetMs: 45_000,
       modalities: ["text", "image"],
       imageCount: qaImagesForCf.length,
