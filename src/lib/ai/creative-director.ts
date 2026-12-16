@@ -324,7 +324,7 @@ export async function generateStructuredVideoBrief(params: {
           : `- Phân bổ xen kẽ Talking-Head & B-roll chuẩn ref-05/30/36/37 cho đúng ${effectiveSceneCount} cảnh:\n  * Cảnh 1: \`speakingMode: "veo_lip_sync"\` (Trung-cận chest-up, 8s, nói 18–24 từ Hook).\n  * Các cảnh giữa (SC-02..SC-0${effectiveSceneCount - 1}): Ưu tiên \`speakingMode: "silent_broll"\` (Toàn thân xoay dáng / Ngồi tương tác / Cận chất vải / Self-zoom, đặt \`voice: ""\`), chỉ dùng thêm tối đa 1 cảnh \`veo_lip_sync\` trung-cận nếu ${effectiveSceneCount} >= 4.\n  * Cảnh cuối (SC-0${effectiveSceneCount}): \`speakingMode: "veo_lip_sync"\` (Trung-cận chest-up, 8s, nói 18–24 từ chốt anti-hype + CTA mềm, 0.8s cuối khép môi cười).`
       : `- Chia đúng **${effectiveSceneCount} cảnh** dọc 9:16 (thời lượng từng cảnh khớp 4s hoặc 8s theo bảng 3C, tổng ~${targetDurationSec}s), TẤT CẢ đều đặt \`speakingMode: "silent_broll"\`, đa dạng tư thế & cỡ cảnh trong cùng 1 không gian (KHÔNG lặp 2 cảnh đứng thẳng liên tiếp).`;
 
-  const perModelTimeoutMs = effectiveSceneCount >= 5 ? 28_000 : 22_000;
+  const perModelTimeoutMs = effectiveSceneCount >= 4 ? 24_000 : 20_000;
 
   const reviewOutfitText = [
     params.productName,

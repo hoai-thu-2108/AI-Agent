@@ -630,7 +630,6 @@ export async function POST(request: Request) {
         })
       : "";
 
-    const actingDirective = getActingModeVeoDirective(actingMode, templateId);
     const choreographyPlan = assignCampaignChoreographyPlan({
       templateId,
       deliveryMode: "visual_music_only",
@@ -686,7 +685,7 @@ ${setsManifest}
 ${bp.templateCloneDirective}
 
 === ACTING & EXPRESSION DIRECTIVE ===
-${actingDirective}
+${actingMode === "template_clone" ? `Follow ${bp.blueprintVersion} (${bp.creatorHandle}) cadence & posture faithfully while keeping flexible fingers and subtle per-scene variation below.` : getActingModeVeoDirective(actingMode, templateId, { compactForScene: true })}
 ${choreographyPlanBlock ? `\n${choreographyPlanBlock}\n` : ""}
 
 ${introDirective ? `=== INTRO SCENE SC-01 DIRECTIVE (BARE FACE + ZERO FLOATING HANGERS) ===\n${introDirective}\n` : ""}
@@ -720,7 +719,7 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
       {
         label: "Agent03-LookbookMultiSet",
         agentId: "lookbook_storyboard",
-        perModelTimeoutMs: 18_000,
+        perModelTimeoutMs: 24_000,
         totalBudgetMs: 45_000,
         modalities: ["text"],
         cloudflareFallback: (cfModelId, signal) =>
@@ -1081,7 +1080,6 @@ export async function PATCH(request: Request) {
     const introDirective = includeIntroBundle
       ? buildIntroBundlePromptDirective({ introStyle, setCount: stylingSets.length, colorSummary })
       : "";
-    const actingDirective = getActingModeVeoDirective(actingMode, mergedTemplateId);
     const patchChoreographyPlan = assignCampaignChoreographyPlan({
       templateId: mergedTemplateId,
       deliveryMode: "visual_music_only",
@@ -1131,7 +1129,7 @@ ${setsManifest}
 - Blueprint:
 ${bp.templateCloneDirective}
 - Acting Mode:
-${actingDirective}
+${actingMode === "template_clone" ? `Follow ${bp.blueprintVersion} (${bp.creatorHandle}) cadence faithfully with subtle per-scene variation below.` : getActingModeVeoDirective(actingMode, mergedTemplateId, { compactForScene: true })}
 ${patchChoreographyBlock ? `\n${patchChoreographyBlock}\n` : ""}${introDirective ? `- Intro SC-01:\n${introDirective}` : ""}
 - Hook Theme: ${HOOK_THEME_DIRECTIVES[hookTheme]}
 ${patchMainIdea ? `- User Main Concept / Core Theme (align hook, concept & Look onScreenText): "${patchMainIdea}"` : ""}
@@ -1154,7 +1152,7 @@ ${prevCfg?.customHookHint ? `- Custom Hook Hint: "${prevCfg.customHookHint}"` : 
       {
         label: "Agent03-LookbookRegenerate",
         agentId: "lookbook_storyboard",
-        perModelTimeoutMs: 18_000,
+        perModelTimeoutMs: 24_000,
         totalBudgetMs: 45_000,
         modalities: ["text"],
         cloudflareFallback: (cfModelId, signal) =>

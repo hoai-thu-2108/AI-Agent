@@ -434,9 +434,15 @@ async function executeHybridRouting<T>(params: {
     for (let mIdx = 0; mIdx < models.length; mIdx++) {
       const modelId = models[mIdx];
       const spec = getModelSpec(modelId);
+      // Long storyboard JSON generation (`lookbook_storyboard`, `creative_director`) allows up to 24s/model
+      // when total 45s budget & trailing Cloudflare headroom allow; all other agents stay capped at 18s.
+      const perModelCapMs =
+        policy.agentId === "lookbook_storyboard" || policy.agentId === "creative_director"
+          ? 24_000
+          : 18_000;
       const defaultPerModelTimeout = Math.min(
         opts?.perModelTimeoutMs ?? spec?.defaultTimeoutMs ?? 18_000,
-        18_000
+        perModelCapMs
       );
       const failedProjectsThisModel = new Set<string>();
 
