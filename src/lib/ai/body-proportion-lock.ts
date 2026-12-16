@@ -33,12 +33,11 @@ export function buildKocBodyProportionLockDirective(
   }
 
   return (
-    `EXACT KOC BODY PROPORTION LOCK (${heightCm}cm / ${weightKg}kg — ANCHORED DIRECTLY TO XU'S ORIGINAL FULL-BODY PHOTO, INDEPENDENT OF CAMERA DISTANCE): ` +
-    `Match Xu's exact tall, lean, balanced physique from the Original Full-Body KOC Reference across EVERY environment (outdoor, indoor, cafe), EVERY pose (standing, sitting, walking, turning, bent-leg), and EVERY camera distance (close, medium, far): ` +
-    `preserve her exact head-to-body and head-to-shoulder proportions (NEVER oversized head even with a wide-brim hat or close-up Face Reference), ` +
-    `narrow shoulders, slim waist placement and balanced hip width, upper torso length, slender arm length, and long lean thighs & calves with accurate elbow, wrist, knee, and ankle joint placement. ` +
-    `When pose or camera angle changes (sitting, turning, walking, bending legs), allow natural perspective foreshortening while keeping all inter-segment body ratios invariant at any subject scale in frame. ` +
-    `Interpret hair volume, hats, scarves, bags, and oversized/ruffled/layered outfits strictly as outer styling layers over this exact same slender body — NEVER thicken, shorten, or compress her torso or legs.`
+    `EXACT KOC BODY PROPORTION LOCK (${heightCm}cm / ${weightKg}kg — TALL SLENDER MODEL SILHOUETTE, ~7.5–7.8 HEAD-HEIGHTS TALL, ANCHORED TO REFERENCE 2 FULL-BODY PHOTO): ` +
+    `Match Xu's exact tall, lean, long-legged physique from Reference 2 (KOC Full-Body photo) across EVERY environment and pose: ` +
+    `keep her head SMALL and refined (~1/7.5 to 1/8 of her total standing height — STRICTLY NEVER enlarge her head to match Reference 1's close-up portrait crop, ZERO bobblehead / big-head / 1m50 compressed proportions), ` +
+    `narrow shoulders, slim elongated waist, slender arms, and LONG LEAN THIGHS & CALVES (legs visibly >52% of total standing height, accurate knee and ankle placement). ` +
+    `Interpret hair volume, hats, bags, and ruffled/layered outfits strictly as outer layers over this exact tall slender 167cm frame — NEVER thicken, shorten, or compress her torso or legs.`
   );
 }
 
@@ -84,10 +83,9 @@ export function buildCameraFramingDirective(params: {
   }
 
   return (
-    `INDOOR / CAFE COMPOSITION & CAMERA DISTANCE (DECOUPLED FROM BODY LOCK): ` +
-    `Let the indoor/cafe composition and scene action ("${params.shotType || "Full-body"}") decide the natural 35mm–50mm camera distance — ` +
-    `Xu may stand slightly further back or sit/move naturally as fits the room or cafe framing, with comfortable headroom and uncropped shoes for full-body shots, ` +
-    `while preserving her exact ${heightCm}cm/${weightKg}kg body proportions from her original full-body reference at any subject size in frame.`
+    `INDOOR / CAFE CAMERA HEIGHT & LENS LOCK (CRITICAL FOR TRUE 1m67 PROPORTIONS — ZERO HIGH-ANGLE BOBBLEHEAD): ` +
+    `Position the tripod/camera at WAIST-TO-CHEST HEIGHT (~115–125cm off the floor) with a level 45mm–50mm portrait perspective (STRICTLY FORBID high-angle downward camera tilt or wide-angle 24mm lens distortion, which enlarges the head and shrinks the legs into 1m50 proportions). ` +
+    `Frame "${params.shotType || "Full-body"}" cleanly from head to uncropped shoes with moderate headroom (NOT excessive empty ceiling above her head), keeping her tall slender ${heightCm}cm/${weightKg}kg ~7.5-head-tall silhouette and long lean legs from Reference 2 100% intact.`
   );
 }
 
