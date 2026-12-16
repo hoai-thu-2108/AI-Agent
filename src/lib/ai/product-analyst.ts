@@ -160,7 +160,7 @@ QUY TẮC KHÓA SỰ THẬT (ANTI-HALLUCINATION — CẤM SUY DIỄN):
 ${getFashionSpecSkill(params.category)}`;
 
   const { object } = await runWithModelFallback(
-    AI_MODELS.deep,
+    "gemini-3-flash-preview",
     (modelId, signal, googleProvider) =>
       generateObject({
         model: googleProvider(modelId),
@@ -188,6 +188,8 @@ ${getFashionSpecSkill(params.category)}`;
     {
       label: "Agent02-ProductAnalyst",
       agentId: "product_analyst",
+      tier: "deep",
+      fallbacks: ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-4-hydrogen"],
       perModelTimeoutMs: 18_000,
       modalities: ["text", "image"],
       imageCount: images.length,

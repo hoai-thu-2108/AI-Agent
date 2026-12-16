@@ -801,7 +801,7 @@ QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi n�
   ];
 
   const { object } = await runWithModelFallback(
-    AI_MODELS.deep,
+    "gemini-3-flash-preview",
     (modelId, signal, googleProvider) =>
       generateObject({
         model: googleProvider(modelId),
@@ -829,6 +829,8 @@ QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi n�
     {
       label: "Agent04b-VisionQA",
       agentId: "image_qa",
+      tier: "deep",
+      fallbacks: ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-4-hydrogen"],
       perModelTimeoutMs: 18_000,
       totalBudgetMs: 45_000,
       modalities: ["text", "image"],
