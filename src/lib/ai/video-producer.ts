@@ -851,8 +851,12 @@ QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi n�
       label: "Agent04b-VisionQA",
       agentId: "image_qa",
       tier: "deep",
-      fallbacks: ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-4-hydrogen"],
-      perModelTimeoutMs: 20_000,
+      // Keep Gemini 3 Flash / 3.6 / 3.8 Flash first for high-fidelity Vision QA,
+      // with gemini-3.5-flash-lite as last-resort safety net during Google 503/timeout spikes
+      // (while Creative Director / Lookbook Storyboard / Product Analyst remain 100% Deep Strict).
+      strictQuality: false,
+      fallbacks: ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"],
+      perModelTimeoutMs: 12_000,
       totalBudgetMs: 45_000,
       modalities: ["text", "image"],
       imageCount: qaImagesForCf.length,

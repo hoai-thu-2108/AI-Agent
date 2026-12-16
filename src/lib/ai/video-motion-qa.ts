@@ -363,13 +363,13 @@ Reply ONLY with valid JSON (no markdown fences):
         })
       : runWithKeyAndModelFallback<string>(
           "editor",
-          AI_MODELS.deep,
+          "gemini-3-flash-preview",
           async (client, modelId, signal) => {
             const combinedSignal = AbortSignal.any([
               signal,
               budgetController.signal,
             ]);
-            const thinkingConfig = buildGenAiThinkingConfig(modelId, "deep");
+            const thinkingConfig = buildGenAiThinkingConfig(modelId, "vision_fast");
             const response = await client.models.generateContent({
               model: modelId,
               contents: [
@@ -400,7 +400,11 @@ Reply ONLY with valid JSON (no markdown fences):
             label: "Agent04e-MotionQA",
             agentId: "motion_qa",
             tier: "deep",
-            perModelTimeoutMs: Math.min(18_000, remainingForVision),
+            // Prioritize fast multimodal Gemini 3 Flash first and allow gemini-3.5-flash-lite
+            // as last-resort safety net inside the 28s video-QA budget during Google 503 spikes.
+            strictQuality: false,
+            fallbacks: ["gemini-3.8-flash", "gemini-3.5-flash-lite"],
+            perModelTimeoutMs: Math.min(11_000, remainingForVision),
           }
         );
 
