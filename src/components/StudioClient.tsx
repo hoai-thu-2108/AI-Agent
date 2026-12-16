@@ -2336,6 +2336,7 @@ export function StudioClient({ productId }: { productId: number }) {
                 (idx === 0 ? activeBrief.hook3s : ""),
               voiceText: scene.voice || "",
               speakingMode: scene.speakingMode,
+              motionQa: sa.motionQa ?? null,
             };
           })
           .filter(
@@ -2348,6 +2349,7 @@ export function StudioClient({ productId }: { productId: number }) {
               defaultText: string;
               voiceText: string;
               speakingMode: SceneSpeakingMode | undefined;
+              motionQa: NonNullable<typeof activeAsset.sceneAssets[number]["motionQa"]> | null;
             } => Boolean(x)
           )
       : [];

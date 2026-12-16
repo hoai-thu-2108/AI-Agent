@@ -14,6 +14,11 @@ export async function POST(req: Request) {
       briefId?: number;
       skipVision?: boolean;
       trimPace?: AutoDirectorTrimPace;
+      /** P2.2: When true, returns proposed config & notes without writing DB */
+      previewOnly?: boolean;
+      /** P2.2: Protect user-edited trims on manualTrimSceneNumbers / existing manualTrim scenes */
+      preserveManualTrims?: boolean;
+      manualTrimSceneNumbers?: number[];
     };
     const trimPace: AutoDirectorTrimPace =
       body?.trimPace === "fast" || body?.trimPace === "full"
@@ -97,9 +102,34 @@ export async function POST(req: Request) {
       availableBgmTracks,
       recentBgmUrls,
       currentRevision: existingConfig?.revision ?? 0,
+      existingVisual: existingConfig?.visual,
       existingV2: existingConfig?.v2,
+      preserveManualTrims: body?.preserveManualTrims !== false,
+      manualTrimSceneNumbers: Array.isArray(body?.manualTrimSceneNumbers)
+        ? body.manualTrimSceneNumbers
+            .map((n) => Number(n))
+            .filter((n) => Number.isInteger(n) && n > 0)
+        : [],
       skipVision: Boolean(body?.skipVision),
     });
+
+    if (body?.previewOnly) {
+      const baseRevision = existingConfig?.revision ?? 0;
+      return NextResponse.json({
+        ok: true,
+        previewOnly: true,
+        baseRevision,
+        config: {
+          ...result.config,
+          revision: baseRevision,
+        },
+        summaryVi: result.summaryVi,
+        sceneNotes: result.sceneNotes,
+        usedVisionLayer: result.usedVisionLayer,
+        usedMotionQaCount: result.usedMotionQaCount,
+        usedDedicatedKey: result.usedDedicatedKey,
+      });
+    }
 
     // Persist selected BGM back to brief if resolved
     if (result.selectedBgmTrackUrl) {
@@ -141,6 +171,7 @@ export async function POST(req: Request) {
       summaryVi: result.summaryVi,
       sceneNotes: result.sceneNotes,
       usedVisionLayer: result.usedVisionLayer,
+      usedMotionQaCount: result.usedMotionQaCount,
       usedDedicatedKey: result.usedDedicatedKey,
       asset: updatedAsset,
     });

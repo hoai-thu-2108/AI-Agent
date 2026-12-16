@@ -459,6 +459,31 @@ Vòng rà soát lại đã xác nhận 29/29 nhóm regression local, TypeScript,
 
 Chạy `scripts/test-r01-r02-concurrency.ts` qua dev server dùng **DB hiện tại (local và production dùng chung DB)**, theo xác nhận của chủ dự án. Xác minh script và dev server dùng cùng DB. Tạo campaign kiểm thử riêng cho mỗi lượt. Giới hạn mọi thao tác ghi và dọn dẹp theo ID fixture do chính lượt chạy tạo. Báo kết quả từng ca ghi chồng R01–R02, gồm thay media giữa lượt QA và duyệt ảnh trong khoảng giữa lần đọc và lần ghi prompt. Chạy lại ba script regression, TypeScript, production build và `git diff --check`. Dừng và báo cáo ở P2.1. Hậu kỳ P2.2–P2.3 chờ prompt riêng. Giữ thay đổi local và chỉ commit hoặc push khi chủ dự án duyệt.
 
+### Các lỗi cần sửa trước nghiệm thu P2.2–P2.3
+
+Vòng rà soát hậu kỳ chạy đạt 39/39 nhóm regression local và `git diff --check`. TypeScript và production build dừng ở lỗi JSX của panel Montage. Các test đọc source hoặc dựng dữ liệu trong bộ nhớ cần bổ sung bằng chứng qua UI và xuất MP4 thật.
+
+| Mã | Lỗi và hướng sửa | Ca kiểm thử nghiệm thu |
+|---|---|---|
+| HK01 | Khối JSX Montage trong `VisualEditorStudio.tsx` bị thiếu, làm phần cảnh báo lip-sync rơi vào biểu thức `className`. Khôi phục khối Bật/Tắt và điều kiện hiển thị theo workflow hiện hành. | TypeScript và production build thành công. Mở panel Montage, bật/tắt, thử cả brief có và không có cảnh Veo nói. Xác nhận cảnh báo bật đúng điều kiện. |
+| HK02 | Preview Auto-Director có revision N+1 và UI dùng nó làm `expectedRevision` khi lưu vào DB đang ở N. UI cũng áp cấu hình trước khi biết PATCH thành công. Giữ revision gốc của preview, ghi có điều kiện và chỉ áp cấu hình sau khi server xác nhận. Bảo vệ trim chỉnh tay mới phát sinh khi preview đang mở. | Mở preview tại N, áp dụng một lần thành công lên đúng N+1. Hủy preview giữ dữ liệu hiện tại. Thử chỉnh trim sau khi mở preview, lưu từ tab khác và lỗi PATCH. Xác nhận bản chỉnh được giữ, xung đột hiển thị rõ và UI không báo đã áp dụng trước khi lưu thành công. |
+| HK03 | Timeline QA dùng tốc độ trung bình để ánh xạ speed curve và tự dựng snapshot từ state. Khi thiếu thời lượng, panel mặc định 8 giây. Dùng cấu hình render hiệu lực và thời lượng đo được hoặc có nguồn rõ ràng. Ánh xạ theo từng đoạn tốc độ, trim, transition hiệu lực và loop. Đánh dấu mốc ước lượng khi thiếu dữ liệu. | Clip nguồn 4 giây với hai nửa chạy 0,5× và 2× phải ánh xạ mốc nguồn 2,0 giây sang mốc final 4,0 giây và có tổng thời lượng 5,0 giây. Kiểm tra cả chiều nghịch, transition theo điểm nối và guard 1080p từ 5 cảnh. Đối chiếu với MP4 thật và ghi sai lệch theo frame. |
+| HK04 | Lượt quét file A đã bị hủy vẫn có thể ghi report, progress hoặc tắt loading của lượt quét B. Chỉ nhận kết quả từ request còn hiệu lực. Ràng buộc report và thao tác tua vào đúng file nguồn, bản xuất hoặc lần chọn file đang hiển thị. | Mở file A và quét, đổi sang B, chạy quét B và cho A trả về muộn. Xác nhận progress và report của B được giữ. Thử hủy, file local chưa upload, đổi sang bản xuất khác thời lượng và bấm xem cả hai mốc nghi lặp trên đúng video. |
+
+**Xuất MP4 nghiệm thu** — Dùng fixture hoặc campaign kiểm thử với media sẵn có. Hoàn tất các ca T16–T18 và T24 qua trình duyệt, gồm **Xuất thường, Proxy 360p và Batch REN05**. Kiểm tra file thực tế mở được, số cảnh và mốc cắt khớp preset, cảnh Veo nói giữ 1.0x và Cut, âm thanh còn đồng bộ, logo đứng yên qua transition và 1080p từ 5 cảnh áp đúng guard. Với ca phát hiện footage lặp, xem trực tiếp cả hai đoạn được báo. Báo nguồn thời lượng, cấu hình và mốc thực đo. Tách kết quả fixture khỏi kết quả trên file đã xuất. Lưu MP4 test local và ghi đường dẫn trong báo cáo.
+
+Sau khi sửa, chạy lại regression P0–P2.3 theo phạm vi áp dụng, TypeScript, production build và `git diff --check`. Báo file thay đổi, kết quả từng mã HK01–HK04, tình trạng từng đường xuất và mọi ca chưa kiểm chứng. Giữ thay đổi local. Chỉ commit hoặc push khi chủ dự án duyệt.
+
+### Kiểm tra lại HK03 và bằng chứng T18/T24
+
+Lượt rà soát sau HK01–HK04 đạt 43/43 nhóm regression local, TypeScript, production build và `git diff --check`. Hai file MP4 tìm được đều giải mã đủ 211 khung hình, có track âm thanh, 24 fps và dài khoảng 8,792 giây. File 9:16 là 720×1280, chưa xác định được nút xuất. File 4:5 là 720×900 và có tên biến thể `v_45`. Chưa có bằng chứng riêng cho Proxy, Batch hoàn tất 2/2 và ca 1080p từ 5 cảnh.
+
+- **HK03 — Timeline QA khi bật Loop Ending và transition.** Panel QA tính overlap từ transition đã chọn. Pipeline dùng đường ghép Cut khi có Loop Ending hoặc một số hiệu ứng sau ghép. Chia sẻ quyết định ghép hiệu lực giữa panel và renderer, gồm guard theo chất lượng, số cảnh và cấu hình hiệu ứng. Fixture gồm hai clip 4 giây, Dissolve và Loop ×2 với seam crossfade bằng 0. Mapper hiện báo cảnh 2 ở 3,65 giây, tổng 15,30 giây. Với đường ghép Cut mà renderer chọn, mốc đúng là 4,00 giây và tổng 16,00 giây. Thêm regression và đối chiếu các mốc với MP4 thật. Giữ ca speed curve và transition theo điểm nối hiện có.
+- **T18 — Ba đường xuất.** Xuất thường, Proxy 360p (REN01) và Batch REN05 trên cùng fixture. Lưu đầu ra local với tên phân biệt từng nút. Batch phải có đủ hai file 9:16 và 4:5 từ cùng lượt. Ghi đường dẫn, kích thước khung, fps, thời lượng và log hoặc ảnh UI cho từng đường. Xác nhận Proxy đúng 360p/15 fps. Chạy thêm ca xuất thường 1080p với ít nhất 5 cảnh để xác nhận guard xfade. Xem trực tiếp cảnh Veo nói để kiểm tra 1.0x + Cut và đồng bộ âm thanh. Dùng ca có transition để kiểm tra logo đứng yên.
+- **T24 — File đang xem và hai mốc nghi lặp.** Quét file local chưa upload, rồi quét hoặc đổi sang bản xuất khác thời lượng trong cùng brief. Bấm cả hai mốc A/B và ghi mốc báo cáo, mốc tua và file đang phát. Chạy lại ca đổi từ A sang B giữa lượt quét. Kiểm tra nhận diện báo cáo theo đúng file, không gọi API lưu bản final hoặc upload R2 khi quét.
+
+Chạy lại regression P0–P2.3, `npx.cmd tsc --noEmit`, `npm.cmd run build` và `git diff --check`. Báo riêng kết quả fixture, thao tác UI và MP4 đã đo. Giữ thay đổi local và chỉ commit hoặc push khi chủ dự án duyệt.
+
 ## 11. Phát hành, quay lui và báo cáo bàn giao
 
 - Dùng version ở cấp cảnh để chọn logic phù hợp. Trong pilot, có cơ chế chọn V4 cho dữ liệu thử và quay về đường cũ khi phát hiện regression. Tránh thêm nhiều công tắc cho người dùng. Chỉ bật mặc định với campaign mới sau kiểm thử. Giữ khả năng đọc dữ liệu V4 khi tắt tính năng.

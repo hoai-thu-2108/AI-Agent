@@ -113,6 +113,12 @@ import {
   sampleVideoColorStatsFromUrl,
 } from "@/lib/video/color-match-hdr";
 import { probeMediaViaFFmpeg } from "@/lib/video/video-qc";
+import {
+  buildProjectTimelineMap,
+  hasPostStitchSmartEditConfig,
+  resolveEffectiveStitchTransition,
+} from "@/lib/video/timeline-mapper";
+import { buildFinalEditQaReport } from "@/lib/video/duplicate-footage-detector";
 import type {
   AnimatedStickerConfig,
   AudioMasterConfig,
@@ -156,6 +162,7 @@ import type {
   SceneCompositingV2Config,
   StickerPresetId,
   SceneSpeakingMode,
+  SceneMotionQaReport,
   SpeedCurveSegment,
   SubjectMaskCompositingConfig,
   TextAnimationMode,
@@ -171,6 +178,7 @@ export interface VisualSceneInput {
   defaultText?: string;
   voiceText?: string;
   speakingMode?: SceneSpeakingMode;
+  motionQa?: SceneMotionQaReport | null;
 }
 
 export interface VisualEditorStudioProps {
@@ -976,6 +984,8 @@ export function VisualEditorStudio({
           trimDurationSec: saved.trimDurationSec ?? "",
           speed: saved.speed ?? 1,
           speedProfile: (saved.speedProfile ?? "normal") as AutoEditSpeedProfile,
+          manualTrim: Boolean(saved.manualTrim),
+          intentionalRepeat: Boolean(saved.intentionalRepeat),
         });
       }
       for (const s of scenes) {
@@ -1009,6 +1019,65 @@ export function VisualEditorStudio({
       speedProfile: "normal",
     }));
   });
+
+  // HK03: Lightweight metadata duration probe per clip URL so QA timeline uses real measured durations.
+  // Track in-flight/probed URLs in a ref (never depend on measuredClipDurations) so clip 1 finishing
+  // never aborts metadata probing for clips 2..N.
+  const [measuredClipDurations, setMeasuredClipDurations] = useState<
+    Record<string, number>
+  >({});
+  const probedClipUrlsRef = useRef<Set<string>>(new Set());
+  const probeCleanupsRef = useRef<Set<() => void>>(new Set());
+  const probeMountedRef = useRef(true);
+
+  useEffect(() => {
+    probeMountedRef.current = true;
+    const cleanups = probeCleanupsRef.current;
+    return () => {
+      probeMountedRef.current = false;
+      for (const fn of Array.from(cleanups)) fn();
+      cleanups.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    const urlsToProbe = Array.from(
+      new Set(
+        ordered
+          .map((sc) => sc.videoUrl)
+          .filter((u) => Boolean(u) && !probedClipUrlsRef.current.has(u))
+      )
+    );
+    if (urlsToProbe.length === 0) return;
+
+    for (const url of urlsToProbe) {
+      probedClipUrlsRef.current.add(url);
+      const vid = document.createElement("video");
+      vid.preload = "metadata";
+      vid.muted = true;
+      const cleanup = () => {
+        vid.removeEventListener("loadedmetadata", onLoaded);
+        vid.removeEventListener("error", onErr);
+        vid.removeAttribute("src");
+        vid.load();
+        probeCleanupsRef.current.delete(cleanup);
+      };
+      const onLoaded = () => {
+        if (probeMountedRef.current && Number.isFinite(vid.duration) && vid.duration > 0.2) {
+          const dur = Number(vid.duration.toFixed(3));
+          setMeasuredClipDurations((prev) =>
+            prev[url] === dur ? prev : { ...prev, [url]: dur }
+          );
+        }
+        cleanup();
+      };
+      const onErr = () => cleanup();
+      probeCleanupsRef.current.add(cleanup);
+      vid.addEventListener("loadedmetadata", onLoaded, { once: true });
+      vid.addEventListener("error", onErr, { once: true });
+      vid.src = url;
+    }
+  }, [ordered]);
 
   // Text Timing, Layer 2 & Auto-Caption state (hydrated from savedVisualConfig or Skill 06 v3)
   const [textTimingMode, setTextTimingMode] = useState<AutoEditTextTimingMode>(
@@ -1668,6 +1737,7 @@ export function VisualEditorStudio({
   const activeJobRef = useRef<ActiveRenderJobHandle | null>(null);
   const [localOutputUrl, setLocalOutputUrl] = useState<string | null>(null);
   const [localOutputBlob, setLocalOutputBlob] = useState<Blob | null>(null);
+  const [localOutputTag, setLocalOutputTag] = useState<string>("normal-720p");
   const [uploadingBlob, setUploadingBlob] = useState(false);
   const [deletingFinal, setDeletingFinal] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1710,6 +1780,8 @@ export function VisualEditorStudio({
           trimDurationSec: saved?.trimDurationSec ?? "",
           speed: saved?.speed ?? 1,
           speedProfile: (saved?.speedProfile ?? "normal") as AutoEditSpeedProfile,
+          manualTrim: Boolean(saved?.manualTrim),
+          intentionalRepeat: Boolean(saved?.intentionalRepeat),
         });
       }
 
@@ -1726,6 +1798,8 @@ export function VisualEditorStudio({
         trimDurationSec: s.trimDurationSec,
         speed: s.speed,
         speedProfile: s.speedProfile,
+        ...(s.manualTrim ? { manualTrim: true } : {}),
+        ...(s.intentionalRepeat ? { intentionalRepeat: true } : {}),
       })),
       textTimingMode,
       enableTextFadeIn,
@@ -2200,6 +2274,7 @@ export function VisualEditorStudio({
       if (localOutputUrl) URL.revokeObjectURL(localOutputUrl);
       const objectUrl = URL.createObjectURL(blob);
       setLocalOutputBlob(blob);
+      setLocalOutputTag(`normal-${exportQuality}`);
       setLocalOutputUrl(objectUrl);
 
       if (autoSaveToCloudAfterExport) {
@@ -11835,7 +11910,7 @@ export function VisualEditorStudio({
                       step="0.1"
                       value={s.trimStartSec}
                       onChange={(e) =>
-                        updateClip(idx, { trimStartSec: e.target.value })
+                        updateClip(idx, { trimStartSec: e.target.value, manualTrim: true })
                       }
                       placeholder="Auto"
                       className="w-full rounded-lg border border-white/15 bg-black/30 px-2 py-1 text-xs text-white"
@@ -11851,7 +11926,7 @@ export function VisualEditorStudio({
                       step="0.1"
                       value={s.trimDurationSec}
                       onChange={(e) =>
-                        updateClip(idx, { trimDurationSec: e.target.value })
+                        updateClip(idx, { trimDurationSec: e.target.value, manualTrim: true })
                       }
                       placeholder="Hết clip"
                       className="w-full rounded-lg border border-white/15 bg-black/30 px-2 py-1 text-xs text-white"
@@ -12061,7 +12136,7 @@ export function VisualEditorStudio({
                   onClick={() =>
                     void shareOrDownloadVideoBlob(
                       localOutputBlob,
-                      `${productName.slice(0, 30)}-9x16.mp4`
+                      `${productName.slice(0, 26)}-${localOutputTag}.mp4`
                     )
                   }
                   className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-500"
@@ -12355,6 +12430,7 @@ export function VisualEditorStudio({
                         const proxyBlob = await job.promise;
                         const proxyUrl = URL.createObjectURL(proxyBlob);
                         setLocalOutputBlob(proxyBlob);
+                        setLocalOutputTag("proxy-360p");
                         setLocalOutputUrl(proxyUrl);
                         setExportToolStatus(
                           `Xong Proxy 360p (${(proxyBlob.size / 1024).toFixed(0)} KB · chỉ lưu local).`
@@ -12547,6 +12623,240 @@ export function VisualEditorStudio({
               </div>
             )}
           </div>
+
+          {/* P2.2–P2.3 / HK03 Final Edit QA & Metadata Duplicate Footage Panel (0 token · read-only) */}
+          {(() => {
+            // HK03: Always build QA timeline from the exact effective render snapshot
+            const effectiveParams = buildEffectiveRenderParams();
+            const sceneMetaMap = new Map(scenes.map((sc) => [sc.sceneNumber, sc]));
+            const effectsByScene = new Map(
+              (effectiveParams.v2Config?.sceneEffects ?? []).map((se) => [se.sceneNumber, se])
+            );
+            const timelineSpecs = effectiveParams.scenes.map((sc) => {
+              const meta = sceneMetaMap.get(sc.sceneNumber);
+              const eff = effectsByScene.get(sc.sceneNumber);
+              const probedDur = measuredClipDurations[sc.videoUrl];
+              let rawDurationSec = 8;
+              let durationSource:
+                | "measured_media"
+                | "motion_qa_measured"
+                | "motion_qa_estimated"
+                | "fallback_estimated" = "fallback_estimated";
+              let durationEstimated = true;
+
+              if (typeof probedDur === "number" && probedDur > 0.2) {
+                rawDurationSec = probedDur;
+                durationSource = "measured_media";
+                durationEstimated = false;
+              } else if (
+                typeof meta?.motionQa?.measuredDurationSec === "number" &&
+                meta.motionQa.measuredDurationSec > 0.2
+              ) {
+                rawDurationSec = meta.motionQa.measuredDurationSec;
+                durationSource = "motion_qa_measured";
+                durationEstimated = false;
+              } else if (
+                typeof meta?.motionQa?.estimatedDurationSec === "number" &&
+                meta.motionQa.estimatedDurationSec > 0.2
+              ) {
+                rawDurationSec = meta.motionQa.estimatedDurationSec;
+                durationSource = "motion_qa_estimated";
+                durationEstimated = true;
+              }
+
+              const trimStart = Number.parseFloat(sc.trimStartSec || "0");
+              const trimDur = Number.parseFloat(sc.trimDurationSec || "");
+              return {
+                sceneNumber: sc.sceneNumber,
+                sourceClipId: sc.videoUrl,
+                rawDurationSec,
+                durationSource,
+                durationEstimated,
+                trimStartSec: Number.isFinite(trimStart) && trimStart > 0 ? trimStart : 0,
+                trimDurationSec: Number.isFinite(trimDur) && trimDur > 0 ? trimDur : null,
+                speed: sc.speed || 1,
+                speedProfile: sc.speedProfile || "normal",
+                speakingMode: sc.speakingMode,
+                freezeFrame: eff?.freezeFrame,
+                reverse: eff?.reverse,
+                boomerang: eff?.boomerang,
+                timeLapse: eff?.timeLapse,
+                speedCurve: eff?.speedCurve,
+              };
+            });
+
+            // HK03: Share exact stitch transition decision with FFmpeg renderer
+            // (Veo Lip-Sync Cut lock, 1080p >= 5 scenes Cut guard, and Loop Ending / post-stitch Cut lock)
+            const loopCfg = effectiveParams.v2Config?.smartEditing?.loopEnding;
+            const postStitchActive = hasPostStitchSmartEditConfig({
+              v2Config: effectiveParams.v2Config,
+              keepNativeAudio: Boolean(effectiveParams.audioConfig?.keepNativeAudio),
+              sceneCount: timelineSpecs.length,
+            });
+            const stitchDecision = resolveEffectiveStitchTransition({
+              requestedTransition: effectiveParams.transitionMode,
+              sceneCount: timelineSpecs.length,
+              exportQuality: effectiveParams.exportQuality,
+              hasVeoLipSync:
+                effectiveParams.briefDeliveryMode === "veo_talking_head" ||
+                timelineSpecs.some((ts) => ts.speakingMode === "veo_lip_sync"),
+              hasPostStitchSmartEdit: postStitchActive,
+              loopEndingEnabled: Boolean(
+                loopCfg?.enabled && (loopCfg.loopCount ?? 0) >= 2
+              ),
+            });
+
+            // HK03: Resolve per-cut transition overlaps using effective post-speed/freeze output durations
+            const preTransitionMap = buildProjectTimelineMap({
+              scenes: timelineSpecs,
+              transitionMode: "cut",
+              exportQuality: effectiveParams.exportQuality,
+              briefDeliveryMode: effectiveParams.briefDeliveryMode,
+              keepNativeAudio: Boolean(effectiveParams.audioConfig?.keepNativeAudio),
+            });
+            const effectiveSceneOutputDurations = preTransitionMap.scenes.map(
+              (s) => s.sceneOutputDurSec
+            );
+            const perCutPlan = resolvePerCutTransitionsPlan({
+              sceneNumbers: timelineSpecs.map((ts) => ts.sceneNumber),
+              sceneDurations: effectiveSceneOutputDurations,
+              transitionMode: stitchDecision.effectiveTransitionMode,
+              transitionsV2: effectiveParams.v2Config?.transitions,
+            });
+            const timelineMap = buildProjectTimelineMap({
+              scenes: timelineSpecs,
+              transitionMode: effectiveParams.transitionMode,
+              exportQuality: effectiveParams.exportQuality,
+              briefDeliveryMode: effectiveParams.briefDeliveryMode,
+              keepNativeAudio: Boolean(effectiveParams.audioConfig?.keepNativeAudio),
+              hasPostStitchSmartEdit: postStitchActive,
+              perCutOverlapSec: perCutPlan.cuts.map((c) => c.videoOverlapSec),
+              perCutAudioFadeSec: perCutPlan.cuts.map((c) => c.effectiveAudioFadeSec),
+              loopEnding: loopCfg?.enabled
+                ? {
+                    enabled: true,
+                    loopCount: loopCfg.loopCount,
+                    seamCrossfadeSec: loopCfg.seamCrossfadeSec,
+                  }
+                : undefined,
+            });
+            const finalQa = buildFinalEditQaReport({
+              timeline: timelineMap,
+              scenesMeta: effectiveParams.scenes.map((sc) => {
+                const meta = sceneMetaMap.get(sc.sceneNumber);
+                return {
+                  sceneNumber: sc.sceneNumber,
+                  clipId: sc.videoUrl,
+                  videoUrl: sc.videoUrl,
+                  intentionalRepeat: Boolean(sc.intentionalRepeat),
+                  motionQa: meta?.motionQa ?? null,
+                };
+              }),
+              montageEnabled: Boolean(effectiveParams.v2Config?.smartEditing?.montage?.enabled),
+            });
+            const hasAlerts =
+              finalQa.activeErrorCount > 0 || finalQa.unintentionalDuplicateCount > 0;
+            return (
+              <div
+                className={`rounded-xl border p-2.5 text-[10px] space-y-1.5 ${
+                  hasAlerts
+                    ? "border-amber-400/45 bg-amber-500/10"
+                    : "border-white/10 bg-black/25"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="font-semibold text-cyan-200">
+                    QA Bản dựng &amp; Lặp footage (0 token)
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {finalQa.timestampsEstimated && (
+                      <span
+                        className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200"
+                        title="Một số cảnh chưa đo được thời lượng media thực tế nên đang dùng mốc ước lượng"
+                      >
+                        Mốc ước lượng
+                      </span>
+                    )}
+                    {finalQa.xfadeGuarded1080p && (
+                      <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-200">
+                        Guard 1080p ≥5 cảnh → Cut
+                      </span>
+                    )}
+                    <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] text-purple-100">
+                      Tổng {finalQa.timestampsEstimated ? "~" : ""}
+                      {finalQa.totalFinalDurationSec}s
+                      {finalQa.loopCount > 1 ? ` (×${finalQa.loopCount} loop)` : ""}
+                    </span>
+                  </div>
+                </div>
+
+                {finalQa.unintentionalDuplicateCount > 0 ? (
+                  <div className="space-y-1">
+                    {finalQa.duplicatePairs
+                      .filter((p) => !p.intentional)
+                      .map((p) => (
+                        <div
+                          key={p.id}
+                          className="rounded border border-amber-400/40 bg-amber-500/15 px-2 py-1 text-amber-100"
+                        >
+                          ⚠️ {p.reasonVi}
+                        </div>
+                      ))}
+                  </div>
+                ) : (
+                  <div className="text-emerald-200/90">
+                    ✓ Không phát hiện footage lặp ngoài ý muốn trên timeline.
+                  </div>
+                )}
+
+                {finalQa.duplicatePairs
+                  .filter((p) => p.intentional)
+                  .map((p) => (
+                    <div
+                      key={p.id}
+                      className="rounded border border-cyan-400/25 bg-cyan-500/10 px-2 py-1 text-cyan-100"
+                    >
+                      ℹ️ {p.reasonVi}
+                    </div>
+                  ))}
+
+                {finalQa.mappedFindings.length > 0 && (
+                  <div className="space-y-1 border-t border-white/10 pt-1.5">
+                    <div className="text-[9px] font-semibold text-purple-200/80">
+                      Ánh xạ lỗi Motion QA lên mốc bản dựng ({finalQa.activeErrorCount} lỗi còn giữ · {finalQa.trimmedOutFindingCount} lỗi đã cắt bỏ):
+                    </div>
+                    <div className="max-h-32 space-y-1 overflow-y-auto pr-1">
+                      {finalQa.mappedFindings.map((mf, i) => (
+                        <div
+                          key={`${mf.sceneNumber}-${mf.code}-${i}`}
+                          className={`rounded border px-1.5 py-1 ${
+                            mf.trimmedOut
+                              ? "border-emerald-400/25 bg-emerald-500/10 text-emerald-200/80 line-through"
+                              : mf.severity === "error"
+                                ? "border-rose-400/35 bg-rose-500/15 text-rose-100"
+                                : "border-amber-400/30 bg-amber-500/10 text-amber-100"
+                          }`}
+                        >
+                          <strong>SC-0{mf.sceneNumber}</strong>{" "}
+                          {mf.trimmedOut
+                            ? `(đã cắt bỏ đoạn nguồn ${mf.sourceStartSec}–${mf.sourceEndSec}s)`
+                            : `→ bản dựng ${mf.finalOccurrences
+                                .map((o) => `${o.finalStartSec}–${o.finalEndSec}s`)
+                                .join(", ")}`}{" "}
+                          · {mf.labelVi}
+                          {mf.timestampEstimated ? " (mốc ước lượng)" : ""}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="text-[9px] text-purple-200/60">
+                  Chỉ cảnh báo tham khảo — không tự xóa cảnh hay đổi timeline, bạn tự quyết định trước khi xuất MP4.
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </div>
     </div>

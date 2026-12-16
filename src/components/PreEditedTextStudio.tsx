@@ -26,6 +26,10 @@ import {
   type SceneCutSensitivity,
 } from "@/lib/video/scene-cut-detector";
 import {
+  createLocalScanRaceGuard,
+  scanLocalVideoForDuplicates,
+} from "@/lib/video/local-duplicate-scanner";
+import {
   renderStaticBadgeLayerPng,
   renderVietnameseOverlayPng,
 } from "@/lib/video/canvas-overlays";
@@ -45,7 +49,7 @@ import type {
   AutoEditTextPosition,
   AutoEditTextPreset,
 } from "@/lib/ai/skills/auto-edit-pacing.skill";
-import type { VideoFormat } from "@/types/agent";
+import type { LocalVideoDuplicateScanReport, VideoFormat } from "@/types/agent";
 
 interface PreEditedSegmentItem extends PreEditedTextSegmentInput {
   thumbnailDataUrl: string;
@@ -169,6 +173,7 @@ export function PreEditedTextStudio({
 }: PreEditedTextStudioProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const outputVideoRef = useRef<HTMLVideoElement | null>(null);
   const activeJobRef = useRef<ActiveRenderJobHandle | null>(null);
 
   const [videoFile, setVideoFile] = useState<File | null>(null);
@@ -199,6 +204,21 @@ export function PreEditedTextStudio({
   const [aiSummary, setAiSummary] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // P2.3 / HK04: Local 0-token duplicate footage scan state (race-safe across file switches & cancellations)
+  const dupScanAbortRef = useRef<AbortController | null>(null);
+  const dupScanGuardRef = useRef(createLocalScanRaceGuard(""));
+  const fileSelectionSeqRef = useRef<number>(0);
+  const [activeVideoSessionKey, setActiveVideoSessionKey] = useState<string>("");
+  const [outputSessionKey, setOutputSessionKey] = useState<string>("");
+  const [dupScanning, setDupScanning] = useState<boolean>(false);
+  const [dupScanPct, setDupScanPct] = useState<number>(0);
+  const [dupScanReport, setDupScanReport] = useState<
+    (LocalVideoDuplicateScanReport & {
+      sessionKey: string;
+      target: "input" | "output";
+    }) | null
+  >(null);
+
   // Render state
   const [rendering, setRendering] = useState<boolean>(false);
   const [renderProgress, setRenderProgress] = useState<RenderStageProgress | null>(
@@ -222,7 +242,10 @@ export function PreEditedTextStudio({
   }, [videoObjectUrl]);
 
   useEffect(() => {
+    const guard = dupScanGuardRef.current;
     return () => {
+      guard.invalidateActiveScan();
+      dupScanAbortRef.current?.abort();
       if (outputUrl) URL.revokeObjectURL(outputUrl);
     };
   }, [outputUrl]);
@@ -322,6 +345,15 @@ export function PreEditedTextStudio({
 
   function handleSelectVideoFile(file: File | null) {
     if (!file) return;
+    const selSeq = ++fileSelectionSeqRef.current;
+    const nextSessionKey = `file:${selSeq}:${file.name}:${file.size}:${file.lastModified}`;
+    dupScanGuardRef.current.setSessionKey(nextSessionKey);
+    dupScanAbortRef.current?.abort();
+    dupScanAbortRef.current = null;
+    setActiveVideoSessionKey(nextSessionKey);
+    setDupScanning(false);
+    setDupScanPct(0);
+    setDupScanReport(null);
     setError(null);
     setAiSummary(null);
     setCloudSavedOk(false);
@@ -334,6 +366,59 @@ export function PreEditedTextStudio({
     setCurrentTimeSec(0);
     setVideoDurationSec(0);
     setVideoDimensions(null);
+  }
+
+  async function handleScanLocalDuplicates(target: "input" | "output" = "input") {
+    const scanTargetSource =
+      target === "output"
+        ? outputBlob && outputUrl
+          ? {
+              url: outputUrl,
+              fileName: `rendered-brief-${briefId}.mp4`,
+              sizeBytes: outputBlob.size,
+              lastModified: Date.now(),
+            }
+          : null
+        : videoFile;
+    if (!scanTargetSource) return;
+
+    const boundSessionKey =
+      target === "output" ? outputSessionKey : activeVideoSessionKey;
+    dupScanGuardRef.current.setSessionKey(boundSessionKey);
+    dupScanAbortRef.current?.abort();
+    const ac = new AbortController();
+    dupScanAbortRef.current = ac;
+    const { token, sessionKey } = dupScanGuardRef.current.beginScan();
+    setDupScanning(true);
+    setDupScanPct(2);
+    setDupScanReport(null);
+    try {
+      const report = await scanLocalVideoForDuplicates(scanTargetSource, {
+        fps: 4,
+        signal: ac.signal,
+        onProgress: (pct) => {
+          if (!dupScanGuardRef.current.isCurrent(token, sessionKey)) return;
+          setDupScanPct(pct);
+        },
+      });
+      if (!dupScanGuardRef.current.isCurrent(token, sessionKey)) return;
+      setDupScanReport({ ...report, sessionKey, target });
+    } finally {
+      if (dupScanGuardRef.current.isCurrent(token, sessionKey)) {
+        if (dupScanAbortRef.current === ac) {
+          dupScanAbortRef.current = null;
+        }
+        setDupScanning(false);
+      }
+    }
+  }
+
+  function handleCancelLocalDuplicateScan() {
+    dupScanGuardRef.current.invalidateActiveScan();
+    dupScanAbortRef.current?.abort();
+    dupScanAbortRef.current = null;
+    setDupScanning(false);
+    setDupScanPct(0);
   }
 
   async function handleDetectAndSuggestText(onlyDetectCuts = false) {
@@ -685,6 +770,15 @@ export function PreEditedTextStudio({
       const blob = await handle.promise;
       setOutputBlob(blob);
       setOutputUrl(URL.createObjectURL(blob));
+      const outSeq = ++fileSelectionSeqRef.current;
+      const nextOutKey = `output:${outSeq}:${blob.size}:${Date.now()}`;
+      setOutputSessionKey(nextOutKey);
+      if (dupScanReport?.target === "output") {
+        dupScanGuardRef.current.invalidateActiveScan();
+        dupScanAbortRef.current?.abort();
+        setDupScanReport(null);
+        setDupScanning(false);
+      }
     } catch (err) {
       if (err instanceof FFmpegJobCancelledError) {
         setError("Đã hủy xuất video.");
@@ -889,7 +983,135 @@ export function PreEditedTextStudio({
                   <span>Viết lại chữ</span>
                 </button>
               )}
+              {!dupScanning ? (
+                <button
+                  type="button"
+                  onClick={() => void handleScanLocalDuplicates("input")}
+                  disabled={analyzing || rendering}
+                  title="Quét lặp footage cục bộ trên file đang xem (0 token · không upload lên server)"
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-3 py-2 text-xs font-semibold text-cyan-100 transition hover:bg-cyan-500/25 disabled:opacity-60"
+                >
+                  <Scissors className="h-3.5 w-3.5" />
+                  <span>Kiểm tra lặp footage</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleCancelLocalDuplicateScan}
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-rose-400/40 bg-rose-500/20 px-3 py-2 text-xs font-semibold text-rose-100 hover:bg-rose-500/30"
+                >
+                  <Square className="h-3 w-3" />
+                  <span>Hủy quét ({dupScanPct}%)</span>
+                </button>
+              )}
             </div>
+
+            {dupScanReport &&
+              !dupScanning &&
+              ((dupScanReport.target === "input" &&
+                dupScanReport.sessionKey === activeVideoSessionKey) ||
+                (dupScanReport.target === "output" &&
+                  dupScanReport.sessionKey === outputSessionKey)) && (
+              <div
+                className={`rounded-xl border px-3 py-2.5 text-xs space-y-1.5 ${
+                  dupScanReport.status === "error"
+                    ? "border-rose-400/40 bg-rose-500/15 text-rose-100"
+                    : dupScanReport.duplicatePairs.length > 0
+                      ? "border-amber-400/40 bg-amber-500/15 text-amber-100"
+                      : "border-emerald-400/35 bg-emerald-500/15 text-emerald-100"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold">
+                    {dupScanReport.status === "error"
+                      ? `Không quét được lặp footage: ${dupScanReport.errorMessage || "Lỗi video"}`
+                      : dupScanReport.status === "cancelled"
+                        ? "Đã hủy quét lặp footage."
+                        : dupScanReport.duplicatePairs.length > 0
+                          ? `⚠️ Phát hiện ${dupScanReport.duplicatePairs.length} cặp đoạn nghi lặp trên file đang xem`
+                          : `✓ Không phát hiện đoạn footage lặp (đã quét ${dupScanReport.sampledFrames} khung @ ${dupScanReport.fps}fps)`}
+                  </span>
+                  <span className="text-[10px] opacity-80">
+                    {dupScanReport.fileFingerprint.slice(0, 42)}
+                  </span>
+                </div>
+                <p className="text-[11px] opacity-85">
+                  {dupScanReport.mappingNoticeVi}
+                  {(dupScanReport.ignoredFlashFrames > 0 || dupScanReport.ignoredFadeFrames > 0) &&
+                    ` (Đã bỏ qua ${dupScanReport.ignoredFlashFrames} khung flash & ${dupScanReport.ignoredFadeFrames} khung fade tối).`}
+                </p>
+                {dupScanReport.duplicatePairs.length > 0 && (
+                  <div className="space-y-1 pt-1">
+                    {dupScanReport.duplicatePairs.map((pair) => (
+                      <div
+                        key={pair.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/30 bg-black/25 px-2.5 py-1.5 text-[11px]"
+                      >
+                        <span>{pair.reasonVi}</span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const expectedKey =
+                                dupScanReport.target === "output"
+                                  ? outputSessionKey
+                                  : activeVideoSessionKey;
+                              const targetEl =
+                                dupScanReport.target === "output"
+                                  ? outputVideoRef.current
+                                  : videoRef.current;
+                              if (dupScanReport.sessionKey !== expectedKey || !targetEl) {
+                                return;
+                              }
+                              const dur = targetEl.duration;
+                              const targetSec =
+                                Number.isFinite(dur) && dur > 0
+                                  ? Math.min(dur - 0.05, Math.max(0, pair.rangeA.startSec))
+                                  : Math.max(0, pair.rangeA.startSec);
+                              targetEl.currentTime = targetSec;
+                              if (dupScanReport.target === "input") {
+                                setCurrentTimeSec(targetSec);
+                              }
+                            }}
+                            className="rounded bg-amber-500/25 px-2 py-0.5 font-semibold text-amber-100 hover:bg-amber-500/40"
+                          >
+                            Xem đoạn A ({pair.rangeA.startSec}–{pair.rangeA.endSec}s)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const expectedKey =
+                                dupScanReport.target === "output"
+                                  ? outputSessionKey
+                                  : activeVideoSessionKey;
+                              const targetEl =
+                                dupScanReport.target === "output"
+                                  ? outputVideoRef.current
+                                  : videoRef.current;
+                              if (dupScanReport.sessionKey !== expectedKey || !targetEl) {
+                                return;
+                              }
+                              const dur = targetEl.duration;
+                              const targetSec =
+                                Number.isFinite(dur) && dur > 0
+                                  ? Math.min(dur - 0.05, Math.max(0, pair.rangeB.startSec))
+                                  : Math.max(0, pair.rangeB.startSec);
+                              targetEl.currentTime = targetSec;
+                              if (dupScanReport.target === "input") {
+                                setCurrentTimeSec(targetSec);
+                              }
+                            }}
+                            className="rounded bg-amber-500/25 px-2 py-0.5 font-semibold text-amber-100 hover:bg-amber-500/40"
+                          >
+                            Xem đoạn B ({pair.rangeB.startSec}–{pair.rangeB.endSec}s)
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {analyzing && analyzeStatus && (
               <div className="space-y-1.5">
@@ -1355,6 +1577,7 @@ export function PreEditedTextStudio({
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-400/35 bg-emerald-500/15 p-3">
                 <div className="flex items-center gap-3">
                   <video
+                    ref={outputVideoRef}
                     src={outputUrl}
                     controls
                     playsInline
@@ -1376,6 +1599,15 @@ export function PreEditedTextStudio({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleScanLocalDuplicates("output")}
+                    disabled={dupScanning || rendering}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-3 py-2 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/25 disabled:opacity-50"
+                  >
+                    <Scissors className="h-3.5 w-3.5" />
+                    <span>Quét lặp MP4 vừa xuất</span>
+                  </button>
                   <button
                     type="button"
                     onClick={handleDownloadFinal}

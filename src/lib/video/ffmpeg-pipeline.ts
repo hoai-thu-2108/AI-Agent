@@ -97,6 +97,7 @@ import {
 } from "./effect-registry";
 import {
   buildProjectTimelineMap,
+  hasPostStitchSmartEditConfig,
   mapSceneTimeWithFreeze,
 } from "./timeline-mapper";
 import {
@@ -153,6 +154,8 @@ export interface PipelineSceneInput {
   trimDurationSec: string;
   speed: number;
   speedProfile: AutoEditSpeedProfile;
+  manualTrim?: boolean;
+  intentionalRepeat?: boolean;
 }
 
 export interface RenderAutoEditParams {
@@ -387,19 +390,16 @@ async function executeAutoEditRender(
 
   const hasAnyJLCutRequest = Boolean(
     keepNativeAudio &&
-    effectiveScenes.length >= 2 &&
-    params.v2Config?.sceneEffects?.some(
-      (se) => (se.jCutLeadSec ?? 0) > 0.01 || (se.lCutTailSec ?? 0) > 0.01
-    )
+      effectiveScenes.length >= 2 &&
+      params.v2Config?.sceneEffects?.some(
+        (se) => (se.jCutLeadSec ?? 0) > 0.01 || (se.lCutTailSec ?? 0) > 0.01
+      )
   );
-  const hasAnyPostStitchSmartEdit = Boolean(
-    smartEditingV2?.insertShots?.some((ins) => ins.enabled && ins.sourceUrl.trim()) ||
-    smartEditingV2?.cutaways?.some((c) => c.enabled && c.sourceUrl.trim()) ||
-    smartEditingV2?.brollOverlays?.some((b) => b.enabled && b.sourceUrl.trim()) ||
-    (smartEditingV2?.loopEnding?.enabled &&
-      (smartEditingV2.loopEnding.loopCount ?? 0) >= 2) ||
-    hasAnyJLCutRequest
-  );
+  const hasAnyPostStitchSmartEdit = hasPostStitchSmartEditConfig({
+    v2Config: params.v2Config,
+    keepNativeAudio,
+    sceneCount: effectiveScenes.length,
+  });
 
   const normalizedFiles: string[] = [];
   const normalizedDurations: number[] = [];
@@ -1811,7 +1811,7 @@ async function executeAutoEditRender(
         stitchedInputArgs = ["-f", "concat", "-safe", "0", "-i", concatTxtName];
       };
 
-      // Compiler-level Timeline Map enforces Veo Lip-Sync cut lock + 1080p >=5 scene guard
+      // Compiler-level Timeline Map enforces Veo Lip-Sync cut lock, 1080p >=5 scene guard & post-stitch/Loop Cut lock
       const timelineMap = buildProjectTimelineMap({
         scenes: effectiveScenes.map((s, idx) => ({
           sceneNumber: s.sceneNumber,
@@ -1823,6 +1823,9 @@ async function executeAutoEditRender(
         })),
         briefDeliveryMode: params.briefDeliveryMode,
         transitionMode: preflight.effectiveTransition,
+        exportQuality: params.exportQuality,
+        hasPostStitchSmartEdit: hasAnyPostStitchSmartEdit,
+        loopEnding: smartEditingV2?.loopEnding,
       });
       const effectiveTransition = timelineMap.effectiveTransitionMode;
 

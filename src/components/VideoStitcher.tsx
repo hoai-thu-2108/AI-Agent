@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, Film, Loader2, Sparkles } from "lucide-react";
 import { getAutoEditPresetForBrief } from "@/lib/ai/skills/auto-edit-pacing.skill";
+import { mergeAutoDirectorPreviewWithLiveTrims } from "@/lib/ai/auto-director";
 import { AudioDirectorStudio } from "./AudioDirectorStudio";
 import { VisualEditorStudio, type VisualSceneInput } from "./VisualEditorStudio";
 import type { VideoAsset } from "@/db/schema";
@@ -10,6 +11,7 @@ import type {
   AsmrPreset,
   AudioBeatMap,
   AudioMasterConfig,
+  AutoDirectorTrimSource,
   AutoEditSavedConfig,
   AutoEditV2AudioMixerConfig,
   AutoEditV2Config,
@@ -293,11 +295,32 @@ export function VideoStitcher({
   >(null);
   const [autoDirectorReport, setAutoDirectorReport] = useState<{
     summaryVi: string;
+    usedMotionQaCount?: number;
     sceneNotes: Array<{
       sceneNumber: number;
       trimStartSec: string;
       trimDurationSec: string;
       reasonVi: string;
+      trimSource?: AutoDirectorTrimSource;
+      needsReview?: boolean;
+      manualPreserved?: boolean;
+    }>;
+  } | null>(null);
+  const [preserveManualTrims, setPreserveManualTrims] = useState(true);
+  const [applyingPreview, setApplyingPreview] = useState(false);
+  const [autoDirectorPreview, setAutoDirectorPreview] = useState<{
+    baseRevision: number;
+    config: AutoEditSavedConfig;
+    summaryVi: string;
+    usedMotionQaCount?: number;
+    sceneNotes: Array<{
+      sceneNumber: number;
+      trimStartSec: string;
+      trimDurationSec: string;
+      reasonVi: string;
+      trimSource?: AutoDirectorTrimSource;
+      needsReview?: boolean;
+      manualPreserved?: boolean;
     }>;
   } | null>(null);
   const [conflictInfo, setConflictInfo] = useState<{
@@ -424,7 +447,19 @@ export function VideoStitcher({
       payload: AutoEditSavedConfig,
       normalizedJson: string,
       overrideExpectedRevision?: number
-    ) => {
+    ): Promise<
+      | {
+          ok: true;
+          savedConfig: AutoEditSavedConfig;
+          revision: number;
+          asset?: VideoAsset;
+        }
+      | {
+          ok: false;
+          status: "conflict" | "error" | "aborted";
+          error?: string;
+        }
+    > => {
       const seq = ++requestSeqRef.current;
       if (abortControllerRef.current) {
         abortControllerRef.current.abort();
@@ -450,38 +485,48 @@ export function VideoStitcher({
         });
 
         // Ignore stale out-of-order responses
-        if (seq !== requestSeqRef.current) return;
+        if (seq !== requestSeqRef.current) {
+          return { ok: false, status: "aborted" };
+        }
 
         if (res.status === 409) {
-          const conflictJson = (await res.json()) as {
+          const conflictJson = (await res.json().catch(() => ({}))) as {
             error?: string;
             latestRevision?: number;
             latestConfig?: AutoEditSavedConfig | null;
           };
+          const msg =
+            conflictJson.error ||
+            "Cấu hình vừa thay đổi ở tab/phiên khác.";
           setSaveStatus("conflict");
           setConflictInfo({
-            message:
-              conflictJson.error ||
-              "Cấu hình vừa thay đổi ở tab/phiên khác.",
+            message: msg,
             latestRevision:
               typeof conflictJson.latestRevision === "number"
                 ? conflictJson.latestRevision
                 : revisionRef.current,
             latestConfig: conflictJson.latestConfig ?? null,
           });
-          return;
+          return { ok: false, status: "conflict", error: msg };
         }
 
         if (!res.ok) {
+          const errJson = (await res.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          const msg =
+            errJson.error || `Lưu cấu hình thất bại (HTTP ${res.status}).`;
           setSaveStatus("error");
-          return;
+          return { ok: false, status: "error", error: msg };
         }
 
         const json = (await res.json()) as {
           videoAsset?: VideoAsset;
           revision?: number;
         };
-        if (seq !== requestSeqRef.current) return;
+        if (seq !== requestSeqRef.current) {
+          return { ok: false, status: "aborted" };
+        }
 
         if (typeof json.revision === "number") {
           revisionRef.current = json.revision;
@@ -491,22 +536,38 @@ export function VideoStitcher({
           revisionRef.current = expectedRevision + 1;
         }
 
+        const savedConfig: AutoEditSavedConfig = json.videoAsset?.autoEditConfig ?? {
+          ...payload,
+          revision: revisionRef.current,
+          updatedAt: new Date().toISOString(),
+        };
+
         setConflictInfo(null);
         lastSavedJsonRef.current = normalizedJson;
         setSaveStatus("saved");
-        if (json.videoAsset?.autoEditConfig) {
-          onAutoEditConfigSavedRef.current?.(json.videoAsset.autoEditConfig);
-        } else {
-          onAutoEditConfigSavedRef.current?.({
-            ...payload,
-            revision: revisionRef.current,
-            updatedAt: new Date().toISOString(),
-          });
-        }
+        onAutoEditConfigSavedRef.current?.(savedConfig);
+        return {
+          ok: true,
+          savedConfig,
+          revision: revisionRef.current,
+          asset: json.videoAsset,
+        };
       } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        if (seq !== requestSeqRef.current) return;
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return { ok: false, status: "aborted" };
+        }
+        if (seq !== requestSeqRef.current) {
+          return { ok: false, status: "aborted" };
+        }
         setSaveStatus("error");
+        return {
+          ok: false,
+          status: "error",
+          error:
+            err instanceof Error
+              ? err.message
+              : "Lỗi mạng khi lưu cấu hình.",
+        };
       }
     },
     [briefId]
@@ -640,9 +701,144 @@ export function VideoStitcher({
     null
   );
 
+  function applyAutoDirectorConfigToState(
+    nextCfg: AutoEditSavedConfig,
+    summaryVi: string,
+    sceneNotes: Array<{
+      sceneNumber: number;
+      trimStartSec: string;
+      trimDurationSec: string;
+      reasonVi: string;
+      trimSource?: AutoDirectorTrimSource;
+      needsReview?: boolean;
+      manualPreserved?: boolean;
+    }>,
+    usedMotionQaCount?: number,
+    alreadyPersisted?: boolean
+  ) {
+    if (typeof nextCfg.revision === "number") {
+      revisionRef.current = nextCfg.revision;
+    }
+    const nextAudio: AudioMasterConfig = nextCfg.audio
+      ? {
+          ...audioConfig,
+          bgmTrackUrl: nextCfg.audio.bgmTrackUrl ?? audioConfig.bgmTrackUrl,
+          bgmTrackTitle: nextCfg.audio.bgmTrackTitle ?? audioConfig.bgmTrackTitle,
+          bgmVolumePct: nextCfg.audio.bgmVolumePct ?? audioConfig.bgmVolumePct,
+          audioBeatMap: nextCfg.audio.audioBeatMap ?? audioConfig.audioBeatMap,
+          keepNativeAudio:
+            nextCfg.audio.keepNativeAudio ?? audioConfig.keepNativeAudio,
+          autoSfxMode: nextCfg.audio.autoSfxMode ?? audioConfig.autoSfxMode,
+          enableDynamicDucking:
+            nextCfg.audio.enableDynamicDucking ?? audioConfig.enableDynamicDucking,
+          trimLeadingSilence:
+            nextCfg.audio.trimLeadingSilence ?? audioConfig.trimLeadingSilence,
+        }
+      : audioConfig;
+    const nextExtra = nextCfg.audio
+      ? {
+          ...extraAudioMeta,
+          chorusStartSec:
+            nextCfg.audio.chorusStartSec ?? extraAudioMeta.chorusStartSec,
+        }
+      : extraAudioMeta;
+    const nextVisual = nextCfg.visual ?? visualConfig;
+    const nextV2 = nextCfg.v2 !== undefined ? nextCfg.v2 : v2Config;
+
+    if (nextCfg.audio) {
+      setAudioConfig(nextAudio);
+      setExtraAudioMeta(nextExtra);
+    }
+    if (nextCfg.visual) {
+      setVisualConfig(nextCfg.visual);
+      setAutoDirectorVisualOverride(nextCfg.visual);
+      setAutoDirectorVersion((v) => v + 1);
+    }
+    if (nextCfg.v2 !== undefined) {
+      setV2Config(nextCfg.v2);
+    }
+    if (alreadyPersisted) {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      // HK02: Normalize using buildNormalizedPayload (without revision/updatedAt)
+      // so the debounced auto-save useEffect does not fire a redundant N+1 -> N+2 PATCH.
+      lastSavedJsonRef.current = JSON.stringify(
+        buildNormalizedPayload(nextAudio, nextExtra, nextVisual, nextV2)
+      );
+      setSaveStatus("saved");
+    }
+    setConflictInfo(null);
+    setAutoDirectorReport({
+      summaryVi: summaryVi || "Đã tự cấu hình xong hậu kỳ 6A + 6B.",
+      usedMotionQaCount,
+      sceneNotes: Array.isArray(sceneNotes) ? sceneNotes : [],
+    });
+    onAutoEditConfigSavedRef.current?.(nextCfg);
+  }
+
+  async function handleApplyAutoDirectorPreview() {
+    if (!autoDirectorPreview || applyingPreview) return;
+    const preview = autoDirectorPreview;
+    setApplyingPreview(true);
+    setAutoDirectorError(null);
+    try {
+      // HK02: Preserve any manual trim edits made while the preview panel was open
+      const merged = mergeAutoDirectorPreviewWithLiveTrims({
+        previewConfig: preview.config,
+        liveVisual: visualConfig,
+        preserveManualTrims,
+        previewSceneNotes: preview.sceneNotes,
+      });
+
+      const payload: AutoEditSavedConfig = {
+        ...merged.config,
+        schemaVersion: merged.config.v2 !== undefined ? 2 : 1,
+      };
+
+      // HK02: Persist conditionally using preview.baseRevision (N -> N+1).
+      // Never mutate UI state or report "applied" until PATCH succeeds.
+      const saveRes = await persistConfig(
+        payload,
+        JSON.stringify(payload),
+        preview.baseRevision
+      );
+      if (!saveRes.ok) {
+        if (saveRes.status === "conflict") {
+          setAutoDirectorError(
+            saveRes.error ||
+              "Phát hiện xung đột phiên bản (HTTP 409): cấu hình đã thay đổi sau khi mở xem trước. Bản chỉnh hiện tại vẫn được giữ nguyên."
+          );
+        } else if (saveRes.status === "error") {
+          setAutoDirectorError(
+            saveRes.error ||
+              "Không thể lưu đề xuất Auto-Director. Bản chỉnh hiện tại vẫn được giữ nguyên."
+          );
+        }
+        return;
+      }
+
+      setAutoDirectorPreview(null);
+      applyAutoDirectorConfigToState(
+        saveRes.savedConfig,
+        preview.summaryVi,
+        merged.sceneNotes,
+        preview.usedMotionQaCount,
+        true
+      );
+      if (saveRes.asset) {
+        onAssetUpdated(saveRes.asset);
+      }
+    } finally {
+      setApplyingPreview(false);
+    }
+  }
+
   async function handleRunAiAutoDirector(options?: {
     skipVision?: boolean;
     triggerExportAfter?: boolean;
+    previewOnly?: boolean;
   }) {
     if (autoDirectorBusy || fullPipelineBusy) return;
     const useQuickMode =
@@ -650,6 +846,10 @@ export function VideoStitcher({
         ? options.skipVision
         : autoDirectorMode === "quick";
     const triggerExportAfter = Boolean(options?.triggerExportAfter);
+    const previewOnly = Boolean(options?.previewOnly) && !triggerExportAfter;
+    const manualTrimSceneNumbers = (visualConfig?.orderedScenes ?? [])
+      .filter((sc) => sc.manualTrim)
+      .map((sc) => sc.sceneNumber);
 
     setAutoDirectorBusy(true);
     if (triggerExportAfter) {
@@ -698,10 +898,19 @@ export function VideoStitcher({
         );
       }
 
+      const requestBody = {
+        briefId,
+        skipVision: useQuickMode,
+        trimPace,
+        previewOnly,
+        preserveManualTrims,
+        manualTrimSceneNumbers,
+      };
+
       let res = await fetch("/api/producer/auto-director", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ briefId, skipVision: useQuickMode, trimPace }),
+        body: JSON.stringify(requestBody),
       });
 
       // Resilience fallback: if Vision timed out (504/502/503), seamlessly retry in 0-token Quick mode
@@ -714,7 +923,7 @@ export function VideoStitcher({
         res = await fetch("/api/producer/auto-director", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ briefId, skipVision: true, trimPace }),
+          body: JSON.stringify({ ...requestBody, skipVision: true }),
         });
       }
 
@@ -723,44 +932,34 @@ export function VideoStitcher({
         throw new Error(data?.error || `Lỗi tự cấu hình hậu kỳ (HTTP ${res.status})`);
       }
       const nextCfg = data.config as AutoEditSavedConfig;
-      if (typeof nextCfg.revision === "number") {
-        revisionRef.current = nextCfg.revision;
+      const notes = Array.isArray(data.sceneNotes) ? data.sceneNotes : [];
+
+      if (previewOnly) {
+        const baseRevision =
+          typeof data.baseRevision === "number"
+            ? data.baseRevision
+            : revisionRef.current;
+        setAutoDirectorPreview({
+          baseRevision,
+          config: nextCfg,
+          summaryVi: data.summaryVi || "Đã tạo đề xuất cắt ghép 6A + 6B (chưa áp dụng).",
+          usedMotionQaCount: typeof data.usedMotionQaCount === "number" ? data.usedMotionQaCount : undefined,
+          sceneNotes: notes,
+        });
+        return;
       }
-      if (nextCfg.audio) {
-        setAudioConfig((prev) => ({
-          ...prev,
-          bgmTrackUrl: nextCfg.audio?.bgmTrackUrl ?? prev.bgmTrackUrl,
-          bgmTrackTitle: nextCfg.audio?.bgmTrackTitle ?? prev.bgmTrackTitle,
-          bgmVolumePct: nextCfg.audio?.bgmVolumePct ?? prev.bgmVolumePct,
-          audioBeatMap: nextCfg.audio?.audioBeatMap ?? prev.audioBeatMap,
-          keepNativeAudio: nextCfg.audio?.keepNativeAudio ?? prev.keepNativeAudio,
-          autoSfxMode: nextCfg.audio?.autoSfxMode ?? prev.autoSfxMode,
-          enableDynamicDucking:
-            nextCfg.audio?.enableDynamicDucking ?? prev.enableDynamicDucking,
-          trimLeadingSilence:
-            nextCfg.audio?.trimLeadingSilence ?? prev.trimLeadingSilence,
-        }));
-        setExtraAudioMeta((prev) => ({
-          ...prev,
-          chorusStartSec: nextCfg.audio?.chorusStartSec ?? prev.chorusStartSec,
-        }));
-      }
-      if (nextCfg.visual) {
-        setVisualConfig(nextCfg.visual);
-        setAutoDirectorVisualOverride(nextCfg.visual);
-        setAutoDirectorVersion((v) => v + 1);
-      }
-      lastSavedJsonRef.current = JSON.stringify(nextCfg);
-      setSaveStatus("saved");
-      setConflictInfo(null);
-      setAutoDirectorReport({
-        summaryVi: data.summaryVi || "Đã tự cấu hình xong hậu kỳ 6A + 6B.",
-        sceneNotes: Array.isArray(data.sceneNotes) ? data.sceneNotes : [],
-      });
+
+      setAutoDirectorPreview(null);
+      applyAutoDirectorConfigToState(
+        nextCfg,
+        data.summaryVi || "Đã tự cấu hình xong hậu kỳ 6A + 6B.",
+        notes,
+        typeof data.usedMotionQaCount === "number" ? data.usedMotionQaCount : undefined,
+        true
+      );
       if (data.asset) {
         onAssetUpdated(data.asset as VideoAsset);
       }
-      onAutoEditConfigSavedRef.current?.(nextCfg);
 
       if (triggerExportAfter) {
         setFullPipelineStatus("3/3 Đang khởi chạy FFmpeg.wasm xuất MP4 9:16...");
@@ -847,6 +1046,19 @@ export function VideoStitcher({
 
           <label
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] font-medium text-purple-100"
+            title="Giữ nguyên các cảnh bạn đã tự chỉnh trim tay khi Auto-Director đề xuất đoạn cắt"
+          >
+            <input
+              type="checkbox"
+              checked={preserveManualTrims}
+              onChange={(e) => setPreserveManualTrims(e.target.checked)}
+              className="h-3.5 w-3.5 rounded accent-emerald-500"
+            />
+            <span>Giữ trim tay</span>
+          </label>
+
+          <label
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] font-medium text-purple-100"
             title="Nếu tích, video MP4 xuất xong sẽ tự upload lên Cloud R2 (ghi đè xóa bản cũ của brief này)"
           >
             <input
@@ -857,6 +1069,17 @@ export function VideoStitcher({
             />
             <span>Tự lưu R2</span>
           </label>
+
+          <button
+            type="button"
+            onClick={() => handleRunAiAutoDirector({ previewOnly: true })}
+            disabled={autoDirectorBusy || fullPipelineBusy}
+            title="Xem trước đề xuất cắt ghép (tận dụng Motion QA hợp lệ · chưa ghi đè timeline)"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-100 transition hover:bg-cyan-500/25 disabled:opacity-60"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Xem trước đề xuất</span>
+          </button>
 
           <button
             type="button"
@@ -944,6 +1167,66 @@ export function VideoStitcher({
         </div>
       )}
 
+      {autoDirectorPreview && (
+        <div className="rounded-xl border border-cyan-400/40 bg-cyan-500/10 px-3.5 py-3 text-xs text-cyan-50 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-semibold text-cyan-200">
+              👀 Xem trước đề xuất Auto-Director (chưa áp dụng): {autoDirectorPreview.summaryVi}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleApplyAutoDirectorPreview}
+                disabled={applyingPreview}
+                className="rounded-lg bg-emerald-500 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-400 disabled:opacity-60"
+              >
+                {applyingPreview ? "Đang lưu..." : "Áp dụng đề xuất"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setAutoDirectorPreview(null)}
+                className="rounded-lg border border-white/20 px-2.5 py-1 text-[11px] font-semibold text-cyan-100 hover:bg-white/10"
+              >
+                Hủy
+              </button>
+            </div>
+          </div>
+          {autoDirectorPreview.sceneNotes.length > 0 && (
+            <ul className="space-y-1 text-[11px] text-cyan-100/90">
+              {autoDirectorPreview.sceneNotes.map((n) => (
+                <li key={n.sceneNumber} className="flex flex-wrap items-center gap-1.5">
+                  <span>
+                    • <strong>SC-0{n.sceneNumber}</strong> ({n.trimStartSec}s →{" "}
+                    {Math.round(
+                      (parseFloat(n.trimStartSec || "0") + parseFloat(n.trimDurationSec || "0")) * 10
+                    ) / 10}
+                    s · {n.trimDurationSec || "full"}s): {n.reasonVi}
+                  </span>
+                  {n.trimSource && (
+                    <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-200">
+                      {n.trimSource === "motion_qa"
+                        ? "Motion QA"
+                        : n.trimSource === "manual_preserved"
+                          ? "Giữ trim tay"
+                          : n.trimSource === "veo_lipsync_locked"
+                            ? "Khóa Veo nói"
+                            : n.trimSource === "vision"
+                              ? "AI Vision"
+                              : "Quick"}
+                    </span>
+                  )}
+                  {n.needsReview && (
+                    <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                      Cần xem lại
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
       {autoDirectorReport && (
         <div className="rounded-xl border border-violet-400/35 bg-violet-500/15 px-3.5 py-3 text-xs text-purple-100 space-y-1.5">
           <div className="font-semibold text-violet-200">
@@ -952,12 +1235,32 @@ export function VideoStitcher({
           {autoDirectorReport.sceneNotes.length > 0 && (
             <ul className="space-y-0.5 text-[11px] text-purple-100/85">
               {autoDirectorReport.sceneNotes.map((n) => (
-                <li key={n.sceneNumber}>
-                  • <strong>SC-0{n.sceneNumber}</strong> ({n.trimStartSec}s →{" "}
-                  {Math.round(
-                    (parseFloat(n.trimStartSec) + parseFloat(n.trimDurationSec)) * 10
-                  ) / 10}
-                  s · {n.trimDurationSec}s): {n.reasonVi}
+                <li key={n.sceneNumber} className="flex flex-wrap items-center gap-1.5">
+                  <span>
+                    • <strong>SC-0{n.sceneNumber}</strong> ({n.trimStartSec}s →{" "}
+                    {Math.round(
+                      (parseFloat(n.trimStartSec || "0") + parseFloat(n.trimDurationSec || "0")) * 10
+                    ) / 10}
+                    s · {n.trimDurationSec || "full"}s): {n.reasonVi}
+                  </span>
+                  {n.trimSource && (
+                    <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-violet-200">
+                      {n.trimSource === "motion_qa"
+                        ? "Motion QA"
+                        : n.trimSource === "manual_preserved"
+                          ? "Giữ trim tay"
+                          : n.trimSource === "veo_lipsync_locked"
+                            ? "Khóa Veo nói"
+                            : n.trimSource === "vision"
+                              ? "AI Vision"
+                              : "Quick"}
+                    </span>
+                  )}
+                  {n.needsReview && (
+                    <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                      Cần xem lại
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>

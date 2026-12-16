@@ -1,8 +1,10 @@
 import { getAutoEditPresetForBrief } from "@/lib/ai/skills/auto-edit-pacing.skill";
 import { AI_MODELS, runWithKeyAndModelFallback } from "./clients";
+import { isMotionQaStale } from "./video-motion-qa-shared";
 import { LOOKBOOK_BLUEPRINTS } from "@/lib/lookbook-blueprints";
 import type {
   AudioBeatMap,
+  AutoDirectorTrimSource,
   AutoEditColorPreset,
   AutoEditSavedConfig,
   AutoEditSavedSceneConfig,
@@ -15,6 +17,7 @@ import type {
   LookbookCampaignConfig,
   LookbookTemplateId,
   SceneAsset,
+  SceneMotionQaReport,
   VideoBriefScene,
   VideoFormat,
 } from "@/types/agent";
@@ -40,7 +43,11 @@ export interface AutoDirectorInput {
   availableBgmTracks: BgmTrackItem[];
   recentBgmUrls?: string[];
   currentRevision?: number;
+  existingVisual?: AutoEditSavedConfig["visual"];
   existingV2?: AutoEditSavedConfig["v2"];
+  /** P2.2: Protect user-edited trims on specified scenes (or scenes marked manualTrim) */
+  preserveManualTrims?: boolean;
+  manualTrimSceneNumbers?: number[];
   skipVision?: boolean;
 }
 
@@ -49,6 +56,9 @@ export interface AutoDirectorSceneNote {
   trimStartSec: string;
   trimDurationSec: string;
   reasonVi: string;
+  trimSource?: AutoDirectorTrimSource;
+  needsReview?: boolean;
+  manualPreserved?: boolean;
 }
 
 export interface AutoDirectorResult {
@@ -56,6 +66,7 @@ export interface AutoDirectorResult {
   selectedBgmTrackUrl: string | null;
   selectedAudioBeatMap: AudioBeatMap | null;
   usedVisionLayer: boolean;
+  usedMotionQaCount: number;
   usedDedicatedKey: boolean;
   summaryVi: string;
   sceneNotes: AutoDirectorSceneNote[];
@@ -148,6 +159,224 @@ async function fetchVideoInlineBase64(url: string, maxBytes = 8 * 1024 * 1024): 
   } catch {
     return null;
   }
+}
+
+export interface MotionQaWindowSelection {
+  trimStartSec: number;
+  trimDurationSec: number;
+  needsReview: boolean;
+  reasonVi: string;
+}
+
+/**
+ * HK02: Pure helper that merges live user manual trims (including edits made while
+ * an Auto-Director preview panel was open) into a preview config before persisting.
+ */
+export function mergeAutoDirectorPreviewWithLiveTrims(params: {
+  previewConfig: AutoEditSavedConfig;
+  liveVisual?: AutoEditSavedConfig["visual"] | null;
+  preserveManualTrims: boolean;
+  previewSceneNotes: AutoDirectorSceneNote[];
+}): {
+  config: AutoEditSavedConfig;
+  sceneNotes: AutoDirectorSceneNote[];
+  preservedSceneNumbers: number[];
+} {
+  const { previewConfig, liveVisual, preserveManualTrims, previewSceneNotes } = params;
+  if (
+    !preserveManualTrims ||
+    !liveVisual?.orderedScenes?.length ||
+    !previewConfig.visual?.orderedScenes?.length
+  ) {
+    return {
+      config: previewConfig,
+      sceneNotes: previewSceneNotes,
+      preservedSceneNumbers: [],
+    };
+  }
+
+  const liveManualByScene = new Map<number, AutoEditSavedSceneConfig>();
+  for (const sc of liveVisual.orderedScenes) {
+    if (sc.manualTrim) {
+      liveManualByScene.set(sc.sceneNumber, sc);
+    }
+  }
+  if (liveManualByScene.size === 0) {
+    return {
+      config: previewConfig,
+      sceneNotes: previewSceneNotes,
+      preservedSceneNumbers: [],
+    };
+  }
+
+  const preservedSceneNumbers: number[] = [];
+  const mergedOrdered = previewConfig.visual.orderedScenes.map((sc) => {
+    const liveManual = liveManualByScene.get(sc.sceneNumber);
+    if (!liveManual) return sc;
+    preservedSceneNumbers.push(sc.sceneNumber);
+    return {
+      ...sc,
+      trimStartSec: liveManual.trimStartSec,
+      trimDurationSec: liveManual.trimDurationSec,
+      manualTrim: true,
+    };
+  });
+
+  const preservedSet = new Set(preservedSceneNumbers);
+  const mergedNotes = previewSceneNotes.map((note) => {
+    if (!preservedSet.has(note.sceneNumber)) return note;
+    const liveManual = liveManualByScene.get(note.sceneNumber)!;
+    return {
+      ...note,
+      trimStartSec: liveManual.trimStartSec || "0",
+      trimDurationSec: liveManual.trimDurationSec || note.trimDurationSec,
+      trimSource: "manual_preserved" as AutoDirectorTrimSource,
+      manualPreserved: true,
+      reasonVi: `Giữ nguyên trim chỉnh tay mới nhất (${liveManual.trimStartSec || "0"}s · ${liveManual.trimDurationSec || "full"}s)`,
+    };
+  });
+
+  return {
+    config: {
+      ...previewConfig,
+      visual: {
+        ...previewConfig.visual,
+        orderedScenes: mergedOrdered,
+      },
+    },
+    sceneNotes: mergedNotes,
+    preservedSceneNumbers,
+  };
+}
+
+/**
+ * P2.2: Pure deterministic trim window selector from a valid, non-stale P2.1 Motion QA report.
+ * - Prefers `recommendedWindow` if continuous & avoids confirmed error intervals
+ * - Otherwise picks the longest continuous error-free window inside `[0, clipDur]`
+ * - Never stitches two disjoint segments (no pose jump)
+ * - Flags `needsReview: true` when no clean continuous window satisfies `minSec`
+ */
+export function selectBestWindowFromMotionQa(params: {
+  motionQa: SceneMotionQaReport | null | undefined;
+  videoUrl?: string | null;
+  minSec: number;
+  maxSec: number;
+  targetSec: number;
+  defaultStartSec: number;
+  fallbackClipDurSec: number;
+}): MotionQaWindowSelection | null {
+  const { motionQa, videoUrl, minSec, maxSec, targetSec, defaultStartSec, fallbackClipDurSec } =
+    params;
+  if (!motionQa || motionQa.status !== "complete") return null;
+  if (videoUrl && isMotionQaStale(motionQa, videoUrl).clipStale) return null;
+
+  const clipDur = Math.max(
+    minSec,
+    motionQa.measuredDurationSec ?? motionQa.estimatedDurationSec ?? fallbackClipDurSec
+  );
+
+  // Collect confirmed error intervals (high/medium confidence errors) to avoid
+  const badIntervals = (motionQa.findings ?? [])
+    .filter(
+      (f) =>
+        f.severity === "error" &&
+        typeof f.startSec === "number" &&
+        typeof f.endSec === "number" &&
+        f.endSec > f.startSec
+    )
+    .map((f) => ({
+      start: clamp(f.startSec!, 0, clipDur),
+      end: clamp(f.endSec!, 0, clipDur),
+    }))
+    .sort((a, b) => a.start - b.start);
+
+  // Merge overlapping bad intervals
+  const mergedBad: Array<{ start: number; end: number }> = [];
+  for (const iv of badIntervals) {
+    const prev = mergedBad[mergedBad.length - 1];
+    if (prev && iv.start <= prev.end + 0.1) {
+      prev.end = Math.max(prev.end, iv.end);
+    } else {
+      mergedBad.push({ ...iv });
+    }
+  }
+
+  const overlapsBad = (start: number, end: number) =>
+    mergedBad.some((b) => Math.min(end, b.end) - Math.max(start, b.start) > 0.15);
+
+  // 1) Prefer Vision Motion QA's `recommendedWindow` if continuous & error-free
+  if (motionQa.recommendedWindow) {
+    const rwStart = clamp(motionQa.recommendedWindow.startSec, 0, Math.max(0, clipDur - 0.5));
+    const rwEnd = clamp(motionQa.recommendedWindow.endSec, rwStart, clipDur);
+    const rwDur = rwEnd - rwStart;
+    if (rwDur >= minSec && !overlapsBad(rwStart, rwEnd)) {
+      const dur = round1(clamp(rwDur, minSec, maxSec));
+      const start = round1(clamp(rwStart, 0, Math.max(0, clipDur - dur)));
+      return {
+        trimStartSec: start,
+        trimDurationSec: dur,
+        needsReview: false,
+        reasonVi: `Dùng lại Motion QA (0 Vision lặp): chọn đoạn mượt ${start}s → ${round1(start + dur)}s`,
+      };
+    }
+  }
+
+  // 2) Compute continuous clean intervals complementing mergedBad inside [0, clipDur]
+  const cleanIntervals: Array<{ start: number; end: number }> = [];
+  let cursor = 0;
+  for (const b of mergedBad) {
+    if (b.start - cursor >= 0.4) {
+      cleanIntervals.push({ start: cursor, end: b.start });
+    }
+    cursor = Math.max(cursor, b.end);
+  }
+  if (clipDur - cursor >= 0.4) {
+    cleanIntervals.push({ start: cursor, end: clipDur });
+  }
+
+  // Pick longest continuous clean interval (never stitch disjoint segments!)
+  cleanIntervals.sort((a, b) => b.end - b.start - (a.end - a.start));
+  const bestClean = cleanIntervals[0];
+
+  if (bestClean && bestClean.end - bestClean.start >= minSec) {
+    const avail = bestClean.end - bestClean.start;
+    const dur = round1(clamp(Math.min(avail, targetSec), minSec, maxSec));
+    const start = round1(
+      clamp(
+        bestClean.start === 0 ? Math.min(defaultStartSec, Math.max(0, bestClean.end - dur)) : bestClean.start,
+        bestClean.start,
+        Math.max(bestClean.start, bestClean.end - dur)
+      )
+    );
+    return {
+      trimStartSec: start,
+      trimDurationSec: dur,
+      needsReview: false,
+      reasonVi:
+        mergedBad.length > 0
+          ? `Dùng lại Motion QA (0 Vision lặp): tránh đoạn lỗi, giữ đoạn liên tục ${start}s → ${round1(start + dur)}s`
+          : `Dùng lại Motion QA (0 Vision lặp): clip ổn định, giữ ${start}s → ${round1(start + dur)}s`,
+    };
+  }
+
+  // 3) No clean continuous window satisfies minSec -> return best fallback window & flag needsReview!
+  const fallbackStart = round1(
+    bestClean ? bestClean.start : clamp(defaultStartSec, 0, Math.max(0, clipDur - minSec))
+  );
+  const fallbackDur = round1(
+    clamp(
+      bestClean ? Math.max(minSec, bestClean.end - bestClean.start) : targetSec,
+      Math.min(minSec, clipDur),
+      Math.min(maxSec, clipDur)
+    )
+  );
+  return {
+    trimStartSec: fallbackStart,
+    trimDurationSec: fallbackDur,
+    needsReview: true,
+    reasonVi:
+      "Cần xem lại: Motion QA phát hiện lỗi kéo dài, thiếu đoạn liên tục đủ dài — tạm giữ đoạn ít lỗi nhất",
+  };
 }
 
 function resolveTargetLookWindow(params: {
@@ -404,16 +633,46 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
       ? `${sampleWindow.minSec.toFixed(1)}s–${sampleWindow.maxSec.toFixed(1)}s (keep full doorway enter → center pose → doorway exit; trim only empty leading 0.2–0.3s and drop empty trailing hallway after 5.8s)`
       : `${sampleWindow.minSec.toFixed(1)}s–${sampleWindow.maxSec.toFixed(1)}s`;
 
-  // 2. Layer 2 — Gemini Vision inspection using dedicated GEMINI_EDITOR_API_KEY
+  // 2. Layer 2 — Reuse valid P2.1 Motion QA reports first (0 redundant Vision calls);
+  //    only call Gemini Vision for scenes lacking a valid Motion QA report (when !skipVision).
+  const manualTrimSet = new Set<number>(input.manualTrimSceneNumbers ?? []);
+  const existingVisualScenes = input.existingVisual?.orderedScenes ?? [];
+  if (input.preserveManualTrims) {
+    for (const esc of existingVisualScenes) {
+      if (esc.manualTrim) manualTrimSet.add(esc.sceneNumber);
+    }
+  }
+
+  const motionQaReusableScenes = new Set<number>();
+  for (const sc of input.scenes) {
+    const sa = input.sceneAssets.find((a) => a.sceneNumber === sc.sceneNumber);
+    if (
+      sa?.videoUrl &&
+      sa.motionQa &&
+      sa.motionQa.status === "complete" &&
+      !isMotionQaStale(sa.motionQa, sa.videoUrl).clipStale
+    ) {
+      motionQaReusableScenes.add(sc.sceneNumber);
+    }
+  }
+
+  const scenesNeedingVision = input.scenes.filter((sc) => {
+    if (sc.speakingMode === "veo_lip_sync") return false;
+    if (input.preserveManualTrims && manualTrimSet.has(sc.sceneNumber)) return false;
+    if (motionQaReusableScenes.has(sc.sceneNumber)) return false;
+    const sa = input.sceneAssets.find((a) => a.sceneNumber === sc.sceneNumber);
+    return Boolean(sa?.videoUrl);
+  });
+
   let visionMap = new Map<number, VisionSceneAnalysis>();
   let usedVisionLayer = false;
   const usedDedicatedKey = Boolean(process.env.GEMINI_EDITOR_API_KEY?.trim());
 
-  if (!input.skipVision) {
+  if (!input.skipVision && scenesNeedingVision.length > 0) {
     try {
       // Hard 28s budget so Vercel Hobby 60s limit NEVER triggers HTTP 504
       const visionPromise = analyzeClipsWithGeminiVision({
-        scenes: input.scenes,
+        scenes: scenesNeedingVision,
         sceneAssets: input.sceneAssets,
         format: input.format,
         deliveryMode: input.deliveryMode,
@@ -438,13 +697,20 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
 
   const orderedScenes: AutoEditSavedSceneConfig[] = [];
   const sceneNotes: AutoDirectorSceneNote[] = [];
+  let usedMotionQaCount = 0;
 
   input.scenes.forEach((sc, idx) => {
     const isFirst = idx === 0;
     const isLast = idx === input.scenes.length - 1;
     const isIntroBundle = sc.sceneRole === "intro_bundle";
-    const isLipSync = sc.speakingMode === "veo_lip_sync";
+    const isLipSync =
+      sc.speakingMode === "veo_lip_sync" ||
+      (input.deliveryMode === "veo_talking_head" && sc.speakingMode !== "silent_broll");
     const vis = visionMap.get(sc.sceneNumber);
+    const sa = input.sceneAssets.find((a) => a.sceneNumber === sc.sceneNumber);
+    const existingSavedScene = existingVisualScenes.find(
+      (es) => es.sceneNumber === sc.sceneNumber
+    );
     const lookWin = resolveTargetLookWindow({
       trimPace,
       templateId: resolvedTemplateId,
@@ -455,45 +721,100 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
     let trimStart = 0;
     let trimDur = clamp(sc.durationSec || lookWin.targetSec, 1.4, 8.0);
     let reasonVi = "Cắt chuẩn theo nhịp kịch bản";
+    let trimSource: AutoDirectorTrimSource = "quick";
+    let needsReview = false;
+    let manualPreserved = false;
+
+    const shouldPreserveManual =
+      Boolean(input.preserveManualTrims) &&
+      manualTrimSet.has(sc.sceneNumber) &&
+      Boolean(existingSavedScene) &&
+      !isLipSync;
 
     if (isLipSync) {
       trimStart = 0;
       trimDur = clamp(sc.durationSec || 7.5, 3.0, 8.0);
-      reasonVi = "Cảnh nói khớp miệng — giữ nguyên từ 0.0s, tốc độ 1.0x";
-    } else if (isFirst && (isIntroBundle || (!resolvedTemplateId && isTransform)) && beatDropSec) {
-      trimDur = clamp(beatDropSec, 1.8, 6.0);
-      if (vis?.actionPeakSec && vis.actionPeakSec > trimDur) {
-        trimStart = round1(clamp(vis.actionPeakSec - trimDur, 0, 4.0));
+      reasonVi = "Cảnh nói khớp miệng — giữ nguyên từ 0.0s, tốc độ 1.0x, Cut";
+      trimSource = "veo_lipsync_locked";
+    } else if (shouldPreserveManual && existingSavedScene) {
+      trimStart = Number.isFinite(parseFloat(existingSavedScene.trimStartSec))
+        ? Math.max(0, parseFloat(existingSavedScene.trimStartSec))
+        : 0;
+      trimDur = Number.isFinite(parseFloat(existingSavedScene.trimDurationSec))
+        ? Math.max(0.5, parseFloat(existingSavedScene.trimDurationSec))
+        : trimDur;
+      reasonVi = `Giữ nguyên trim chỉnh tay (${trimStart}s · ${trimDur}s)`;
+      trimSource = "manual_preserved";
+      manualPreserved = true;
+    } else {
+      const mqaSelection = motionQaReusableScenes.has(sc.sceneNumber)
+        ? selectBestWindowFromMotionQa({
+            motionQa: sa?.motionQa,
+            videoUrl: sa?.videoUrl,
+            minSec:
+              isFirst && (isIntroBundle || (!resolvedTemplateId && isTransform)) && beatDropSec
+                ? clamp(beatDropSec, 1.8, 6.0)
+                : lookWin.minSec,
+            maxSec:
+              isFirst && (isIntroBundle || (!resolvedTemplateId && isTransform)) && beatDropSec
+                ? clamp(beatDropSec, 1.8, 6.0)
+                : lookWin.maxSec,
+            targetSec:
+              isFirst && (isIntroBundle || (!resolvedTemplateId && isTransform)) && beatDropSec
+                ? clamp(beatDropSec, 1.8, 6.0)
+                : lookWin.targetSec,
+            defaultStartSec: lookWin.defaultStartSec,
+            fallbackClipDurSec: sc.recommendedClipSec || sc.durationSec || 6,
+          })
+        : null;
+
+      if (mqaSelection) {
+        trimStart = mqaSelection.trimStartSec;
+        trimDur = mqaSelection.trimDurationSec;
+        reasonVi = mqaSelection.reasonVi;
+        needsReview = mqaSelection.needsReview;
+        trimSource = "motion_qa";
+        usedMotionQaCount += 1;
+      } else if (isFirst && (isIntroBundle || (!resolvedTemplateId && isTransform)) && beatDropSec) {
+        trimDur = clamp(beatDropSec, 1.8, 6.0);
+        if (vis?.actionPeakSec && vis.actionPeakSec > trimDur) {
+          trimStart = round1(clamp(vis.actionPeakSec - trimDur, 0, 4.0));
+          reasonVi =
+            vis.reasonVi ||
+            `AI soi thấy điểm chuyển cảnh ở ${vis.actionPeakSec}s → tự căn cắt từ ${trimStart}s để rơi trúng beat drop ${trimDur}s`;
+          trimSource = "vision";
+        } else if (vis?.bestStartSec !== null && vis?.bestStartSec !== undefined) {
+          trimStart = round1(clamp(vis.bestStartSec, 0, 3.0));
+          reasonVi = vis.reasonVi || `Căn nhịp Intro khớp beat drop ${trimDur}s`;
+          trimSource = "vision";
+        } else {
+          reasonVi = `Khớp đúng beat drop ${trimDur}s của nhạc nền`;
+          trimSource = "quick";
+        }
+      } else if (isTransform || Boolean(resolvedTemplateId)) {
+        const maxStart = resolvedTemplateId === "doorway_walk_editorial" ? 0.6 : 1.5;
+        trimStart = round1(clamp(vis?.bestStartSec ?? lookWin.defaultStartSec, 0, maxStart));
+        trimDur = round1(
+          clamp(vis?.bestDurationSec ?? lookWin.targetSec, lookWin.minSec, lookWin.maxSec)
+        );
+        trimSource = vis ? "vision" : "quick";
+        const paceLabel =
+          trimPace === "fast"
+            ? "Nhanh"
+            : trimPace === "full"
+              ? "Gần trọn (~95%)"
+              : "Vừa (~85%)";
         reasonVi =
-          vis.reasonVi ||
-          `AI soi thấy điểm chuyển cảnh ở ${vis.actionPeakSec}s → tự căn cắt từ ${trimStart}s để rơi trúng beat drop ${trimDur}s`;
-      } else if (vis?.bestStartSec !== null && vis?.bestStartSec !== undefined) {
-        trimStart = round1(clamp(vis.bestStartSec, 0, 3.0));
-        reasonVi = vis.reasonVi || `Căn nhịp Intro khớp beat drop ${trimDur}s`;
-      } else {
-        reasonVi = `Khớp đúng beat drop ${trimDur}s của nhạc nền`;
+          vis?.reasonVi ||
+          (resolvedTemplateId === "doorway_walk_editorial"
+            ? `Nhịp ${paceLabel} (ref-40): giữ trọn 3 pha bước vào–dừng–ra ${trimDur}s, bỏ hành lang trống cuối`
+            : `Nhịp ${paceLabel}: giữ ${trimDur}s mượt nhất cho Look ${isFirst ? 1 : idx + (isIntroBundle ? 0 : 1)}`);
+      } else if (vis) {
+        trimStart = round1(clamp(vis.bestStartSec ?? 0, 0, 3.0));
+        trimDur = round1(clamp(vis.bestDurationSec ?? trimDur, 2.0, 6.0));
+        reasonVi = vis.reasonVi || `AI chọn đoạn ${trimStart}s → ${round1(trimStart + trimDur)}s tự nhiên nhất`;
+        trimSource = "vision";
       }
-    } else if (isTransform || Boolean(resolvedTemplateId)) {
-      const maxStart = resolvedTemplateId === "doorway_walk_editorial" ? 0.6 : 1.5;
-      trimStart = round1(clamp(vis?.bestStartSec ?? lookWin.defaultStartSec, 0, maxStart));
-      trimDur = round1(
-        clamp(vis?.bestDurationSec ?? lookWin.targetSec, lookWin.minSec, lookWin.maxSec)
-      );
-      const paceLabel =
-        trimPace === "fast"
-          ? "Nhanh"
-          : trimPace === "full"
-            ? "Gần trọn (~95%)"
-            : "Vừa (~85%)";
-      reasonVi =
-        vis?.reasonVi ||
-        (resolvedTemplateId === "doorway_walk_editorial"
-          ? `Nhịp ${paceLabel} (ref-40): giữ trọn 3 pha bước vào–dừng–ra ${trimDur}s, bỏ hành lang trống cuối`
-          : `Nhịp ${paceLabel}: giữ ${trimDur}s mượt nhất cho Look ${isFirst ? 1 : idx + (isIntroBundle ? 0 : 1)}`);
-    } else if (vis) {
-      trimStart = round1(clamp(vis.bestStartSec ?? 0, 0, 3.0));
-      trimDur = round1(clamp(vis.bestDurationSec ?? trimDur, 2.0, 6.0));
-      reasonVi = vis.reasonVi || `AI chọn đoạn ${trimStart}s → ${round1(trimStart + trimDur)}s tự nhiên nhất`;
     }
 
     const startStr = String(trimStart);
@@ -501,11 +822,21 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
 
     orderedScenes.push({
       sceneNumber: sc.sceneNumber,
-      overlayText: sc.onScreenText || "",
+      overlayText: existingSavedScene?.overlayText || sc.onScreenText || "",
       trimStartSec: startStr,
       trimDurationSec: durStr,
-      speed: isLipSync ? 1.0 : smartPreset.recommendedSpeed,
-      speedProfile: isLipSync ? "normal" : smartPreset.recommendedSpeedProfile,
+      speed: isLipSync
+        ? 1.0
+        : manualPreserved && existingSavedScene
+          ? existingSavedScene.speed
+          : smartPreset.recommendedSpeed,
+      speedProfile: isLipSync
+        ? "normal"
+        : manualPreserved && existingSavedScene?.speedProfile
+          ? existingSavedScene.speedProfile
+          : smartPreset.recommendedSpeedProfile,
+      ...(manualPreserved ? { manualTrim: true } : {}),
+      ...(existingSavedScene?.intentionalRepeat ? { intentionalRepeat: true } : {}),
     });
 
     sceneNotes.push({
@@ -513,6 +844,9 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
       trimStartSec: startStr,
       trimDurationSec: durStr,
       reasonVi,
+      trimSource,
+      ...(needsReview ? { needsReview: true } : {}),
+      ...(manualPreserved ? { manualPreserved: true } : {}),
     });
   });
 
@@ -702,9 +1036,13 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
     ? `Template ${LOOKBOOK_BLUEPRINTS[lookbookCfg.templateId].blueprintVersion}`
     : null;
   const summaryVi = [
-    usedVisionLayer
-      ? `AI Vision (${usedDedicatedKey ? "Key riêng Agent 06" : "Gemini"}) đã soi trực tiếp ${visionMap.size} clip`
-      : "Đã áp cấu hình tự động Lớp 1 (0 token)",
+    usedMotionQaCount > 0 && !usedVisionLayer
+      ? `Tái dùng Motion QA cho ${usedMotionQaCount} cảnh (0 lượt Vision lặp)`
+      : usedMotionQaCount > 0 && usedVisionLayer
+        ? `Tái dùng Motion QA (${usedMotionQaCount} cảnh) + AI Vision (${visionMap.size} cảnh còn thiếu)`
+        : usedVisionLayer
+          ? `AI Vision (${usedDedicatedKey ? "Key riêng Agent 06" : "Gemini"}) đã soi trực tiếp ${visionMap.size} clip`
+          : "Đã áp cấu hình tự động Lớp 1 (0 token)",
     templateTag,
     `V2: ${v2EnabledSummaryParts.join(" + ")}`,
     selectedBgmTitle ? `Nhạc: ${selectedBgmTitle}` : "Chưa có nhạc trong thư viện R2",
@@ -718,6 +1056,7 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
     selectedBgmTrackUrl: selectedBgmUrl,
     selectedAudioBeatMap: selectedBeatMap,
     usedVisionLayer,
+    usedMotionQaCount,
     usedDedicatedKey,
     summaryVi,
     sceneNotes,

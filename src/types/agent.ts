@@ -841,6 +841,10 @@ export interface AutoEditSavedSceneConfig {
   trimDurationSec: string;
   speed: number;
   speedProfile: AutoEditSpeedProfile;
+  /** P2.2: True when user manually adjusted trimStartSec/trimDurationSec so Auto-Director protects it */
+  manualTrim?: boolean;
+  /** P2.3: Explicit user/preset flag marking intentional replay/repeat of a clip (never auto-inferred) */
+  intentionalRepeat?: boolean;
 }
 
 export type CameraAnchorPreset = "face_upper" | "center" | "product_lower";
@@ -1888,5 +1892,114 @@ export interface AudioMasterConfig {
   autoSfxMode: AutoEditSfxMode;
   enableDynamicDucking: boolean;
   trimLeadingSilence: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Human Realism V4 — P2.2 (Auto-Director Trim & Timeline Mapping) & P2.3 (Duplicate Footage & Final Edit QA)
+// ---------------------------------------------------------------------------
+
+export type AutoDirectorTrimSource =
+  | "motion_qa"
+  | "vision"
+  | "quick"
+  | "quick_rule"
+  | "manual_preserved"
+  | "veo_lipsync_locked";
+
+export interface TimelineOccurrenceMapping {
+  sceneNumber: number;
+  tSourceSec: number;
+  tFinalSec: number;
+  loopIteration: number;
+  pass: "forward" | "reverse";
+  withinKeptRange: boolean;
+}
+
+export interface MappedFinalInterval {
+  sceneNumber: number;
+  sourceStartSec: number;
+  sourceEndSec: number;
+  finalStartSec: number;
+  finalEndSec: number;
+  loopIteration: number;
+  pass: "forward" | "reverse";
+  trimmedOut: boolean;
+}
+
+export interface ReverseMappedSourceTime {
+  sceneNumber: number;
+  tSourceSec: number;
+  loopIteration: number;
+  inTransitionOverlap: boolean;
+}
+
+export type DuplicateFootageSource = "timeline_metadata" | "local_visual_scan";
+
+export interface DuplicateFootagePair {
+  id: string;
+  source: DuplicateFootageSource;
+  /** First occurrence on final edit / viewed file timeline */
+  rangeA: { startSec: number; endSec: number; sceneNumber?: number; clipId?: string };
+  /** Second occurrence on final edit / viewed file timeline */
+  rangeB: { startSec: number; endSec: number; sceneNumber?: number; clipId?: string };
+  /** Overlapping source clip interval (only present for timeline_metadata) */
+  sourceOverlapSec?: { startSec: number; endSec: number; overlapDurationSec: number } | null;
+  /** Visual similarity score 0..1 (only present for local_visual_scan) */
+  similarityScore?: number | null;
+  /** True ONLY when explicitly configured via loopEnding, boomerang, montage repeat, or intentionalRepeat */
+  intentional: boolean;
+  intentionalReasonVi?: string | null;
+  /** True when pair is mapped back to source scene/clip metadata; false for Tab 4.3 pre-edited local files */
+  mappedToSource: boolean;
+  severity: "warning" | "info";
+  reasonVi: string;
+}
+
+export interface FinalEditMappedMotionFinding {
+  sceneNumber: number;
+  code: string;
+  severity: "info" | "warning" | "error";
+  labelVi: string;
+  sourceStartSec: number;
+  sourceEndSec: number;
+  finalOccurrences: MappedFinalInterval[];
+  trimmedOut: boolean;
+  timestampEstimated?: boolean;
+}
+
+export interface FinalEditQaReport {
+  totalFinalDurationSec: number;
+  preLoopDurationSec: number;
+  loopCount: number;
+  mappedFindings: FinalEditMappedMotionFinding[];
+  activeErrorCount: number;
+  activeWarningCount: number;
+  trimmedOutFindingCount: number;
+  duplicatePairs: DuplicateFootagePair[];
+  unintentionalDuplicateCount: number;
+  compilerWarnings: string[];
+  /** HK03: True when any scene lacked measured media duration and used an estimated/fallback duration */
+  timestampsEstimated?: boolean;
+  estimatedSceneNumbers?: number[];
+  /** HK03: True when 1080p >= 5 scenes guard forced Cut instead of xfade */
+  xfadeGuarded1080p?: boolean;
+  /** Always true in P2.3: never auto-deletes or mutates user timeline */
+  readOnlyRecommendation: true;
+}
+
+export interface LocalVideoDuplicateScanReport {
+  fileFingerprint: string;
+  fileName: string;
+  durationSec: number;
+  sampledFrames: number;
+  fps: number;
+  status: "complete" | "cancelled" | "error";
+  mappedToSource: false;
+  mappingNoticeVi: string;
+  duplicatePairs: DuplicateFootagePair[];
+  ignoredFlashFrames: number;
+  ignoredFadeFrames: number;
+  errorMessage?: string | null;
+  scannedAt: string;
 }
 
