@@ -6,6 +6,7 @@ import {
   runWithKeyAndModelFallback,
 } from "./clients";
 import { isMotionQaStale } from "./video-motion-qa-shared";
+import { isDanceScene } from "@/lib/ai/skills/tiktok-dance-trends.skill";
 import { LOOKBOOK_BLUEPRINTS } from "@/lib/lookbook-blueprints";
 import type {
   AudioBeatMap,
@@ -53,6 +54,8 @@ export interface AutoDirectorInput {
   /** P2.2: Protect user-edited trims on specified scenes (or scenes marked manualTrim) */
   preserveManualTrims?: boolean;
   manualTrimSceneNumbers?: number[];
+  /** Actual measured MP4 durations (seconds) per sceneNumber so Dance timing clamps strictly to real clips */
+  measuredDurationsByScene?: Record<number, number> | null;
   skipVision?: boolean;
 }
 
@@ -87,6 +90,11 @@ interface VisionSceneAnalysis {
 
 function round1(val: number): number {
   return Math.round(val * 10) / 10;
+}
+
+/** Floor to 0.1s so clamping to actual MP4 duration NEVER exceeds source duration (e.g. 7.76s -> 7.7s). */
+function floor1(val: number): number {
+  return Math.floor(val * 10 + 1e-9) / 10;
 }
 
 function clamp(val: number, min: number, max: number): number {
@@ -389,8 +397,26 @@ function resolveTargetLookWindow(params: {
   templateId: LookbookTemplateId | null;
   scene: VideoBriefScene;
   isLast: boolean;
+  measuredMp4Sec?: number | null;
 }): { minSec: number; maxSec: number; targetSec: number; defaultStartSec: number } {
-  const { trimPace, templateId, scene, isLast } = params;
+  const { trimPace, templateId, scene, isLast, measuredMp4Sec } = params;
+
+  // Issue #1 & Codex Round-2 #5: Dedicated Dance timing — keep full 8s choreography at 1.0x,
+  // clamped strictly with floor1 so trimDuration NEVER exceeds real MP4 duration (e.g. 7.76s -> 7.7s).
+  if (isDanceScene(scene)) {
+    const plannedDanceSec = clamp(scene.recommendedClipSec ?? scene.durationSec ?? 8, 4.0, 8.0);
+    const effectiveMax =
+      typeof measuredMp4Sec === "number" && Number.isFinite(measuredMp4Sec) && measuredMp4Sec > 0.5
+        ? floor1(Math.min(plannedDanceSec, measuredMp4Sec))
+        : floor1(plannedDanceSec);
+    return {
+      minSec: floor1(Math.max(1.0, effectiveMax)),
+      maxSec: effectiveMax,
+      targetSec: effectiveMax,
+      defaultStartSec: 0,
+    };
+  }
+
   const clipLen =
     scene.recommendedClipSec ??
     (templateId === "doorway_walk_editorial"
@@ -668,6 +694,7 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
 
   const scenesNeedingVision = input.scenes.filter((sc) => {
     if (sc.speakingMode === "veo_lip_sync") return false;
+    if (isDanceScene(sc)) return false;
     if (input.preserveManualTrims && manualTrimSet.has(sc.sceneNumber)) return false;
     if (motionQaReusableScenes.has(sc.sceneNumber)) return false;
     const sa = input.sceneAssets.find((a) => a.sceneNumber === sc.sceneNumber);
@@ -721,11 +748,23 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
     const existingSavedScene = existingVisualScenes.find(
       (es) => es.sceneNumber === sc.sceneNumber
     );
+    const isDance = isDanceScene(sc);
+    const rawMeasuredSec =
+      input.measuredDurationsByScene?.[sc.sceneNumber] ??
+      sa?.motionQa?.measuredDurationSec ??
+      null;
+    const measuredMp4Sec =
+      typeof rawMeasuredSec === "number" &&
+      Number.isFinite(rawMeasuredSec) &&
+      rawMeasuredSec > 0.5
+        ? rawMeasuredSec
+        : null;
     const lookWin = resolveTargetLookWindow({
       trimPace,
       templateId: resolvedTemplateId,
       scene: sc,
       isLast,
+      measuredMp4Sec,
     });
 
     let trimStart = 0;
@@ -756,6 +795,13 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
       reasonVi = `Giữ nguyên trim chỉnh tay (${trimStart}s · ${trimDur}s)`;
       trimSource = "manual_preserved";
       manualPreserved = true;
+    } else if (isDance) {
+      trimStart = 0;
+      trimDur = lookWin.targetSec;
+      reasonVi = measuredMp4Sec
+        ? `Cảnh Nhảy bắt trend — giữ trọn vũ đạo ${trimDur}s ở tốc độ 1.0x (clamp theo MP4 ${floor1(measuredMp4Sec)}s)`
+        : `Cảnh Nhảy bắt trend — giữ trọn vũ đạo ${trimDur}s ở tốc độ 1.0x`;
+      trimSource = "quick";
     } else {
       const mqaSelection = motionQaReusableScenes.has(sc.sceneNumber)
         ? selectBestWindowFromMotionQa({
@@ -835,16 +881,18 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
       overlayText: existingSavedScene?.overlayText || sc.onScreenText || "",
       trimStartSec: startStr,
       trimDurationSec: durStr,
-      speed: isLipSync
-        ? 1.0
-        : manualPreserved && existingSavedScene
-          ? existingSavedScene.speed
-          : smartPreset.recommendedSpeed,
-      speedProfile: isLipSync
-        ? "normal"
-        : manualPreserved && existingSavedScene?.speedProfile
-          ? existingSavedScene.speedProfile
-          : smartPreset.recommendedSpeedProfile,
+      speed:
+        isLipSync || (isDance && !manualPreserved)
+          ? 1.0
+          : manualPreserved && existingSavedScene
+            ? existingSavedScene.speed
+            : smartPreset.recommendedSpeed,
+      speedProfile:
+        isLipSync || (isDance && !manualPreserved)
+          ? "normal"
+          : manualPreserved && existingSavedScene?.speedProfile
+            ? existingSavedScene.speedProfile
+            : smartPreset.recommendedSpeedProfile,
       ...(manualPreserved ? { manualTrim: true } : {}),
       ...(existingSavedScene?.intentionalRepeat ? { intentionalRepeat: true } : {}),
     });

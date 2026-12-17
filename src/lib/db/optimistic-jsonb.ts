@@ -42,6 +42,12 @@ export const ALLOWED_SCENE_PATCH_KEYS = [
   "hairPresetId",
   "nailPresetId",
   "actingMode",
+  "motionMode",
+  "trendSelectionMode",
+  "trendPresetId",
+  "veoPromptSource",
+  "veoPromptInputFingerprint",
+  "imagePromptConfigFingerprint",
   "asmrPreset",
   "speakingMode",
   "voice",
@@ -79,6 +85,22 @@ export function sanitizeAllowedScenePatch(
     }
     if (key === "promptSource") {
       if (value === "ai" || value === "user_edited") {
+        clean[key] = value;
+      }
+      continue;
+    }
+    if (key === "veoPromptSource") {
+      if (
+        value === "draft" ||
+        value === "vision_from_image" ||
+        value === "user_edited"
+      ) {
+        clean[key] = value;
+      }
+      continue;
+    }
+    if (key === "motionMode") {
+      if (value === "pose_default" || value === "tiktok_dance") {
         clean[key] = value;
       }
       continue;

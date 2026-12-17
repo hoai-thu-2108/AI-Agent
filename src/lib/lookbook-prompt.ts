@@ -3,6 +3,7 @@ import {
   buildKocBodyProportionLockDirective,
   extractSingleMomentExpressionForStill,
 } from "@/lib/ai/body-proportion-lock";
+import { buildTrendImageFramingDirective } from "@/lib/ai/skills/tiktok-dance-trends.skill";
 import { buildIntroBundlePromptDirective } from "@/lib/lookbook-blueprints";
 import {
   DEFAULT_MAKEUP_PRESETS,
@@ -260,6 +261,12 @@ export function buildLookbookFlowImagePrompt(
   const cleanVisualLock =
     stripWardrobePositionTag(assignedItem?.englishVisualLock) ||
     stripWardrobePositionTag(scene.imagePrompt);
+  const compiledImagePromptDir = stripWardrobePositionTag(scene.imagePrompt);
+  const hasCompiledImagePrompt = compiledImagePromptDir.length >= 30;
+  const isMediumUpperBody =
+    !isIntro &&
+    (scene.framingEnum === "medium_upper_body" ||
+      scene.trendPresetId === "closeup_hand_heart_dance");
   const qaFixLines = buildConciseQaFixDirectives(qaReport);
 
   return [
@@ -294,12 +301,19 @@ export function buildLookbookFlowImagePrompt(
       isOutdoorCustom,
       isDynamicOutdoorAngle,
       isIntroCloseup: isIntro && scene.framingEnum === "medium_closeup_intro",
+      isMediumUpperBody,
       shotType: scene.shotType,
       cameraMovement: scene.cameraMovement,
       resolvedBg,
       heightCm,
       weightKg,
     })}`,
+    scene.trendPresetId
+      ? `- ${buildTrendImageFramingDirective(scene.trendPresetId)}`
+      : null,
+    hasCompiledImagePrompt
+      ? `- Compiled Keyframe Start-Frame Direction (Agent 03b): ${compiledImagePromptDir}`
+      : null,
     `- Action & Pose: ${scene.actionDescription}`,
     scene.actingPlan?.startFrameState
       ? `- Start-Frame Resumable Moment: ${scene.actingPlan.startFrameState}${scene.actingPlan.handOccupancy ? ` | Hands: ${scene.actingPlan.handOccupancy}` : ""} (grounded contact shadows, natural framing space for opening motion, hands holding only visible props).`

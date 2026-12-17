@@ -159,9 +159,11 @@ export function evaluateBriefQuality(params: {
         score -= 12;
       }
 
-      // Dialogue embedded in veoVideoPrompt check
+      // Dialogue embedded in veoVideoPrompt check (only when veoVideoPrompt has been compiled)
       const cleanVoiceHead = (scene.voice || "").trim().slice(0, 18).toLowerCase();
+      const hasCompiledVeoPrompt = (scene.veoVideoPrompt || "").trim().length > 0;
       if (
+        hasCompiledVeoPrompt &&
         cleanVoiceHead &&
         !(scene.veoVideoPrompt || "").toLowerCase().includes(cleanVoiceHead)
       ) {

@@ -1,0 +1,640 @@
+import { NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
+import { generateObject } from "ai";
+import { z } from "zod";
+import { getDb } from "@/db";
+import { kocProfiles, products, videoAssets, videoBriefs } from "@/db/schema";
+import {
+  AI_MODELS,
+  buildAiSdkGoogleOptions,
+  getRecommendedMaxOutputTokens,
+  runCloudflareStructuredObject,
+  runWithModelFallback,
+} from "@/lib/ai/clients";
+import { updateVideoBriefAtomic } from "@/lib/db/optimistic-jsonb";
+import { fetchMediaAsBase64 } from "@/lib/storage";
+import { LOOKBOOK_BLUEPRINTS, isLookbookCampaign } from "@/lib/lookbook-blueprints";
+import { stripWardrobePositionTag } from "@/lib/lookbook-prompt";
+import {
+  ASMR_FOLEY_PROMPTS,
+  VIETNAMESE_LIP_SYNC_DIRECTIVE,
+  XU_VOICE_DNA_LOCK,
+} from "@/lib/ai/skills/veo-prompt-craft.skill";
+import {
+  TIKTOK_TREND_PRESET_MAP,
+  buildTrendVisionDirective,
+  computeVisionVideoInputFingerprint,
+  isSceneDanceEligible,
+  normalizeMotionMode,
+  normalizeTrendSelectionMode,
+  resolveTrendPresetForScene,
+} from "@/lib/ai/skills/tiktok-dance-trends.skill";
+import type {
+  MotionMode,
+  TikTokTrendPresetId,
+  TrendSelectionMode,
+} from "@/types/agent";
+
+export const maxDuration = 60;
+
+const VisionVideoPromptSchema = z.object({
+  observedStartFrameVi: z
+    .string()
+    .optional()
+    .default("")
+    .describe(
+      "Tóm tắt ngắn 1 câu tiếng Việt những gì Vision nhìn thấy ở ảnh Bước 3 (tư thế chân/tay, hướng nhìn, vị trí túi, trạng thái đèn phòng)."
+    ),
+  veoVideoPrompt: z
+    .string()
+    .describe(
+      "Production-ready 4-layer English Veo 3 Image-to-Video prompt (220-320 words) grounded 100% in the attached Step 3 photo."
+    ),
+});
+
+export async function POST(request: Request) {
+  try {
+    const body = (await request.json()) as {
+      briefId?: number;
+      sceneNumber?: number;
+      forceRegenerate?: boolean;
+      motionModeOverride?: MotionMode;
+      trendSelectionModeOverride?: TrendSelectionMode;
+    };
+
+    const briefId = Number(body.briefId);
+    const sceneNumber = Number(body.sceneNumber);
+    if (!Number.isInteger(briefId) || briefId <= 0 || !Number.isInteger(sceneNumber) || sceneNumber <= 0) {
+      return NextResponse.json(
+        { error: "Thiếu briefId hoặc sceneNumber hợp lệ." },
+        { status: 400 }
+      );
+    }
+
+    const db = getDb();
+    const [[brief], [koc], [asset]] = await Promise.all([
+      db.select().from(videoBriefs).where(eq(videoBriefs.id, briefId)).limit(1),
+      db.select().from(kocProfiles).limit(1),
+      db.select().from(videoAssets).where(eq(videoAssets.briefId, briefId)).limit(1),
+    ]);
+
+    if (!brief || !koc) {
+      return NextResponse.json(
+        { error: "Không tìm thấy Video Brief hoặc hồ sơ KOC." },
+        { status: 404 }
+      );
+    }
+
+    const [product] = await db
+      .select()
+      .from(products)
+      .where(eq(products.id, brief.productId))
+      .limit(1);
+
+    if (!product || !product.analysis) {
+      return NextResponse.json(
+        { error: "Không tìm thấy sản phẩm hoặc dữ liệu phân tích." },
+        { status: 404 }
+      );
+    }
+
+    const sceneIndex = (brief.scenes ?? []).findIndex(
+      (s) => s.sceneNumber === sceneNumber
+    );
+    if (sceneIndex === -1) {
+      return NextResponse.json(
+        { error: `Không tìm thấy cảnh SC-0${sceneNumber} trong kịch bản.` },
+        { status: 404 }
+      );
+    }
+    const scene = brief.scenes[sceneIndex];
+
+    const isLookbook = isLookbookCampaign(product);
+    const lookbookCfg = product.analysis.lookbookConfig ?? null;
+    const sa = (asset?.sceneAssets ?? []).find((x) => x.sceneNumber === sceneNumber);
+
+    if (asset?.finalMp4Url) {
+      return NextResponse.json(
+        {
+          error:
+            "Chiến dịch đã xuất video hoàn chỉnh — không thể ghi đè prompt vào DB.",
+        },
+        { status: 409 }
+      );
+    }
+
+    const forceRegenerate = Boolean(body.forceRegenerate);
+    const hasExistingVideo = Boolean(sa?.videoUrl || sa?.veoOperationName);
+    const isAlreadyVisionSynced = scene.veoPromptSource === "vision_from_image";
+    const isUserEditedVeo =
+      scene.veoPromptSource === "user_edited" ||
+      (scene.veoPromptSource === undefined &&
+        scene.promptSource === "user_edited" &&
+        (scene.veoVideoPrompt || "").trim().length >= 30);
+
+    const imageUrl =
+      sa?.angleImageUrl || (!isLookbook ? asset?.masterTryOnImageUrl : null);
+    if (!imageUrl) {
+      return NextResponse.json(
+        {
+          error: `Cảnh SC-0${sceneNumber} chưa có ảnh thật ở Bước 3 — hãy tạo hoặc upload ảnh trước.`,
+        },
+        { status: 400 }
+      );
+    }
+
+    const effectiveMotionMode: MotionMode = normalizeMotionMode(
+      body.motionModeOverride ??
+        scene.motionMode ??
+        lookbookCfg?.motionMode ??
+        "pose_default"
+    );
+    const effectiveTrendSelectionMode: TrendSelectionMode =
+      normalizeTrendSelectionMode(
+        body.trendSelectionModeOverride ??
+          scene.trendSelectionMode ??
+          lookbookCfg?.trendSelectionMode ??
+          "auto_by_accessories"
+      );
+
+    const stylingItems = product.stylingItems ?? [];
+    const assignedStyling = isLookbook
+      ? stylingItems.find(
+          (item) =>
+            scene.assignedWardrobeItemId != null &&
+            item.wardrobeItemId === scene.assignedWardrobeItemId
+        )
+      : null;
+    const outfitLockText = isLookbook
+      ? stripWardrobePositionTag(assignedStyling?.englishVisualLock) ||
+        assignedStyling?.name ||
+        scene.title
+      : [
+          product.analysis.englishProductLockPrompt,
+          product.selectedColor ? `Colorway: ${product.selectedColor}` : "",
+          ...stylingItems.map(
+            (it) => `[${it.slot}] ${it.name}: ${stripWardrobePositionTag(it.englishVisualLock)}`
+          ),
+        ]
+          .filter(Boolean)
+          .join(" | ");
+
+    const lookIndex = isLookbook
+      ? (brief.scenes ?? [])
+          .slice(0, sceneIndex)
+          .filter((s) => s.sceneRole !== "intro_bundle").length
+      : sceneIndex;
+
+    const danceEligible = isSceneDanceEligible(scene, effectiveMotionMode);
+    const shouldForceReassign =
+      body.trendSelectionModeOverride !== undefined &&
+      body.trendSelectionModeOverride !== scene.trendSelectionMode;
+    let effectiveTrendPresetId: TikTokTrendPresetId | null = null;
+    if (danceEligible) {
+      effectiveTrendPresetId = resolveTrendPresetForScene({
+        selectionMode: effectiveTrendSelectionMode,
+        outfitText: `${scene.title} ${outfitLockText}`,
+        sceneIndex: lookIndex,
+        productCategory: product.category,
+        audioBeatMap: brief.audioBeatMap ?? null,
+        existingPresetId: scene.trendPresetId ?? null,
+        forceReassign: shouldForceReassign,
+      });
+    }
+
+    const isLipSync =
+      brief.deliveryMode === "veo_talking_head" &&
+      scene.speakingMode === "veo_lip_sync" &&
+      Boolean(scene.voice?.trim());
+
+    const isDynamicOutdoor =
+      isLookbook &&
+      lookbookCfg?.backgroundType === "outdoor_custom" &&
+      lookbookCfg?.outdoorCameraMode === "dynamic_travel_angle";
+
+    const bp =
+      isLookbook &&
+      lookbookCfg?.templateId &&
+      lookbookCfg.templateId in LOOKBOOK_BLUEPRINTS
+        ? LOOKBOOK_BLUEPRINTS[lookbookCfg.templateId]
+        : null;
+
+    const clipSec: 4 | 6 | 8 = effectiveTrendPresetId
+      ? TIKTOK_TREND_PRESET_MAP[effectiveTrendPresetId].recommendedClipSec
+      : isLipSync
+        ? 8
+        : scene.recommendedClipSec ??
+          (bp ? bp.clipDurationSec : scene.durationSec <= 5 ? 4 : 8);
+
+    const nextInputFingerprint = computeVisionVideoInputFingerprint({
+      imageUrl,
+      motionMode: effectiveMotionMode,
+      trendSelectionMode: effectiveTrendSelectionMode,
+      trendPresetId: effectiveTrendPresetId,
+      speakingMode: scene.speakingMode,
+      voice: scene.voice,
+      asmrPreset: scene.asmrPreset || brief.asmrPreset || "none",
+      actionDescription: scene.actionDescription,
+      recommendedClipSec: clipSec,
+      audioBeatMap: brief.audioBeatMap ?? null,
+    });
+
+    if (!forceRegenerate) {
+      if (hasExistingVideo) {
+        return NextResponse.json({
+          briefId: brief.id,
+          brief,
+          updatedScene: scene,
+          sceneNumber,
+          skipped: true,
+          reason: "has_video",
+        });
+      }
+      if (isUserEditedVeo) {
+        return NextResponse.json({
+          briefId: brief.id,
+          brief,
+          updatedScene: scene,
+          sceneNumber,
+          skipped: true,
+          reason: "user_edited",
+        });
+      }
+      if (
+        isAlreadyVisionSynced &&
+        Boolean(scene.veoPromptInputFingerprint) &&
+        scene.veoPromptInputFingerprint === nextInputFingerprint
+      ) {
+        return NextResponse.json({
+          briefId: brief.id,
+          brief,
+          updatedScene: scene,
+          sceneNumber,
+          veoPromptInputFingerprint: nextInputFingerprint,
+          skipped: true,
+          reason: "already_vision_synced",
+        });
+      }
+    }
+
+    const imageData = await fetchMediaAsBase64(imageUrl);
+
+    const activeAsmr =
+      scene.asmrPreset && scene.asmrPreset !== "none"
+        ? ASMR_FOLEY_PROMPTS[scene.asmrPreset]
+        : brief.asmrPreset && brief.asmrPreset !== "none"
+          ? ASMR_FOLEY_PROMPTS[brief.asmrPreset]
+          : null;
+
+    const cameraRule = isDynamicOutdoor
+      ? `Candid friend-filmed handheld smartphone motion at real-time 1.0x walking pace (${scene.cameraMovement || "natural gentle handheld"}).`
+      : `Completely stationary tripod-locked smartphone camera — ZERO zoom, ZERO pan, ZERO tilt, ZERO handheld camera shake.`;
+
+    const choreographySection = effectiveTrendPresetId
+      ? buildTrendVisionDirective(effectiveTrendPresetId, brief.audioBeatMap ?? null)
+      : isLipSync
+        ? [
+            `[TALKING HEAD VIETNAMESE LIP-SYNC MODE — ${clipSec}s]`,
+            `Exact Vietnamese Dialogue (MUST embed verbatim): Dialogue (Vietnamese): "${scene.voice!.trim()}"`,
+            `[VOICE DNA LOCK — XU]: ${XU_VOICE_DNA_LOCK}`,
+            `LIP-SYNC & FACIAL ARTICULATION: ${VIETNAMESE_LIP_SYNC_DIRECTIVE}`,
+            `GESTURE RULE: Keep framing eye-level medium close-up (chest-up) matching the photo; natural subtle hand/shoulder gestures below chin level—NEVER cover her mouth or touch her lips while speaking. Finish speaking cleanly by 7.2s and hold a warm closed-lip smile 7.2-8.0s.`,
+          ].join("\n")
+        : [
+            `[NATURAL ANTI-AI FASHION ACTING MODE — ${clipSec}s · Real-Time 1.0x]`,
+            `Scene intent (Vi): ${scene.actionDescription}`,
+            `Expression & gaze target: ${scene.expressionAndGaze || "Natural candid KOC eye-contact and subtle smile"}`,
+            scene.actingPlan
+              ? `Acting plan: primaryAction="${scene.actingPlan.primaryAction}" | initialExpression="${scene.actingPlan.initialExpression}" | peakExpression="${scene.actingPlan.peakExpression}" | gazeProgression="${scene.actingPlan.gazeProgression}" | endingState="${scene.actingPlan.endingState}"`
+              : "",
+            scene.actionBeats && scene.actionBeats.length > 0
+              ? `Beat timing: ${scene.actionBeats.map((b) => `${b.startSec}-${b.endSec}s (${b.beatType}: ${b.description || ""})`).join(" -> ")}`
+              : "",
+            `PACING RULE: Real-time 1.0x everyday speed—NEVER slow-motion, NEVER stiff catalog mannequin freezing, crisp motivated gaze shifts and clean settle back onto centered X=50% axis.`,
+          ]
+            .filter(Boolean)
+            .join("\n");
+
+    const audioRule = isLipSync
+      ? `Clean intimate indoor dialogue voice ONLY matching [VOICE DNA LOCK — XU]; ZERO background music, ZERO extra breathing or crowd chatter.${activeAsmr ? ` Subtle foley: ${activeAsmr}` : ""}`
+      : activeAsmr
+        ? `Silent B-roll acting (ZERO talking, ZERO lip-sync, ZERO heavy breathing/gasping, ZERO background music). Subtle natural foley only: ${activeAsmr}`
+        : `Silent B-roll acting—quiet natural room ambience and faint realistic footsteps/fabric rustle only; STRICTLY ZERO heavy breathing, ZERO gasping, ZERO talking, ZERO background music.`;
+
+    const visionDirectorPrompt = `You are Agent 04v — Vision Video Director for Google Veo 3 Image-to-Video (vertical 9:16).
+CAREFULLY INSPECT THE ATTACHED REAL STEP-3 PHOTO FIRST before writing a single word!
+
+Observe directly from the attached photo:
+1. Exact starting pose at 0.0s: leg stance (crossed, contrapposto, straight), exact arm & hand placement (folded, gripping bag strap, touching hair, near chin, relaxed), and head/gaze direction.
+2. Exact accessories & bag physics: where every bag/strap sits (e.g., left shoulder hobo strap, diagonal crossbody from left shoulder to right hip, or no bag), gloves, scarf, earmuffs, hair clip, boots/shoes.
+3. Exact room architecture & lighting state: notice whether lamps (such as the floor lamp on the left) are switched OFF or ON, and lock lighting 100% constant.
+
+Now author ONE cohesive, production-grade English \`veoVideoPrompt\` (220–320 words) organized naturally into 4 layers (NO markdown headings, NO bullet clutter — clean natural cinematic paragraphs that Veo 3 executes with 9.8/10 fidelity):
+
+1. **Format & Seamless Opening (0.0–1.0s):** Vertical 9:16 candid home-filmed / fashion video (${clipSec}s, real-time 1.0x speed). Start 100% seamlessly from the EXACT pose, hands, legs, gaze, and bag position you observed in the attached photo, unlocking smoothly into motion with ZERO teleportation.
+2. **Core Choreography / Action (STRICTLY FOLLOW BELOW):**
+${choreographySection}
+3. **Hyper-Realistic Human Physics & Anti-AI Details:** Authentic weight transfer, natural hair/scarf/skirt trailing inertia, realistic fabric folds and knit/leather sheen, bag staying physically anchored on the exact observed shoulder/hip without slipping or morphing, genuine irregular blinking, crinkling eye-smile, and authentic iPhone daylight texture with ZERO plastic AI smoothing.
+4. **Strict Continuity & Technical Locks:**
+   - Camera: ${cameraRule}
+   - Outfit & Identity Lock: Preserve 100% identical facial identity (KOC ${koc.name}), exact hemline/skirt length, exact garments & accessories observed in the photo (${outfitLockText.slice(0, 500)}), and 5 crisp natural fingers on both hands.
+   - Lighting Lock: Keep room lighting 100% constant and preserve the exact lamp state observed in the photo (if the floor lamp on the left is OFF, explicitly state "keep the floor lamp on the left switched OFF throughout").
+   - Audio Lock: ${audioRule}`;
+
+    const { object } = await runWithModelFallback(
+      AI_MODELS.deep,
+      (modelId, signal, googleProvider) =>
+        generateObject({
+          model: googleProvider(modelId),
+          maxRetries: 0,
+          maxTokens: getRecommendedMaxOutputTokens("deep"),
+          providerOptions: buildAiSdkGoogleOptions(modelId, "deep"),
+          abortSignal: signal,
+          schema: VisionVideoPromptSchema,
+          messages: [
+            {
+              role: "user",
+              content: [
+                { type: "text", text: visionDirectorPrompt },
+                {
+                  type: "image" as const,
+                  image: `data:${imageData.mimeType};base64,${imageData.data}`,
+                },
+              ],
+            },
+          ],
+        }),
+      {
+        label: `Agent04v-VisionVideoDirector-SC0${sceneNumber}`,
+        agentId: "creative_director",
+        perModelTimeoutMs: 18_000,
+        totalBudgetMs: 42_000,
+        modalities: ["text", "image"],
+        imageCount: 1,
+        cloudflareFallback: (cfModelId, signal) =>
+          runCloudflareStructuredObject({
+            modelId: cfModelId,
+            schema: VisionVideoPromptSchema,
+            prompt: visionDirectorPrompt,
+            images: [{ mimeType: imageData.mimeType, base64: imageData.data }],
+            maxOutputTokens: getRecommendedMaxOutputTokens("deep"),
+            signal,
+            label: `Agent04v-VisionVideoDirector-SC0${sceneNumber}`,
+          }),
+      }
+    );
+
+    let compiledPrompt = (object.veoVideoPrompt || "").trim();
+    if (compiledPrompt.length < 60) {
+      return NextResponse.json(
+        { error: `Vision Director trả về prompt quá ngắn cho SC-0${sceneNumber}.` },
+        { status: 502 }
+      );
+    }
+
+    // Deterministic safety post-check for Vietnamese Lip-Sync scenes:
+    // guarantee [VOICE DNA LOCK — XU] and verbatim Vietnamese dialogue are never dropped by the LLM.
+    if (isLipSync && scene.voice?.trim()) {
+      const verbatimVoice = scene.voice.trim();
+      const lowerCompiled = compiledPrompt.toLowerCase();
+      if (!lowerCompiled.includes("[voice dna lock")) {
+        compiledPrompt = `${compiledPrompt}\n\n[VOICE DNA LOCK — XU]: ${XU_VOICE_DNA_LOCK}\n${VIETNAMESE_LIP_SYNC_DIRECTIVE}`;
+      }
+      if (!compiledPrompt.toLowerCase().includes(verbatimVoice.toLowerCase())) {
+        compiledPrompt = `${compiledPrompt}\n\nDialogue (Vietnamese): "${verbatimVoice}"`;
+      }
+    }
+
+    type VisionWriteDecision =
+      | { stale: true; reason: string; messageVi: string }
+      | { stale?: false; compiledPrompt: string; updatedScene: typeof scene };
+
+    const atomicResult = await updateVideoBriefAtomic<VisionWriteDecision>({
+      briefId,
+      productId: brief.productId,
+      computeNext: async (latest) => {
+        // Codex Round-2 #2: Re-verify source image & input fingerprint right before DB write
+        // so stale Vision output is discarded if image, preset, voice, or BGM changed mid-flight.
+        const [[latestAsset], [latestProduct]] = await Promise.all([
+          db
+            .select()
+            .from(videoAssets)
+            .where(eq(videoAssets.briefId, briefId))
+            .limit(1),
+          db
+            .select()
+            .from(products)
+            .where(eq(products.id, latest.productId))
+            .limit(1),
+        ]);
+        const latestSceneIndex = (latest.scenes ?? []).findIndex(
+          (s) => s.sceneNumber === sceneNumber
+        );
+        const latestScene =
+          latestSceneIndex >= 0 ? latest.scenes[latestSceneIndex] : null;
+        if (!latestScene) {
+          return {
+            skip: true,
+            result: {
+              stale: true,
+              reason: "scene_missing",
+              messageVi: `Cảnh SC-0${sceneNumber} không còn tồn tại trong kịch bản — đã hủy ghi kết quả Vision cũ.`,
+            },
+          };
+        }
+        if (latestAsset?.finalMp4Url) {
+          return {
+            skip: true,
+            result: {
+              stale: true,
+              reason: "final_mp4_locked",
+              messageVi:
+                "Chiến dịch đã xuất video hoàn chỉnh trong lúc Vision chạy — đã hủy ghi đè.",
+            },
+          };
+        }
+        const latestSa = (latestAsset?.sceneAssets ?? []).find(
+          (x) => x.sceneNumber === sceneNumber
+        );
+        if (!forceRegenerate && (latestSa?.videoUrl || latestSa?.veoOperationName)) {
+          return {
+            skip: true,
+            result: {
+              stale: true,
+              reason: "video_locked",
+              messageVi: `Cảnh SC-0${sceneNumber} đã có clip MP4 trong lúc Vision chạy — giữ nguyên prompt hiện tại.`,
+            },
+          };
+        }
+        if (!forceRegenerate && latestScene.veoPromptSource === "user_edited") {
+          return {
+            skip: true,
+            result: {
+              stale: true,
+              reason: "user_edited_during_run",
+              messageVi: `Prompt của SC-0${sceneNumber} vừa được chỉnh tay trong lúc Vision chạy — giữ nguyên bản chỉnh tay.`,
+            },
+          };
+        }
+
+        const latestIsLookbook = latestProduct
+          ? isLookbookCampaign(latestProduct)
+          : isLookbook;
+        const latestImageUrl =
+          latestSa?.angleImageUrl ||
+          (!latestIsLookbook ? latestAsset?.masterTryOnImageUrl : null);
+        if (latestImageUrl !== imageUrl) {
+          return {
+            skip: true,
+            result: {
+              stale: true,
+              reason: "image_changed",
+              messageVi: `Ảnh nguồn Bước 3 của SC-0${sceneNumber} đã thay đổi trong lúc Vision đang chạy — đã hủy kết quả cũ, hãy bấm chạy lại.`,
+            },
+          };
+        }
+
+        const latestLbCfg = latestProduct?.analysis?.lookbookConfig ?? null;
+        const latestEffMotion: MotionMode = normalizeMotionMode(
+          body.motionModeOverride ??
+            latestScene.motionMode ??
+            latestLbCfg?.motionMode ??
+            "pose_default"
+        );
+        const latestEffTrendSel: TrendSelectionMode = normalizeTrendSelectionMode(
+          body.trendSelectionModeOverride ??
+            latestScene.trendSelectionMode ??
+            latestLbCfg?.trendSelectionMode ??
+            "auto_by_accessories"
+        );
+        const latestLookIndex = latestIsLookbook
+          ? (latest.scenes ?? [])
+              .slice(0, latestSceneIndex)
+              .filter((s) => s.sceneRole !== "intro_bundle").length
+          : latestSceneIndex;
+        const latestDanceEligible = isSceneDanceEligible(
+          latestScene,
+          latestEffMotion
+        );
+        const latestShouldForceReassign =
+          body.trendSelectionModeOverride !== undefined &&
+          body.trendSelectionModeOverride !== latestScene.trendSelectionMode;
+        const latestTrendPresetId: TikTokTrendPresetId | null = latestDanceEligible
+          ? resolveTrendPresetForScene({
+              selectionMode: latestEffTrendSel,
+              outfitText: `${latestScene.title} ${outfitLockText}`,
+              sceneIndex: latestLookIndex,
+              productCategory: latestProduct?.category ?? product.category,
+              audioBeatMap: latest.audioBeatMap ?? null,
+              existingPresetId: latestScene.trendPresetId ?? null,
+              forceReassign: latestShouldForceReassign,
+            })
+          : null;
+        const latestIsLipSync =
+          latest.deliveryMode === "veo_talking_head" &&
+          latestScene.speakingMode === "veo_lip_sync" &&
+          Boolean(latestScene.voice?.trim());
+        const latestBp =
+          latestIsLookbook &&
+          latestLbCfg?.templateId &&
+          latestLbCfg.templateId in LOOKBOOK_BLUEPRINTS
+            ? LOOKBOOK_BLUEPRINTS[latestLbCfg.templateId]
+            : null;
+        const latestClipSec: 4 | 6 | 8 = latestTrendPresetId
+          ? TIKTOK_TREND_PRESET_MAP[latestTrendPresetId].recommendedClipSec
+          : latestIsLipSync
+            ? 8
+            : latestScene.recommendedClipSec ??
+              (latestBp ? latestBp.clipDurationSec : latestScene.durationSec <= 5 ? 4 : 8);
+
+        const latestFingerprint = computeVisionVideoInputFingerprint({
+          imageUrl: latestImageUrl,
+          motionMode: latestEffMotion,
+          trendSelectionMode: latestEffTrendSel,
+          trendPresetId: latestTrendPresetId,
+          speakingMode: latestScene.speakingMode,
+          voice: latestScene.voice,
+          asmrPreset: latestScene.asmrPreset || latest.asmrPreset || "none",
+          actionDescription: latestScene.actionDescription,
+          recommendedClipSec: latestClipSec,
+          audioBeatMap: latest.audioBeatMap ?? null,
+        });
+
+        if (latestFingerprint !== nextInputFingerprint) {
+          return {
+            skip: true,
+            result: {
+              stale: true,
+              reason: "input_changed",
+              messageVi: `Cấu hình/nhạc/thoại của SC-0${sceneNumber} đã thay đổi trong lúc Vision đang chạy — đã hủy kết quả cũ để tránh ghi đè sai.`,
+            },
+          };
+        }
+
+        let updatedScene = latestScene;
+        const nextScenes = (latest.scenes ?? []).map((sc) => {
+          if (sc.sceneNumber !== sceneNumber) return sc;
+          updatedScene = {
+            ...sc,
+            veoVideoPrompt: compiledPrompt,
+            veoPromptSource: "vision_from_image" as const,
+            veoPromptInputFingerprint: nextInputFingerprint,
+            motionMode: effectiveMotionMode,
+            trendSelectionMode: effectiveTrendSelectionMode,
+            trendPresetId: effectiveTrendPresetId,
+            recommendedClipSec: clipSec,
+            ...(effectiveTrendPresetId ? { durationSec: clipSec } : {}),
+          };
+          return updatedScene;
+        });
+        const nextTotalDurationSec = Math.max(
+          4,
+          Math.min(
+            64,
+            Math.round(nextScenes.reduce((sum, s) => sum + (s.durationSec || 4), 0))
+          )
+        );
+        return {
+          setValues: {
+            scenes: nextScenes,
+            totalDurationSec: nextTotalDurationSec,
+          },
+          result: { stale: false, compiledPrompt, updatedScene },
+        };
+      },
+    });
+
+    if (atomicResult.result?.stale) {
+      return NextResponse.json(
+        {
+          error: atomicResult.result.messageVi,
+          stale: true,
+          reason: atomicResult.result.reason,
+          briefId: brief.id,
+          sceneNumber,
+        },
+        { status: 409 }
+      );
+    }
+
+    return NextResponse.json({
+      briefId: brief.id,
+      brief: atomicResult.brief ?? brief,
+      updatedScene: atomicResult.result?.updatedScene ?? null,
+      sceneNumber,
+      veoVideoPrompt: compiledPrompt,
+      veoPromptInputFingerprint: nextInputFingerprint,
+      observedStartFrameVi: (object.observedStartFrameVi || "").trim(),
+      motionMode: effectiveMotionMode,
+      trendPresetId: effectiveTrendPresetId,
+      skipped: false,
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : "Vision Video Director gặp lỗi khi phân tích ảnh Bước 3.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+

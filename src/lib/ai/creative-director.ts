@@ -37,12 +37,21 @@ import {
   type AsmrPreset,
   type AudioBeatMap,
   type DeliveryMode,
+  type MotionMode,
   type ProductAnalysis,
   type ProductCategory,
   type StylingAccessoryItem,
+  type TrendSelectionMode,
   type VideoBriefScene,
   type VideoFormat,
 } from "@/types/agent";
+import {
+  TIKTOK_TREND_PRESET_MAP,
+  isSceneDanceEligible,
+  normalizeMotionMode,
+  normalizeTrendSelectionMode,
+  resolveTrendPresetForScene,
+} from "./skills/tiktok-dance-trends.skill";
 
 function buildStylingLockTable(stylingItems?: StylingAccessoryItem[]): {
   vietnameseList: string;
@@ -182,13 +191,17 @@ const SceneSchema = z.object({
   ),
   imagePrompt: z
     .string()
+    .optional()
+    .default("")
     .describe(
-      "English prompt for generating this scene's 9:16 keyframe image from the Master Try-on image. CRITICAL: (1) MUST start in a pose, framing, and expression DIFFERENT from the Master Try-on image; (2) MUST include an explicit 'BACKGROUND LOCK:' clause preserving 100% of walls, floor, furniture, and lighting; (3) Copy every MANDATORY STYLING LOCK item verbatim with zero color drift; (4) If speakingMode is 'veo_lip_sync', MUST explicitly frame as an eye-level medium close-up (chest-up framing)."
+      "Leave empty string '' in Stage 1 (Agent 03b compiles detailed imagePrompts upon Step 2 approval)."
     ),
   veoVideoPrompt: z
     .string()
+    .optional()
+    .default("")
     .describe(
-      "Detailed, production-grade English Image-to-Video prompt for Veo 3 (vertical 9:16, matching this scene's 4s or 8s duration). NEVER write a short/sparse 2-sentence prompt! MUST include: (1) SUBJECT & KOC LOCK (exact 21-year-old Vietnamese woman from Frame 1, makeup & hair); (2) STRICT PRODUCT & HEMLINE/SILHOUETTE LOCK (verbatim englishProductLockPrompt, exact colorway, exact hemline/length anchor — strictly ZERO skirt/dress tail elongation, shortening, or garment morphing); (3) PAIRED STYLING LOCK verbatim; (4) CAMERA, FRAMING & ENVIRONMENT LOCK; (5) DETAILED SECOND-BY-SECOND TIMELINE with explicit timestamps ('0-2s:', '2-4s:', '4-6s:', '6-8s:' for 8s clips; '0-1.5s:', '1.5-3s:', '3-4s:' for 4s clips) detailing body motion, hand action, micro-actions, eye gaze transitions, and realistic fabric/hair inertia; (6) AUDIO/LIP-SYNC or CLOSED-LIP LOCK + active ASMR + 0% BGM."
+      "Leave empty string '' in Stage 1 (Agent 04v Vision Video Director compiles 4-layer Veo prompts directly from the real Step 3 images)."
     ),
 });
 
@@ -262,6 +275,8 @@ export async function generateStructuredVideoBrief(params: {
   deliveryMode?: DeliveryMode | null;
   sceneCount?: number | null;
   asmrPreset?: AsmrPreset | null;
+  motionMode?: MotionMode | null;
+  trendSelectionMode?: TrendSelectionMode | null;
   audioBeatMap?: AudioBeatMap | null;
   preferredAesthetic?: string;
   customNotes?: string;
@@ -278,6 +293,10 @@ export async function generateStructuredVideoBrief(params: {
     params.deliveryMode || playbookMeta?.defaultDeliveryMode || "voiceover_broll";
   const asmrPreset: AsmrPreset =
     params.asmrPreset || playbookMeta?.defaultAsmrPreset || "none";
+  const motionMode: MotionMode = normalizeMotionMode(params.motionMode);
+  const trendSelectionMode: TrendSelectionMode = normalizeTrendSelectionMode(
+    params.trendSelectionMode
+  );
   const requestedSceneCount =
     typeof params.sceneCount === "number" &&
       Number.isFinite(params.sceneCount) &&
@@ -408,19 +427,18 @@ ${playbookMeta.directorBlueprint}
           }
 ${beatChoreographyBlock}
 
-=== 4. QUY TẮC BẮT BUỘC CHO PHÂN CẢNH, IMAGE PROMPT & VEO 3 ===
-1. BẢO TOÀN SẢN PHẨM, ĐỘ DÀI TÀ VÁY/PHOM DÁNG & PHỐI ĐỒ 100%: Mọi \`imagePrompt\` và \`veoVideoPrompt\` PHẢI khóa chặt chi tiết từ "englishProductLockPrompt":
-   "${params.analysis.englishProductLockPrompt}"
-   - Khóa màu sắc đang quay: "${params.selectedColor || "exact colorway in reference image"}".
-   - Khóa kích thước & phom dáng thật (ANTI-DRIFT): "${params.analysis.exactDimensions || "Exact proportions from Frame 1"} | ${params.analysis.silhouetteAndFit}".
-   - Chi tiết cấu trúc CẤM biến dạng: ${(params.analysis.patternAndDesignLock ?? []).join("; ")}.
+=== 4. QUY TẮC BẮT BUỘC CHO PHÂN CẢNH (STAGE 1 — CHỐT KỊCH BẢN & STORYBOARD KHUNG) ===
+1. STAGE 1 PROGRESSIVE PIPELINE (CỰC QUAN TRỌNG):
+   - ĐỂ TRỐNG \`imagePrompt: ""\` và \`veoVideoPrompt: ""\` trên tất cả các cảnh!
+   - Agent 03b sẽ biên soạn \`imagePrompt\` chuyên sâu khi người dùng bấm Duyệt Bước 2, và Agent 04v (Vision Video Director) sẽ nhìn thẳng ảnh thật Bước 3 để biên soạn \`veoVideoPrompt\` 4 lớp cho Bước 4.
+   - Hãy dồn 100% chất lượng vào: \`conceptSummary\`, \`hook3s\`, \`cta\`, \`voiceoverScript\`, lời thoại từng cảnh \`voice\`, \`onScreenText\`, \`actionDescription\`, \`expressionAndGaze\`, \`microActions\`, \`shotType\`, \`cameraMovement\`, \`speakingMode\`, \`productFocus\`, và \`motionPlan\`.
+2. BẢO TOÀN SẢN PHẨM & PHỐI ĐỒ:
+   - Màu sắc đang quay: "${params.selectedColor || "exact colorway in reference image"}".
+   - Kích thước & phom dáng thật: "${params.analysis.exactDimensions || "Exact proportions from Frame 1"} | ${params.analysis.silhouetteAndFit}".
+   - Chi tiết cấu trúc nổi bật: ${(params.analysis.patternAndDesignLock ?? []).join("; ")}.
    ${stylingLockTable ? `\n${stylingLockTable}\n` : ""}
-   - Khóa Makeup & Tóc: Makeup="${params.makeupDirective || "natural fresh makeup"}" | Hair="${params.hairDirective || "long straight jet-black hair with wispy see-through bangs"}".
-   - **KHÓA ĐỘ DÀI TÀ VÁY / GẤU ÁO / PHOM DÁNG TRONG VIDEO (CRITICAL):** Mọi \`veoVideoPrompt\` PHẢI ghi rõ câu khóa độ dài sản phẩm không đổi xuyên suốt từng giây (đặc biệt với váy/đầm: giữ nguyên 100% vị trí gấu váy & chiều dài đuôi váy như Frame 1, CẤM kéo dài đuôi váy, CẤM co ngắn váy hay biến dạng phom khi xoay/bước).
-2. TIMELINE HÀNH ĐỘNG THEO GIÂY CHI TIẾT TRONG MỌI \`veoVideoPrompt\` (CẤM VIẾT SƠ SÀI):
-   - Mỗi \`veoVideoPrompt\` PHẢI giàu chi tiết ngang \`imagePrompt\` và BẮT BUỘC chia hành động theo từng mốc giây cụ thể:
-     * Cảnh 8s: viết rõ \`0-2s:\` ... \`2-4s:\` ... \`4-6s:\` ... \`6-8s:\` ... (mỗi mốc nêu rõ chuyển động cơ thể, thao tác tay, micro-action, ánh mắt, độ rủ vải tự nhiên và chuyển động camera).
-     * Cảnh 4s: viết rõ \`0-1.5s:\` ... \`1.5-3s:\` ... \`3-4s:\` ... (hoặc \`0-2s:\` ... \`2-4s:\` ...).
+   - Makeup="${params.makeupDirective || "natural fresh makeup"}" | Hair="${params.hairDirective || "long straight jet-black hair with wispy see-through bangs"}".
+   - Chế độ chuyển động đang chọn: ${motionMode === "tiktok_dance" ? `Nhảy bắt trend TikTok (chỉ áp cho cảnh B-roll không thoại; cảnh veo_lip_sync vẫn giữ chest-up nói chuyện tự nhiên)` : "Pose dáng / Review tự nhiên (Mặc định)"}.
 3. ĐA DẠNG TƯ THẾ, HÀNH ĐỘNG & KHÓA NỀN 100%:
 ${UNIVERSAL_POSE_DIVERSITY_BLOCK}
 ${reviewChoreographyBlock ? `\n${reviewChoreographyBlock}\n` : ""}
@@ -428,7 +446,7 @@ ${reviewChoreographyBlock ? `\n${reviewChoreographyBlock}\n` : ""}
    - Mọi cảnh PHẢI giữ **cùng 1 không gian thống nhất** (${params.backgroundLabel ? `exact locked reference background "${params.backgroundLabel}"` : scenarioMeta.label}), KHÔNG đổi sang phòng/quán khác.
    ${sceneAllocationGuide}
 5. ÉP KHUNG HÌNH CHEST-UP CHO CẢNH NÓI KHỚP MIỆNG (\`veo_lip_sync\`):
-   - BẤT KỲ cảnh nào có \`speakingMode: "veo_lip_sync"\` BẮT BUỘC viết \`imagePrompt\` ở khung hình **"vertical 9:16 eye-level medium close-up (chest-up framing)"** để mặt Xu đủ lớn và sắc nét khi đưa vào Veo 3 lip-sync.
+   - BẤT KỲ cảnh nào có \`speakingMode: "veo_lip_sync"\` BẮT BUỘC đặt \`shotType\` là **"Medium close-up (chest-up framing)"** để mặt Xu đủ lớn và sắc nét khi đưa vào Veo 3 lip-sync.
    - BẤT KỲ cảnh nào là toàn thân (\`full-body\`) hoặc cận vải/giày PHẢI đặt \`speakingMode: "silent_broll"\`.
 6. Nếu nhóm hàng là "footwear" (giày dép), có ít nhất 1 cảnh low-angle/cafe POV cận dáng giày và 1 cảnh toàn thân phối đồ.
 7. Ghi đúng \`asmrPreset: "${asmrPreset}"\` vào từng cảnh (trừ cảnh bạn chủ động để "none" nếu không có tiếp xúc vật lý).
@@ -524,10 +542,37 @@ ${humanRealismBlock}`;
       cameraBehavior: scene.cameraMovement,
     });
 
+    const combinedOutfitText = `${params.productName} ${params.analysis.englishProductLockPrompt} ${(params.stylingItems ?? []).map((i) => `${i.name} ${i.englishVisualLock}`).join(" ")}`;
+    const danceEligible = isSceneDanceEligible(
+      {
+        speakingMode: isLipSync ? "veo_lip_sync" : "silent_broll",
+        shotType: scene.shotType,
+      },
+      motionMode
+    );
+    const assignedTrendPresetId = danceEligible
+      ? resolveTrendPresetForScene({
+          selectionMode: trendSelectionMode,
+          outfitText: combinedOutfitText,
+          sceneIndex: idx,
+          productCategory: params.category,
+          audioBeatMap: params.audioBeatMap ?? null,
+        })
+      : null;
+    const assignedTrendPreset = assignedTrendPresetId
+      ? TIKTOK_TREND_PRESET_MAP[assignedTrendPresetId]
+      : null;
+
     return {
       ...scene,
-      durationSec: normalizedDurationSec,
-      recommendedClipSec,
+      shotType:
+        assignedTrendPreset?.framing === "medium_upper_body"
+          ? "Medium upper-body 9:16 (Mid-thigh up)"
+          : scene.shotType,
+      durationSec: assignedTrendPreset ? 8 : normalizedDurationSec,
+      recommendedClipSec: assignedTrendPreset
+        ? assignedTrendPreset.recommendedClipSec
+        : recommendedClipSec,
       beatSyncCue: scene.beatSyncCue?.trim() || slice?.beatSyncCue || undefined,
       speakingMode: isLipSync ? "veo_lip_sync" : "silent_broll",
       asmrPreset: scene.asmrPreset || asmrPreset,
@@ -537,9 +582,15 @@ ${humanRealismBlock}`;
           : deliveryMode === "veo_talking_head" && !isLipSync
             ? ""
             : scene.voice,
+      motionMode,
+      trendSelectionMode,
+      trendPresetId: assignedTrendPresetId,
+      imagePrompt: "",
+      veoVideoPrompt: "",
+      veoPromptSource: "draft" as const,
       motionPlan,
       actingPlan: sceneActingPlan,
-      promptSource: "ai",
+      promptSource: "ai" as const,
     };
   });
 

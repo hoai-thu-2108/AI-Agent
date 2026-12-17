@@ -19,6 +19,7 @@ export async function POST(req: Request) {
       /** P2.2: Protect user-edited trims on manualTrimSceneNumbers / existing manualTrim scenes */
       preserveManualTrims?: boolean;
       manualTrimSceneNumbers?: number[];
+      measuredDurationsByScene?: Record<string, number> | null;
     };
     const trimPace: AutoDirectorTrimPace =
       body?.trimPace === "fast" || body?.trimPace === "full"
@@ -110,6 +111,26 @@ export async function POST(req: Request) {
             .map((n) => Number(n))
             .filter((n) => Number.isInteger(n) && n > 0)
         : [],
+      measuredDurationsByScene:
+        body?.measuredDurationsByScene &&
+        typeof body.measuredDurationsByScene === "object"
+          ? Object.entries(body.measuredDurationsByScene).reduce<
+              Record<number, number>
+            >((acc, [k, v]) => {
+              const sceneNum = Number(k);
+              const dur = Number(v);
+              if (
+                Number.isInteger(sceneNum) &&
+                sceneNum > 0 &&
+                Number.isFinite(dur) &&
+                dur > 0.5 &&
+                dur <= 30
+              ) {
+                acc[sceneNum] = dur;
+              }
+              return acc;
+            }, {})
+          : null,
       skipVision: Boolean(body?.skipVision),
     });
 

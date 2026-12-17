@@ -42,6 +42,7 @@ interface VideoStitcherProps {
   savedVoiceoverAudioUrl?: string | null;
   savedAutoEditConfig?: AutoEditSavedConfig | null;
   scenes: StitchSceneInput[];
+  getMeasuredSceneDurations?: () => Record<number, number>;
   savedFinalMp4Url?: string | null;
   onAssetUpdated: (asset: VideoAsset) => void;
   onAutoEditConfigSaved?: (cfg: AutoEditSavedConfig) => void;
@@ -217,6 +218,7 @@ export function VideoStitcher({
   savedVoiceoverAudioUrl,
   savedAutoEditConfig,
   scenes,
+  getMeasuredSceneDurations,
   savedFinalMp4Url,
   onAssetUpdated,
   onAutoEditConfigSaved,
@@ -898,6 +900,7 @@ export function VideoStitcher({
         );
       }
 
+      const measuredDurationsByScene = getMeasuredSceneDurations?.() ?? undefined;
       const requestBody = {
         briefId,
         skipVision: useQuickMode,
@@ -905,6 +908,10 @@ export function VideoStitcher({
         previewOnly,
         preserveManualTrims,
         manualTrimSceneNumbers,
+        ...(measuredDurationsByScene &&
+        Object.keys(measuredDurationsByScene).length > 0
+          ? { measuredDurationsByScene }
+          : {}),
       };
 
       let res = await fetch("/api/producer/auto-director", {

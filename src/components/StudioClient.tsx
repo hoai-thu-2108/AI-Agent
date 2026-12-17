@@ -93,17 +93,28 @@ import {
   type AudioMasterConfig,
   type DeliveryMode,
   type LookbookCampaignConfig,
+  type MotionMode,
   type RecommendedConcept,
   type SceneAsset,
   type SceneMotionQaReport,
   type SceneSpeakingMode,
   type StylingAccessoryItem,
   type StylingSlot,
+  type TrendSelectionMode,
   type TryOnQaReport,
   type VeoInputMode,
   type VideoBriefScene,
   type VideoFormat,
 } from "@/types/agent";
+import {
+  TIKTOK_TREND_PRESETS,
+  TIKTOK_TREND_PRESET_MAP,
+  computeVisionVideoInputFingerprint,
+  isSceneDanceEligible,
+  normalizeMotionMode,
+  normalizeTrendSelectionMode,
+  resolveTrendPresetForScene,
+} from "@/lib/ai/skills/tiktok-dance-trends.skill";
 import {
   countVietnameseWords,
   evaluateBriefQuality,
@@ -137,6 +148,8 @@ function syncDialogueIntoVeoPrompt(
   nextVoice: string,
   isLipSync: boolean
 ): string {
+  // Stage 1 progressive brief: keep empty veoVideoPrompt untouched until Agent 04v compiles from real Step 3 photo
+  if (!veoPrompt.trim()) return veoPrompt;
   const trimmedNext = nextVoice.trim();
   const trimmedPrev = prevVoice.trim();
   if (!isLipSync && !/Dialogue(?:\s*\([^)]*\))?\s*:/i.test(veoPrompt)) {
@@ -302,6 +315,20 @@ export function StudioClient({ productId }: { productId: number }) {
   const [makeupPresetId, setMakeupPresetId] = useState<string>("daily_clean");
   const [hairPresetId, setHairPresetId] = useState<string>("straight_wispy");
   const [nailPresetId, setNailPresetId] = useState<string>("natural_clean");
+  const [motionMode, setMotionMode] = useState<MotionMode>("pose_default");
+  const [trendSelectionMode, setTrendSelectionMode] =
+    useState<TrendSelectionMode>("auto_by_accessories");
+  const [compilingImagePrompts, setCompilingImagePrompts] = useState(false);
+  const [missingImagePromptScenes, setMissingImagePromptScenes] = useState<
+    number[]
+  >([]);
+  const [visionRunningScenes, setVisionRunningScenes] = useState<number[]>([]);
+  const [visionFailedScenes, setVisionFailedScenes] = useState<
+    Record<number, string>
+  >({});
+  const [visionProgressText, setVisionProgressText] = useState<string | null>(
+    null
+  );
   const [showAdvancedAxes, setShowAdvancedAxes] = useState(false);
   const [customNotes, setCustomNotes] = useState("");
   const [generatingBrief, setGeneratingBrief] = useState(false);
@@ -422,6 +449,11 @@ export function StudioClient({ productId }: { productId: number }) {
   const activeBrief =
     data?.briefs.find((b) => b.id === selectedBriefId) ?? data?.briefs[0] ?? null;
 
+  // Codex Round-2 #4: Live ref for latest activeBrief ID so async Vision responses
+  // never merge into editBrief after the user switches to a different brief.
+  const activeBriefIdRef = useRef<number | null>(null);
+  activeBriefIdRef.current = activeBrief?.id ?? null;
+
   const activeAsset =
     data?.videoAssets.find((a) => a.briefId === activeBrief?.id) ?? null;
 
@@ -499,6 +531,16 @@ export function StudioClient({ productId }: { productId: number }) {
         setHairPresetId(activeBrief.hairPresetId || "straight_wispy");
         setDeliveryMode(activeBrief.deliveryMode || "voiceover_broll");
         setAsmrPreset(activeBrief.asmrPreset || "none");
+        const firstScene = activeBrief.scenes?.[0];
+        const lbCfg = data?.product ? resolveLookbookConfig(data.product) : null;
+        setMotionMode(
+          normalizeMotionMode(lbCfg?.motionMode ?? firstScene?.motionMode)
+        );
+        setTrendSelectionMode(
+          normalizeTrendSelectionMode(
+            lbCfg?.trendSelectionMode ?? firstScene?.trendSelectionMode
+          )
+        );
         setBackgroundImageUrl(activeBrief.backgroundImageUrl || null);
         setBackgroundLabel(activeBrief.backgroundLabel || null);
         setStep2AudioConfig((prev) => ({
@@ -941,6 +983,8 @@ export function StudioClient({ productId }: { productId: number }) {
           deliveryMode,
           sceneCount,
           asmrPreset,
+          motionMode,
+          trendSelectionMode,
           bgmTrackUrl: persistedBgmUrl || null,
           audioBeatMap: step2AudioConfig.audioBeatMap || null,
           customNotes,
@@ -982,18 +1026,43 @@ export function StudioClient({ productId }: { productId: number }) {
     }
   }
 
-  async function handleSaveBriefEdits(nextStatus?: "draft" | "approved") {
-    if (!activeBrief || !editBrief) return;
+  async function handleSaveBriefEdits(
+    nextStatus?: "draft" | "approved",
+    opts?: {
+      silentToast?: boolean;
+      overrideScenes?: VideoBriefScene[];
+      briefSnapshot?: VideoBrief;
+    }
+  ): Promise<VideoBrief | null> {
+    const baseBrief = opts?.briefSnapshot ?? activeBrief;
+    if (!baseBrief || !editBrief) return null;
     setSavingBrief(true);
     setError(null);
     try {
+      const saByNum = new Map(
+        (activeAsset?.sceneAssets ?? []).map((sa) => [sa.sceneNumber, sa])
+      );
+      const sourceScenes = opts?.overrideScenes ?? editBrief.scenes;
+      const syncedScenes = sourceScenes.map((sc) => {
+        const sa = saByNum.get(sc.sceneNumber);
+        const isLockedByMedia = Boolean(
+          sa?.angleImageUrl || sa?.videoUrl || sa?.veoOperationName
+        );
+        if (isLockedByMedia) return sc;
+        return {
+          ...sc,
+          motionMode,
+          trendSelectionMode,
+        };
+      });
       const res = await fetch(`/api/products/${productId}/brief`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          briefId: activeBrief.id,
-          expectedBriefVersion: computeBriefVersion(activeBrief),
+          briefId: baseBrief.id,
+          expectedBriefVersion: computeBriefVersion(baseBrief),
           ...editBrief,
+          scenes: syncedScenes,
           makeupPresetId,
           hairPresetId,
           ...(nextStatus ? { status: nextStatus } : {}),
@@ -1003,6 +1072,9 @@ export function StudioClient({ productId }: { productId: number }) {
       let json: {
         brief?: VideoBrief;
         conflict?: boolean;
+        incompletePrompts?: boolean;
+        missingSceneNumbers?: number[];
+        staleSceneNumbers?: number[];
         error?: string;
       } = {};
       try {
@@ -1011,35 +1083,55 @@ export function StudioClient({ productId }: { productId: number }) {
         throw new Error(`Lưu Brief gặp lỗi phản hồi (HTTP ${res.status}).`);
       }
       if (!res.ok || !json.brief) {
+        if (res.status === 400 && json.incompletePrompts) {
+          const combined = Array.from(
+            new Set([
+              ...(json.missingSceneNumbers ?? []),
+              ...(json.staleSceneNumbers ?? []),
+            ])
+          ).sort((a, b) => a - b);
+          if (combined.length > 0) {
+            setMissingImagePromptScenes(combined);
+          }
+          const msg =
+            json.error ||
+            "Chưa đủ Image Prompt khớp cấu hình hiện tại — hãy biên soạn lại trước khi duyệt.";
+          setError(msg);
+          showToast(msg);
+          return null;
+        }
         if (res.status === 409) {
           const msg =
             json.error ||
             "Kịch bản đã được lưu ở tab khác — bản nháp hiện tại của bạn vẫn được giữ nguyên.";
           setError(msg);
           showToast(msg);
-          return;
+          return null;
         }
         throw new Error(json.error || "Lưu Brief thất bại.");
       }
+      const savedBrief = json.brief;
       setData((prev) =>
         prev
           ? {
               ...prev,
               briefs: prev.briefs.map((b) =>
-                b.id === json.brief!.id ? json.brief! : b
+                b.id === savedBrief.id ? savedBrief : b
               ),
             }
           : prev
       );
-      showToast(
-        nextStatus === "approved"
-          ? "Đã duyệt Kịch bản & Storyboard!"
-          : "Đã lưu chỉnh sửa Video Brief!"
-      );
+      if (!opts?.silentToast) {
+        showToast(
+          nextStatus === "approved"
+            ? "Đã duyệt Kịch bản & Storyboard!"
+            : "Đã lưu chỉnh sửa Video Brief!"
+        );
+      }
 
-      // Ý 2: Auto-trigger Social Copy ngầm khi Duyệt Brief (nếu bật công tắc và chưa có Social Post cho brief này)
+      // Ý 2: Auto-trigger Social Copy ngầm CHỈ KHI Brief đã thực sự chuyển sang approved
       if (nextStatus === "approved" && autoSocialOnApprove) {
-        const briefIdToGenerate = json.brief.id;
+        const briefIdToGenerate = savedBrief.id;
         const alreadyHasPost = (data?.socialPosts ?? []).some(
           (sp) => sp.briefId === briefIdToGenerate
         );
@@ -1072,10 +1164,412 @@ export function StudioClient({ productId }: { productId: number }) {
             });
         }
       }
+      return savedBrief;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi lưu Brief.");
+      return null;
     } finally {
       setSavingBrief(false);
+    }
+  }
+
+  // Chặng 2 (Issue #3): Lưu nháp trước -> Agent 03b sinh Image Prompt -> CHỈ duyệt & mở Step 3 + trigger Social Copy khi 100% cảnh bắt buộc đã có Image Prompt hợp lệ
+  async function handleApproveBriefAndCompileImages(
+    retrySceneNumbers?: number[]
+  ) {
+    if (!activeBrief) return;
+    // Step A: Save current edits FIRST without setting approved (never approve or trigger Social Copy before Image Prompts finish!)
+    const draftBrief = await handleSaveBriefEdits(undefined, {
+      silentToast: true,
+    });
+    if (!draftBrief) return;
+
+    setCompilingImagePrompts(true);
+    setError(null);
+    try {
+      const effectiveMotion = normalizeMotionMode(motionMode);
+      const effectiveTrendSel = normalizeTrendSelectionMode(trendSelectionMode);
+      const res = await fetch(
+        `/api/products/${productId}/brief/compile-image-prompts`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            briefId: draftBrief.id,
+            motionMode: effectiveMotion,
+            trendSelectionMode: effectiveTrendSel,
+            forceRegenerate: false,
+            ...(retrySceneNumbers && retrySceneNumbers.length > 0
+              ? { sceneNumbers: retrySceneNumbers }
+              : {}),
+          }),
+        }
+      );
+      const raw = await res.text();
+      let json: {
+        brief?: VideoBrief;
+        product?: Product;
+        compiledSceneNumbers?: number[];
+        skippedSceneNumbers?: number[];
+        missingSceneNumbers?: number[];
+        allRequiredCompiled?: boolean;
+        error?: string;
+      } = {};
+      try {
+        json = JSON.parse(raw);
+      } catch {
+        throw new Error(
+          res.status === 504
+            ? "Biên soạn Image Prompt quá thời gian (HTTP 504) — các cảnh đã xong vẫn được giữ nguyên, hãy bấm thử lại cảnh thiếu."
+            : `Lỗi phản hồi khi biên soạn Image Prompt (HTTP ${res.status}).`
+        );
+      }
+      if (!res.ok || !json.brief) {
+        throw new Error(json.error || "Biên soạn Image Prompt thất bại.");
+      }
+
+      const compiledBrief = json.brief;
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              product: json.product ?? prev.product,
+              briefs: prev.briefs.map((b) =>
+                b.id === compiledBrief.id ? compiledBrief : b
+              ),
+            }
+          : prev
+      );
+      setEditBrief((prev) =>
+        prev ? { ...prev, scenes: compiledBrief.scenes } : prev
+      );
+
+      const missing = Array.isArray(json.missingSceneNumbers)
+        ? json.missingSceneNumbers
+        : [];
+      if (missing.length > 0 || json.allRequiredCompiled === false) {
+        setMissingImagePromptScenes(missing);
+        const missingLabel = missing.map((n) => `SC-0${n}`).join(", ");
+        const partialMsg = `Chưa thể duyệt Brief vì còn thiếu Image Prompt ở: ${missingLabel}. Kết quả các cảnh đã xong đã được lưu — hãy bấm "Thử lại cảnh thiếu".`;
+        setError(partialMsg);
+        showToast(partialMsg);
+        return;
+      }
+
+      // Step B: All required Image Prompts are valid -> NOW approve brief & trigger Social Copy
+      setMissingImagePromptScenes([]);
+      const approvedBrief = await handleSaveBriefEdits("approved", {
+        silentToast: true,
+        overrideScenes: compiledBrief.scenes,
+        briefSnapshot: compiledBrief,
+      });
+      if (!approvedBrief) return;
+
+      const compiledCount = json.compiledSceneNumbers?.length ?? 0;
+      showToast(
+        compiledCount > 0
+          ? `Đã hoàn tất Image Prompt (${compiledCount} cảnh) & duyệt Kịch bản → Sang Image Studio!`
+          : "Đã duyệt Kịch bản & mở khóa Image Studio!"
+      );
+      setActiveTab("images");
+    } catch (e) {
+      const saByNum = new Map(
+        (activeAsset?.sceneAssets ?? []).map((sa) => [sa.sceneNumber, sa])
+      );
+      const stillMissing = (draftBrief.scenes ?? [])
+        .filter(
+          (s) =>
+            !saByNum.get(s.sceneNumber)?.angleImageUrl &&
+            (s.imagePrompt || "").trim().length < 30
+        )
+        .map((s) => s.sceneNumber);
+      if (stillMissing.length > 0) {
+        setMissingImagePromptScenes(stillMissing);
+      }
+      const msg =
+        e instanceof Error
+          ? e.message
+          : "Lỗi biên soạn Image Prompt (Chặng 2).";
+      setError(msg);
+      showToast(msg);
+    } finally {
+      setCompilingImagePrompts(false);
+    }
+  }
+
+  // Chặng 3 (Single Scene, Issue #6): Merge strictly by briefId + sceneNumber (never clobbers sibling scenes)
+  async function handleRunVisionVideoPromptForScene(
+    sceneNumber: number,
+    forceRegenerate = true,
+    briefSnapshotOverride?: VideoBrief
+  ): Promise<{ ok: boolean; skipped?: boolean; error?: string }> {
+    const targetBrief = briefSnapshotOverride ?? activeBrief;
+    if (!targetBrief) return { ok: false, error: "Chưa có Brief." };
+    const targetBriefId = targetBrief.id;
+    setVisionRunningScenes((prev) =>
+      prev.includes(sceneNumber) ? prev : [...prev, sceneNumber]
+    );
+    setVisionFailedScenes((prev) => {
+      if (!(sceneNumber in prev)) return prev;
+      const next = { ...prev };
+      delete next[sceneNumber];
+      return next;
+    });
+    try {
+      const currentScene = (targetBrief.scenes ?? []).find(
+        (s) => s.sceneNumber === sceneNumber
+      );
+      const uiMotion = normalizeMotionMode(motionMode);
+      const uiTrendSel = normalizeTrendSelectionMode(trendSelectionMode);
+      const sceneMotion = currentScene?.motionMode;
+      const sceneTrendSel = currentScene?.trendSelectionMode;
+      const res = await fetch("/api/producer/vision-video-prompt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          briefId: targetBriefId,
+          sceneNumber,
+          forceRegenerate,
+          ...(sceneMotion !== uiMotion ? { motionModeOverride: uiMotion } : {}),
+          ...(sceneTrendSel !== uiTrendSel
+            ? { trendSelectionModeOverride: uiTrendSel }
+            : {}),
+        }),
+      });
+      const raw = await res.text();
+      let json: {
+        briefId?: number;
+        brief?: VideoBrief;
+        updatedScene?: VideoBriefScene | null;
+        observedStartFrameVi?: string;
+        skipped?: boolean;
+        error?: string;
+      } = {};
+      try {
+        json = JSON.parse(raw);
+      } catch {
+        throw new Error(
+          res.status === 504
+            ? `Vision Director quá thời gian (HTTP 504) cho SC-0${sceneNumber}.`
+            : `Lỗi phản hồi Vision Director (HTTP ${res.status}).`
+        );
+      }
+      if (!res.ok) {
+        throw new Error(
+          json.error || `Vision Director thất bại ở SC-0${sceneNumber}.`
+        );
+      }
+
+      // Issue #6: Merge ONLY the updated scene by briefId + sceneNumber to prevent clobbering concurrent edits
+      const mergedScene =
+        json.updatedScene ??
+        json.brief?.scenes?.find((s) => s.sceneNumber === sceneNumber) ??
+        null;
+      if (mergedScene && !json.skipped) {
+        const respBriefId = json.briefId ?? targetBriefId;
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                briefs: prev.briefs.map((b) =>
+                  b.id !== respBriefId
+                    ? b
+                    : {
+                        ...b,
+                        scenes: (b.scenes ?? []).map((s) =>
+                          s.sceneNumber === sceneNumber ? mergedScene : s
+                        ),
+                      }
+                ),
+              }
+            : prev
+        );
+        setEditBrief((prev) => {
+          if (!prev || activeBriefIdRef.current !== respBriefId) return prev;
+          return {
+            ...prev,
+            scenes: prev.scenes.map((s) =>
+              s.sceneNumber === sceneNumber ? mergedScene : s
+            ),
+          };
+        });
+      }
+      if (forceRegenerate && !json.skipped) {
+        showToast(
+          json.observedStartFrameVi
+            ? `SC-0${sceneNumber} đã khớp ảnh thật: ${json.observedStartFrameVi}`
+            : `Đã viết lại Prompt Video 4 lớp từ ảnh thật cho SC-0${sceneNumber}!`
+        );
+      }
+      return { ok: true, skipped: Boolean(json.skipped) };
+    } catch (e) {
+      const errMsg =
+        e instanceof Error ? e.message : `Lỗi Vision Director SC-0${sceneNumber}.`;
+      setVisionFailedScenes((prev) => ({ ...prev, [sceneNumber]: errMsg }));
+      if (forceRegenerate) {
+        setError(errMsg);
+        showToast(errMsg);
+      }
+      return { ok: false, error: errMsg };
+    } finally {
+      setVisionRunningScenes((prev) => prev.filter((n) => n !== sceneNumber));
+    }
+  }
+
+  // Helper: compute live Vision input fingerprint for a scene (Issue #2)
+  function computeExpectedVisionFingerprintForScene(
+    briefSnapshot: VideoBrief,
+    scene: VideoBriefScene,
+    sceneIndex: number,
+    imageUrl: string | null | undefined
+  ): string | null {
+    if (!imageUrl || !data?.product) return null;
+    const isLb = isLookbookCampaign(data.product);
+    const lbCfg = resolveLookbookConfig(data.product);
+    const effMotion = normalizeMotionMode(motionMode);
+    const effTrendSel = normalizeTrendSelectionMode(trendSelectionMode);
+    const stylingItems = data.product.stylingItems ?? [];
+    const assignedStyling = isLb
+      ? stylingItems.find(
+          (item) =>
+            scene.assignedWardrobeItemId != null &&
+            item.wardrobeItemId === scene.assignedWardrobeItemId
+        )
+      : null;
+    const outfitLockText = isLb
+      ? assignedStyling?.englishVisualLock || assignedStyling?.name || scene.title
+      : `${data.product.analysis?.englishProductLockPrompt || ""} ${stylingItems.map((i) => i.englishVisualLock).join(" ")}`;
+    const lookIndex = isLb
+      ? (briefSnapshot.scenes ?? [])
+          .slice(0, sceneIndex)
+          .filter((s) => s.sceneRole !== "intro_bundle").length
+      : sceneIndex;
+    const danceEligible = isSceneDanceEligible(scene, effMotion);
+    const shouldForceReassign = effTrendSel !== scene.trendSelectionMode;
+    const effTrendId = danceEligible
+      ? resolveTrendPresetForScene({
+          selectionMode: effTrendSel,
+          outfitText: `${scene.title} ${outfitLockText}`,
+          sceneIndex: lookIndex,
+          productCategory: data.product.category,
+          audioBeatMap: briefSnapshot.audioBeatMap ?? null,
+          existingPresetId: scene.trendPresetId ?? null,
+          forceReassign: shouldForceReassign,
+        })
+      : null;
+    const isLipSync =
+      briefSnapshot.deliveryMode === "veo_talking_head" &&
+      scene.speakingMode === "veo_lip_sync" &&
+      Boolean(scene.voice?.trim());
+    const clipSec: 4 | 6 | 8 = effTrendId
+      ? TIKTOK_TREND_PRESET_MAP[effTrendId].recommendedClipSec
+      : isLipSync
+        ? 8
+        : scene.recommendedClipSec ??
+          (lbCfg?.templateId === "doorway_walk_editorial"
+            ? 6
+            : scene.durationSec <= 5
+              ? 4
+              : 8);
+    return computeVisionVideoInputFingerprint({
+      imageUrl,
+      motionMode: effMotion,
+      trendSelectionMode: effTrendSel,
+      trendPresetId: effTrendId,
+      speakingMode: scene.speakingMode,
+      voice: scene.voice,
+      asmrPreset: scene.asmrPreset || briefSnapshot.asmrPreset || "none",
+      actionDescription: scene.actionDescription,
+      recommendedClipSec: clipSec,
+      audioBeatMap: briefSnapshot.audioBeatMap ?? null,
+    });
+  }
+
+  // Chặng 3 (Batch on Step 3 Approval — Issues #2 & #6): Serialized queue + fingerprint stale check + partial-success friendly
+  async function runVisionDirectorBatchForApprovedImages(
+    briefSnapshot: VideoBrief,
+    assetSnapshot: VideoAsset
+  ): Promise<{ total: number; succeeded: number; failed: number }> {
+    const isLb = data?.product ? isLookbookCampaign(data.product) : false;
+    const saMap = new Map(
+      (assetSnapshot.sceneAssets ?? []).map((sa) => [sa.sceneNumber, sa])
+    );
+    const eligibleNumbers = (briefSnapshot.scenes ?? [])
+      .filter((sc, idx) => {
+        const sa = saMap.get(sc.sceneNumber);
+        const effectiveImg =
+          sa?.angleImageUrl || (!isLb ? assetSnapshot.masterTryOnImageUrl : null);
+        if (!effectiveImg) return false;
+        if (sa?.videoUrl || sa?.veoOperationName) return false;
+        const isUserEditedVeo =
+          sc.veoPromptSource === "user_edited" ||
+          (sc.veoPromptSource === undefined &&
+            sc.promptSource === "user_edited" &&
+            (sc.veoVideoPrompt || "").trim().length >= 30);
+        if (isUserEditedVeo) return false;
+
+        // Issue #2: Only skip if vision_from_image AND input fingerprint still matches exact Step 3 image + preset
+        if (sc.veoPromptSource === "vision_from_image") {
+          const liveFp = computeExpectedVisionFingerprintForScene(
+            briefSnapshot,
+            sc,
+            idx,
+            effectiveImg
+          );
+          if (
+            liveFp &&
+            sc.veoPromptInputFingerprint &&
+            sc.veoPromptInputFingerprint === liveFp
+          ) {
+            return false;
+          }
+        }
+        return true;
+      })
+      .map((sc) => sc.sceneNumber);
+
+    if (eligibleNumbers.length === 0) {
+      return { total: 0, succeeded: 0, failed: 0 };
+    }
+
+    let completed = 0;
+    let succeeded = 0;
+    let failed = 0;
+    const total = eligibleNumbers.length;
+    setVisionProgressText(`Vision Director đang phân tích ảnh thật 0/${total}...`);
+
+    try {
+      // Issue #6: Serialized queue eliminates concurrent DB CAS / React state overwrite races
+      for (const sceneNum of eligibleNumbers) {
+        const r = await handleRunVisionVideoPromptForScene(
+          sceneNum,
+          false,
+          briefSnapshot
+        );
+        completed += 1;
+        setVisionProgressText(
+          `Vision Director đang phân tích ảnh thật ${completed}/${total}...`
+        );
+        if (r.ok && !r.skipped) succeeded += 1;
+        else if (!r.ok) failed += 1;
+      }
+
+      if (failed > 0 && succeeded > 0) {
+        showToast(
+          `Vision Director xong ${succeeded}/${total} cảnh (${failed} cảnh lỗi — bấm "Thử lại Vision" ngay ở Bước 4).`
+        );
+      } else if (failed > 0 && succeeded === 0) {
+        showToast(
+          `Vision Director gặp lỗi tạm thời (${failed} cảnh) — đã mở Bước 4, hãy bấm "Thử lại Vision" trên từng cảnh.`
+        );
+      } else if (succeeded > 0) {
+        showToast(
+          `Vision Director đã viết Prompt Video 4 lớp khớp ảnh thật cho ${succeeded} cảnh!`
+        );
+      }
+      return { total, succeeded, failed };
+    } finally {
+      setVisionProgressText(null);
     }
   }
 
@@ -1463,18 +1957,27 @@ export function StudioClient({ productId }: { productId: number }) {
           }
         }
       } else {
+        let visionSummary = { total: 0, succeeded: 0, failed: 0 };
         if (action === "approve_images" && approved !== false) {
+          visionSummary = await runVisionDirectorBatchForApprovedImages(
+            activeBrief,
+            json.videoAsset
+          );
           setActiveTab("video");
         }
-        showToast(
-          action === "qa"
-            ? "Đã chấm điểm QA độ khớp sản phẩm!"
-            : action === "select_history"
-              ? "Đã khôi phục phiên bản ảnh Try-on trước đó!"
-              : approved !== false
-                ? "Đã duyệt Bộ Ảnh! Đang chuyển sang Bước 04 · Video Studio."
-                : "Đã bỏ duyệt ảnh để chỉnh sửa lại."
-        );
+        if (
+          !(action === "approve_images" && approved !== false && visionSummary.total > 0)
+        ) {
+          showToast(
+            action === "qa"
+              ? "Đã chấm điểm QA độ khớp sản phẩm!"
+              : action === "select_history"
+                ? "Đã khôi phục phiên bản ảnh Try-on trước đó!"
+                : approved !== false
+                  ? "Đã duyệt Bộ Ảnh & mở khóa Bước 04 · Video Studio!"
+                  : "Đã bỏ duyệt ảnh để chỉnh sửa lại."
+          );
+        }
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi Image Studio.");
@@ -3545,7 +4048,30 @@ export function StudioClient({ productId }: { productId: number }) {
               onChangeLookbookConfig={(patch: Partial<LookbookCampaignConfig>) => {
                 const cfg = resolveLookbookConfig(product);
                 if (!cfg || !product.analysis) return;
+                if (patch.motionMode !== undefined) {
+                  setMotionMode(normalizeMotionMode(patch.motionMode));
+                }
+                if (patch.trendSelectionMode !== undefined) {
+                  setTrendSelectionMode(
+                    normalizeTrendSelectionMode(patch.trendSelectionMode)
+                  );
+                }
                 const nextCfg: LookbookCampaignConfig = { ...cfg, ...patch };
+                // Optimistic local update so immediate Step 2 approval never reads stale lookbookConfig
+                setData((prev) =>
+                  prev && prev.product.analysis
+                    ? {
+                        ...prev,
+                        product: {
+                          ...prev.product,
+                          analysis: {
+                            ...prev.product.analysis,
+                            lookbookConfig: nextCfg,
+                          },
+                        },
+                      }
+                    : prev
+                );
                 void fetch(`/api/products/${product.id}/analyze`, {
                   method: "PATCH",
                   headers: { "Content-Type": "application/json" },
@@ -4016,6 +4542,95 @@ export function StudioClient({ productId }: { productId: number }) {
                   })}
                 </div>
               </div>
+
+              {/* Motion Mode (Pose dáng vs Nhảy bắt trend TikTok — dùng chung Lookbook & Review) */}
+              <div className="space-y-2 border-t border-stone-200 pt-3">
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-indigo-950">
+                      Chế độ Chuyển động (Motion Mode — áp dụng chung cả video)
+                    </label>
+                    <select
+                      value={motionMode}
+                      onChange={(e) =>
+                        setMotionMode(e.target.value as MotionMode)
+                      }
+                      className="w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-900"
+                    >
+                      <option value="pose_default">
+                        Pose dáng / Review tự nhiên (Mặc định)
+                      </option>
+                      <option value="tiktok_dance">
+                        Nhảy bắt trend TikTok (8s · Chuẩn Veo 3 · 4 tổ hợp)
+                      </option>
+                    </select>
+                  </div>
+
+                  {motionMode === "tiktok_dance" ? (
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-indigo-950">
+                        Bài nhảy Trend (lưu cố định trên từng cảnh khi duyệt)
+                      </label>
+                      <select
+                        value={trendSelectionMode}
+                        onChange={(e) =>
+                          setTrendSelectionMode(
+                            e.target.value as TrendSelectionMode
+                          )
+                        }
+                        className="w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-900"
+                      >
+                        <option value="auto_by_accessories">
+                          Tự lọc theo phụ kiện từng cảnh (ưu tiên bài Đã kiểm chứng)
+                        </option>
+                        {TIKTOK_TREND_PRESETS.map((preset) => (
+                          <option key={preset.id} value={preset.id}>
+                            [{preset.validationBadgeVi}] {preset.labelVi} ({preset.shortTagVi})
+                          </option>
+                        ))}
+                      </select>
+                      {(() => {
+                        const chosen = TIKTOK_TREND_PRESETS.find(
+                          (p) => p.id === trendSelectionMode
+                        );
+                        if (!chosen) {
+                          return (
+                            <p className="mt-1 text-[10px] text-indigo-800/80">
+                              Tự lọc hợp outfit (quần dài không chọn nhún váy, túi vai chọn 1 tay, giày giữ toàn thân) và ưu tiên bài{" "}
+                              <strong>Đã kiểm chứng</strong>.
+                            </p>
+                          );
+                        }
+                        return (
+                          <div className="mt-1 flex items-center gap-1.5 text-[10px]">
+                            <span
+                              className={cn(
+                                "rounded-full px-2 py-0.5 font-semibold",
+                                chosen.validationStatus === "verified"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-amber-100 text-amber-800"
+                              )}
+                            >
+                              {chosen.validationBadgeVi}
+                            </span>
+                            <span className="text-zinc-600">{chosen.validationNoteVi}</span>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  ) : (
+                    <div className="flex items-center text-[11px] leading-relaxed text-stone-600">
+                      Bấm <strong>Duyệt Kịch bản</strong> sẽ biên soạn <strong>Image Prompt</strong> cho Bước 3; bấm <strong>Duyệt ảnh Bước 3</strong> Vision Director sẽ nhìn thẳng ảnh thật viết <strong>Prompt Video 4 lớp</strong>.
+                    </div>
+                  )}
+                </div>
+                {motionMode === "tiktok_dance" &&
+                  deliveryMode === "veo_talking_head" && (
+                    <p className="text-[11px] text-indigo-800">
+                      <strong>Bảo vệ Lip-Sync:</strong> Cảnh nói thoại tiếng Việt (<code>veo_lip_sync</code>) vẫn tự động giữ khung ngực-lên nói bình thường; các cảnh B-roll toàn thân/trung cận sẽ chạy Nhảy bắt trend TikTok.
+                    </p>
+                  )}
+              </div>
             </div>
             </div>
 
@@ -4388,22 +5003,55 @@ export function StudioClient({ productId }: { productId: number }) {
                   </label>
                   <button
                     type="button"
-                    disabled={savingBrief}
-                    onClick={async () => {
-                      await handleSaveBriefEdits("approved");
-                      setActiveTab("images");
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                    disabled={savingBrief || compilingImagePrompts}
+                    onClick={() => void handleApproveBriefAndCompileImages()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                   >
-                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    {compilingImagePrompts ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                    )}
                     <span>
-                      {activeBrief.status === "approved"
-                        ? "Đã duyệt → Sang Image Studio"
-                        : "Duyệt Kịch bản & Sang Image Studio"}
+                      {compilingImagePrompts
+                        ? "Đang sinh Image Prompt cho Bước 3..."
+                        : activeBrief.status === "approved"
+                          ? "Đã duyệt → Cập nhật Image Prompt & Sang Bước 3"
+                          : "Duyệt Kịch bản → Sinh Image Prompt Bước 3"}
                     </span>
                   </button>
                 </div>
               </div>
+
+              {/* Issue #3: Partial Image Prompt compile failure retry banner */}
+              {missingImagePromptScenes.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900">
+                  <span>
+                    <strong>Chưa hoàn tất Image Prompt cho:</strong>{" "}
+                    {missingImagePromptScenes.map((n) => `SC-0${n}`).join(", ")}. Brief vẫn đang giữ ở trạng thái{" "}
+                    <strong>Nháp</strong> (các cảnh đã biên soạn xong vẫn được lưu nguyên vẹn).
+                  </span>
+                  <button
+                    type="button"
+                    disabled={compilingImagePrompts || savingBrief}
+                    onClick={() =>
+                      void handleApproveBriefAndCompileImages(
+                        missingImagePromptScenes
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                  >
+                    {compilingImagePrompts ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Wand2 className="h-3 w-3" />
+                    )}
+                    <span>
+                      Thử lại riêng cảnh thiếu ({missingImagePromptScenes.length})
+                    </span>
+                  </button>
+                </div>
+              )}
 
               {/* Live Quality Gate (Skill 07 · 0 token) */}
               {liveBriefQuality && (
@@ -5021,7 +5669,10 @@ export function StudioClient({ productId }: { productId: number }) {
                           rows={3}
                           value={scene.imagePrompt}
                           onChange={(e) =>
-                            updateScene({ imagePrompt: e.target.value })
+                            updateScene({
+                              imagePrompt: e.target.value,
+                              promptSource: "user_edited",
+                            })
                           }
                           className="w-full rounded-lg border border-stone-200 bg-white p-2 font-mono text-[11px] leading-relaxed"
                         />
@@ -5036,7 +5687,7 @@ export function StudioClient({ productId }: { productId: number }) {
                           onChange={(e) =>
                             updateScene({
                               veoVideoPrompt: e.target.value,
-                              promptSource: "user_edited",
+                              veoPromptSource: "user_edited",
                             })
                           }
                           className="w-full rounded-lg border border-stone-200 bg-white p-2 font-mono text-[11px] leading-relaxed"
@@ -5198,6 +5849,7 @@ export function StudioClient({ productId }: { productId: number }) {
               onApproveImages={async (approved) => {
                 await handleMasterTryOn("approve_images", approved);
               }}
+              visionProgressText={visionProgressText}
               onCopyText={async (text, msg) => {
                 await copyToClipboard(text);
                 showToast(msg);
@@ -6290,18 +6942,27 @@ export function StudioClient({ productId }: { productId: number }) {
                     )}
                     <button
                       type="button"
-                      disabled={tryOnLoading || !activeAsset?.masterTryOnImageUrl}
+                      disabled={
+                        tryOnLoading ||
+                        Boolean(visionProgressText) ||
+                        !activeAsset?.masterTryOnImageUrl
+                      }
                       onClick={async () => {
                         await handleMasterTryOn("approve_images", true);
-                        setActiveTab("video");
                       }}
                       className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
                     >
-                      <CheckCircle2 className="h-4 w-4" />
+                      {visionProgressText ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="h-4 w-4" />
+                      )}
                       <span>
-                        {activeAsset?.imagesApproved
-                          ? "Đã duyệt ảnh → Sang Video Studio"
-                          : "Duyệt Bộ Ảnh & Mở khóa Video Studio"}
+                        {visionProgressText
+                          ? visionProgressText
+                          : activeAsset?.imagesApproved
+                            ? "Đã duyệt ảnh → Vision viết Prompt Video"
+                            : "Duyệt Bộ Ảnh → Vision viết Prompt Video"}
                       </span>
                     </button>
                   </div>
@@ -6767,7 +7428,7 @@ export function StudioClient({ productId }: { productId: number }) {
                                 if (Number.isFinite(d) && d > 0) {
                                   sceneVideoDurationsRef.current[
                                     scene.sceneNumber
-                                  ] = Math.round(d * 100) / 100;
+                                  ] = d;
                                 }
                               }}
                               className="h-full w-full object-cover"
@@ -6798,6 +7459,118 @@ export function StudioClient({ productId }: { productId: number }) {
                             {sa.errorMessage}
                           </div>
                         )}
+
+                        {/* Agent 04v Vision Video Director Status & Per-Scene Retry/Regenerate */}
+                        {(() => {
+                          const sceneIdxInBrief = (activeBrief?.scenes ?? []).findIndex(
+                            (s) => s.sceneNumber === scene.sceneNumber
+                          );
+                          const liveFp =
+                            activeBrief && sceneIdxInBrief >= 0
+                              ? computeExpectedVisionFingerprintForScene(
+                                  activeBrief,
+                                  scene,
+                                  sceneIdxInBrief,
+                                  effectiveImage
+                                )
+                              : null;
+                          const isVisionStale =
+                            scene.veoPromptSource === "vision_from_image" &&
+                            Boolean(liveFp) &&
+                            Boolean(scene.veoPromptInputFingerprint) &&
+                            scene.veoPromptInputFingerprint !== liveFp;
+                          const presetMeta = scene.trendPresetId
+                            ? TIKTOK_TREND_PRESET_MAP[scene.trendPresetId]
+                            : null;
+                          return (
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+                            {isVisionStale ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-900">
+                                Ảnh/Preset đã đổi · cần viết lại Vision
+                              </span>
+                            ) : scene.veoPromptSource === "vision_from_image" ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800">
+                                <CheckCircle2 className="h-3 w-3" />
+                                Đã khớp ảnh thật Bước 3
+                              </span>
+                            ) : visionFailedScenes[scene.sceneNumber] ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 font-semibold text-rose-800">
+                                Vision lỗi · cần thử lại
+                              </span>
+                            ) : !(scene.veoVideoPrompt || "").trim() ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-800">
+                                Chưa sinh Prompt Video từ ảnh
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 font-medium text-stone-600">
+                                Prompt nháp / cũ
+                              </span>
+                            )}
+                            {presetMeta && (
+                              <span className="inline-flex items-center gap-1">
+                                <span className="rounded-full bg-indigo-100 px-2 py-0.5 font-semibold text-indigo-800">
+                                  {presetMeta.labelVi}
+                                </span>
+                                <span
+                                  title={presetMeta.validationNoteVi}
+                                  className={cn(
+                                    "rounded-full px-1.5 py-0.5 font-semibold",
+                                    presetMeta.validationStatus === "verified"
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : "bg-amber-100 text-amber-800"
+                                  )}
+                                >
+                                  {presetMeta.validationBadgeVi}
+                                </span>
+                              </span>
+                            )}
+                          </div>
+
+                          {visionFailedScenes[scene.sceneNumber] && (
+                            <div className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800">
+                              {visionFailedScenes[scene.sceneNumber]}
+                            </div>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={
+                              !effectiveImage ||
+                              visionRunningScenes.includes(scene.sceneNumber) ||
+                              Boolean(activeAsset?.finalMp4Url)
+                            }
+                            onClick={() =>
+                              void handleRunVisionVideoPromptForScene(
+                                scene.sceneNumber,
+                                true
+                              )
+                            }
+                            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100 disabled:opacity-45"
+                          >
+                            {visionRunningScenes.includes(scene.sceneNumber) ? (
+                              <>
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                                <span>Vision đang đọc ảnh thật...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Wand2 className="h-3 w-3" />
+                                <span>
+                                  {visionFailedScenes[scene.sceneNumber]
+                                    ? "Thử lại Vision cho cảnh này"
+                                    : isVisionStale
+                                      ? "Cập nhật lại Prompt Video theo ảnh/preset mới"
+                                      : scene.veoPromptSource === "vision_from_image"
+                                        ? "Viết lại Prompt Video từ ảnh thật"
+                                        : "Sinh Prompt Video 4 lớp từ ảnh thật"}
+                                </span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                          );
+                        })()}
 
                         <div className="space-y-2 border-t border-stone-100 pt-2.5">
                           <button
@@ -7011,6 +7784,9 @@ export function StudioClient({ productId }: { productId: number }) {
                 initialVoiceoverScript={activeBrief.voiceoverScript}
                 savedVoiceoverAudioUrl={activeAsset?.voiceoverAudioUrl}
                 scenes={readyStitchScenes}
+                getMeasuredSceneDurations={() => ({
+                  ...sceneVideoDurationsRef.current,
+                })}
                 savedFinalMp4Url={activeAsset?.finalMp4Url}
                 savedAutoEditConfig={activeAsset?.autoEditConfig ?? null}
                 onAutoEditConfigSaved={(cfg) => {

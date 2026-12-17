@@ -31,6 +31,7 @@ import {
 } from "@/lib/wardrobe-crop";
 import { LookbookCropModal } from "./LookbookCropModal";
 import { ImageMotionReadinessBadge } from "./HumanRealismPanel";
+import { TIKTOK_TREND_PRESETS } from "@/lib/ai/skills/tiktok-dance-trends.skill";
 import {
   DEFAULT_MAKEUP_PRESETS,
   KOC_HAIR_PRESETS,
@@ -43,8 +44,10 @@ import {
   type LookbookHookTheme,
   type LookbookIntroStyle,
   type LookbookTemplateId,
+  type MotionMode,
   type SceneAsset,
   type StylingAccessoryItem,
+  type TrendSelectionMode,
   type TryOnQaReport,
   type VideoBriefScene,
 } from "@/types/agent";
@@ -541,6 +544,95 @@ export function LookbookStep2ConfigPanel({
           </span>
         </label>
 
+        {/* Motion Mode (Pose dáng vs Nhảy bắt trend TikTok) */}
+        <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-3">
+          <div className="grid gap-3 md:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-indigo-950">
+                Chế độ Chuyển động (Motion Mode — áp dụng chung cả video)
+              </label>
+              <select
+                value={lookbookConfig.motionMode ?? "pose_default"}
+                onChange={(e) =>
+                  onChangeLookbookConfig({
+                    motionMode: e.target.value as MotionMode,
+                    trendSelectionMode:
+                      lookbookConfig.trendSelectionMode ?? "auto_by_accessories",
+                  })
+                }
+                className="w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-900"
+              >
+                <option value="pose_default">
+                  Pose dáng / Tự nhiên (Mặc định · 3.5–4s đa dạng)
+                </option>
+                <option value="tiktok_dance">
+                  Nhảy bắt trend TikTok (8s · Chuẩn Veo 3 · 4 tổ hợp)
+                </option>
+              </select>
+            </div>
+
+            {(lookbookConfig.motionMode ?? "pose_default") === "tiktok_dance" ? (
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-indigo-950">
+                  Bài nhảy Trend (lưu cố định trên từng Look khi duyệt)
+                </label>
+                <select
+                  value={lookbookConfig.trendSelectionMode ?? "auto_by_accessories"}
+                  onChange={(e) =>
+                    onChangeLookbookConfig({
+                      trendSelectionMode: e.target.value as TrendSelectionMode,
+                    })
+                  }
+                  className="w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-900"
+                >
+                  <option value="auto_by_accessories">
+                    Tự lọc theo phụ kiện từng Look (ưu tiên bài Đã kiểm chứng)
+                  </option>
+                  {TIKTOK_TREND_PRESETS.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      [{preset.validationBadgeVi}] {preset.labelVi} ({preset.shortTagVi})
+                    </option>
+                  ))}
+                </select>
+                {(() => {
+                  const selMode = lookbookConfig.trendSelectionMode ?? "auto_by_accessories";
+                  const chosen = TIKTOK_TREND_PRESETS.find((p) => p.id === selMode);
+                  if (!chosen) {
+                    return (
+                      <p className="mt-1 text-[10px] text-indigo-800/80">
+                        Tự lọc hợp outfit (quần dài không chọn nhún váy, túi vai chọn 1 tay) và ưu tiên bài{" "}
+                        <strong>Đã kiểm chứng</strong>.
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="mt-1 flex items-center gap-1.5 text-[10px]">
+                      <span
+                        className={cn(
+                          "rounded-full px-2 py-0.5 font-semibold",
+                          chosen.validationStatus === "verified"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-amber-100 text-amber-800"
+                        )}
+                      >
+                        {chosen.validationBadgeVi}
+                      </span>
+                      <span className="text-zinc-600">{chosen.validationNoteVi}</span>
+                    </div>
+                  );
+                })()}
+              </div>
+            ) : (
+              <div className="flex items-center text-[11px] leading-relaxed text-indigo-900/80">
+                Giữ nguyên kho diễn xuất đa dạng của Lookbook. Khi bấm{" "}
+                <strong className="mx-1">Duyệt Kịch bản</strong> sẽ tự biên soạn{" "}
+                <strong className="mx-1">Image Prompt</strong>, và khi{" "}
+                <strong className="mx-1">Duyệt ảnh Bước 3</strong> Vision Director sẽ nhìn thẳng ảnh thật để viết Prompt Video 4 lớp.
+              </div>
+            )}
+          </div>
+        </div>
+
         {/* Default Hair, Makeup & Nails */}
         <div className="space-y-2 border-t border-zinc-100 pt-3">
           {hasUnsavedHairMakeup && (
@@ -656,6 +748,7 @@ interface LookbookStep3ImagesPanelProps {
     patch: { hairPresetId?: string | null; makeupPresetId?: string | null }
   ) => Promise<void>;
   onApproveImages: (approved: boolean) => Promise<void>;
+  visionProgressText?: string | null;
   onCopyText: (text: string, toastMsg: string) => Promise<void>;
   onDownloadUrl: (url: string, filename: string) => void;
   onSendToExtensionImages: () => void;
@@ -693,6 +786,7 @@ export function LookbookStep3ImagesPanel({
   onUpdateStylingItems,
   onUpdateScenePresets,
   onApproveImages,
+  visionProgressText,
   onCopyText,
   onDownloadUrl,
   onSendToExtensionImages,
@@ -1070,7 +1164,7 @@ export function LookbookStep3ImagesPanel({
 
             <button
               type="button"
-              disabled={uploadedCount === 0}
+              disabled={uploadedCount === 0 || Boolean(visionProgressText)}
               onClick={() => onApproveImages(!activeAsset?.imagesApproved)}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition disabled:opacity-40",
@@ -1079,11 +1173,17 @@ export function LookbookStep3ImagesPanel({
                   : "bg-gradient-to-r from-violet-500 to-fuchsia-500 text-white hover:brightness-110"
               )}
             >
-              <CheckCircle2 className="h-4 w-4" />
+              {visionProgressText ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4" />
+              )}
               <span>
-                {activeAsset?.imagesApproved
-                  ? "Đã duyệt Bộ Ảnh (Mở khóa Bước 4)"
-                  : "Duyệt Bộ Ảnh → Mở khóa Bước 4"}
+                {visionProgressText
+                  ? visionProgressText
+                  : activeAsset?.imagesApproved
+                    ? "Đã duyệt Bộ Ảnh (Mở khóa Bước 4)"
+                    : "Duyệt Bộ Ảnh → Vision viết Prompt Video"}
               </span>
             </button>
           </div>

@@ -465,7 +465,9 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
     allowOutdoorWind: isOutdoorCustom,
     closedLipOnly: isClosedLipMode,
   };
-  const isUserEdited = scene.promptSource === "user_edited";
+  const isUserEdited =
+    scene.veoPromptSource === "user_edited" ||
+    (scene.veoPromptSource === undefined && scene.promptSource === "user_edited");
 
   const heightCm = params.kocHeightCm || 167;
   const weightKg = params.kocWeightKg || 48;
@@ -524,6 +526,17 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
     (isLookbookScene ? "template_clone" : "expressive_anti_ai");
 
   const rawPrompt = (scene.veoVideoPrompt || "").trim();
+
+  // Agent 04v Vision Video Director prompts are already complete 4-layer Veo 3 prompts
+  // grounded in the exact real Step 3 photo — pass them through verbatim without diluting
+  // them with legacy boilerplate headers (unless Ref-40 Ingredients mode explicitly applies).
+  if (
+    scene.veoPromptSource === "vision_from_image" &&
+    rawPrompt.length >= 120 &&
+    !(isRef40Look && effectiveInputMode === "ingredients")
+  ) {
+    return rawPrompt;
+  }
 
   // R04: Unpack already-compiled prompts instead of returning early so changing
   // inputMode (Ingredients <-> First Frame), deliveryMode, clipSec, or presets

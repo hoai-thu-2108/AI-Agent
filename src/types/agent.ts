@@ -467,12 +467,25 @@ export type LookbookOutdoorCameraMode =
 
 export type ActingMode = "template_clone" | "expressive_anti_ai";
 
+export type MotionMode = "pose_default" | "tiktok_dance";
+
+export type TikTokTrendPresetId =
+  | "beat_point_cheek_tap"
+  | "skirt_sway_joyful_bounce"
+  | "one_hand_bag_groove"
+  | "closeup_hand_heart_dance";
+
+export type TrendSelectionMode = "auto_by_accessories" | TikTokTrendPresetId;
+
+export type VeoPromptSource = "draft" | "vision_from_image" | "user_edited";
+
 export type SceneRole = "intro_bundle" | "look_tryon";
 
 export type SceneFramingEnum =
   | "full_body_centered"
   | "full_body_hallway"
   | "full_body_to_closeup"
+  | "medium_upper_body"
   | "medium_closeup_intro"
   | "closeup_detail";
 
@@ -503,6 +516,10 @@ export interface LookbookCampaignConfig {
   includeIntroBundle: boolean;
   introStyle: LookbookIntroStyle;
   actingMode: ActingMode;
+  /** Campaign-level Motion Mode: natural pose/acting vs TikTok trend dance */
+  motionMode?: MotionMode;
+  /** When motionMode === "tiktok_dance": auto-filter per look by bag/skirt or lock 1 preset for Match-Cut sync */
+  trendSelectionMode?: TrendSelectionMode;
   nailPresetId?: string | null;
   wardrobeItemIds: number[];
 }
@@ -624,6 +641,16 @@ export interface VideoBriefScene {
   actionBeats?: SceneActionBeat[];
   /** Acting mode override */
   actingMode?: ActingMode;
+  /** Motion mode & trend routine assignment (persisted per scene so re-rolls keep the same routine) */
+  motionMode?: MotionMode;
+  trendSelectionMode?: TrendSelectionMode;
+  trendPresetId?: TikTokTrendPresetId | null;
+  /** Tracks whether veoVideoPrompt is still a draft, compiled from real Step 3 image via Vision, or manually edited */
+  veoPromptSource?: VeoPromptSource;
+  /** Deterministic fingerprint of Step 3 image + motion/preset/voice/BPM inputs used when Vision compiled veoVideoPrompt */
+  veoPromptInputFingerprint?: string | null;
+  /** Deterministic fingerprint of Step 2 config (motionMode/trendPresetId/framing/makeup/hair/nail/background) used when Agent 03b compiled imagePrompt */
+  imagePromptConfigFingerprint?: string | null;
   transitionHint?: SceneTransitionHint; // Recommended edit transition for Auto-Edit Studio
   recommendedClipSec?: 4 | 6 | 8; // Recommended Veo 3 clip duration (4s, 6s, or 8s)
   beatSyncCue?: string; // Concise Vietnamese beat choreography cue for UI

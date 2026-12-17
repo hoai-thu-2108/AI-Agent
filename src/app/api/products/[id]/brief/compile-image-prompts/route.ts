@@ -1,0 +1,554 @@
+import { NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
+import { generateObject } from "ai";
+import { z } from "zod";
+import { getDb } from "@/db";
+import { kocProfiles, products, videoAssets, videoBriefs } from "@/db/schema";
+import {
+  AI_MODELS,
+  buildAiSdkGoogleOptions,
+  getRecommendedMaxOutputTokens,
+  runCloudflareStructuredObject,
+  runWithModelFallback,
+} from "@/lib/ai/clients";
+import { updateVideoBriefAtomic } from "@/lib/db/optimistic-jsonb";
+import {
+  LOOKBOOK_BLUEPRINTS,
+  buildIntroBundlePromptDirective,
+  isLookbookCampaign,
+} from "@/lib/lookbook-blueprints";
+import {
+  softenGlassSkinDirective,
+  stripWardrobePositionTag,
+} from "@/lib/lookbook-prompt";
+import {
+  TIKTOK_TREND_PRESET_MAP,
+  buildTrendImageFramingDirective,
+  computeImagePromptConfigFingerprint,
+  isSceneDanceEligible,
+  normalizeMotionMode,
+  normalizeTrendSelectionMode,
+  resolveTrendPresetForScene,
+} from "@/lib/ai/skills/tiktok-dance-trends.skill";
+import {
+  DEFAULT_MAKEUP_PRESETS,
+  KOC_HAIR_PRESETS,
+  filterCleanMakeupPresets,
+  getKocDefaultNailPresetId,
+  resolveNailPresetDirective,
+  type LookbookCampaignConfig,
+  type MotionMode,
+  type TrendSelectionMode,
+  type VideoBriefScene,
+} from "@/types/agent";
+
+export const maxDuration = 60;
+
+const CompiledImagePromptsSchema = z.object({
+  scenes: z.array(
+    z.object({
+      sceneNumber: z.number(),
+      imagePrompt: z.string(),
+    })
+  ),
+});
+
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await context.params;
+    const productId = Number(id);
+    if (!Number.isInteger(productId) || productId <= 0) {
+      return NextResponse.json({ error: "productId không hợp lệ." }, { status: 400 });
+    }
+
+    const body = (await request.json()) as {
+      briefId?: number;
+      motionMode?: MotionMode;
+      trendSelectionMode?: TrendSelectionMode;
+      forceRegenerate?: boolean;
+      sceneNumbers?: number[];
+    };
+
+    const briefId = Number(body.briefId);
+    if (!Number.isInteger(briefId) || briefId <= 0) {
+      return NextResponse.json({ error: "Thiếu briefId hợp lệ." }, { status: 400 });
+    }
+
+    const db = getDb();
+    const [[product], [brief], [koc], [asset]] = await Promise.all([
+      db.select().from(products).where(eq(products.id, productId)).limit(1),
+      db.select().from(videoBriefs).where(eq(videoBriefs.id, briefId)).limit(1),
+      db.select().from(kocProfiles).limit(1),
+      db.select().from(videoAssets).where(eq(videoAssets.briefId, briefId)).limit(1),
+    ]);
+
+    if (!product || !product.analysis || !brief || !koc) {
+      return NextResponse.json(
+        { error: "Không tìm thấy sản phẩm, kịch bản hoặc hồ sơ KOC." },
+        { status: 404 }
+      );
+    }
+    if (brief.productId !== productId) {
+      return NextResponse.json(
+        { error: "Brief không thuộc sản phẩm này." },
+        { status: 400 }
+      );
+    }
+
+    const isLookbook = isLookbookCampaign(product);
+    const lookbookCfg = product.analysis.lookbookConfig ?? null;
+    const firstScene = (brief.scenes ?? [])[0];
+    const motionMode: MotionMode = normalizeMotionMode(
+      body.motionMode ?? lookbookCfg?.motionMode ?? firstScene?.motionMode
+    );
+    const trendSelectionMode: TrendSelectionMode = normalizeTrendSelectionMode(
+      body.trendSelectionMode ??
+        lookbookCfg?.trendSelectionMode ??
+        firstScene?.trendSelectionMode
+    );
+    const forceRegenerate = Boolean(body.forceRegenerate);
+    const requestedSceneSet =
+      Array.isArray(body.sceneNumbers) && body.sceneNumbers.length > 0
+        ? new Set(body.sceneNumbers.map((n) => Number(n)))
+        : null;
+
+    const sceneAssetsByNumber = new Map(
+      (asset?.sceneAssets ?? []).map((sa) => [sa.sceneNumber, sa])
+    );
+
+    const rawMakeups = filterCleanMakeupPresets(koc.makeupPresets);
+    const availableMakeups = rawMakeups.some((m) => m.id === "bare_face")
+      ? rawMakeups
+      : [DEFAULT_MAKEUP_PRESETS[0], ...rawMakeups];
+    const defaultMakeup =
+      availableMakeups.find((m) => m.id === brief.makeupPresetId) ??
+      availableMakeups.find((m) => m.id === "daily_clean") ??
+      availableMakeups[0];
+    const defaultHair =
+      KOC_HAIR_PRESETS.find((h) => h.id === brief.hairPresetId) ??
+      KOC_HAIR_PRESETS[0];
+    const defaultNailId =
+      lookbookCfg?.nailPresetId ||
+      getKocDefaultNailPresetId(koc.makeupPresets, koc.defaultNailPresetId);
+
+    const stylingItems = product.stylingItems ?? [];
+    const heightCm = koc.heightCm || 167;
+    const weightKg = koc.weightKg || 48;
+    const heightText = `${Math.floor(heightCm / 100)}m${String(heightCm % 100).padStart(2, "0")}`;
+    const resolvedBgLabel =
+      brief.backgroundLabel?.trim() || "Phòng khách chính (Toàn thân)";
+    const bp =
+      isLookbook && lookbookCfg?.templateId && lookbookCfg.templateId in LOOKBOOK_BLUEPRINTS
+        ? LOOKBOOK_BLUEPRINTS[lookbookCfg.templateId]
+        : null;
+
+    // Step 1: Resolve deterministic motionMode / trendPresetId & identify scenes needing imagePrompt compilation
+    const preparedScenes: Array<{
+      scene: VideoBriefScene;
+      outfitLock: string;
+      makeupDirective: string;
+      hairDirective: string;
+      nailDirective: string;
+      configFingerprint: string;
+      isConfigUpToDate: boolean;
+      needsCompile: boolean;
+      skipReason?: string;
+    }> = [];
+
+    let lookCounter = 0;
+    for (let idx = 0; idx < (brief.scenes ?? []).length; idx++) {
+      const sc = brief.scenes[idx];
+      const sa = sceneAssetsByNumber.get(sc.sceneNumber);
+      const hasUploadedImage = Boolean(sa?.angleImageUrl);
+      const isIntro = isLookbook && sc.sceneRole === "intro_bundle";
+      const lookIndex = isIntro ? -1 : lookCounter++;
+
+      const assignedStyling = isLookbook
+        ? stylingItems.find(
+            (item) =>
+              sc.assignedWardrobeItemId != null &&
+              item.wardrobeItemId === sc.assignedWardrobeItemId
+          ) ?? (!isIntro ? stylingItems[lookIndex] : undefined)
+        : undefined;
+
+      const outfitLock = isLookbook
+        ? isIntro
+          ? buildIntroBundlePromptDirective({
+              introStyle: lookbookCfg?.introStyle ?? "arm_bundle",
+              setCount: Math.max(2, stylingItems.length),
+              colorSummary: (product.analysis.colorPalette ?? ["trung tính"])
+                .slice(0, 5)
+                .join(", "),
+            })
+          : stripWardrobePositionTag(assignedStyling?.englishVisualLock) ||
+            assignedStyling?.name ||
+            sc.title
+        : [
+            `MAIN PRODUCT: ${product.analysis.englishProductLockPrompt}`,
+            product.selectedColor ? `COLORWAY: ${product.selectedColor}` : "",
+            stylingItems.length > 0
+              ? `PAIRED STYLING ITEMS (COPY VERBATIM): ${stylingItems
+                  .map(
+                    (it) =>
+                      `[${it.slot}] ${it.name}: ${stripWardrobePositionTag(it.englishVisualLock)}`
+                  )
+                  .join(" | ")}`
+              : "",
+          ]
+            .filter(Boolean)
+            .join("\n");
+
+      const danceEligible = isSceneDanceEligible(sc, motionMode);
+      const nextTrendPresetId = danceEligible
+        ? resolveTrendPresetForScene({
+            selectionMode: trendSelectionMode,
+            outfitText: `${sc.title} ${outfitLock}`,
+            sceneIndex: isLookbook ? Math.max(0, lookIndex) : idx,
+            productCategory: product.category,
+            audioBeatMap: brief.audioBeatMap ?? null,
+            existingPresetId: hasUploadedImage ? sc.trendPresetId : null,
+            forceReassign: !hasUploadedImage,
+          })
+        : null;
+      const trendPreset = nextTrendPresetId
+        ? TIKTOK_TREND_PRESET_MAP[nextTrendPresetId]
+        : null;
+
+      const motionOrTrendChanged =
+        (sc.motionMode ?? "pose_default") !== motionMode ||
+        (sc.trendPresetId ?? null) !== (nextTrendPresetId ?? null);
+      const wasMediumUpperBodyShot =
+        sc.framingEnum === "medium_upper_body" ||
+        /medium\s+upper-body|mid-thigh\s+up/i.test(sc.shotType || "");
+
+      let nextShotType = sc.shotType;
+      let nextFramingEnum = sc.framingEnum;
+      let nextRecommendedClipSec = sc.recommendedClipSec;
+      let nextDurationSec = sc.durationSec;
+
+      if (!hasUploadedImage && !asset?.imagesApproved) {
+        if (trendPreset) {
+          nextRecommendedClipSec = trendPreset.recommendedClipSec;
+          nextDurationSec = trendPreset.recommendedClipSec;
+          if (trendPreset.framing === "medium_upper_body") {
+            nextShotType = "Medium upper-body 9:16 (Mid-thigh up)";
+            if (isLookbook) {
+              nextFramingEnum = "medium_upper_body";
+            }
+          } else if (wasMediumUpperBodyShot) {
+            nextShotType =
+              isLookbook && bp ? `${bp.expectedFraming} (9:16)` : "Full-body 9:16";
+            if (isLookbook && bp) {
+              nextFramingEnum = bp.expectedFraming;
+            }
+          }
+        } else {
+          // Switched back to pose_default (or non-dance scene) — restore clean default framing/clipSec/durationSec
+          if (isLookbook && !isIntro && bp) {
+            nextRecommendedClipSec = bp.clipDurationSec;
+            nextDurationSec =
+              lookbookCfg?.templateId === "doorway_walk_editorial"
+                ? bp.clipDurationSec
+                : bp.targetLookSec;
+            nextFramingEnum = bp.expectedFraming;
+            if (wasMediumUpperBodyShot) {
+              nextShotType = `${bp.expectedFraming} (9:16)`;
+            }
+          } else if (!isLookbook && sc.speakingMode !== "veo_lip_sync") {
+            if (wasMediumUpperBodyShot) {
+              nextShotType = "Full-body 9:16";
+            }
+          }
+        }
+      }
+
+      const updatedScene: VideoBriefScene = {
+        ...sc,
+        motionMode,
+        trendSelectionMode,
+        trendPresetId: nextTrendPresetId,
+        shotType: nextShotType,
+        framingEnum: nextFramingEnum,
+        recommendedClipSec: nextRecommendedClipSec,
+        durationSec: nextDurationSec,
+      };
+
+      const effMakeupId =
+        sc.makeupPresetId ||
+        (isIntro ? "bare_face" : brief.makeupPresetId) ||
+        "daily_clean";
+      const effMakeup =
+        availableMakeups.find((m) => m.id === effMakeupId) ?? defaultMakeup;
+      const effHairId = sc.hairPresetId || brief.hairPresetId || "straight_wispy";
+      const effHair =
+        KOC_HAIR_PRESETS.find((h) => h.id === effHairId) ?? defaultHair;
+      const effNailId = sc.nailPresetId || defaultNailId;
+
+      const configFingerprint = computeImagePromptConfigFingerprint({
+        motionMode,
+        trendSelectionMode,
+        trendPresetId: nextTrendPresetId,
+        makeupPresetId: effMakeup?.id || effMakeupId,
+        hairPresetId: effHair?.id || effHairId,
+        nailPresetId: effNailId,
+        backgroundLabel: resolvedBgLabel,
+        speakingMode: sc.speakingMode,
+      });
+      const configFingerprintChanged =
+        Boolean(sc.imagePromptConfigFingerprint) &&
+        sc.imagePromptConfigFingerprint !== configFingerprint;
+
+      const isConfigUpToDate = !motionOrTrendChanged && !configFingerprintChanged;
+
+      const isRequested = !requestedSceneSet || requestedSceneSet.has(sc.sceneNumber);
+      const hasExistingPrompt = (sc.imagePrompt || "").trim().length >= 30;
+      const isUserEdited = sc.promptSource === "user_edited";
+
+      let needsCompile = isRequested;
+      let skipReason: string | undefined;
+      if (!isRequested) {
+        needsCompile = false;
+        skipReason = "not_requested";
+      } else if (hasUploadedImage || asset?.imagesApproved) {
+        needsCompile = false;
+        skipReason = "image_locked";
+      } else if (isUserEdited && !forceRegenerate) {
+        needsCompile = false;
+        skipReason = "user_edited";
+      } else if (hasExistingPrompt && !forceRegenerate && isConfigUpToDate) {
+        needsCompile = false;
+        skipReason = "already_compiled";
+      }
+
+      preparedScenes.push({
+        scene: updatedScene,
+        outfitLock,
+        makeupDirective: softenGlassSkinDirective(effMakeup?.englishDirective),
+        hairDirective: effHair?.englishDirective || "long straight jet-black hair with wispy see-through bangs",
+        nailDirective: resolveNailPresetDirective(effNailId),
+        configFingerprint,
+        isConfigUpToDate,
+        needsCompile,
+        skipReason,
+      });
+    }
+
+    const targets = preparedScenes.filter((item) => item.needsCompile);
+    const compiledMap = new Map<number, string>();
+
+    if (targets.length > 0) {
+      const isOutdoor = lookbookCfg?.backgroundType === "outdoor_custom";
+
+      const sceneSpecsText = targets
+        .map((t) => {
+          const sc = t.scene;
+          const trendDir = sc.trendPresetId
+            ? buildTrendImageFramingDirective(sc.trendPresetId)
+            : "";
+          const lipSyncLock =
+            sc.speakingMode === "veo_lip_sync"
+              ? "MANDATORY FRAMING: Vertical 9:16 eye-level medium close-up (chest-up framing) so her face is crisp for Vietnamese lip-sync."
+              : "";
+          return [
+            `--- SCENE SC-0${sc.sceneNumber}: "${sc.title}" ---`,
+            `Role: ${sc.sceneRole || sc.purpose || "scene"} | Shot: ${sc.shotType} | Camera: ${sc.cameraMovement}`,
+            `Action plan (Vi): ${sc.actionDescription}`,
+            `Expression & gaze: ${sc.expressionAndGaze || "Natural relaxed KOC expression"}`,
+            sc.actingPlan?.startFrameState
+              ? `Start-Frame physical pose: ${sc.actingPlan.startFrameState}`
+              : "",
+            `Makeup: ${t.makeupDirective}`,
+            `Hair: ${t.hairDirective}`,
+            `Nails: ${t.nailDirective}`,
+            `EXACT OUTFIT / PRODUCT LOCK (COPY EVERY COLOR, PATTERN & ACCESSORY VERBATIM — ZERO DRIFT):\n${t.outfitLock}`,
+            trendDir,
+            lipSyncLock,
+          ]
+            .filter(Boolean)
+            .join("\n");
+        })
+        .join("\n\n");
+
+      const compilerPrompt = `You are Agent 03b — Specialist 9:16 Keyframe Image Prompt Compiler for Vietnamese Fashion KOC "${koc.name}" (${heightText} / ${weightKg}kg).
+Your ONLY job is to compile rich, photorealistic, motion-ready English \`imagePrompt\` strings (90–160 words each) for the ${targets.length} target scene(s) below.
+
+=== KOC IDENTITY & ENVIRONMENT LOCK ===
+- Character DNA (bone structure & proportions ONLY — NEVER let bare-face DNA override the per-scene Makeup directive below): ${koc.characterDna}
+- Locked Background / Environment: ${
+        isOutdoor
+          ? `Outdoor / custom setting "${resolvedBgLabel}" with natural daylight.`
+          : `Locked modern Vietnamese apartment "${resolvedBgLabel}" (dark walnut wood plank flooring, dark walnut baseboards, warm off-white walls, soft diffused natural daylight, floor lamp on the left switched OFF).`
+      }
+${bp ? `- Lookbook Blueprint: ${bp.blueprintVersion} (${bp.expectedFraming} · ${bp.expectedCameraAxis}).` : ""}
+
+=== CRITICAL START-FRAME IMAGE RULES ===
+1. Every \`imagePrompt\` MUST produce a crisp, authentic vertical 9:16 iPhone/editorial fashion photo (realistic skin micro-texture, natural fabric folds, ZERO AI plastic glow, ZERO text/watermarks, ZERO extra unlisted props).
+2. Pose diversity & Start-Frame Physics: Place KOC Xu in a natural, candid, motion-ready pose (NOT a stiff ID-photo mannequin stare) that physically prepares for the scene's opening action (e.g. contrapposto stance, bag on exact consistent shoulder, unobstructed hands when needed for dance).
+3. Include EVERY garment, shoe, bag, and accessory from that scene's EXACT OUTFIT / PRODUCT LOCK verbatim with zero color or item drift (and zero bleed from other looks).
+4. Strictly follow any [TREND DANCE START-FRAME LOCK] or chest-up lip-sync framing directive attached to a scene.
+5. Return EXACTLY the ${targets.length} sceneNumber(s) listed below.
+
+=== TARGET SCENES ===
+${sceneSpecsText}`;
+
+      const { object } = await runWithModelFallback(
+        AI_MODELS.deep,
+        (modelId, signal, googleProvider) =>
+          generateObject({
+            model: googleProvider(modelId),
+            maxRetries: 0,
+            maxTokens: getRecommendedMaxOutputTokens("deep"),
+            providerOptions: buildAiSdkGoogleOptions(modelId, "deep"),
+            abortSignal: signal,
+            schema: CompiledImagePromptsSchema,
+            prompt: compilerPrompt,
+          }),
+        {
+          label: "Agent03b-ImagePromptCompiler",
+          agentId: "creative_director",
+          perModelTimeoutMs: 18_000,
+          totalBudgetMs: 45_000,
+          modalities: ["text"],
+          cloudflareFallback: (cfModelId, signal) =>
+            runCloudflareStructuredObject({
+              modelId: cfModelId,
+              schema: CompiledImagePromptsSchema,
+              prompt: compilerPrompt,
+              maxOutputTokens: getRecommendedMaxOutputTokens("deep"),
+              signal,
+              label: "Agent03b-ImagePromptCompiler",
+            }),
+        }
+      );
+
+      for (const item of object.scenes) {
+        const cleaned = (item.imagePrompt || "").trim();
+        if (cleaned.length >= 20) {
+          compiledMap.set(Math.round(item.sceneNumber), cleaned);
+        }
+      }
+    }
+
+    // Merge deterministically into brief.scenes via atomic CAS
+    const atomicResult = await updateVideoBriefAtomic({
+      briefId,
+      productId,
+      computeNext: (latest) => {
+        const preparedByNum = new Map(
+          preparedScenes.map((p) => [p.scene.sceneNumber, p])
+        );
+        const nextScenes = (latest.scenes ?? []).map((sc) => {
+          const prep = preparedByNum.get(sc.sceneNumber);
+          if (!prep) return sc;
+          // Codex Round-3 #1: When retrying a subset (`sceneNumbers`), never mutate or stamp
+          // a new configFingerprint onto un-retried scenes outside the retry subset!
+          if (prep.skipReason === "not_requested") {
+            return sc;
+          }
+          const compiledPrompt = compiledMap.get(sc.sceneNumber);
+          const compileSucceeded = Boolean(compiledPrompt);
+          // Only stamp the new configFingerprint when compilation succeeded OR the scene
+          // was explicitly verified as already compiled & matching current config.
+          const canStampFingerprint =
+            compileSucceeded ||
+            (prep.skipReason === "already_compiled" &&
+              prep.isConfigUpToDate &&
+              (sc.imagePrompt || "").trim().length >= 30);
+          return {
+            ...sc,
+            motionMode: prep.scene.motionMode,
+            trendSelectionMode: prep.scene.trendSelectionMode,
+            trendPresetId: prep.scene.trendPresetId,
+            recommendedClipSec: prep.scene.recommendedClipSec,
+            durationSec: prep.scene.durationSec,
+            shotType: prep.scene.shotType,
+            framingEnum: prep.scene.framingEnum,
+            ...(compiledPrompt ? { imagePrompt: compiledPrompt } : {}),
+            ...(canStampFingerprint
+              ? { imagePromptConfigFingerprint: prep.configFingerprint }
+              : {}),
+          };
+        });
+
+        const nextTotalDurationSec = Math.max(
+          4,
+          Math.min(
+            64,
+            Math.round(nextScenes.reduce((sum, s) => sum + (s.durationSec || 4), 0))
+          )
+        );
+        const missingSceneNumbers = nextScenes
+          .filter((s) => {
+            const sa = sceneAssetsByNumber.get(s.sceneNumber);
+            if (sa?.angleImageUrl) return false;
+            if ((s.imagePrompt || "").trim().length < 30) return true;
+            if (s.promptSource === "user_edited") return false;
+            const prep = preparedByNum.get(s.sceneNumber);
+            if (!prep) return false;
+            if (compiledMap.has(s.sceneNumber)) return false;
+            if (prep.needsCompile || !prep.isConfigUpToDate) {
+              return s.imagePromptConfigFingerprint !== prep.configFingerprint;
+            }
+            return false;
+          })
+          .map((s) => s.sceneNumber);
+
+        return {
+          setValues: {
+            scenes: nextScenes,
+            totalDurationSec: nextTotalDurationSec,
+          },
+          result: {
+            compiledSceneNumbers: Array.from(compiledMap.keys()),
+            skippedSceneNumbers: preparedScenes
+              .filter((p) => !p.needsCompile)
+              .map((p) => p.scene.sceneNumber),
+            missingSceneNumbers,
+          },
+        };
+      },
+    });
+
+    // Also persist motionMode / trendSelectionMode on LookbookCampaignConfig if Lookbook
+    let updatedProduct = product;
+    if (isLookbook && lookbookCfg) {
+      const nextCfg: LookbookCampaignConfig = {
+        ...lookbookCfg,
+        motionMode,
+        trendSelectionMode,
+      };
+      const [prodRow] = await db
+        .update(products)
+        .set({
+          analysis: {
+            ...product.analysis,
+            lookbookConfig: nextCfg,
+          },
+        })
+        .where(eq(products.id, productId))
+        .returning();
+      if (prodRow) updatedProduct = prodRow;
+    }
+
+    const missingSceneNumbers = atomicResult.result?.missingSceneNumbers ?? [];
+
+    return NextResponse.json({
+      brief: atomicResult.brief ?? brief,
+      product: updatedProduct,
+      compiledSceneNumbers: atomicResult.result?.compiledSceneNumbers ?? [],
+      skippedSceneNumbers: atomicResult.result?.skippedSceneNumbers ?? [],
+      missingSceneNumbers,
+      allRequiredCompiled: missingSceneNumbers.length === 0,
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : "Biên soạn Image Prompt (Chặng 2) thất bại.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+

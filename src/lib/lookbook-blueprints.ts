@@ -1,3 +1,4 @@
+import { isDanceScene } from "@/lib/ai/skills/tiktok-dance-trends.skill";
 import type {
   AudioBeatMap,
   BgmTrackItem,
@@ -761,7 +762,9 @@ export function evaluateLookbookStoryboardFidelity(params: {
         sc.sceneRole === "intro_bundle" ? "medium_closeup_intro" : bp.expectedFraming;
       const framingOk =
         sc.framingEnum === expectedFraming ||
-        (sc.sceneRole === "intro_bundle" && sc.framingEnum === "full_body_centered")
+        (sc.sceneRole === "intro_bundle" && sc.framingEnum === "full_body_centered") ||
+        (sc.trendPresetId === "closeup_hand_heart_dance" &&
+          sc.framingEnum === "medium_upper_body")
           ? 0.55
           : 0;
       const axisOk = sc.cameraAxisEnum === bp.expectedCameraAxis ? 0.45 : 0;
@@ -774,9 +777,16 @@ export function evaluateLookbookStoryboardFidelity(params: {
   const cuts = params.audioBeatMap?.recommendedCutsSec ?? [];
   const s3Ratio =
     params.scenes.reduce((acc, sc, idx) => {
-      const targetEditSec = sc.sceneRole === "intro_bundle" ? 1.8 : bp.targetLookSec;
+      const targetEditSec =
+        sc.sceneRole === "intro_bundle"
+          ? 1.8
+          : isDanceScene(sc)
+            ? (sc.recommendedClipSec ?? 8)
+            : bp.targetLookSec;
       const durDiff =
-        params.templateId === "paper_doll_match_cut" && sc.sceneRole !== "intro_bundle"
+        !isDanceScene(sc) &&
+        params.templateId === "paper_doll_match_cut" &&
+        sc.sceneRole !== "intro_bundle"
           ? Math.min(Math.abs(sc.durationSec - targetEditSec), Math.abs(sc.durationSec - 1.4))
           : Math.abs(sc.durationSec - targetEditSec);
       const durScore =
@@ -877,7 +887,12 @@ export function evaluateLookbookStoryboardFidelity(params: {
       ? lookScenes.reduce((acc, sc, idx) => {
           const expectedId = params.expectedWardrobeItemIds[idx];
           const idMatch = sc.assignedWardrobeItemId === expectedId ? 0.7 : 0;
-          const hasImagePrompt = (sc.imagePrompt || "").trim().length >= 30 ? 0.3 : 0;
+          const imgPromptTrimmed = (sc.imagePrompt || "").trim();
+          const hasImagePrompt =
+            imgPromptTrimmed.length >= 30 ||
+            (imgPromptTrimmed.length === 0 && (sc.actionDescription || "").trim().length >= 10)
+              ? 0.3
+              : 0;
           return acc + idMatch + hasImagePrompt;
         }, 0) / lookScenes.length
       : 0;

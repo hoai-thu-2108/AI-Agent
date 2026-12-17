@@ -51,6 +51,7 @@ export function buildCameraFramingDirective(params: {
   isOutdoorCustom: boolean;
   isDynamicOutdoorAngle?: boolean;
   isIntroCloseup?: boolean;
+  isMediumUpperBody?: boolean;
   shotType?: string | null;
   cameraMovement?: string | null;
   resolvedBg?: string | null;
@@ -67,6 +68,15 @@ export function buildCameraFramingDirective(params: {
       `Place KOC at a relaxed natural 35mm medium/3-4 tripod distance leaving clean open ` +
       `${params.isOutdoorCustom ? "background" : "empty wall"} headroom above her head and comfortable breathing room on both sides — ` +
       `NEVER crop tightly onto her face, and keep exact ${heightCm}cm/${weightKg}kg head-to-shoulder and arm proportions from her original full-body photo.`
+    );
+  }
+
+  if (params.isMediumUpperBody) {
+    return (
+      `MEDIUM UPPER-BODY FRAMING LOCK (MID-THIGH UP — NO SHOES): ` +
+      `Position the tripod at chest-to-eye level with a clean 45mm–50mm portrait perspective in "${bg}". ` +
+      `Frame KOC Xu cleanly from MID-THIGH UP to just above her head (leaving comfortable headroom above her head and generous elbow room on both sides so both hands can dance/gesture cleanly without touching frame edges). ` +
+      `Do NOT frame shoes or floor; keep her exact ${heightCm}cm/${weightKg}kg head-to-shoulder and slender waist proportions from Reference 2 100% intact.`
     );
   }
 

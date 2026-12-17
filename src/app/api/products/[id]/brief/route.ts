@@ -23,16 +23,29 @@ import {
 } from "@/lib/concept-library";
 import {
   ASMR_PRESETS,
+  DEFAULT_MAKEUP_PRESETS,
   DELIVERY_MODES,
   KOC_HAIR_PRESETS,
   filterCleanMakeupPresets,
+  getKocDefaultNailPresetId,
   type AsmrPreset,
   type AudioBeatMap,
   type DeliveryMode,
+  type MotionMode,
   type SceneAsset,
+  type TrendSelectionMode,
   type VideoBriefScene,
   type VideoFormat,
 } from "@/types/agent";
+import { isLookbookCampaign } from "@/lib/lookbook-blueprints";
+import { stripWardrobePositionTag } from "@/lib/lookbook-prompt";
+import {
+  computeImagePromptConfigFingerprint,
+  isSceneDanceEligible,
+  normalizeMotionMode,
+  normalizeTrendSelectionMode,
+  resolveTrendPresetForScene,
+} from "@/lib/ai/skills/tiktok-dance-trends.skill";
 
 export const maxDuration = 60;
 
@@ -55,6 +68,8 @@ export async function POST(
       deliveryMode?: DeliveryMode | null;
       sceneCount?: number | null;
       asmrPreset?: AsmrPreset | null;
+      motionMode?: MotionMode | null;
+      trendSelectionMode?: TrendSelectionMode | null;
       bgmTrackUrl?: string | null;
       audioBeatMap?: AudioBeatMap | null;
       preferredAesthetic?: string;
@@ -152,6 +167,8 @@ export async function POST(
       deliveryMode: validDeliveryMode,
       sceneCount: validSceneCount,
       asmrPreset: validAsmrPreset,
+      motionMode: body.motionMode || null,
+      trendSelectionMode: body.trendSelectionMode || null,
       audioBeatMap: body.audioBeatMap || null,
       preferredAesthetic: body.preferredAesthetic,
       customNotes: body.customNotes,
@@ -455,7 +472,25 @@ export async function PATCH(
     type FullPatchDecision =
       | { kind: "conflict" }
       | { kind: "locked" }
+      | {
+          kind: "incomplete_prompts";
+          missingSceneNumbers: number[];
+          staleSceneNumbers: number[];
+          messageVi: string;
+        }
       | { kind: "ok"; prevBackgroundUrl: string | null };
+
+    // Pre-fetch product & KOC when approving so server-side approval gate verifies
+    // every required scene has a valid Image Prompt matching current campaign config.
+    const [approvalProductRow, approvalKocRow] =
+      body.status === "approved"
+        ? await Promise.all([
+            db.select().from(products).where(eq(products.id, productId)).limit(1),
+            db.select().from(kocProfiles).limit(1),
+          ])
+        : [[null], [null]];
+    const approvalProduct = approvalProductRow[0] ?? null;
+    const approvalKoc = approvalKocRow[0] ?? null;
 
     const fullAtomic = await updateVideoBriefAtomic<FullPatchDecision>({
       briefId: body.briefId,
@@ -464,12 +499,16 @@ export async function PATCH(
         ? { requireMediaUnlocked: { scope: "brief" as const } }
         : {}),
       computeNext: async (latestBrief) => {
+        const [latestAsset] =
+          body.scenes !== undefined || body.status === "approved"
+            ? await db
+                .select()
+                .from(videoAssets)
+                .where(eq(videoAssets.briefId, latestBrief.id))
+                .limit(1)
+            : [null];
+
         if (body.scenes !== undefined) {
-          const [latestAsset] = await db
-            .select()
-            .from(videoAssets)
-            .where(eq(videoAssets.briefId, latestBrief.id))
-            .limit(1);
           if (checkBriefMediaLock(latestAsset).locked) {
             return { skip: true, result: { kind: "locked" } };
           }
@@ -479,6 +518,178 @@ export async function PATCH(
           expectedBriefVersion !== computeBriefVersion(latestBrief)
         ) {
           return { skip: true, result: { kind: "conflict" } };
+        }
+
+        // Server-side approval gate (Codex Round-2 #1):
+        // Block status="approved" unless every required scene has a valid Image Prompt
+        // matching the current active preset/motion/look configuration.
+        if (body.status === "approved") {
+          const candidateScenes = body.scenes ?? latestBrief.scenes ?? [];
+          if (candidateScenes.length === 0) {
+            return {
+              skip: true,
+              result: {
+                kind: "incomplete_prompts",
+                missingSceneNumbers: [],
+                staleSceneNumbers: [],
+                messageVi:
+                  "Không thể duyệt Brief vì chưa có phân cảnh nào (danh sách scenes đang rỗng).",
+              },
+            };
+          }
+          const saMap = new Map(
+            (latestAsset?.sceneAssets ?? []).map((sa) => [sa.sceneNumber, sa])
+          );
+          const isLookbook = approvalProduct
+            ? isLookbookCampaign(approvalProduct)
+            : false;
+          const lbCfg = approvalProduct?.analysis?.lookbookConfig ?? null;
+          const stylingItems = approvalProduct?.stylingItems ?? [];
+          const rawMakeups = filterCleanMakeupPresets(approvalKoc?.makeupPresets);
+          const availMakeups = rawMakeups.some((m) => m.id === "bare_face")
+            ? rawMakeups
+            : [DEFAULT_MAKEUP_PRESETS[0], ...rawMakeups];
+          const briefMakeupId =
+            body.makeupPresetId !== undefined
+              ? body.makeupPresetId
+              : latestBrief.makeupPresetId;
+          const briefHairId =
+            body.hairPresetId !== undefined
+              ? body.hairPresetId
+              : latestBrief.hairPresetId;
+          const briefBgLabel = (
+            (body.backgroundLabel !== undefined
+              ? body.backgroundLabel
+              : latestBrief.backgroundLabel) || "Phòng khách chính (Toàn thân)"
+          ).trim();
+          const defaultNailId =
+            lbCfg?.nailPresetId ||
+            getKocDefaultNailPresetId(
+              approvalKoc?.makeupPresets,
+              approvalKoc?.defaultNailPresetId
+            );
+          const effectiveBeatMap =
+            body.audioBeatMap !== undefined
+              ? body.audioBeatMap
+              : latestBrief.audioBeatMap ?? null;
+
+          const missingSceneNumbers: number[] = [];
+          const staleSceneNumbers: number[] = [];
+          let lookCounter = 0;
+
+          for (let idx = 0; idx < candidateScenes.length; idx++) {
+            const sc = candidateScenes[idx];
+            const isIntro = isLookbook && sc.sceneRole === "intro_bundle";
+            const lookIndex = isIntro ? -1 : lookCounter++;
+            const sa = saMap.get(sc.sceneNumber);
+
+            // Scene already has an uploaded Step 3 image -> satisfied
+            if (sa?.angleImageUrl) continue;
+
+            if ((sc.imagePrompt || "").trim().length < 30) {
+              missingSceneNumbers.push(sc.sceneNumber);
+              continue;
+            }
+
+            // Manually edited imagePrompts are respected by the server gate
+            if (sc.promptSource === "user_edited") continue;
+
+            // Check config alignment (prevent stale prompt from previous preset/motionMode bypassing gate)
+            const targetMotionMode: MotionMode = normalizeMotionMode(
+              isLookbook && lbCfg?.motionMode !== undefined
+                ? lbCfg.motionMode
+                : sc.motionMode
+            );
+            const targetTrendSelection: TrendSelectionMode =
+              normalizeTrendSelectionMode(
+                isLookbook && lbCfg?.trendSelectionMode !== undefined
+                  ? lbCfg.trendSelectionMode
+                  : sc.trendSelectionMode
+              );
+
+            const assignedStyling = isLookbook
+              ? stylingItems.find(
+                  (item) =>
+                    sc.assignedWardrobeItemId != null &&
+                    item.wardrobeItemId === sc.assignedWardrobeItemId
+                ) ?? (!isIntro ? stylingItems[lookIndex] : undefined)
+              : undefined;
+            const outfitText = isLookbook
+              ? `${sc.title} ${stripWardrobePositionTag(assignedStyling?.englishVisualLock) || assignedStyling?.name || ""}`
+              : `${sc.title} ${approvalProduct?.analysis?.englishProductLockPrompt || ""} ${stylingItems.map((it) => `${it.name} ${it.englishVisualLock}`).join(" ")}`;
+
+            const danceEligible = isSceneDanceEligible(sc, targetMotionMode);
+            const expectedTrendPresetId = danceEligible
+              ? resolveTrendPresetForScene({
+                  selectionMode: targetTrendSelection,
+                  outfitText,
+                  sceneIndex: isLookbook ? Math.max(0, lookIndex) : idx,
+                  productCategory: approvalProduct?.category,
+                  audioBeatMap: effectiveBeatMap,
+                  existingPresetId: null,
+                  forceReassign: true,
+                })
+              : null;
+
+            const effMakeupId =
+              sc.makeupPresetId ||
+              (isIntro ? "bare_face" : briefMakeupId) ||
+              "daily_clean";
+            const effMakeup =
+              availMakeups.find((m) => m.id === effMakeupId) ??
+              availMakeups.find((m) => m.id === "daily_clean") ??
+              availMakeups[0];
+            const effHairId = sc.hairPresetId || briefHairId || "straight_wispy";
+            const effHair =
+              KOC_HAIR_PRESETS.find((h) => h.id === effHairId) ??
+              KOC_HAIR_PRESETS[0];
+            const effNailId = sc.nailPresetId || defaultNailId;
+
+            const expectedConfigFp = computeImagePromptConfigFingerprint({
+              motionMode: targetMotionMode,
+              trendSelectionMode: targetTrendSelection,
+              trendPresetId: expectedTrendPresetId,
+              makeupPresetId: effMakeup?.id || effMakeupId,
+              hairPresetId: effHair?.id || effHairId,
+              nailPresetId: effNailId,
+              backgroundLabel: briefBgLabel,
+              speakingMode: sc.speakingMode,
+            });
+
+            const modeDrifted =
+              normalizeMotionMode(sc.motionMode) !== targetMotionMode ||
+              (sc.trendPresetId ?? null) !== (expectedTrendPresetId ?? null);
+            const fpDrifted =
+              Boolean(sc.imagePromptConfigFingerprint) &&
+              sc.imagePromptConfigFingerprint !== expectedConfigFp;
+
+            if (modeDrifted || fpDrifted) {
+              staleSceneNumbers.push(sc.sceneNumber);
+            }
+          }
+
+          if (missingSceneNumbers.length > 0 || staleSceneNumbers.length > 0) {
+            const parts: string[] = [];
+            if (missingSceneNumbers.length > 0) {
+              parts.push(
+                `thiếu Image Prompt ở ${missingSceneNumbers.map((n) => `SC-0${n}`).join(", ")}`
+              );
+            }
+            if (staleSceneNumbers.length > 0) {
+              parts.push(
+                `Image Prompt chưa khớp cấu hình/preset mới ở ${staleSceneNumbers.map((n) => `SC-0${n}`).join(", ")}`
+              );
+            }
+            return {
+              skip: true,
+              result: {
+                kind: "incomplete_prompts",
+                missingSceneNumbers,
+                staleSceneNumbers,
+                messageVi: `Không thể duyệt Brief: ${parts.join("; ")}. Hãy biên soạn lại Image Prompt cho các cảnh trên trước khi duyệt.`,
+              },
+            };
+          }
         }
         return {
           setValues: {
@@ -578,6 +789,18 @@ export async function PATCH(
           latestBriefVersion: computeBriefVersion(fullAtomic.brief),
         },
         { status: 409 }
+      );
+    }
+
+    if (fullAtomic.result.kind === "incomplete_prompts") {
+      return NextResponse.json(
+        {
+          error: fullAtomic.result.messageVi,
+          incompletePrompts: true,
+          missingSceneNumbers: fullAtomic.result.missingSceneNumbers,
+          staleSceneNumbers: fullAtomic.result.staleSceneNumbers,
+        },
+        { status: 400 }
       );
     }
 

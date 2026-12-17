@@ -42,6 +42,12 @@ import {
 import { buildRef40IngredientsVeoPrompt } from "@/lib/lookbook-prompt";
 import { detectIsCollageItem } from "@/lib/wardrobe-crop";
 import {
+  TIKTOK_TREND_PRESET_MAP,
+  normalizeMotionMode,
+  normalizeTrendSelectionMode,
+  resolveTrendPresetForScene,
+} from "@/lib/ai/skills/tiktok-dance-trends.skill";
+import {
   DEFAULT_MAKEUP_PRESETS,
   KOC_HAIR_PRESETS,
   filterCleanMakeupPresets,
@@ -53,6 +59,8 @@ import {
   type LookbookCampaignConfig,
   type LookbookHookTheme,
   type LookbookIntroStyle,
+  type MotionMode,
+  type TrendSelectionMode,
   type LookbookOutdoorCameraMode,
   type LookbookTemplateId,
   type ProductAnalysis,
@@ -109,13 +117,17 @@ const LookbookSceneSchema = z.object({
   ),
   imagePrompt: z
     .string()
+    .optional()
+    .default("")
     .describe(
-      "Full vertical 9:16 photorealistic English prompt for generating this exact Look on KOC Xu in the locked environment (motion-ready starting pose)"
+      "Leave empty string '' in Stage 1 (Agent 03b compiles detailed imagePrompts upon Step 2 approval)."
     ),
   veoVideoPrompt: z
     .string()
+    .optional()
+    .default("")
     .describe(
-      "Vertical 9:16 Veo 3 prompt matching this scene's blueprint clip duration (4s, 6s, or 8s) with second-by-second timeline, 0% speech, 0% BGM, natural expression/smile allowed with relaxed release"
+      "Leave empty string '' in Stage 1 (Agent 04v Vision Video Director compiles 4-layer Veo prompts from real Step 3 images)."
     ),
 });
 
@@ -250,6 +262,9 @@ function normalizeLookbookScenes(params: {
   includeIntroBundle: boolean;
   introStyle: LookbookIntroStyle;
   actingMode: ActingMode;
+  motionMode?: MotionMode;
+  trendSelectionMode?: TrendSelectionMode;
+  audioBeatMap?: AudioBeatMap | null;
   nailPresetId: string;
   nailDirective: string;
   heightCm: number;
@@ -270,16 +285,13 @@ function normalizeLookbookScenes(params: {
     includeIntroBundle,
     introStyle,
     actingMode,
+    motionMode = "pose_default",
+    trendSelectionMode = "auto_by_accessories",
+    audioBeatMap = null,
     nailPresetId,
-    nailDirective,
-    heightCm,
-    weightKg,
     heightText,
-    hairDirective,
     backgroundType,
     outdoorCameraMode,
-    resolvedBgLabel,
-    introDirective,
     choreographyPlan,
   } = params;
 
@@ -340,13 +352,6 @@ function normalizeLookbookScenes(params: {
       ? `Intro Nhá Hàng (${introStyle === "rack_touch" ? "Giá Treo Chữ A" : "Ôm Chồng Đồ"})`
       : `Look ${lookIndex + 1}: ${assignedSet?.name.slice(0, 38) || `Set ${lookIndex + 1}`}`;
 
-    const resolvedImagePrompt =
-      rawSc?.imagePrompt && rawSc.imagePrompt.trim().length >= 30
-        ? rawSc.imagePrompt.trim()
-        : isIntro
-          ? `${introDirective} Photorealistic 9:16 vertical 4K fashion photo of KOC Xu (${heightText}/${weightKg}kg) in ${resolvedBgLabel}, fresh bare face, nails: ${nailDirective}.`
-          : `Photorealistic 9:16 vertical 4K fashion photo of KOC Xu (${heightText}/${weightKg}kg) wearing ${stripWardrobePositionTag(assignedSet?.englishVisualLock) || "outfit"}, framing ${bp.expectedFraming} in ${backgroundType === "outdoor_custom" ? `outdoor/custom setting ${resolvedBgLabel}` : `locked room ${resolvedBgLabel}`}, nails: ${nailDirective}.`;
-
     const assignedOutdoorAngle =
       isDynamicOutdoor && !isIntro
         ? OUTDOOR_TRAVEL_CAMERA_ANGLES[lookIndex % OUTDOOR_TRAVEL_CAMERA_ANGLES.length]
@@ -369,27 +374,28 @@ function normalizeLookbookScenes(params: {
           : [];
 
     const isRef40Look = templateId === "doorway_walk_editorial" && !isIntro;
-    const resolvedVeoPrompt = isRef40Look
-      ? buildRef40IngredientsVeoPrompt({
-          outfitSummary: stripWardrobePositionTag(assignedSet?.englishVisualLock) || assignedSet?.name,
-          kocHeightCm: heightCm,
-          kocWeightKg: weightKg,
-          hairDirective,
-          roomLabel: resolvedBgLabel,
-          backgroundType,
-          outdoorCameraMode,
-          cameraAngleDirective: assignedOutdoorAngle?.enDirective,
-          actingMode,
-          actingPlan: sceneActingPlan,
-          expressionAndGaze: resolvedExpressionAndGaze,
-          actionDescription: rawSc?.actionDescription,
-          microActions: resolvedMicroActions,
-        })
-      : rawSc?.veoVideoPrompt && rawSc.veoVideoPrompt.trim().length >= 30
-        ? rawSc.veoVideoPrompt.trim()
-        : bp.requiredActionBeats.map((b) => b.enDirective).join("\n");
+    const assignedTrendPresetId =
+      motionMode === "tiktok_dance" && !isIntro
+        ? resolveTrendPresetForScene({
+            selectionMode: trendSelectionMode,
+            outfitText: `${assignedSet?.name || ""} ${assignedSet?.englishVisualLock || ""}`,
+            sceneIndex: lookIndex,
+            audioBeatMap,
+          })
+        : null;
+    const assignedTrendPreset = assignedTrendPresetId
+      ? TIKTOK_TREND_PRESET_MAP[assignedTrendPresetId]
+      : null;
 
-    const clipSec: 4 | 6 | 8 = isIntro ? 4 : bp.clipDurationSec;
+    // Progressive Stage 1: defer imagePrompt to Step 2 approval (Agent 03b) and veoVideoPrompt to Step 3 image approval (Agent 04v Vision Director)
+    const resolvedImagePrompt = "";
+    const resolvedVeoPrompt = "";
+
+    const clipSec: 4 | 6 | 8 = isIntro
+      ? 4
+      : assignedTrendPreset
+        ? assignedTrendPreset.recommendedClipSec
+        : bp.clipDurationSec;
     const motionPlan = normalizeMotionPlanV4(rawSc?.motionPlan, clipSec, {
       templateId,
       sceneRole: isIntro ? "intro_bundle" : "look_tryon",
@@ -430,18 +436,22 @@ function normalizeLookbookScenes(params: {
       title: rawSc?.title?.trim() || defaultTitle,
       durationSec: isIntro
         ? 1.8
-        : isRef40Look
-          ? bp.clipDurationSec
-          : bp.targetLookSec,
+        : assignedTrendPreset
+          ? assignedTrendPreset.recommendedClipSec
+          : isRef40Look
+            ? bp.clipDurationSec
+            : bp.targetLookSec,
       recommendedClipSec: clipSec,
       purpose: isIntro
         ? `Intro Tease (${introStyle === "rack_touch" ? "Giá chữ A" : "Ôm chồng đồ"})`
         : `Lookbook Try-On — Look ${lookIndex + 1}`,
       shotType: isIntro
         ? "Medium-full 9:16 (Intro)"
-        : assignedOutdoorAngle?.shotType ||
-          rawSc?.shotType ||
-          `${bp.expectedFraming} (9:16)`,
+        : assignedTrendPreset?.framing === "medium_upper_body"
+          ? "Medium upper-body 9:16 (Mid-thigh up)"
+          : assignedOutdoorAngle?.shotType ||
+            rawSc?.shotType ||
+            `${bp.expectedFraming} (9:16)`,
       cameraMovement:
         assignedOutdoorAngle?.cameraMovement ||
         rawSc?.cameraMovement ||
@@ -450,7 +460,9 @@ function normalizeLookbookScenes(params: {
         rawSc?.actionDescription ||
         (isIntro
           ? "Cầm/giới thiệu cụm đồ nhá hàng trước khi biến hình"
-          : bp.requiredActionBeats.map((b) => b.labelVi).join(" → ")),
+          : assignedTrendPreset
+            ? `${assignedTrendPreset.labelVi} — ${assignedTrendPreset.descriptionVi}`
+            : bp.requiredActionBeats.map((b) => b.labelVi).join(" → ")),
       expressionAndGaze: resolvedExpressionAndGaze,
       microActions: resolvedMicroActions,
       productFocus: (rawSc?.productFocus ?? []).slice(0, 3),
@@ -459,16 +471,24 @@ function normalizeLookbookScenes(params: {
       onScreenText: resolvedOnScreenText,
       imagePrompt: resolvedImagePrompt,
       veoVideoPrompt: resolvedVeoPrompt,
+      veoPromptSource: "draft",
       transitionHint: bp.expectedTransitionHint,
       makeupPresetId: isIntro ? "bare_face" : null,
       hairPresetId: null,
       nailPresetId,
       assignedWardrobeItemId: assignedSet?.id ?? null,
       sceneRole: isIntro ? "intro_bundle" : "look_tryon",
-      framingEnum: isIntro ? "medium_closeup_intro" : bp.expectedFraming,
+      framingEnum: isIntro
+        ? "medium_closeup_intro"
+        : assignedTrendPreset?.framing === "medium_upper_body"
+          ? "medium_upper_body"
+          : bp.expectedFraming,
       cameraAxisEnum: bp.expectedCameraAxis,
       actionBeats: structuredBeats,
       actingMode,
+      motionMode,
+      trendSelectionMode,
+      trendPresetId: assignedTrendPresetId,
       motionPlan,
       actingPlan: sceneActingPlan,
       promptSource: "ai",
@@ -503,6 +523,8 @@ export async function POST(request: Request) {
       includeIntroBundle?: boolean;
       introStyle?: LookbookIntroStyle;
       actingMode?: ActingMode;
+      motionMode?: MotionMode;
+      trendSelectionMode?: TrendSelectionMode;
       nailPresetId?: string | null;
     };
 
@@ -524,6 +546,10 @@ export async function POST(request: Request) {
       body.actingMode === "expressive_anti_ai"
         ? "expressive_anti_ai"
         : "template_clone";
+    const motionMode: MotionMode = normalizeMotionMode(body.motionMode);
+    const trendSelectionMode: TrendSelectionMode = normalizeTrendSelectionMode(
+      body.trendSelectionMode
+    );
 
     const maxSets = includeIntroBundle ? 7 : 8;
     const selectedIds = rawIds.slice(0, maxSets);
@@ -696,13 +722,12 @@ ${body.customHookHint?.trim() ? `- User custom hook idea: "${body.customHookHint
 ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""}
 - EXACT Total Scenes: **${totalScenes}** scenes (${includeIntroBundle ? `SC-01 = Intro Bundle Tease (${introStyle}), then SC-02..SC-0${totalScenes} = Look 1..Look ${orderedSets.length}` : `SC-01..SC-0${totalScenes} = Look 1..Look ${orderedSets.length}`}).
 
-=== MANDATORY SCENE RULES (STRICT >98% BLUEPRINT COMPLIANCE) ===
-1. Delivery Mode is **visual_music_only**: ZERO spoken dialogue, ZERO talking/singing, ZERO BGM inside Veo 3 prompts — allow natural varied expressions (bright open smiles, playful pouts, cool editorial neutrality, half-smirks, winks) freely per scene.
-2. Each Look scene MUST embed ONLY the EXACT \`English Visual Lock\` of its assigned outfit set (ZERO bleed from other Looks).
-3. Set \`durationSec\` = ${bp.targetLookSec} (target kept duration >=85% of ${bp.clipDurationSec}s clip) for EVERY Look scene and include the exact 3-beat second-by-second timeline matching ${bp.blueprintVersion} in every \`veoVideoPrompt\`.
-4. **LOOK 1 (ROOM ANCHOR) ANTI-STIFFNESS RULE (CRITICAL):** Look 1 anchors ONLY the room/environment architecture, lighting, and camera distance — NEVER a stiff straight-on mannequin/ID-photo pose or blank deadpan face! For Look 1's \`imagePrompt\`, \`actionDescription\`, and \`expressionAndGaze\`, ALWAYS direct KOC Xu into a relaxed, candid stance expressing Look 1's assigned unique expression.
-5. **ANTI-AI REAL-TIME VEO 3 PACING RULE (CRITICAL):** In every \`veoVideoPrompt\`, NEVER use slow-motion trigger words like "smoothly", "gracefully", "delicately", "unhurried", "slow push-in", or "cinematic". Always write crisp **real-time 1.0x everyday walking/moving speed**. Respect the locked camera rule above (${isDynamicOutdoor ? "candid handheld iPhone movement + ambient outdoor breeze" : backgroundType === "outdoor_custom" ? "stationary locked tripod — ZERO handheld camera shake" : "stationary locked tripod indoors — ZERO handheld shake, ZERO outdoor wind"}). Allow calm observing poise or natural smiles with release (NEVER robotic muscle scripting like "lip corners lift first").
-6. Keep all Vietnamese text natural, Gen-Z Hanoi anti-hype (NO "siêu phẩm", "xin chào mọi người", "không thể bỏ qua").`;
+=== MANDATORY SCENE RULES (STAGE 1 LIGHTWEIGHT STORYBOARD PLANNER) ===
+1. STAGE 1 ONLY: Leave \`imagePrompt\` and \`veoVideoPrompt\` as empty strings \`""\` on every scene! Agent 03b will compile high-detail \`imagePrompt\` after Step 2 approval, and Agent 04v Vision Director will compile 4-layer \`veoVideoPrompt\` directly from the real Step 3 photos.
+2. Focus 100% of your creativity on crisp Vietnamese \`campaignTitle\`, \`conceptSummary\`, \`hook3s\`, \`cta\`, per-scene \`title\`, \`onScreenText\`, \`actionDescription\`, \`expressionAndGaze\`, \`microActions\`, \`productFocus\`, and structured \`motionPlan\`.
+3. Delivery Mode is **visual_music_only**: ZERO spoken dialogue, ZERO talking/singing. Set \`durationSec\` = ${bp.targetLookSec} for EVERY Look scene.
+4. Keep Look 1 relaxed and candid (NOT a stiff ID-photo pose).
+5. Keep all Vietnamese text natural, Gen-Z Hanoi anti-hype (NO "siêu phẩm", "xin chào mọi người", "không thể bỏ qua").`;
 
     const { object } = await runWithModelFallback(
       AI_MODELS.deep,
@@ -743,6 +768,9 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
       includeIntroBundle,
       introStyle,
       actingMode,
+      motionMode,
+      trendSelectionMode,
+      audioBeatMap: body.audioBeatMap ?? null,
       nailPresetId,
       nailDirective,
       heightCm,
@@ -768,6 +796,8 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
       includeIntroBundle,
       introStyle,
       actingMode,
+      motionMode,
+      trendSelectionMode,
       nailPresetId,
       wardrobeItemIds: orderedSets.map((s) => s.id),
     };
@@ -1002,6 +1032,12 @@ export async function PATCH(request: Request) {
       body.lookbookConfig?.actingMode === "expressive_anti_ai" || body.lookbookConfig?.actingMode === "template_clone"
         ? body.lookbookConfig.actingMode
         : prevCfg?.actingMode ?? "template_clone";
+    const patchMotionMode: MotionMode = normalizeMotionMode(
+      body.lookbookConfig?.motionMode ?? prevCfg?.motionMode
+    );
+    const patchTrendSelectionMode: TrendSelectionMode = normalizeTrendSelectionMode(
+      body.lookbookConfig?.trendSelectionMode ?? prevCfg?.trendSelectionMode
+    );
     const nailPresetId =
       body.lookbookConfig?.nailPresetId ||
       prevCfg?.nailPresetId ||
@@ -1134,8 +1170,7 @@ ${patchChoreographyBlock ? `\n${patchChoreographyBlock}\n` : ""}${introDirective
 - Hook Theme: ${HOOK_THEME_DIRECTIVES[hookTheme]}
 ${patchMainIdea ? `- User Main Concept / Core Theme (align hook, concept & Look onScreenText): "${patchMainIdea}"` : ""}
 ${prevCfg?.customHookHint ? `- Custom Hook Hint: "${prevCfg.customHookHint}"` : ""}
-- Mode: visual_music_only (0% speech, natural varied reactions at real-time 1.0x everyday pace — STRICTLY NO slow-motion words like "gracefully/delicately/cinematic/slow push-in", 0% BGM; follow exact camera rule above: ${isPatchDynamicOutdoor ? "candid handheld travel vlog" : "stationary locked tripod with ZERO handheld shake"}).
-- Keep each scene's \`imagePrompt\` and \`veoVideoPrompt\` concise (2–3 crisp sentences, <= 70 words each) so all ${totalScenes} scenes return fast and cleanly.`;
+- STAGE 1 STORYBOARD ONLY: Leave \`imagePrompt\` and \`veoVideoPrompt\` as empty strings \`""\` on every scene (Agent 03b will compile detailed image prompts on Step 2 approval, and Agent 04v Vision Director will compile 4-layer video prompts from the real Step 3 images). Focus 100% on crisp Vietnamese \`conceptSummary\`, \`hook3s\`, \`cta\`, \`title\`, \`onScreenText\`, \`actionDescription\`, \`expressionAndGaze\`, \`microActions\`, and \`motionPlan\`.`;
 
     const { object } = await runWithModelFallback(
       AI_MODELS.deep,
@@ -1182,6 +1217,9 @@ ${prevCfg?.customHookHint ? `- Custom Hook Hint: "${prevCfg.customHookHint}"` : 
       includeIntroBundle,
       introStyle,
       actingMode,
+      motionMode: patchMotionMode,
+      trendSelectionMode: patchTrendSelectionMode,
+      audioBeatMap: brief.audioBeatMap ?? null,
       nailPresetId,
       nailDirective,
       heightCm,
@@ -1207,6 +1245,8 @@ ${prevCfg?.customHookHint ? `- Custom Hook Hint: "${prevCfg.customHookHint}"` : 
       includeIntroBundle,
       introStyle,
       actingMode,
+      motionMode: patchMotionMode,
+      trendSelectionMode: patchTrendSelectionMode,
       nailPresetId,
       wardrobeItemIds: expectedWardrobeIds,
     };
