@@ -312,7 +312,7 @@ export function StudioClient({ productId }: { productId: number }) {
     enableDynamicDucking: false,
     trimLeadingSilence: true,
   });
-  const [makeupPresetId, setMakeupPresetId] = useState<string>("daily_clean");
+  const [makeupPresetId, setMakeupPresetId] = useState<string>("korean_cafe");
   const [hairPresetId, setHairPresetId] = useState<string>("straight_wispy");
   const [nailPresetId, setNailPresetId] = useState<string>("natural_clean");
   const [motionMode, setMotionMode] = useState<MotionMode>("pose_default");
@@ -530,7 +530,7 @@ export function StudioClient({ productId }: { productId: number }) {
           activeBrief.sceneCount ?? (activeBrief.scenes?.length || null)
         );
         setCustomNotes(activeBrief.customNotes || "");
-        setMakeupPresetId(activeBrief.makeupPresetId || "daily_clean");
+        setMakeupPresetId(activeBrief.makeupPresetId || "korean_cafe");
         setHairPresetId(activeBrief.hairPresetId || "straight_wispy");
         setDeliveryMode(activeBrief.deliveryMode || "voiceover_broll");
         setAsmrPreset(activeBrief.asmrPreset || "none");
@@ -814,7 +814,7 @@ export function StudioClient({ productId }: { productId: number }) {
     if (sc === "cafe") return "korean_cafe";
     if (sc === "date_night") return "soft_glam";
     if (sc === "street" || sc === "travel") return "chic_street";
-    return "daily_clean";
+    return "korean_cafe";
   }
 
   function pickMatchingPlaybook(rec: RecommendedConcept): ViralPlaybookMeta {
@@ -2492,10 +2492,10 @@ export function StudioClient({ productId }: { productId: number }) {
       ? rawExtMakeups
       : [DEFAULT_MAKEUP_PRESETS[0], ...rawExtMakeups];
     const campaignMakeupIdForExt =
-      makeupPresetId || activeBrief.makeupPresetId || "daily_clean";
+      makeupPresetId || activeBrief.makeupPresetId || "korean_cafe";
     const campaignMakeupObjForExt =
       availableExtMakeups.find((m) => m.id === campaignMakeupIdForExt) ??
-      availableExtMakeups.find((m) => m.id === "daily_clean") ??
+      availableExtMakeups.find((m) => m.id === "korean_cafe") ??
       availableExtMakeups[0] ??
       null;
     const resolvedFaceRefForExt = resolveKocFaceRef({
@@ -2558,7 +2558,7 @@ export function StudioClient({ productId }: { productId: number }) {
                   characterDna: data.koc?.characterDna,
                   makeupPresets: data.koc?.makeupPresets,
                   campaignMakeupPresetId:
-                    makeupPresetId || activeBrief.makeupPresetId || "daily_clean",
+                    makeupPresetId || activeBrief.makeupPresetId || "korean_cafe",
                   campaignHairPresetId:
                     hairPresetId || activeBrief.hairPresetId || "straight_wispy",
                   campaignNailPresetId:
@@ -3906,7 +3906,7 @@ export function StudioClient({ productId }: { productId: number }) {
               hasUnsavedHairMakeup={Boolean(
                 activeBrief &&
                   (hairPresetId !== (activeBrief.hairPresetId || "straight_wispy") ||
-                    makeupPresetId !== (activeBrief.makeupPresetId || "daily_clean"))
+                    makeupPresetId !== (activeBrief.makeupPresetId || "korean_cafe"))
               )}
               savingHairMakeup={savingBrief}
               onSaveHairMakeup={async () => {
@@ -4494,7 +4494,7 @@ export function StudioClient({ productId }: { productId: number }) {
             <div className="space-y-3 rounded-xl border border-stone-200 bg-stone-50/60 p-4">
               {activeBrief &&
                 (hairPresetId !== (activeBrief.hairPresetId || "straight_wispy") ||
-                  makeupPresetId !== (activeBrief.makeupPresetId || "daily_clean")) && (
+                  makeupPresetId !== (activeBrief.makeupPresetId || "korean_cafe")) && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900">
                     <span>
                       <strong>Chưa lưu Tóc/Makeup mới vào Brief #{activeBrief.id}:</strong> bấm <strong>Lưu Tóc &amp; Makeup</strong> hoặc bấm <strong>Lưu Brief</strong> ở Tab 2.2 trước khi F5.
@@ -5772,7 +5772,7 @@ export function StudioClient({ productId }: { productId: number }) {
               activeAsset={activeAsset}
               lookbookConfig={resolveLookbookConfig(product)!}
               stylingItems={product.stylingItems ?? []}
-              makeupPresetId={makeupPresetId || activeBrief.makeupPresetId || "daily_clean"}
+              makeupPresetId={makeupPresetId || activeBrief.makeupPresetId || "korean_cafe"}
               hairPresetId={hairPresetId || activeBrief.hairPresetId || "straight_wispy"}
               nailPresetId={
                 resolveLookbookConfig(product)?.nailPresetId ||
@@ -7237,7 +7237,7 @@ export function StudioClient({ productId }: { productId: number }) {
                                 m.id ===
                                 (makeupPresetId ||
                                   activeBrief.makeupPresetId ||
-                                  "daily_clean")
+                                  "korean_cafe")
                             ) ?? null;
                           const faceRef = resolveKocFaceRef({
                             kocFaceUrl: koc?.faceImageUrl,

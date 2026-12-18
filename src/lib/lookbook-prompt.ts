@@ -249,7 +249,7 @@ export function buildLookbookFlowImagePrompt(
   const effHairId = scene.hairPresetId || campaignHairPresetId || "straight_wispy";
   const effMakeupId =
     scene.makeupPresetId ||
-    (isIntro ? "bare_face" : campaignMakeupPresetId || "daily_clean");
+    (isIntro ? "bare_face" : campaignMakeupPresetId || "korean_cafe");
   const effNailId =
     scene.nailPresetId ||
     campaignNailPresetId ||
@@ -260,7 +260,7 @@ export function buildLookbookFlowImagePrompt(
     KOC_HAIR_PRESETS.find((h) => h.id === effHairId) ?? KOC_HAIR_PRESETS[0];
   const makeupMeta =
     availableMakeups.find((m) => m.id === effMakeupId) ??
-    availableMakeups.find((m) => m.id === "daily_clean") ??
+    availableMakeups.find((m) => m.id === "korean_cafe") ??
     availableMakeups[0];
   const nailDirective = resolveNailPresetDirective(effNailId);
 

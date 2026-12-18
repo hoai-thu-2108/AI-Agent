@@ -169,12 +169,12 @@ export async function POST(request: Request) {
       const effMakeupId =
         scene.makeupPresetId ||
         (isIntro ? "bare_face" : brief.makeupPresetId) ||
-        "daily_clean";
+        "korean_cafe";
       const effHairId =
         scene.hairPresetId || brief.hairPresetId || "straight_wispy";
       const resolvedMakeup =
         availableMakeups.find((m) => m.id === effMakeupId) ??
-        availableMakeups.find((m) => m.id === "daily_clean") ??
+        availableMakeups.find((m) => m.id === "korean_cafe") ??
         availableMakeups[0] ??
         null;
       const resolvedHair =
@@ -343,12 +343,12 @@ export async function POST(request: Request) {
       const effMakeupId =
         scene.makeupPresetId ||
         (isIntro ? "bare_face" : brief.makeupPresetId) ||
-        "daily_clean";
+        "korean_cafe";
       const effHairId =
         scene.hairPresetId || brief.hairPresetId || "straight_wispy";
       const resolvedMakeup =
         availableMakeups.find((m) => m.id === effMakeupId) ??
-        availableMakeups.find((m) => m.id === "daily_clean") ??
+        availableMakeups.find((m) => m.id === "korean_cafe") ??
         availableMakeups[0] ??
         null;
       const resolvedHair =

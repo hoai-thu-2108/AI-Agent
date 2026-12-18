@@ -127,8 +127,8 @@ export async function POST(request: Request) {
         ? rawMakeups
         : [DEFAULT_MAKEUP_PRESETS[0], ...rawMakeups];
       const resolvedMakeup =
-        availableMakeups.find((m) => m.id === (brief.makeupPresetId || "daily_clean")) ??
-        availableMakeups.find((m) => m.id === "daily_clean") ??
+        availableMakeups.find((m) => m.id === (brief.makeupPresetId || "korean_cafe")) ??
+        availableMakeups.find((m) => m.id === "korean_cafe") ??
         availableMakeups[0] ??
         null;
       const resolvedHair =
@@ -211,8 +211,8 @@ export async function POST(request: Request) {
         ? rawMakeups
         : [DEFAULT_MAKEUP_PRESETS[0], ...rawMakeups];
       const resolvedMakeup =
-        availableMakeups.find((m) => m.id === (brief.makeupPresetId || "daily_clean")) ??
-        availableMakeups.find((m) => m.id === "daily_clean") ??
+        availableMakeups.find((m) => m.id === (brief.makeupPresetId || "korean_cafe")) ??
+        availableMakeups.find((m) => m.id === "korean_cafe") ??
         availableMakeups[0] ??
         null;
       const resolvedHair =

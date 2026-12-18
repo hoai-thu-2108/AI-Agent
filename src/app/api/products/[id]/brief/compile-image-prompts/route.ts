@@ -126,7 +126,7 @@ export async function POST(
       : [DEFAULT_MAKEUP_PRESETS[0], ...rawMakeups];
     const defaultMakeup =
       availableMakeups.find((m) => m.id === brief.makeupPresetId) ??
-      availableMakeups.find((m) => m.id === "daily_clean") ??
+      availableMakeups.find((m) => m.id === "korean_cafe") ??
       availableMakeups[0];
     const defaultHair =
       KOC_HAIR_PRESETS.find((h) => h.id === brief.hairPresetId) ??
@@ -280,7 +280,7 @@ export async function POST(
       const effMakeupId =
         sc.makeupPresetId ||
         (isIntro ? "bare_face" : brief.makeupPresetId) ||
-        "daily_clean";
+        "korean_cafe";
       const effMakeup =
         availableMakeups.find((m) => m.id === effMakeupId) ?? defaultMakeup;
       const effHairId = sc.hairPresetId || brief.hairPresetId || "straight_wispy";

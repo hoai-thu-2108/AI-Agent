@@ -486,7 +486,7 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
     "natural_clean";
   const activeMakeup =
     availableMakeups.find((m) => m.id === resolvedMakeupId) ??
-    availableMakeups.find((m) => m.id === "daily_clean") ??
+    availableMakeups.find((m) => m.id === "korean_cafe") ??
     availableMakeups[0];
   const activeHair =
     KOC_HAIR_PRESETS.find((h) => h.id === resolvedHairId) ??

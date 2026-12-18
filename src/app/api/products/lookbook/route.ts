@@ -722,6 +722,7 @@ export async function POST(request: Request) {
       ? postRawMakeups
       : [DEFAULT_MAKEUP_PRESETS[0], ...postRawMakeups];
     const activeMakeupMeta =
+      postAvailableMakeups.find((m) => m.id === "korean_cafe") ??
       postAvailableMakeups.find((m) => m.id === "daily_clean") ??
       postAvailableMakeups[0];
     const activeHairMeta = KOC_HAIR_PRESETS[0];
@@ -967,6 +968,7 @@ ${LOOKBOOK_SUBAGENT_3A_JSON_CONTRACT}`;
         asmrPreset: "none",
         backgroundImageUrl: resolvedBgUrl,
         backgroundLabel: resolvedBgLabel,
+        makeupPresetId: "korean_cafe",
         bgmTrackUrl: body.bgmTrackUrl || null,
         audioBeatMap: body.audioBeatMap || null,
         aestheticStyle: object.aestheticStyle,
@@ -1111,7 +1113,7 @@ export async function PATCH(request: Request) {
     const resolvedMakeupPresetId =
       body.makeupPresetId !== undefined
         ? body.makeupPresetId
-        : brief.makeupPresetId || "daily_clean";
+        : brief.makeupPresetId || "korean_cafe";
     const resolvedHairPresetId =
       body.hairPresetId !== undefined
         ? body.hairPresetId
@@ -1122,7 +1124,7 @@ export async function PATCH(request: Request) {
       : [DEFAULT_MAKEUP_PRESETS[0], ...rawMakeups];
     const activeMakeupMeta =
       availableMakeups.find((m) => m.id === resolvedMakeupPresetId) ??
-      availableMakeups.find((m) => m.id === "daily_clean") ??
+      availableMakeups.find((m) => m.id === "korean_cafe") ??
       availableMakeups[0];
     const activeHairMeta =
       KOC_HAIR_PRESETS.find((h) => h.id === resolvedHairPresetId) ??

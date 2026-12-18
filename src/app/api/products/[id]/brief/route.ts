@@ -634,10 +634,10 @@ export async function PATCH(
             const effMakeupId =
               sc.makeupPresetId ||
               (isIntro ? "bare_face" : briefMakeupId) ||
-              "daily_clean";
+              "korean_cafe";
             const effMakeup =
               availMakeups.find((m) => m.id === effMakeupId) ??
-              availMakeups.find((m) => m.id === "daily_clean") ??
+              availMakeups.find((m) => m.id === "korean_cafe") ??
               availMakeups[0];
             const effHairId = sc.hairPresetId || briefHairId || "straight_wispy";
             const effHair =
