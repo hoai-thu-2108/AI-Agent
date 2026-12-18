@@ -250,6 +250,7 @@ interface LookbookStep2ConfigPanelProps {
   onChangeLookbookConfig: (patch: Partial<LookbookCampaignConfig>) => void;
   onRegenerateStoryboard?: () => Promise<void> | void;
   regeneratingStoryboard?: boolean;
+  regeneratingStoryboardLabel?: string | null;
   hasUnsavedHairMakeup?: boolean;
   savingHairMakeup?: boolean;
   onSaveHairMakeup?: () => Promise<void> | void;
@@ -272,6 +273,7 @@ export function LookbookStep2ConfigPanel({
   onChangeLookbookConfig,
   onRegenerateStoryboard,
   regeneratingStoryboard,
+  regeneratingStoryboardLabel,
   hasUnsavedHairMakeup,
   savingHairMakeup,
   onSaveHairMakeup,
@@ -414,7 +416,7 @@ export function LookbookStep2ConfigPanel({
                 {regenerateGuard.blocked
                   ? "Đã khóa sinh lại (đang có media)"
                   : regeneratingStoryboard
-                    ? "Đang sinh lại Storyboard..."
+                    ? regeneratingStoryboardLabel || "Đang sinh lại Storyboard..."
                     : "Sinh lại Storyboard theo Template này"}
               </span>
             </button>

@@ -136,6 +136,9 @@ export function DashboardClient() {
     useState<string>("auto_ai");
   const [suggestingLookbookMeta, setSuggestingLookbookMeta] = useState(false);
   const [creatingLookbook, setCreatingLookbook] = useState(false);
+  const [creatingLookbookStage, setCreatingLookbookStage] = useState<string | null>(
+    null
+  );
   const [splittingWardrobeId, setSplittingWardrobeId] = useState<number | null>(
     null
   );
@@ -687,6 +690,7 @@ export function DashboardClient() {
       return;
     }
     setCreatingLookbook(true);
+    setCreatingLookbookStage("Chặng 1/2: Đang lên Concept & Hook...");
     setError(null);
     try {
       const pickedBg = (koc?.homeBackgrounds ?? []).find(
@@ -697,6 +701,7 @@ export function DashboardClient() {
       const res = await fetch("/api/products/lookbook", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(62_000),
         body: JSON.stringify({
           wardrobeItemIds: selectedWardrobeIds,
           title: lookbookTitle.trim() || undefined,
@@ -722,14 +727,51 @@ export function DashboardClient() {
           nailPresetId: lookbookNailPresetId,
         }),
       });
-      const data = (await res.json()) as { product?: Product; error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        product?: Product;
+        brief?: { id: number; scenes?: Array<{ sceneNumber: number }> };
+        error?: string;
+      };
       if (!res.ok || !data.product) {
         throw new Error(data.error || "Tạo Video Lookbook thất bại.");
       }
+
+      // Sub-Agent 3B: Enrich detailed acting & Human Realism V4 motionPlan (batches of <= 4 scenes)
+      if (data.brief?.id) {
+        const sceneNums = (data.brief.scenes ?? []).map((s) => s.sceneNumber);
+        const batches: number[][] = [];
+        for (let i = 0; i < sceneNums.length; i += 4) {
+          batches.push(sceneNums.slice(i, i + 4));
+        }
+        for (let bIdx = 0; bIdx < batches.length; bIdx++) {
+          setCreatingLookbookStage(
+            batches.length > 1
+              ? `Chặng 2/2 (${bIdx + 1}/${batches.length}): Biên đạo chuyển động...`
+              : "Chặng 2/2: Biên đạo chuyển động từng Look..."
+          );
+          try {
+            await fetch("/api/products/lookbook/motion", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              signal: AbortSignal.timeout(62_000),
+              body: JSON.stringify({
+                productId: data.product.id,
+                briefId: data.brief.id,
+                sceneNumbers: batches[bIdx],
+              }),
+            });
+          } catch {
+            // Stage 3A already saved valid fallback motionPlan in DB; proceed cleanly to Studio
+            break;
+          }
+        }
+      }
+
       router.push(`/studio/${data.product.id}?tab=director&sub=storyboard`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Tạo Video Lookbook thất bại.");
       setCreatingLookbook(false);
+      setCreatingLookbookStage(null);
     }
   }
 
@@ -1836,7 +1878,9 @@ export function DashboardClient() {
               {creatingLookbook ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>AI đang tạo Storyboard Lookbook...</span>
+                  <span>
+                    {creatingLookbookStage || "AI đang tạo Storyboard Lookbook..."}
+                  </span>
                 </>
               ) : (
                 <>

@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { eq, inArray } from "drizzle-orm";
-import { generateObject } from "ai";
 import { z } from "zod";
 import { getDb } from "@/db";
 import {
@@ -12,10 +11,10 @@ import {
 } from "@/db/schema";
 import {
   AI_MODELS,
-  buildAiSdkGoogleOptions,
+  buildGenAiThinkingConfig,
   getRecommendedMaxOutputTokens,
   runCloudflareStructuredObject,
-  runWithModelFallback,
+  runWithKeyAndModelFallback,
 } from "@/lib/ai/clients";
 import { getActingModeVeoDirective } from "@/lib/ai/skills/veo-prompt-craft.skill";
 import {
@@ -140,6 +139,45 @@ const LookbookBriefSchema = z.object({
   cta: z.string().optional().default("Bình luận số Look bạn thích nhất nhé!"),
   scenes: z.array(LookbookSceneSchema).min(1),
 });
+
+function parseStructuredJson<S extends z.ZodTypeAny>(rawText: string, schema: S): z.infer<S> {
+  const trimmed = rawText.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
+  const firstBrace = candidate.indexOf("{");
+  const lastBrace = candidate.lastIndexOf("}");
+  const jsonSlice =
+    firstBrace >= 0 && lastBrace > firstBrace
+      ? candidate.slice(firstBrace, lastBrace + 1)
+      : candidate;
+  const parsed: unknown = JSON.parse(jsonSlice);
+  return schema.parse(parsed);
+}
+
+const LOOKBOOK_SUBAGENT_3A_JSON_CONTRACT = `
+RETURN STRICT VALID JSON ONLY (NO markdown fences, NO commentary) matching this exact structure:
+{
+  "campaignTitle": "string (Vietnamese title)",
+  "aestheticStyle": "string (e.g. Korean Minimalist Lookbook)",
+  "targetAudience": "string (Vietnamese target audience)",
+  "conceptSummary": "string (concise 1-2 sentence Vietnamese concept summary)",
+  "hook3s": "string (short punchy Vietnamese 3s text hook)",
+  "cta": "string (natural Hanoi Vietnamese CTA)",
+  "scenes": [
+    {
+      "sceneNumber": 1,
+      "title": "string (short Vietnamese scene title)",
+      "durationSec": 4,
+      "shotType": "string (9:16 framing)",
+      "cameraMovement": "string (camera axis/movement)",
+      "actionDescription": "string (concise 1-sentence Vietnamese outline for this Look)",
+      "expressionAndGaze": "string (short Vietnamese vibe/gaze cue)",
+      "microActions": ["string (1-2 short cues)"],
+      "productFocus": ["string (1-2 key garment details)"],
+      "onScreenText": "string (3-8 Vietnamese words, or empty string if clean_no_text)"
+    }
+  ]
+}`;
 
 const OUTDOOR_TRAVEL_CAMERA_ANGLES: Array<{
   id: string;
@@ -722,40 +760,46 @@ ${body.customHookHint?.trim() ? `- User custom hook idea: "${body.customHookHint
 ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""}
 - EXACT Total Scenes: **${totalScenes}** scenes (${includeIntroBundle ? `SC-01 = Intro Bundle Tease (${introStyle}), then SC-02..SC-0${totalScenes} = Look 1..Look ${orderedSets.length}` : `SC-01..SC-0${totalScenes} = Look 1..Look ${orderedSets.length}`}).
 
-=== MANDATORY SCENE RULES (STAGE 1 LIGHTWEIGHT STORYBOARD PLANNER) ===
-1. STAGE 1 ONLY: Leave \`imagePrompt\` and \`veoVideoPrompt\` as empty strings \`""\` on every scene! Agent 03b will compile high-detail \`imagePrompt\` after Step 2 approval, and Agent 04v Vision Director will compile 4-layer \`veoVideoPrompt\` directly from the real Step 3 photos.
-2. Focus 100% of your creativity on crisp Vietnamese \`campaignTitle\`, \`conceptSummary\`, \`hook3s\`, \`cta\`, per-scene \`title\`, \`onScreenText\`, \`actionDescription\`, \`expressionAndGaze\`, \`microActions\`, \`productFocus\`, and structured \`motionPlan\`.
-3. Delivery Mode is **visual_music_only**: ZERO spoken dialogue, ZERO talking/singing. Set \`durationSec\` = ${bp.targetLookSec} for EVERY Look scene.
-4. Keep Look 1 relaxed and candid (NOT a stiff ID-photo pose).
-5. Keep all Vietnamese text natural, Gen-Z Hanoi anti-hype (NO "siêu phẩm", "xin chào mọi người", "không thể bỏ qua").`;
+=== MANDATORY SCENE RULES (SUB-AGENT 3A — CONCEPT, HOOK & BEAT OUTLINE) ===
+1. SUB-AGENT 3A ONLY: Focus 100% of your creativity on crisp Vietnamese \`campaignTitle\`, \`conceptSummary\`, \`hook3s\`, \`cta\`, per-scene \`title\`, \`onScreenText\`, concise \`actionDescription\` outline, \`expressionAndGaze\`, and \`productFocus\`. Do NOT output \`imagePrompt\`, \`veoVideoPrompt\`, or \`motionPlan\` (Sub-Agent 3B will choreograph detailed Motion Plan V4 right after this step).
+2. Delivery Mode is **visual_music_only**: ZERO spoken dialogue, ZERO talking/singing. Set \`durationSec\` = ${bp.targetLookSec} for EVERY Look scene.
+3. Keep Look 1 relaxed and candid (NOT a stiff ID-photo pose).
+4. Keep all Vietnamese text natural, Gen-Z Hanoi anti-hype (NO "siêu phẩm", "xin chào mọi người", "không thể bỏ qua").
+${LOOKBOOK_SUBAGENT_3A_JSON_CONTRACT}`;
 
-    const { object } = await runWithModelFallback(
+    const object = await runWithKeyAndModelFallback(
+      "creative",
       AI_MODELS.deep,
-      (modelId, signal, googleProvider) =>
-        generateObject({
-          model: googleProvider(modelId),
-          maxRetries: 0,
-          maxTokens: getRecommendedMaxOutputTokens("deep"),
-          providerOptions: buildAiSdkGoogleOptions(modelId, "deep"),
-          abortSignal: signal,
-          schema: LookbookBriefSchema,
-          prompt: lookbookPostPrompt,
-        }),
+      async (client, modelId, signal) => {
+        const res = await client.models.generateContent({
+          model: modelId,
+          contents: lookbookPostPrompt,
+          config: {
+            responseMimeType: "application/json",
+            maxOutputTokens: Math.min(getRecommendedMaxOutputTokens("deep"), 4096),
+            thinkingConfig: buildGenAiThinkingConfig(modelId, "deep"),
+            abortSignal: signal,
+          },
+        });
+        const text = res.text ?? "";
+        if (!text.trim()) throw new Error("Empty JSON response from Gemini (3A)");
+        return parseStructuredJson(text, LookbookBriefSchema);
+      },
       {
-        label: "Agent03-LookbookMultiSet",
+        label: "Agent03A-LookbookConcept",
         agentId: "lookbook_storyboard",
-        perModelTimeoutMs: 24_000,
-        totalBudgetMs: 45_000,
+        perModelTimeoutMs: 16_000,
+        totalBudgetMs: 54_000,
         modalities: ["text"],
         cloudflareFallback: (cfModelId, signal) =>
           runCloudflareStructuredObject({
             modelId: cfModelId,
             schema: LookbookBriefSchema,
             prompt: lookbookPostPrompt,
-            maxOutputTokens: getRecommendedMaxOutputTokens("deep"),
+            maxOutputTokens: Math.min(getRecommendedMaxOutputTokens("deep"), 4096),
             signal,
-            label: "Agent03-LookbookMultiSet",
-          }),
+            label: "Agent03A-LookbookConcept",
+          }).then((r) => r.object),
       }
     );
 
@@ -1170,35 +1214,42 @@ ${patchChoreographyBlock ? `\n${patchChoreographyBlock}\n` : ""}${introDirective
 - Hook Theme: ${HOOK_THEME_DIRECTIVES[hookTheme]}
 ${patchMainIdea ? `- User Main Concept / Core Theme (align hook, concept & Look onScreenText): "${patchMainIdea}"` : ""}
 ${prevCfg?.customHookHint ? `- Custom Hook Hint: "${prevCfg.customHookHint}"` : ""}
-- STAGE 1 STORYBOARD ONLY: Leave \`imagePrompt\` and \`veoVideoPrompt\` as empty strings \`""\` on every scene (Agent 03b will compile detailed image prompts on Step 2 approval, and Agent 04v Vision Director will compile 4-layer video prompts from the real Step 3 images). Focus 100% on crisp Vietnamese \`conceptSummary\`, \`hook3s\`, \`cta\`, \`title\`, \`onScreenText\`, \`actionDescription\`, \`expressionAndGaze\`, \`microActions\`, and \`motionPlan\`.`;
+- SUB-AGENT 3A ONLY: Focus 100% on crisp Vietnamese \`conceptSummary\`, \`hook3s\`, \`cta\`, per-scene \`title\`, \`onScreenText\`, concise \`actionDescription\` outline, \`expressionAndGaze\`, and \`productFocus\`. Do NOT output \`imagePrompt\`, \`veoVideoPrompt\`, or \`motionPlan\` (Sub-Agent 3B will choreograph full Motion Plan V4 right after).
+${LOOKBOOK_SUBAGENT_3A_JSON_CONTRACT}`;
 
-    const { object } = await runWithModelFallback(
+    const object = await runWithKeyAndModelFallback(
+      "creative",
       AI_MODELS.deep,
-      (modelId, signal, googleProvider) =>
-        generateObject({
-          model: googleProvider(modelId),
-          maxRetries: 0,
-          maxTokens: getRecommendedMaxOutputTokens("deep"),
-          providerOptions: buildAiSdkGoogleOptions(modelId, "deep"),
-          abortSignal: signal,
-          schema: LookbookBriefSchema,
-          prompt: lookbookPatchPrompt,
-        }),
+      async (client, modelId, signal) => {
+        const res = await client.models.generateContent({
+          model: modelId,
+          contents: lookbookPatchPrompt,
+          config: {
+            responseMimeType: "application/json",
+            maxOutputTokens: Math.min(getRecommendedMaxOutputTokens("deep"), 4096),
+            thinkingConfig: buildGenAiThinkingConfig(modelId, "deep"),
+            abortSignal: signal,
+          },
+        });
+        const text = res.text ?? "";
+        if (!text.trim()) throw new Error("Empty JSON response from Gemini (3A Regenerate)");
+        return parseStructuredJson(text, LookbookBriefSchema);
+      },
       {
-        label: "Agent03-LookbookRegenerate",
+        label: "Agent03A-LookbookRegenerate",
         agentId: "lookbook_storyboard",
-        perModelTimeoutMs: 24_000,
-        totalBudgetMs: 45_000,
+        perModelTimeoutMs: 16_000,
+        totalBudgetMs: 54_000,
         modalities: ["text"],
         cloudflareFallback: (cfModelId, signal) =>
           runCloudflareStructuredObject({
             modelId: cfModelId,
             schema: LookbookBriefSchema,
             prompt: lookbookPatchPrompt,
-            maxOutputTokens: getRecommendedMaxOutputTokens("deep"),
+            maxOutputTokens: Math.min(getRecommendedMaxOutputTokens("deep"), 4096),
             signal,
-            label: "Agent03-LookbookRegenerate",
-          }),
+            label: "Agent03A-LookbookRegenerate",
+          }).then((r) => r.object),
       }
     );
 

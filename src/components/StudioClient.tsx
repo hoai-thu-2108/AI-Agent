@@ -333,6 +333,9 @@ export function StudioClient({ productId }: { productId: number }) {
   const [customNotes, setCustomNotes] = useState("");
   const [generatingBrief, setGeneratingBrief] = useState(false);
   const [regeneratingLookbook, setRegeneratingLookbook] = useState(false);
+  const [regeneratingLookbookStage, setRegeneratingLookbookStage] = useState<
+    string | null
+  >(null);
   const [savingBrief, setSavingBrief] = useState(false);
   const [repairingBrief, setRepairingBrief] = useState(false);
   const [autoSocialOnApprove, setAutoSocialOnApprove] = useState(true);
@@ -3947,16 +3950,18 @@ export function StudioClient({ productId }: { productId: number }) {
                 }
               }}
               regeneratingStoryboard={regeneratingLookbook}
+              regeneratingStoryboardLabel={regeneratingLookbookStage}
               onRegenerateStoryboard={async () => {
                 const cfg = resolveLookbookConfig(product);
                 if (!cfg || !activeBrief) return;
                 setRegeneratingLookbook(true);
+                setRegeneratingLookbookStage("Chặng 1/2: Lên Concept & Hook...");
                 setError(null);
                 try {
                   const res = await fetch("/api/products/lookbook", {
                     method: "PATCH",
                     headers: { "Content-Type": "application/json" },
-                    signal: AbortSignal.timeout(55_000),
+                    signal: AbortSignal.timeout(62_000),
                     body: JSON.stringify({
                       productId: product.id,
                       briefId: activeBrief.id,
@@ -3985,37 +3990,85 @@ export function StudioClient({ productId }: { productId: number }) {
                       j.error || "Sinh lại Storyboard Lookbook thất bại."
                     );
                   }
+
+                  let latestBrief: VideoBrief = j.brief;
+                  let motionFallbackNotice = false;
+
+                  // Sub-Agent 3B: Enrich detailed acting & Human Realism V4 motionPlan (batches of <= 4 scenes)
+                  const sceneNums = (latestBrief.scenes ?? []).map(
+                    (s) => s.sceneNumber
+                  );
+                  const batches: number[][] = [];
+                  for (let i = 0; i < sceneNums.length; i += 4) {
+                    batches.push(sceneNums.slice(i, i + 4));
+                  }
+                  for (let bIdx = 0; bIdx < batches.length; bIdx++) {
+                    setRegeneratingLookbookStage(
+                      batches.length > 1
+                        ? `Chặng 2/2 (${bIdx + 1}/${batches.length}): Biên đạo Motion V4...`
+                        : "Chặng 2/2: Biên đạo Motion V4 từng Look..."
+                    );
+                    try {
+                      const mRes = await fetch("/api/products/lookbook/motion", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        signal: AbortSignal.timeout(62_000),
+                        body: JSON.stringify({
+                          productId: product.id,
+                          briefId: latestBrief.id,
+                          sceneNumbers: batches[bIdx],
+                        }),
+                      });
+                      const mJson = (await mRes.json().catch(() => ({}))) as {
+                        brief?: VideoBrief;
+                      };
+                      if (mRes.ok && mJson.brief) {
+                        latestBrief = mJson.brief;
+                      } else {
+                        motionFallbackNotice = true;
+                        break;
+                      }
+                    } catch {
+                      motionFallbackNotice = true;
+                      break;
+                    }
+                  }
+
                   setData((prev) =>
                     prev
                       ? {
                           ...prev,
                           product: j.product ?? prev.product,
                           briefs: prev.briefs.map((b) =>
-                            b.id === j.brief!.id ? j.brief! : b
+                            b.id === latestBrief.id ? latestBrief : b
                           ),
                         }
                       : prev
                   );
                   setEditBrief({
-                    aestheticStyle: j.brief.aestheticStyle,
-                    targetAudience: j.brief.targetAudience,
-                    conceptSummary: j.brief.conceptSummary,
-                    deliveryMode: j.brief.deliveryMode,
-                    asmrPreset: j.brief.asmrPreset,
-                    hook3s: j.brief.hook3s,
-                    cta: j.brief.cta,
-                    voiceoverScript: j.brief.voiceoverScript ?? "",
-                    scenes: j.brief.scenes,
+                    aestheticStyle: latestBrief.aestheticStyle,
+                    targetAudience: latestBrief.targetAudience,
+                    conceptSummary: latestBrief.conceptSummary,
+                    deliveryMode: latestBrief.deliveryMode,
+                    asmrPreset: latestBrief.asmrPreset,
+                    hook3s: latestBrief.hook3s,
+                    cta: latestBrief.cta,
+                    voiceoverScript: latestBrief.voiceoverScript ?? "",
+                    scenes: latestBrief.scenes,
                   });
                   const now = new Date();
                   const timeLabel = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
                   setStoryboardFreshBanner({
                     timeLabel,
-                    sceneCount: j.brief.scenes.length,
-                    briefId: j.brief.id,
+                    sceneCount: latestBrief.scenes.length,
+                    briefId: latestBrief.id,
                   });
                   setDirectorSubTab("storyboard");
-                  showToast("Đã sinh lại Storyboard chuẩn theo Template mới!");
+                  showToast(
+                    motionFallbackNotice
+                      ? "Đã sinh lại Concept & Storyboard (dùng khung Motion chuẩn do Chặng 2 bận)."
+                      : "Đã sinh lại Storyboard + Motion V4 chuẩn theo Template mới!"
+                  );
                 } catch (e) {
                   setError(
                     e instanceof Error
@@ -4024,6 +4077,7 @@ export function StudioClient({ productId }: { productId: number }) {
                   );
                 } finally {
                   setRegeneratingLookbook(false);
+                  setRegeneratingLookbookStage(null);
                 }
               }}
               onChangeNail={(nextNailId) => {

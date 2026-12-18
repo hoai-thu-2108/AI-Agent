@@ -313,8 +313,8 @@ async function executeHybridRouting<T>(params: {
     explicitFallbacks: opts?.fallbacks,
   });
 
-  // Hard total deadline strictly capped at 45,000ms (A6 — safely under Vercel Hobby's 60s limit)
-  const totalBudgetMs = Math.min(opts?.totalBudgetMs ?? 45_000, 45_000);
+  // Hard total deadline capped at 54,000ms (leaves ~6s headroom for DB/cold-start under Vercel Hobby's 60s limit)
+  const totalBudgetMs = Math.min(opts?.totalBudgetMs ?? 45_000, 54_000);
   const deadline = Date.now() + totalBudgetMs;
   const startTime = Date.now();
   const label = opts?.label ?? (opts?.agentId ? `Agent:${opts.agentId}` : "AI");
