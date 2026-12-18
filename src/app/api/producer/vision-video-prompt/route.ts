@@ -1,15 +1,14 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
-import { generateObject } from "ai";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { kocProfiles, products, videoAssets, videoBriefs } from "@/db/schema";
 import {
   AI_MODELS,
-  buildAiSdkGoogleOptions,
+  buildGenAiThinkingConfig,
   getRecommendedMaxOutputTokens,
   runCloudflareStructuredObject,
-  runWithModelFallback,
+  runWithKeyAndModelFallback,
 } from "@/lib/ai/clients";
 import { updateVideoBriefAtomic } from "@/lib/db/optimistic-jsonb";
 import { fetchMediaAsBase64 } from "@/lib/storage";
@@ -51,6 +50,23 @@ const VisionVideoPromptSchema = z.object({
       "Production-ready 4-layer English Veo 3 Image-to-Video prompt (220-320 words) grounded 100% in the attached Step 3 photo."
     ),
 });
+
+function parseStructuredJson<S extends z.ZodTypeAny>(
+  rawText: string,
+  schema: S
+): z.infer<S> {
+  const trimmed = rawText.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
+  const firstBrace = candidate.indexOf("{");
+  const lastBrace = candidate.lastIndexOf("}");
+  const jsonSlice =
+    firstBrace >= 0 && lastBrace > firstBrace
+      ? candidate.slice(firstBrace, lastBrace + 1)
+      : candidate;
+  const parsed: unknown = JSON.parse(jsonSlice);
+  return schema.parse(parsed);
+}
 
 export async function POST(request: Request) {
   try {
@@ -339,36 +355,52 @@ ${choreographySection}
    - Camera: ${cameraRule}
    - Outfit & Identity Lock: Preserve 100% identical facial identity (KOC ${koc.name}), exact hemline/skirt length, exact garments & accessories observed in the photo (${outfitLockText.slice(0, 500)}), and 5 crisp natural fingers on both hands.
    - Lighting Lock: Keep room lighting 100% constant and preserve the exact lamp state observed in the photo (if the floor lamp on the left is OFF, explicitly state "keep the floor lamp on the left switched OFF throughout").
-   - Audio Lock: ${audioRule}`;
+   - Audio Lock: ${audioRule}
 
-    const { object } = await runWithModelFallback(
+RETURN STRICT VALID JSON ONLY (NO markdown fences, NO extra text):
+{
+  "observedStartFrameVi": "1 concise Vietnamese sentence summarizing the exact Start-Frame posture, hands/bag placement, gaze, and lamp state seen in the attached photo",
+  "veoVideoPrompt": "220-320 word production-ready 4-layer English Veo 3 Image-to-Video prompt grounded 100% in the attached photo"
+}`;
+
+    const object = await runWithKeyAndModelFallback(
+      "creative",
       AI_MODELS.deep,
-      (modelId, signal, googleProvider) =>
-        generateObject({
-          model: googleProvider(modelId),
-          maxRetries: 0,
-          maxTokens: getRecommendedMaxOutputTokens("deep"),
-          providerOptions: buildAiSdkGoogleOptions(modelId, "deep"),
-          abortSignal: signal,
-          schema: VisionVideoPromptSchema,
-          messages: [
+      async (client, modelId, signal) => {
+        const res = await client.models.generateContent({
+          model: modelId,
+          contents: [
             {
               role: "user",
-              content: [
-                { type: "text", text: visionDirectorPrompt },
+              parts: [
+                { text: visionDirectorPrompt },
                 {
-                  type: "image" as const,
-                  image: `data:${imageData.mimeType};base64,${imageData.data}`,
+                  inlineData: {
+                    mimeType: imageData.mimeType,
+                    data: imageData.data,
+                  },
                 },
               ],
             },
           ],
-        }),
+          config: {
+            responseMimeType: "application/json",
+            maxOutputTokens: Math.min(getRecommendedMaxOutputTokens("deep"), 2048),
+            thinkingConfig: buildGenAiThinkingConfig(modelId, "deep"),
+            abortSignal: signal,
+          },
+        });
+        const text = res.text ?? "";
+        if (!text.trim()) {
+          throw new Error(`Empty JSON response from Gemini (04v SC0${sceneNumber})`);
+        }
+        return parseStructuredJson(text, VisionVideoPromptSchema);
+      },
       {
         label: `Agent04v-VisionVideoDirector-SC0${sceneNumber}`,
         agentId: "creative_director",
-        perModelTimeoutMs: 18_000,
-        totalBudgetMs: 42_000,
+        perModelTimeoutMs: 14_000,
+        totalBudgetMs: 54_000,
         modalities: ["text", "image"],
         imageCount: 1,
         cloudflareFallback: (cfModelId, signal) =>
@@ -377,10 +409,10 @@ ${choreographySection}
             schema: VisionVideoPromptSchema,
             prompt: visionDirectorPrompt,
             images: [{ mimeType: imageData.mimeType, base64: imageData.data }],
-            maxOutputTokens: getRecommendedMaxOutputTokens("deep"),
+            maxOutputTokens: Math.min(getRecommendedMaxOutputTokens("deep"), 2048),
             signal,
             label: `Agent04v-VisionVideoDirector-SC0${sceneNumber}`,
-          }),
+          }).then((r) => r.object),
       }
     );
 
