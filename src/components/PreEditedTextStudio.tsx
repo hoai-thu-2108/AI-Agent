@@ -105,6 +105,15 @@ function NullableTimeSecInput({
         const next = e.target.value;
         if (/^[0-9]*[.,]?[0-9]*$/.test(next)) {
           setDraft(next);
+          const normalized = next.trim().replace(",", ".");
+          if (!normalized) {
+            onCommit(null);
+          } else if (!normalized.endsWith(".")) {
+            const parsed = Number(normalized);
+            if (Number.isFinite(parsed) && parsed >= 0) {
+              onCommit(Math.round(parsed * 100) / 100);
+            }
+          }
         }
       }}
       onBlur={() => {
@@ -228,9 +237,12 @@ export function PreEditedTextStudio({
   const [segments, setSegments] = useState<ManualSegmentItem[]>(() =>
     buildSegmentsFromStep2Scenes(briefScenes)
   );
+  const segmentsRef = useRef<ManualSegmentItem[]>(segments);
+  segmentsRef.current = segments;
   const [previewSelectedSegId, setPreviewSelectedSegId] = useState<string | null>(
     null
   );
+  const [isVideoPlaying, setIsVideoPlaying] = useState<boolean>(false);
 
   // Toggles & Styling (synced with Step 4.2 VisualEditorStudio)
   const [enableWatermark, setEnableWatermark] = useState<boolean>(true);
@@ -295,6 +307,8 @@ export function PreEditedTextStudio({
   }, [segments, currentTimeSec]);
 
   const previewSegment = useMemo(() => {
+    // While playing, strictly obey [startSec, endSec] so preview matches exported MP4 1:1
+    if (isVideoPlaying) return playheadSegment;
     if (playheadSegment) return playheadSegment;
     if (previewSelectedSegId) {
       return (
@@ -302,7 +316,7 @@ export function PreEditedTextStudio({
       );
     }
     return null;
-  }, [playheadSegment, previewSelectedSegId, segments]);
+  }, [isVideoPlaying, playheadSegment, previewSelectedSegId, segments]);
 
   const validExportSegments = useMemo<PreEditedTextSegmentInput[]>(() => {
     return segments
@@ -433,9 +447,21 @@ export function PreEditedTextStudio({
   }
 
   function updateSegment(id: string, patch: Partial<ManualSegmentItem>) {
-    setSegments((prev) =>
-      prev.map((seg) => (seg.id === id ? { ...seg, ...patch } : seg))
-    );
+    setSegments((prev) => {
+      const next = prev.map((seg) =>
+        seg.id === id ? { ...seg, ...patch } : seg
+      );
+      segmentsRef.current = next;
+      return next;
+    });
+  }
+
+  function seekPreviewTo(sec: number | null) {
+    if (!videoRef.current || sec === null || !Number.isFinite(sec)) return;
+    const maxT = videoDurationSec > 0 ? Math.max(0, videoDurationSec - 0.05) : sec;
+    const clamped = Math.max(0, Math.min(maxT, sec));
+    videoRef.current.currentTime = clamped;
+    setCurrentTimeSec(round2(clamped));
   }
 
   function handleResetFromStep2() {
@@ -469,10 +495,33 @@ export function PreEditedTextStudio({
 
   async function handleExportMp4() {
     if (!videoFile) return;
+    // Blur active input so any pending decimal edit is flushed cleanly
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
     setError(null);
     setCloudSavedOk(false);
 
-    const incompleteCount = segments.filter(
+    const latestSegments = segmentsRef.current;
+    const exportList: PreEditedTextSegmentInput[] = latestSegments
+      .filter(
+        (s): s is ManualSegmentItem & { startSec: number; endSec: number } =>
+          s.enabled &&
+          s.startSec !== null &&
+          s.endSec !== null &&
+          s.endSec > s.startSec
+      )
+      .map((s) => ({
+        id: s.id,
+        startSec: s.startSec,
+        endSec: s.endSec,
+        text: s.text,
+        position: s.position,
+        lookBadge: s.lookBadge,
+        enabled: s.enabled,
+      }));
+
+    const incompleteCount = latestSegments.filter(
       (s) =>
         s.enabled &&
         s.text.trim() &&
@@ -480,7 +529,7 @@ export function PreEditedTextStudio({
     ).length;
 
     if (
-      validExportSegments.length === 0 &&
+      exportList.length === 0 &&
       !enableWatermark &&
       !enableBrandLogo
     ) {
@@ -495,7 +544,7 @@ export function PreEditedTextStudio({
       jobId: "init",
       stage: "Khởi tạo",
       stageIndex: 0,
-      totalStages: validExportSegments.length + 3,
+      totalStages: exportList.length + 3,
       stageProgress: 0.1,
       overallProgress: 0.02,
       message:
@@ -508,7 +557,7 @@ export function PreEditedTextStudio({
     try {
       const handle = startPreEditedTextOverlayJob({
         videoFile,
-        segments: validExportSegments,
+        segments: exportList,
         textPreset,
         fontFamily,
         resolution,
@@ -872,6 +921,9 @@ export function PreEditedTextStudio({
                   onTimeUpdate={(e) => {
                     setCurrentTimeSec(round2(e.currentTarget.currentTime));
                   }}
+                  onPlay={() => setIsVideoPlaying(true)}
+                  onPause={() => setIsVideoPlaying(false)}
+                  onEnded={() => setIsVideoPlaying(false)}
                   className="h-full w-full object-cover"
                 />
 
@@ -1000,17 +1052,21 @@ export function PreEditedTextStudio({
                                 ariaLabel={`Giây bắt đầu cảnh ${idx + 1}`}
                                 placeholder="vd: 0"
                                 value={seg.startSec}
-                                onCommit={(nextStart) =>
-                                  updateSegment(seg.id, { startSec: nextStart })
-                                }
+                                onCommit={(nextStart) => {
+                                  updateSegment(seg.id, { startSec: nextStart });
+                                  setPreviewSelectedSegId(seg.id);
+                                  if (nextStart !== null) {
+                                    seekPreviewTo(nextStart + 0.05);
+                                  }
+                                }}
                               />
                               <button
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  updateSegment(seg.id, {
-                                    startSec: round2(currentTimeSec),
-                                  });
+                                  const t = round2(currentTimeSec);
+                                  updateSegment(seg.id, { startSec: t });
+                                  setPreviewSelectedSegId(seg.id);
                                 }}
                                 title="Lấy mốc giây đang phát làm giây bắt đầu"
                                 className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] text-purple-200 hover:bg-white/15"
@@ -1023,17 +1079,25 @@ export function PreEditedTextStudio({
                                 ariaLabel={`Giây kết thúc cảnh ${idx + 1}`}
                                 placeholder="vd: 3.5"
                                 value={seg.endSec}
-                                onCommit={(nextEnd) =>
-                                  updateSegment(seg.id, { endSec: nextEnd })
-                                }
+                                onCommit={(nextEnd) => {
+                                  updateSegment(seg.id, { endSec: nextEnd });
+                                  setPreviewSelectedSegId(seg.id);
+                                  if (nextEnd !== null) {
+                                    const targetT =
+                                      seg.startSec !== null && nextEnd > seg.startSec
+                                        ? Math.max(seg.startSec + 0.05, nextEnd - 0.15)
+                                        : nextEnd;
+                                    seekPreviewTo(targetT);
+                                  }
+                                }}
                               />
                               <button
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  updateSegment(seg.id, {
-                                    endSec: round2(currentTimeSec),
-                                  });
+                                  const t = round2(currentTimeSec);
+                                  updateSegment(seg.id, { endSec: t });
+                                  setPreviewSelectedSegId(seg.id);
                                 }}
                                 title="Lấy mốc giây đang phát làm giây kết thúc"
                                 className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] text-purple-200 hover:bg-white/15"
@@ -1187,6 +1251,7 @@ export function PreEditedTextStudio({
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-400/35 bg-emerald-500/15 p-3">
                 <div className="flex items-center gap-3">
                   <video
+                    key={outputUrl}
                     src={outputUrl}
                     controls
                     playsInline
