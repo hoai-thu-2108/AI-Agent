@@ -322,11 +322,36 @@ export function computeSafeTextLayout(params: {
   };
 }
 
+export type OverlayFontFamilyId =
+  | "auto"
+  | "be_vietnam"
+  | "serif_editorial"
+  | "modern_bold"
+  | "clean_rounded";
+
 function applyOverlayFont(
   ctx: CanvasRenderingContext2D,
   preset: AutoEditTextPreset,
-  fontSize: number
+  fontSize: number,
+  fontFamily?: OverlayFontFamilyId | null
 ): void {
+  if (fontFamily && fontFamily !== "auto") {
+    switch (fontFamily) {
+      case "serif_editorial":
+        ctx.font = `italic 600 ${Math.round(fontSize * 1.06)}px Georgia, "Times New Roman", serif`;
+        return;
+      case "modern_bold":
+        ctx.font = `800 ${Math.round(fontSize * 1.04)}px "Be Vietnam Pro", system-ui, -apple-system, sans-serif`;
+        return;
+      case "clean_rounded":
+        ctx.font = `700 ${fontSize}px ui-rounded, "Segoe UI", system-ui, -apple-system, sans-serif`;
+        return;
+      case "be_vietnam":
+      default:
+        ctx.font = `700 ${fontSize}px "Be Vietnam Pro", system-ui, -apple-system, sans-serif`;
+        return;
+    }
+  }
   if (preset === "fashion_serif") {
     ctx.font = `italic 600 ${Math.round(fontSize * 1.06)}px Georgia, "Times New Roman", serif`;
   } else if (preset === "bold_pop") {
@@ -585,6 +610,7 @@ export async function renderVietnameseOverlayPng(params: {
   width: number;
   height: number;
   preset: AutoEditTextPreset;
+  fontFamily?: OverlayFontFamilyId | null;
   position: AutoEditTextPosition;
   compactCaption?: boolean;
   highlight?: TextKeywordHighlightConfig | null;
@@ -634,7 +660,7 @@ export async function renderVietnameseOverlayPng(params: {
     maxTextWidth = Math.max(60, safeUsableW - pillPadX);
   }
 
-  applyOverlayFont(ctx, params.preset, fontSize);
+  applyOverlayFont(ctx, params.preset, fontSize, params.fontFamily);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
 
@@ -673,7 +699,7 @@ export async function renderVietnameseOverlayPng(params: {
 
     if (targetFontSize !== fontSize) {
       fontSize = targetFontSize;
-      applyOverlayFont(ctx, params.preset, fontSize);
+      applyOverlayFont(ctx, params.preset, fontSize, params.fontFamily);
       const pillPadX = Math.round(Math.round(fontSize * 0.65) * 2.1);
       maxTextWidth = Math.max(60, safeUsableW - pillPadX);
       wrappedLines = wrapOverlayLines(ctx, params.text, maxTextWidth, params.highlight);

@@ -7864,6 +7864,7 @@ export function StudioClient({ productId }: { productId: number }) {
                   productName={product.name}
                   briefFormat={activeBrief.format}
                   briefScenario={activeBrief.scenario}
+                  briefScenes={activeBrief.scenes}
                   existingSceneTitles={activeBrief.scenes.map((s) => s.title)}
                   savedFinalMp4Url={activeAsset?.finalMp4Url}
                   onFinalSaved={(url) => {

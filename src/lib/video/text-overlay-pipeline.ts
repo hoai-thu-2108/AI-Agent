@@ -1,6 +1,7 @@
 import {
   renderStaticBadgeLayerPng,
   renderVietnameseOverlayPng,
+  type OverlayFontFamilyId,
 } from "./canvas-overlays";
 import {
   BRAND_LOGO_URL,
@@ -32,6 +33,7 @@ export interface PreEditedTextRenderParams {
   videoFile: File | Blob;
   segments: PreEditedTextSegmentInput[];
   textPreset: AutoEditTextPreset;
+  fontFamily?: OverlayFontFamilyId;
   resolution: "720p" | "1080p";
   enableWatermark: boolean;
   watermarkText: string;
@@ -39,6 +41,8 @@ export interface PreEditedTextRenderParams {
   enableLookBadge: boolean;
   safeAreaEnabled?: boolean;
   enableKeywordHighlight?: boolean;
+  highlightColor?: string;
+  highlightKeywords?: string[];
   onProgress?: (progress: RenderStageProgress) => void;
 }
 
@@ -193,12 +197,17 @@ export function startPreEditedTextOverlayJob(
               width: targetW,
               height: targetH,
               preset: params.textPreset,
+              fontFamily: params.fontFamily ?? "auto",
               position: seg.position,
               compactCaption: false,
               safeArea: { enabled: safeAreaEnabled },
               hasWatermark: params.enableWatermark,
               highlight: enableKeywordHighlight
-                ? { enabled: true, keywords: [], color: "#fde047" }
+                ? {
+                    enabled: true,
+                    keywords: params.highlightKeywords ?? [],
+                    color: params.highlightColor || "#fde047",
+                  }
                 : null,
             });
             layers.push(textPng);
