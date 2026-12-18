@@ -22,6 +22,64 @@ import {
   type ActingMode,
 } from "@/types/agent";
 
+const EXPLICIT_NO_FOOTWEAR_RE =
+  /\b(no\s+shoes?|without\s+shoes?|barefoot|shoes?\s+not\s+visible|no\s+footwear|không\s+(?:có\s+)?giày|chân\s+trần)\b/i;
+
+const HAS_EXPLICIT_FOOTWEAR_RE =
+  /\b(shoes?|heels?|kitten\s*heels?|block\s*heels?|stilettos?|mary\s*janes?|slingbacks?|loafers?|sneakers?|trainers?|boots?|sandals?|mules?|ballet\s*flats?|flats?|clogs?|oxfords?|espadrilles?|platforms?|pumps?|wedges?|slippers?|footwear|giày|cao\s*gót|búp\s*bê|bốt|dép|sandal|sneaker|loafer)\b/i;
+
+/**
+ * Deterministic 0-token footwear fallback when a Lookbook outfit photo (Ref 4)
+ * is cropped above the ankles or omits shoes — prevents AI image generators from
+ * defaulting to barefoot while matching the outfit vibe with 4–7cm heels (or
+ * clean sneakers / indoor loungewear socks where appropriate).
+ */
+export function resolveSmartFootwearFallbackDirective(params: {
+  outfitText: string;
+  isOutdoorCustom?: boolean;
+  isMediumUpperBody?: boolean;
+  isIntro?: boolean;
+}): string | null {
+  if (params.isMediumUpperBody || params.isIntro) return null;
+  const text = (params.outfitText || "").trim();
+  const hasExplicitShoe =
+    HAS_EXPLICIT_FOOTWEAR_RE.test(text) && !EXPLICIT_NO_FOOTWEAR_RE.test(text);
+  if (hasExplicitShoe) return null;
+
+  if (
+    !params.isOutdoorCustom &&
+    /\b(pajamas?|pijama|loungewear|sleepwear|homewear|đồ\s*ngủ|mặc\s*nhà)\b/i.test(text)
+  ) {
+    return "FOOTWEAR FALLBACK (Reference 4 shows no shoes — STRICTLY NEVER barefoot): Pair naturally with clean soft cream knit ankle socks or minimalist neutral indoor house slippers suitable for an apartment room.";
+  }
+
+  if (
+    /\b(jeans?|denim|cargo|hoodie|sweatshirt|t-?shirt|tee|tennis\s*skirt|sporty|athleisure|streetwear|quần\s*bò|quần\s*short|năng\s*động|thể\s*thao)\b/i.test(
+      text
+    )
+  ) {
+    return "FOOTWEAR FALLBACK (Reference 4 shows no shoes — STRICTLY NEVER barefoot): Pair naturally with clean minimalist off-white low-top leather sneakers with thin low-profile ankle socks (everyday Korean casual proportion, zero bulky soles) harmoniously matching the outfit palette.";
+  }
+
+  if (
+    /\b(blazer|trousers?|slacks|suit|vest|office|tailored|wide[- ]leg\s*pants?|button[- ]down|sơ\s*mi|quần\s*âu|quần\s*tây|công\s*sở)\b/i.test(
+      text
+    )
+  ) {
+    return "FOOTWEAR FALLBACK (Reference 4 shows no shoes — STRICTLY NEVER barefoot): Pair naturally with clean minimalist neutral-beige or black matte leather pointed slingback heels or sleek block-heel Mary Janes (4–7cm heel, refined everyday proportions) matching the outfit tone.";
+  }
+
+  if (
+    /\b(dress|floral|ruffle|lace|princess|coquette|babydoll|corset|tulle|chiffon|váy|đầm|tiểu\s*thư|bèo|ren|hoa\s*nhí)\b/i.test(
+      text
+    )
+  ) {
+    return "FOOTWEAR FALLBACK (Reference 4 shows no shoes — STRICTLY NEVER barefoot): Pair naturally with understated cream-beige or soft white pointed slingback heels or delicate heeled Mary Janes (4–7cm heel, clean matte finish, slender silhouette) harmoniously matching the outfit palette.";
+  }
+
+  return "FOOTWEAR FALLBACK (Reference 4 shows no shoes — STRICTLY NEVER barefoot): Pair naturally with understated Korean-minimalist cream or black heeled Mary Janes or pointed slingback heels (4–7cm heel, clean matte finish, slender silhouette) harmoniously matching the outfit's color palette.";
+}
+
 /**
  * Strip collage grid position tags like "[ROW1-COL1 outfit] " or "[SET 1 outfit] "
  * once the outfit is already isolated as a single cropped reference image.
@@ -267,6 +325,12 @@ export function buildLookbookFlowImagePrompt(
     !isIntro &&
     (scene.framingEnum === "medium_upper_body" ||
       scene.trendPresetId === "closeup_hand_heart_dance");
+  const footwearFallbackLine = resolveSmartFootwearFallbackDirective({
+    outfitText: `${assignedItem?.name || ""} ${cleanVisualLock}`,
+    isOutdoorCustom,
+    isMediumUpperBody,
+    isIntro,
+  });
   const qaFixLines = buildConciseQaFixDirectives(qaReport);
 
   return [
@@ -290,7 +354,7 @@ export function buildLookbookFlowImagePrompt(
     ``,
     isIntro
       ? `=== INTRO SCENE DIRECTION (ZERO FLOATING HANGERS) ===\n${introBlock}`
-      : `=== SINGLE-LOOK OUTFIT & ACCESSORIES LOCK (100% ISOLATED — ZERO BLEED FROM OTHER LOOKS) ===\n- Dress KOC Xu ONLY in Reference 4 ("${assignedItem?.name || scene.title}"):\n- Visual Lock: ${cleanVisualLock}\n- STRICT DETAIL PRESERVATION: Reproduce EVERY exact dress/garment structure (neckline, straps/sleeves, bodice/corset/3D floral appliqués, ruffle tier count, lace texture, hemline length), exact sock ruffles/bows, exact shoe silhouette/hardware, bag, AND all visible hair accessories (clips/bows/floral pins/headbands) and jewelry (rings/necklaces/earrings/bracelets) shown in Reference 4.`,
+      : `=== SINGLE-LOOK OUTFIT & ACCESSORIES LOCK (100% ISOLATED — ZERO BLEED FROM OTHER LOOKS) ===\n- Dress KOC Xu ONLY in Reference 4 ("${assignedItem?.name || scene.title}"):\n- Visual Lock: ${cleanVisualLock}\n- STRICT DETAIL PRESERVATION: Reproduce EVERY exact dress/garment structure (neckline, straps/sleeves, bodice/corset/3D floral appliqués, ruffle tier count, lace texture, hemline length), exact sock ruffles/bows, exact shoe silhouette/hardware, bag, AND all visible hair accessories (clips/bows/floral pins/headbands) and jewelry (rings/necklaces/earrings/bracelets) shown in Reference 4.${footwearFallbackLine ? `\n- ${footwearFallbackLine}` : ""}`,
     qaFixLines.length > 0
       ? `\n=== PRIORITY QA CORRECTIONS (MUST FIX EVERY ITEM BELOW FROM ORIGINAL 4 REFS) ===\n${qaFixLines.join("\n")}`
       : null,

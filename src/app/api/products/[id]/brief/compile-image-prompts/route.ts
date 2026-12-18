@@ -18,6 +18,7 @@ import {
   isLookbookCampaign,
 } from "@/lib/lookbook-blueprints";
 import {
+  resolveSmartFootwearFallbackDirective,
   softenGlassSkinDirective,
   stripWardrobePositionTag,
 } from "@/lib/lookbook-prompt";
@@ -352,6 +353,18 @@ export async function POST(
             sc.speakingMode === "veo_lip_sync"
               ? "MANDATORY FRAMING: Vertical 9:16 eye-level medium close-up (chest-up framing) so her face is crisp for Vietnamese lip-sync."
               : "";
+          const isMediumUpper =
+            sc.speakingMode === "veo_lip_sync" ||
+            (sc.trendPresetId
+              ? TIKTOK_TREND_PRESET_MAP[sc.trendPresetId]?.framing ===
+                "medium_upper_body"
+              : false);
+          const footwearFallback = resolveSmartFootwearFallbackDirective({
+            outfitText: `${sc.title || ""} ${t.outfitLock}`,
+            isOutdoorCustom: isOutdoor,
+            isMediumUpperBody: isMediumUpper,
+            isIntro: sc.sceneRole === "intro_bundle",
+          });
           return [
             `--- SCENE SC-0${sc.sceneNumber}: "${sc.title}" ---`,
             `Role: ${sc.sceneRole || sc.purpose || "scene"} | Shot: ${sc.shotType} | Camera: ${sc.cameraMovement}`,
@@ -364,6 +377,7 @@ export async function POST(
             `Hair: ${t.hairDirective}`,
             `Nails: ${t.nailDirective}`,
             `EXACT OUTFIT / PRODUCT LOCK (COPY EVERY COLOR, PATTERN & ACCESSORY VERBATIM — ZERO DRIFT):\n${t.outfitLock}`,
+            footwearFallback,
             trendDir,
             lipSyncLock,
           ]
@@ -388,7 +402,7 @@ ${bp ? `- Lookbook Blueprint: ${bp.blueprintVersion} (${bp.expectedFraming} · $
 1. Every \`imagePrompt\` MUST produce a crisp, authentic vertical 9:16 iPhone/editorial fashion photo (realistic skin micro-texture, natural fabric folds, ZERO AI plastic glow, ZERO text/watermarks, ZERO extra unlisted props).
 2. Pose diversity & Start-Frame Physics: Place KOC Xu in a natural, candid, motion-ready pose (NOT a stiff ID-photo mannequin stare) that physically prepares for the scene's opening action (e.g. contrapposto stance, bag on exact consistent shoulder, unobstructed hands when needed for dance).
 3. Include EVERY garment, shoe, bag, and accessory from that scene's EXACT OUTFIT / PRODUCT LOCK verbatim with zero color or item drift (and zero bleed from other looks).
-4. Strictly follow any [TREND DANCE START-FRAME LOCK] or chest-up lip-sync framing directive attached to a scene.
+4. Strictly follow any [TREND DANCE START-FRAME LOCK], [FOOTWEAR FALLBACK], or chest-up lip-sync framing directive attached to a scene. NEVER write "barefoot" or show bare feet in full-body fashion shots; when an outfit lock omits shoes, always pair the outfit with tasteful 4–7cm heeled slingbacks/Mary Janes (or clean white sneakers for casual/denim sets).
 5. Return EXACTLY the ${targets.length} sceneNumber(s) listed below.
 
 === TARGET SCENES ===
