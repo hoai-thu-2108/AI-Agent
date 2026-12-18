@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { desc } from "drizzle-orm";
 import { getDb } from "@/db";
 import { kocWardrobe, products, videoBriefs } from "@/db/schema";
-import { analyzeStylingItemWithVision } from "@/lib/ai/product-analyst";
 import { sortWardrobeItemsByRecency } from "@/lib/utils";
 import {
   detectMarketplacePlatform,
@@ -137,29 +136,9 @@ export async function POST(request: Request) {
 
     const slot = sanitizeSlot(body.slot);
     const platform = detectMarketplacePlatform(body.affiliateUrl);
-    let englishVisualLock = body.englishVisualLock?.trim() || "";
-
-    if (!englishVisualLock || body.autoAnalyzeVision) {
-      try {
-        const analyzed = await analyzeStylingItemWithVision({
-          item: {
-            id: `wardrobe-${Date.now()}`,
-            slot,
-            name,
-            englishVisualLock: englishVisualLock || name,
-            searchKeyword: name,
-            platform,
-            affiliateUrl: body.affiliateUrl?.trim() || null,
-            imageUrl: body.imageUrl?.trim() || null,
-            priceNote: body.priceNote?.trim() || null,
-          },
-          mainProductName: "Xu KOC fixed wardrobe item",
-        });
-        englishVisualLock = analyzed.item.englishVisualLock || englishVisualLock || name;
-      } catch {
-        englishVisualLock = englishVisualLock || name;
-      }
-    }
+    // Instant 0-token save: deep Vision analysis & collage splitting are triggered
+    // explicitly via POST /api/wardrobe/analyze-sets ("AI tách / khóa set").
+    const englishVisualLock = body.englishVisualLock?.trim() || name;
 
     const colorTags = Array.isArray(body.colorTags)
       ? body.colorTags.map((t) => t.trim()).filter(Boolean).slice(0, 8)

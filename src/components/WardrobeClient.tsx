@@ -150,7 +150,6 @@ export function WardrobeClient() {
           priceNote: priceNote.trim() || null,
           imageUrl,
           englishVisualLock: englishVisualLock.trim(),
-          autoAnalyzeVision: !englishVisualLock.trim(),
         }),
       });
       const data = (await res.json()) as {
@@ -365,13 +364,13 @@ export function WardrobeClient() {
           </div>
           <div className="md:col-span-6">
             <label className="mb-1 block text-xs font-semibold text-zinc-600">
-              English Visual Lock (để trống = AI tự phân tích 1 lần duy nhất)
+              English Visual Lock (tùy chọn · 0 token khi lưu)
             </label>
             <input
               type="text"
               value={englishVisualLock}
               onChange={(e) => setEnglishVisualLock(e.target.value)}
-              placeholder="Để trống để AI tự viết mô tả khóa hình ảnh tiếng Anh từ ảnh mẫu..."
+              placeholder="Để trống để lưu nhanh, sau đó bấm «AI tách / khóa set» nếu muốn AI phân tích sâu..."
               className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs"
             />
           </div>
