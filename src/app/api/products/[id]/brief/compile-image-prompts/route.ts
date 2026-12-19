@@ -394,7 +394,7 @@ Your ONLY job is to compile rich, photorealistic, motion-ready English \`imagePr
 - Locked Background / Environment: ${
         isOutdoor
           ? `Outdoor / custom setting "${resolvedBgLabel}" with natural daylight.`
-          : `Locked modern Vietnamese apartment "${resolvedBgLabel}" (dark walnut wood plank flooring, dark walnut baseboards, warm off-white walls, soft diffused natural daylight, floor lamp on the left switched OFF).`
+          : `Locked modern Vietnamese apartment "${resolvedBgLabel}" (dark walnut wood plank flooring, dark walnut baseboards, warm off-white walls, soft diffused natural daylight, all visible interior lamps such as the curved wooden floor lamp or scalloped ceiling lamp switched OFF).`
       }
 ${bp ? `- Lookbook Blueprint: ${bp.blueprintVersion} (${bp.expectedFraming} · ${bp.expectedCameraAxis}).` : ""}
 

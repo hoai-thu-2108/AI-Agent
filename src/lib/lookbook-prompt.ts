@@ -425,7 +425,7 @@ function stripUntouchedRef40SystemSegments(text: string): string {
   // Strip ONLY untouched system 4-beat ref-40 timeline sentences (4s / 6s / 8s, legacy & V3)
   // so any beat whose wording was hand-edited by the user is 100% preserved.
   body = body.replace(
-    /\b0\.0-(?:1\.2|1\.5|2\.0)s:\s*At everyday walking speed,\s*she steps (?:into frame from the left side along the pathway toward center frame|out from the open left doorway into center hallway)[^.\n]*\.\s*/gi,
+    /\b0\.0-(?:1\.2|1\.5|2\.0)s:\s*At everyday walking speed,\s*she steps (?:into frame from the (?:left|right) side along the pathway toward center frame|out from the open (?:left|right)(?: hallway)? doorway into center (?:hallway|room))[^.\n]*\.\s*/gi,
     ""
   );
   body = body.replace(
@@ -433,7 +433,7 @@ function stripUntouchedRef40SystemSegments(text: string): string {
     ""
   );
   body = body.replace(
-    /\b(?:2\.6-3\.6|3\.5-5\.5|4\.8-7\.2)s:\s*She pivots (?:smoothly )?to her left[^.\n]*revealing the back drape and natural fabric movement as she walks (?:out toward the left side of the frame|back toward the left doorway)\.\s*/gi,
+    /\b(?:2\.6-3\.6|3\.5-5\.5|4\.8-7\.2)s:\s*She pivots (?:smoothly )?to her (?:left|right)[^.\n]*revealing the back drape and natural fabric movement as she walks (?:out toward the (?:left|right) side of the frame|back toward the (?:left|right)(?: hallway)? doorway)\.\s*/gi,
     ""
   );
   body = body.replace(
@@ -633,15 +633,15 @@ export function buildRef40IngredientsVeoPrompt(
   }
 
   const roomLine = params.roomLabel?.trim()
-    ? `in a bright minimalist apartment hallway (${params.roomLabel.trim()}) with warm off-white walls, dark walnut wood flooring, and an open doorway on the left`
-    : "in a bright minimalist apartment hallway with warm off-white walls, dark walnut wood flooring, and an open doorway on the left";
+    ? `in a bright minimalist apartment living room (${params.roomLabel.trim()}) with warm off-white walls, dark walnut wood flooring, and an open hallway doorway on the right`
+    : "in a bright minimalist apartment living room with warm off-white walls, dark walnut wood flooring, and an open hallway doorway on the right";
 
   const core = [
     `Vertical 9:16 real-time 1.0x (${clipSec}s) fashion lookbook shot on a locked eye-level static tripod ${roomLine} (zero handheld shake, zero outdoor wind), soft natural morning daylight, true-to-life 35mm perspective.`,
     subjectLine,
-    `${t.p1}: At everyday walking speed, she steps out from the open left doorway into center hallway, ${entryGaze}.`,
+    `${t.p1}: At everyday walking speed, she steps out from the open right hallway doorway into center room, ${entryGaze}.`,
     `${t.p2}: She pauses in center frame to reveal the outfit silhouette, ${weightClause}, ${safeCenterAction} while showing ${expressionClause}, ${modePacingHint}.`,
-    `${t.p3}: She pivots smoothly to her left (${exitLead}), revealing the back drape and natural fabric movement as she walks back toward the left doorway.`,
+    `${t.p3}: She pivots smoothly to her right (${exitLead}), revealing the back drape and natural fabric movement as she walks back toward the right hallway doorway.`,
     `${t.p4}: Natural exit momentum passing calmly back into the doorway (zero new pose).`,
     `Quiet natural room tone and soft footsteps only, 0% speech, zero talking, zero music.`,
   ].join(" ");

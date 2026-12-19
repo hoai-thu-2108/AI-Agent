@@ -312,7 +312,7 @@ function buildRef40FirstFrameTimeline(params: {
     : "garment drape, fit, and footwear";
   const exitTarget = params.isOutdoorCustom
     ? "walk calmly out toward the left side of the frame"
-    : "walk calmly toward the left doorway exit";
+    : "walk calmly toward the right hallway doorway exit";
   const openingCue =
     plan?.initialExpression?.trim() ||
     params.scene.expressionAndGaze?.trim() ||

@@ -343,7 +343,7 @@ CAREFULLY INSPECT THE ATTACHED REAL STEP-3 PHOTO FIRST before writing a single w
 Observe directly from the attached photo:
 1. Exact starting pose at 0.0s: leg stance (crossed, contrapposto, straight), exact arm & hand placement (folded, gripping bag strap, touching hair, near chin, relaxed), and head/gaze direction.
 2. Exact accessories & bag physics: where every bag/strap sits (e.g., left shoulder hobo strap, diagonal crossbody from left shoulder to right hip, or no bag), gloves, scarf, earmuffs, hair clip, boots/shoes.
-3. Exact room architecture & lighting state: notice whether lamps (such as the floor lamp on the left) are switched OFF or ON, and lock lighting 100% constant.
+3. Exact room architecture & lighting state: notice whether any visible room lamps (such as the curved wooden floor lamp or ceiling lamp) are switched OFF or ON, and lock lighting 100% constant.
 
 Now author ONE cohesive, production-grade English \`veoVideoPrompt\` (220–320 words) organized naturally into 4 layers (NO markdown headings, NO bullet clutter — clean natural cinematic paragraphs that Veo 3 executes with 9.8/10 fidelity):
 
@@ -354,7 +354,7 @@ ${choreographySection}
 4. **Strict Continuity & Technical Locks:**
    - Camera: ${cameraRule}
    - Outfit & Identity Lock: Preserve 100% identical facial identity (KOC ${koc.name}), exact hemline/skirt length, exact garments & accessories observed in the photo (${outfitLockText.slice(0, 500)}), and 5 crisp natural fingers on both hands.
-   - Lighting Lock: Keep room lighting 100% constant and preserve the exact lamp state observed in the photo (if the floor lamp on the left is OFF, explicitly state "keep the floor lamp on the left switched OFF throughout").
+   - Lighting Lock: Keep room lighting 100% constant and preserve the exact lamp state observed in the photo (if visible room lamps are OFF, explicitly state "keep all visible room lamps switched OFF throughout").
    - Audio Lock: ${audioRule}
 
 RETURN STRICT VALID JSON ONLY (NO markdown fences, NO extra text):

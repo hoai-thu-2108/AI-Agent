@@ -148,9 +148,9 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
         beatType: "doorway_enter",
         startSec: 0.0,
         endSec: 1.5,
-        labelVi: "Bước mượt từ khung cửa mở bên trái ra trung tâm hành lang",
+        labelVi: "Bước mượt từ lối hành lang bên phải ra trung tâm phòng",
         enDirective:
-          "0.0-1.5s: She steps smoothly out from the open left doorway into center hallway with an effortless natural stride, eyes glancing briefly toward her step before lifting warmly to camera.",
+          "0.0-1.5s: She steps smoothly out from the open right hallway doorway into center room with an effortless natural stride, eyes glancing briefly toward her step before lifting warmly to camera.",
       },
       {
         beatType: "center_pause_3_4",
@@ -164,9 +164,9 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
         beatType: "doorway_exit",
         startSec: 3.5,
         endSec: 5.5,
-        labelVi: "Xoay mượt sang trái khoe dáng lưng & bước khuất lại vào cửa trái",
+        labelVi: "Xoay mượt sang phải khoe dáng lưng & bước khuất lại vào hành lang phải",
         enDirective:
-          "3.5-5.5s: She pivots smoothly to her left, revealing the back drape and natural fabric movement as she walks calmly back through the left doorway.",
+          "3.5-5.5s: She pivots smoothly to her right, revealing the back drape and natural fabric movement as she walks calmly back through the right hallway doorway.",
       },
     ],
     minLooks: 2,
@@ -176,12 +176,12 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
     preferredBpmRange: [95, 118],
     preferredMoodKeywords: ["r&b", "chill", "editorial", "ootd", "nhẹ", "douyin"],
     templateCloneDirective: `BLUEPRINT ref-40@v1 — "DOORWAY WALK-IN / WALK-OUT EDITORIAL" (@heynew_girl4 · Google Flow Ingredients to Video · 6s):
-- Mode: Google Flow "Ingredients to Video" using Ingredient 1 (Look full-body front photo) and Ingredient 2 (KOC Face Lock photo), plus optional empty hallway background with open doorway on the left.
-- Framing & Perspective: Vertical 9:16 locked eye-level static tripod in a bright minimalist apartment hallway with warm off-white walls, dark walnut wood floor, and open left doorway; true-to-life 35mm perspective, tall slender 167cm/48kg proportions with long natural legs.
+- Mode: Google Flow "Ingredients to Video" using Ingredient 1 (Look full-body front photo) and Ingredient 2 (KOC Face Lock photo), plus optional empty room background with open hallway doorway on the right.
+- Framing & Perspective: Vertical 9:16 locked eye-level static tripod in a bright minimalist apartment living room with warm off-white walls, dark walnut wood floor, and open right hallway doorway; true-to-life 35mm perspective, tall slender 167cm/48kg proportions with long natural legs.
 - Required 3-beat choreography (6s clip, ~130-145 words clean cinematic prose):
-  1) 0.0-1.5s [doorway_enter]: Steps smoothly out from the open left doorway into center hallway with an effortless natural stride.
+  1) 0.0-1.5s [doorway_enter]: Steps smoothly out from the open right hallway doorway into center room with an effortless natural stride.
   2) 1.5-3.5s [center_pause_3_4]: Pauses facing forward in center frame to showcase the outfit silhouette, shifting weight onto one hip, fingers lightly touching bag strap or hem, relaxed closed-lip smile.
-  3) 3.5-5.5s [doorway_exit]: Pivots smoothly left revealing back drape and walks calmly back through the left doorway.`,
+  3) 3.5-5.5s [doorway_exit]: Pivots smoothly right revealing back drape and walks calmly back through the right hallway doorway.`,
     postProdSummaryVi:
       "Hard cut khớp nhịp cửa, nhãn Look 1..N mép trái tinh tế, Warm Editorial + Vignette nhẹ, Loudness -14 LUFS",
   },
