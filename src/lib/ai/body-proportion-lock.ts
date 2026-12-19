@@ -34,10 +34,10 @@ export function buildKocBodyProportionLockDirective(
 
   return (
     `EXACT KOC BODY PROPORTION LOCK (${heightCm}cm / ${weightKg}kg — TALL SLENDER MODEL SILHOUETTE, ~7.5–7.8 HEAD-HEIGHTS TALL, ANCHORED TO REFERENCE 2 FULL-BODY PHOTO): ` +
-    `Match Xu's exact tall, lean, long-legged physique from Reference 2 (KOC Full-Body photo) across EVERY environment and pose: ` +
-    `keep her head SMALL and refined (~1/7.5 to 1/8 of her total standing height — STRICTLY NEVER enlarge her head to match Reference 1's close-up portrait crop, ZERO bobblehead / big-head / 1m50 compressed proportions), ` +
-    `narrow shoulders, slim elongated waist, slender arms, and LONG LEAN THIGHS & CALVES (legs visibly >52% of total standing height, accurate knee and ankle placement). ` +
-    `Interpret hair volume, hats, bags, and ruffled/layered outfits strictly as outer layers over this exact tall slender 167cm frame — NEVER thicken, shorten, or compress her torso or legs.`
+    `Match Xu's exact tall, lean, long-legged physique from Reference 2 (KOC Full-Body photo) across every environment and pose: ` +
+    `keep her head small, delicate, and naturally proportioned (~1/7.5 to 1/8 of her total standing height, matching Reference 2's full-body head-to-shoulder ratio rather than Reference 1's close-up portrait scale), ` +
+    `narrow shoulders, slim elongated waist, slender arms, and long lean thighs & calves (legs visibly >52% of total standing height, accurate knee and ankle placement). ` +
+    `Render hair volume, hats, bags, and ruffled/layered outfits strictly as outer layers over this exact tall slender ${heightCm}cm frame.`
   );
 }
 
@@ -83,7 +83,7 @@ export function buildCameraFramingDirective(params: {
   if (params.isOutdoorCustom) {
     const angleNote = params.isDynamicOutdoorAngle
       ? `Compose "${params.shotType || "Full-body"}"${params.cameraMovement ? ` (${params.cameraMovement})` : ""} within the SAME outdoor location ("${bg}"). `
-      : `Shoot at a natural chest/waist-to-eye-level 35mm–50mm perspective in "${bg}" (NEVER high-angle top-down camera that enlarges head and shortens legs). `;
+      : `Shoot at a natural waist-to-chest height with a level 45mm–50mm portrait perspective in "${bg}". `;
     return (
       `OUTDOOR FULL-BODY COMPOSITION & FRAME SCALE (65–68% HEAD-TO-SHOE-SOLE — DECOUPLED FROM BODY LOCK): ` +
       `${angleNote}` +
@@ -93,9 +93,11 @@ export function buildCameraFramingDirective(params: {
   }
 
   return (
-    `INDOOR / CAFE CAMERA HEIGHT & LENS LOCK (CRITICAL FOR TRUE 1m67 PROPORTIONS — ZERO HIGH-ANGLE BOBBLEHEAD): ` +
-    `Position the tripod/camera at WAIST-TO-CHEST HEIGHT (~115–125cm off the floor) with a level 45mm–50mm portrait perspective (STRICTLY FORBID high-angle downward camera tilt or wide-angle 24mm lens distortion, which enlarges the head and shrinks the legs into 1m50 proportions). ` +
-    `Frame "${params.shotType || "Full-body"}" cleanly from head to uncropped shoes with moderate headroom (NOT excessive empty ceiling above her head), keeping her tall slender ${heightCm}cm/${weightKg}kg ~7.5-head-tall silhouette and long lean legs from Reference 2 100% intact.`
+    `INDOOR / CAFE CAMERA HEIGHT, DISTANCE & FULL-BODY SCALE LOCK (68–72% FRAME HEIGHT — TRUE ${heightCm}cm PROPORTIONS): ` +
+    `Shoot from a natural full-body tripod distance (~3.2–3.5 meters away) with the camera positioned at WAIST-TO-HIP HEIGHT (~105–115cm off the floor) using a completely level 50mm portrait perspective in "${bg}". ` +
+    `Frame "${params.shotType || "Full-body"}" so Xu's entire figure from top of head to bottom of shoe soles occupies ~68–72% of the vertical 9:16 frame height, ` +
+    `leaving generous natural headroom (~20–23% of frame height above her head so she sits naturally in true room scale) and clean floor margin (~6–8%) below her uncropped shoes, with comfortable open space on both sides, ` +
+    `keeping her tall slender ${heightCm}cm/${weightKg}kg ~7.5-head-tall silhouette and long lean legs from Reference 2 100% intact.`
   );
 }
 
@@ -113,7 +115,7 @@ export function extractSingleMomentExpressionForStill(
 
   const singleMoment = cleaned
     .split(
-      /\s*(?:\btransitioning\s+(?:in)?to\b|\bshifting\s+(?:in)?to\b|\bturning\s+(?:in)?to\b|\bmoving\s+(?:in)?to\b|,?\s*\bthen\b|\bbefore\s+snapping\s+into\b|\bbefore\s+shifting\s+into\b|\bwhile\s+transitioning\b)/i
+      /\s*(?:\btransitioning\s+(?:in)?to\b|\bshifting\s+(?:in)?to\b|\bturning\s+(?:in)?to\b|\bmoving\s+(?:in)?to\b|\bfollowed\s+by\b|,?\s*\bthen\b|\bbefore\s+snapping\s+into\b|\bbefore\s+shifting\s+into\b|\bwhile\s+transitioning\b)/i
     )[0]
     .replace(/[,;:\-–—]+$/g, "")
     .trim();
