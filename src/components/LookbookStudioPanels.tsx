@@ -279,6 +279,7 @@ export function LookbookStep2ConfigPanel({
   onSaveHairMakeup,
 }: LookbookStep2ConfigPanelProps) {
   const bp = LOOKBOOK_BLUEPRINTS[lookbookConfig.templateId];
+  const hasGeneratedScenes = scenes.length > 0;
   const fidelity = scoreLookbookStoryboard(lookbookConfig, { scenes, audioBeatMap, bgmTrackUrl });
   const regenerateGuard = checkLookbookRegenerateBlocked(activeAsset ?? null);
 
@@ -327,57 +328,63 @@ export function LookbookStep2ConfigPanel({
           <div
             className={cn(
               "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold",
-              fidelity.status === "PASS"
-                ? "bg-emerald-100 text-emerald-800"
-                : fidelity.status === "UNSCORABLE"
-                  ? "bg-zinc-200 text-zinc-700"
-                  : fidelity.diagnosticTier === "near_miss_95_to_98"
-                    ? "bg-amber-100 text-amber-800"
-                    : "bg-rose-100 text-rose-800"
+              !hasGeneratedScenes
+                ? "bg-fuchsia-100 text-fuchsia-800"
+                : fidelity.status === "PASS"
+                  ? "bg-emerald-100 text-emerald-800"
+                  : fidelity.status === "UNSCORABLE"
+                    ? "bg-zinc-200 text-zinc-700"
+                    : fidelity.diagnosticTier === "near_miss_95_to_98"
+                      ? "bg-amber-100 text-amber-800"
+                      : "bg-rose-100 text-rose-800"
             )}
-            title={fidelity.summaryVi}
+            title={hasGeneratedScenes ? fidelity.summaryVi : "Kiểm tra cấu hình 2.1 rồi bấm Sinh Storyboard cho Bước 2.2"}
           >
             <ShieldCheck className="h-3.5 w-3.5" />
             <span>
-              {fidelity.status === "UNSCORABLE"
-                ? "Storyboard: Chưa đánh giá được"
-                : `Storyboard Fidelity: ${fidelity.rawScore?.toFixed(2)}/100 (${fidelity.status})`}
+              {!hasGeneratedScenes
+                ? "Bước 2.1 · Chờ sinh Storyboard"
+                : fidelity.status === "UNSCORABLE"
+                  ? "Storyboard: Chưa đánh giá được"
+                  : `Storyboard Fidelity: ${fidelity.rawScore?.toFixed(2)}/100 (${fidelity.status})`}
             </span>
           </div>
         </div>
 
-        {/* Fidelity breakdown bar */}
-        <div className="rounded-xl border border-zinc-200 bg-zinc-50/80 p-3 text-[11px]">
-          <div className="font-semibold text-zinc-800">{fidelity.summaryVi}</div>
-          {fidelity.components.length > 0 && (
-            <div className="mt-2 grid gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
-              {fidelity.components.map((c) => (
-                <div
-                  key={c.id}
-                  className="rounded-lg border border-zinc-200 bg-white px-2 py-1"
-                >
-                  <div className="font-bold text-zinc-800">
-                    {c.id}: {c.earnedPoints.toFixed(2)}/{c.maxPoints}
-                  </div>
-                  <div className="truncate text-[10px] text-zinc-500">
-                    {c.labelVi}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-          {fidelity.gates.some((g) => !g.passed) && (
-            <div className="mt-2 space-y-0.5 text-rose-700">
-              {fidelity.gates
-                .filter((g) => !g.passed)
-                .map((g) => (
-                  <div key={g.id}>
-                    • [{g.id}] {g.reasonVi || g.labelVi}
+        {/* Fidelity breakdown bar (only shown after Storyboard has been generated) */}
+        {hasGeneratedScenes && (
+          <div className="rounded-xl border border-zinc-200 bg-zinc-50/80 p-3 text-[11px]">
+            <div className="font-semibold text-zinc-800">{fidelity.summaryVi}</div>
+            {fidelity.components.length > 0 && (
+              <div className="mt-2 grid gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
+                {fidelity.components.map((c) => (
+                  <div
+                    key={c.id}
+                    className="rounded-lg border border-zinc-200 bg-white px-2 py-1"
+                  >
+                    <div className="font-bold text-zinc-800">
+                      {c.id}: {c.earnedPoints.toFixed(2)}/{c.maxPoints}
+                    </div>
+                    <div className="truncate text-[10px] text-zinc-500">
+                      {c.labelVi}
+                    </div>
                   </div>
                 ))}
-            </div>
-          )}
-        </div>
+              </div>
+            )}
+            {fidelity.gates.some((g) => !g.passed) && (
+              <div className="mt-2 space-y-0.5 text-rose-700">
+                {fidelity.gates
+                  .filter((g) => !g.passed)
+                  .map((g) => (
+                    <div key={g.id}>
+                      • [{g.id}] {g.reasonVi || g.labelVi}
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Compact Lookbook controls */}
         <div
@@ -392,6 +399,10 @@ export function LookbookStep2ConfigPanel({
             {regenerateGuard.blocked ? (
               <>
                 <strong>Đã khóa sinh lại Storyboard:</strong> {regenerateGuard.messageVi}
+              </>
+            ) : !hasGeneratedScenes ? (
+              <>
+                Rà soát hoặc chỉnh lại <strong>Template / Hook / Motion Mode / Tóc / Makeup / Móng tay</strong> bên dưới rồi bấm <strong>Sinh Storyboard</strong> để AI tạo kịch bản cho <strong>Bước 2.2</strong>.
               </>
             ) : (
               <>
@@ -416,8 +427,13 @@ export function LookbookStep2ConfigPanel({
                 {regenerateGuard.blocked
                   ? "Đã khóa sinh lại (đang có media)"
                   : regeneratingStoryboard
-                    ? regeneratingStoryboardLabel || "Đang sinh lại Storyboard..."
-                    : "Sinh lại Storyboard theo Template này"}
+                    ? regeneratingStoryboardLabel ||
+                      (hasGeneratedScenes
+                        ? "Đang sinh lại Storyboard..."
+                        : "Đang sinh Storyboard...")
+                    : hasGeneratedScenes
+                      ? "Sinh lại Storyboard theo Template này"
+                      : "Sinh Storyboard cho Bước 2.2 →"}
               </span>
             </button>
           )}
@@ -710,6 +726,31 @@ export function LookbookStep2ConfigPanel({
           </div>
         </div>
         </div>
+
+        {!hasGeneratedScenes && onRegenerateStoryboard && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-fuchsia-100 pt-4">
+            <span className="text-xs text-zinc-500">
+              Đã chốt xong cấu hình Bước 2.1? Bấm để AI tạo Storyboard chi tiết cho Bước 2.2.
+            </span>
+            <button
+              type="button"
+              disabled={regeneratingStoryboard || regenerateGuard.blocked}
+              onClick={() => void onRegenerateStoryboard()}
+              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-fuchsia-600 to-violet-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:brightness-110 disabled:opacity-50"
+            >
+              {regeneratingStoryboard ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Sparkles className="h-4 w-4" />
+              )}
+              <span>
+                {regeneratingStoryboard
+                  ? regeneratingStoryboardLabel || "Đang sinh Storyboard..."
+                  : "Sinh Storyboard cho Bước 2.2 →"}
+              </span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

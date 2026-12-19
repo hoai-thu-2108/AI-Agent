@@ -38,8 +38,11 @@ import {
   type LookbookIntroStyle,
   type LookbookOutdoorCameraMode,
   type LookbookTemplateId,
+  type MotionMode,
   type ProductCategory,
+  type TrendSelectionMode,
 } from "@/types/agent";
+import { TIKTOK_TREND_PRESETS } from "@/lib/ai/skills/tiktok-dance-trends.skill";
 import {
   LOOKBOOK_BLUEPRINTS,
   pickTemplateMatchedBgm,
@@ -132,6 +135,10 @@ export function DashboardClient() {
     useState<LookbookIntroStyle>("arm_bundle");
   const [lookbookActingMode, setLookbookActingMode] =
     useState<ActingMode>("template_clone");
+  const [lookbookMotionMode, setLookbookMotionMode] =
+    useState<MotionMode>("pose_default");
+  const [lookbookTrendSelectionMode, setLookbookTrendSelectionMode] =
+    useState<TrendSelectionMode>("auto_by_accessories");
   const [lookbookNailPresetId, setLookbookNailPresetId] =
     useState<string>("auto_ai");
   const [suggestingLookbookMeta, setSuggestingLookbookMeta] = useState(false);
@@ -690,7 +697,7 @@ export function DashboardClient() {
       return;
     }
     setCreatingLookbook(true);
-    setCreatingLookbookStage("Chặng 1/2: Đang lên Concept & Hook...");
+    setCreatingLookbookStage("Đang tạo chiến dịch Lookbook...");
     setError(null);
     try {
       const pickedBg = (koc?.homeBackgrounds ?? []).find(
@@ -701,7 +708,7 @@ export function DashboardClient() {
       const res = await fetch("/api/products/lookbook", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(62_000),
+        signal: AbortSignal.timeout(30_000),
         body: JSON.stringify({
           wardrobeItemIds: selectedWardrobeIds,
           title: lookbookTitle.trim() || undefined,
@@ -724,7 +731,10 @@ export function DashboardClient() {
           includeIntroBundle: lookbookIncludeIntro,
           introStyle: lookbookIntroStyle,
           actingMode: lookbookActingMode,
+          motionMode: lookbookMotionMode,
+          trendSelectionMode: lookbookTrendSelectionMode,
           nailPresetId: lookbookNailPresetId,
+          deferStoryboard: true,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -736,38 +746,8 @@ export function DashboardClient() {
         throw new Error(data.error || "Tạo Video Lookbook thất bại.");
       }
 
-      // Sub-Agent 3B: Enrich detailed acting & Human Realism V4 motionPlan (batches of <= 4 scenes)
-      if (data.brief?.id) {
-        const sceneNums = (data.brief.scenes ?? []).map((s) => s.sceneNumber);
-        const batches: number[][] = [];
-        for (let i = 0; i < sceneNums.length; i += 4) {
-          batches.push(sceneNums.slice(i, i + 4));
-        }
-        for (let bIdx = 0; bIdx < batches.length; bIdx++) {
-          setCreatingLookbookStage(
-            batches.length > 1
-              ? `Chặng 2/2 (${bIdx + 1}/${batches.length}): Biên đạo chuyển động...`
-              : "Chặng 2/2: Biên đạo chuyển động từng Look..."
-          );
-          try {
-            await fetch("/api/products/lookbook/motion", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              signal: AbortSignal.timeout(62_000),
-              body: JSON.stringify({
-                productId: data.product.id,
-                briefId: data.brief.id,
-                sceneNumbers: batches[bIdx],
-              }),
-            });
-          } catch {
-            // Stage 3A already saved valid fallback motionPlan in DB; proceed cleanly to Studio
-            break;
-          }
-        }
-      }
-
-      router.push(`/studio/${data.product.id}?tab=director&sub=storyboard`);
+      // Chuyển thẳng sang Bước 2.1 để rà soát cấu hình trước khi bấm Sinh Storyboard cho Bước 2.2
+      router.push(`/studio/${data.product.id}?tab=director&sub=concept`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Tạo Video Lookbook thất bại.");
       setCreatingLookbook(false);
@@ -1802,6 +1782,79 @@ export function DashboardClient() {
                     </option>
                   ))}
                 </select>
+              </div>
+            </div>
+
+            {/* Motion Mode (Pose dáng vs Nhảy bắt trend TikTok) */}
+            <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-3">
+              <div className="grid gap-3 md:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-indigo-950">
+                    Chế độ Chuyển động (Motion Mode)
+                  </label>
+                  <select
+                    value={lookbookMotionMode}
+                    onChange={(e) =>
+                      setLookbookMotionMode(e.target.value as MotionMode)
+                    }
+                    className="w-full rounded-xl border border-indigo-300 bg-white px-3 py-2 text-xs font-medium text-zinc-900"
+                  >
+                    <option value="pose_default">
+                      Pose dáng / Tự nhiên (Mặc định · 3.5–4s đa dạng)
+                    </option>
+                    <option value="tiktok_dance">
+                      Nhảy bắt trend TikTok (8s · Chuẩn Veo 3 · 4 tổ hợp)
+                    </option>
+                  </select>
+                </div>
+
+                {lookbookMotionMode === "tiktok_dance" ? (
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-indigo-950">
+                      Bài nhảy Trend
+                    </label>
+                    <select
+                      value={lookbookTrendSelectionMode}
+                      onChange={(e) =>
+                        setLookbookTrendSelectionMode(
+                          e.target.value as TrendSelectionMode
+                        )
+                      }
+                      className="w-full rounded-xl border border-indigo-300 bg-white px-3 py-2 text-xs font-medium text-zinc-900"
+                    >
+                      <option value="auto_by_accessories">
+                        Tự lọc theo phụ kiện từng Look (ưu tiên bài Đã kiểm chứng)
+                      </option>
+                      {TIKTOK_TREND_PRESETS.map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          [{preset.validationBadgeVi}] {preset.labelVi} ({preset.shortTagVi})
+                        </option>
+                      ))}
+                    </select>
+                    {(() => {
+                      const chosen = TIKTOK_TREND_PRESETS.find(
+                        (p) => p.id === lookbookTrendSelectionMode
+                      );
+                      if (!chosen) {
+                        return (
+                          <p className="mt-1 text-[10px] text-indigo-800/80">
+                            Tự lọc hợp outfit (quần dài không chọn nhún váy, túi vai chọn 1 tay) và ưu tiên bài{" "}
+                            <strong>Đã kiểm chứng</strong>.
+                          </p>
+                        );
+                      }
+                      return (
+                        <p className="mt-1 text-[10px] text-indigo-800/80">
+                          <strong>{chosen.validationBadgeVi}:</strong> {chosen.descriptionVi}
+                        </p>
+                      );
+                    })()}
+                  </div>
+                ) : (
+                  <div className="flex items-center text-[11px] text-indigo-900/75">
+                    Chọn <strong>Nhảy bắt trend TikTok</strong> nếu muốn kịch bản &amp; Hành động KOC khớp ngay điệu nhảy trend ngay từ lúc tạo campaign.
+                  </div>
+                )}
               </div>
             </div>
 

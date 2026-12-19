@@ -495,6 +495,39 @@ export function computeDanceBeatTimings(
   };
 }
 
+export function formatTrendActionDescriptionVi(
+  presetId: TikTokTrendPresetId
+): string {
+  const preset = TIKTOK_TREND_PRESET_MAP[presetId];
+  return `Nhảy trend (${preset.labelVi}): ${preset.descriptionVi}`;
+}
+
+export function looksLikeDanceActionVi(text: string | null | undefined): boolean {
+  const normalized = (text || "").trim().toLowerCase();
+  if (!normalized) return false;
+  return /(nhảy|nhún|bắt beat|múa tay|đánh hông|ghép tim|chạm má|chỉ tay đôi|cuộn tay|vẫy cổ tay|vẫy vai|nhịp nhạc|bài #[1-4])/i.test(
+    normalized
+  );
+}
+
+export function buildTrendStoryboardDirective(
+  presetId: TikTokTrendPresetId,
+  audioBeatMap?: AudioBeatMap | null
+): string {
+  const preset = TIKTOK_TREND_PRESET_MAP[presetId];
+  const timing = computeDanceBeatTimings(preset, audioBeatMap);
+  return [
+    `[TIKTOK TREND DANCE OVERRIDE — ${preset.id} · ${preset.labelVi} · ${timing.effectiveBpm} BPM · 8s]`,
+    `CRITICAL: This scene is a TikTok Trend Dance clip (NOT a static editorial standing/turning pose).`,
+    `Write Vietnamese \`actionDescription\` describing Xu performing "${preset.labelVi}" (${preset.descriptionVi}) while wearing this outfit.`,
+    `4 Dance Beats (${timing.syncSummary}):`,
+    ...preset.coreBeatActions.map(
+      (action, i) => `  - Beat ${i + 1} (${timing.beatWindows[i]}): ${action}`
+    ),
+    `Start-Frame Stance Rule: ${preset.imageStartFrameDirective}`,
+  ].join("\n");
+}
+
 export function buildTrendImageFramingDirective(
   presetId: TikTokTrendPresetId
 ): string {

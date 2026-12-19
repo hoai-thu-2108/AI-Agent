@@ -26,7 +26,9 @@ import {
   TIKTOK_TREND_PRESET_MAP,
   buildTrendImageFramingDirective,
   computeImagePromptConfigFingerprint,
+  formatTrendActionDescriptionVi,
   isSceneDanceEligible,
+  looksLikeDanceActionVi,
   normalizeMotionMode,
   normalizeTrendSelectionMode,
   resolveTrendPresetForScene,
@@ -266,8 +268,21 @@ export async function POST(
         }
       }
 
+      let nextActionDescription = sc.actionDescription;
+      if (
+        !hasUploadedImage &&
+        !asset?.imagesApproved &&
+        sc.promptSource !== "user_edited" &&
+        trendPreset &&
+        nextTrendPresetId &&
+        !looksLikeDanceActionVi(sc.actionDescription)
+      ) {
+        nextActionDescription = formatTrendActionDescriptionVi(nextTrendPresetId);
+      }
+
       const updatedScene: VideoBriefScene = {
         ...sc,
+        actionDescription: nextActionDescription,
         motionMode,
         trendSelectionMode,
         trendPresetId: nextTrendPresetId,
@@ -370,7 +385,7 @@ export async function POST(
             `Role: ${sc.sceneRole || sc.purpose || "scene"} | Shot: ${sc.shotType} | Camera: ${sc.cameraMovement}`,
             `Action plan (Vi): ${sc.actionDescription}`,
             `Expression & gaze: ${sc.expressionAndGaze || "Natural relaxed KOC expression"}`,
-            sc.actingPlan?.startFrameState
+            !sc.trendPresetId && sc.actingPlan?.startFrameState
               ? `Start-Frame physical pose: ${sc.actingPlan.startFrameState}`
               : "",
             `Makeup: ${t.makeupDirective}`,

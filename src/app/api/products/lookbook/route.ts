@@ -42,6 +42,9 @@ import { buildRef40IngredientsVeoPrompt } from "@/lib/lookbook-prompt";
 import { detectIsCollageItem } from "@/lib/wardrobe-crop";
 import {
   TIKTOK_TREND_PRESET_MAP,
+  buildTrendStoryboardDirective,
+  formatTrendActionDescriptionVi,
+  looksLikeDanceActionVi,
   normalizeMotionMode,
   normalizeTrendSelectionMode,
   resolveTrendPresetForScene,
@@ -495,12 +498,14 @@ function normalizeLookbookScenes(params: {
         rawSc?.cameraMovement ||
         bp.expectedCameraAxis,
       actionDescription:
-        rawSc?.actionDescription ||
-        (isIntro
-          ? "Cầm/giới thiệu cụm đồ nhá hàng trước khi biến hình"
-          : assignedTrendPreset
-            ? `${assignedTrendPreset.labelVi} — ${assignedTrendPreset.descriptionVi}`
-            : bp.requiredActionBeats.map((b) => b.labelVi).join(" → ")),
+        assignedTrendPreset && assignedTrendPresetId
+          ? looksLikeDanceActionVi(rawSc?.actionDescription)
+            ? rawSc!.actionDescription.trim()
+            : formatTrendActionDescriptionVi(assignedTrendPresetId)
+          : rawSc?.actionDescription ||
+            (isIntro
+              ? "Cầm/giới thiệu cụm đồ nhá hàng trước khi biến hình"
+              : bp.requiredActionBeats.map((b) => b.labelVi).join(" → ")),
       expressionAndGaze: resolvedExpressionAndGaze,
       microActions: resolvedMicroActions,
       productFocus: (rawSc?.productFocus ?? []).slice(0, 3),
@@ -564,6 +569,7 @@ export async function POST(request: Request) {
       motionMode?: MotionMode;
       trendSelectionMode?: TrendSelectionMode;
       nailPresetId?: string | null;
+      deferStoryboard?: boolean;
     };
 
     const rawIds = Array.isArray(body.wardrobeItemIds)
@@ -727,6 +733,23 @@ export async function POST(request: Request) {
       postAvailableMakeups[0];
     const activeHairMeta = KOC_HAIR_PRESETS[0];
 
+    const postDancePromptBlock =
+      motionMode === "tiktok_dance"
+        ? [
+            "=== HIGHEST PRIORITY OVERRIDE: TIKTOK TREND DANCE MODE (8s per Look) ===",
+            "User selected Motion Mode = 'tiktok_dance'. For EVERY Look scene (except Intro SC-01 if enabled), IGNORE static standing/turning editorial poses from the Template Blueprint and write crisp Vietnamese `actionDescription`, `expressionAndGaze`, and `microActions` matching the assigned TikTok Dance routine below:",
+            ...orderedSets.map((s, idx) => {
+              const presetId = resolveTrendPresetForScene({
+                selectionMode: trendSelectionMode,
+                outfitText: `${s.name} ${s.englishVisualLock}`,
+                sceneIndex: idx,
+                audioBeatMap: body.audioBeatMap ?? null,
+              });
+              return `Look ${idx + 1} ("${s.name}"):\n${buildTrendStoryboardDirective(presetId, body.audioBeatMap ?? null)}`;
+            }),
+          ].join("\n\n")
+        : "";
+
     const lookbookPostPrompt = `You are Agent 03 — Viral TikTok Fashion Lookbook Director for Vietnamese KOC "${koc.name}" (${heightText} / ${weightKg}kg).
 Design a high-retention **Multi-Set Try-On Haul / Lookbook** vertical 9:16 storyboard in **visual_music_only** mode (0% spoken dialogue, trending BGM drives beat-synced outfit transitions) strictly conforming to Blueprint **${bp.blueprintVersion}** (${bp.creatorHandle}).
 
@@ -751,7 +774,7 @@ ${bp.templateCloneDirective}
 
 === ACTING & EXPRESSION DIRECTIVE ===
 ${actingMode === "template_clone" ? `Follow ${bp.blueprintVersion} (${bp.creatorHandle}) cadence & posture faithfully while keeping flexible fingers and subtle per-scene variation below.` : getActingModeVeoDirective(actingMode, templateId, { compactForScene: true })}
-${choreographyPlanBlock ? `\n${choreographyPlanBlock}\n` : ""}
+${postDancePromptBlock ? `\n${postDancePromptBlock}\n` : choreographyPlanBlock ? `\n${choreographyPlanBlock}\n` : ""}
 
 ${introDirective ? `=== INTRO SCENE SC-01 DIRECTIVE (BARE FACE + ZERO FLOATING HANGERS) ===\n${introDirective}\n` : ""}
 === HOOK & STYLE DIRECTIVE ===
@@ -763,71 +786,90 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
 
 === MANDATORY SCENE RULES (SUB-AGENT 3A — CONCEPT, HOOK & BEAT OUTLINE) ===
 1. SUB-AGENT 3A ONLY: Focus 100% of your creativity on crisp Vietnamese \`campaignTitle\`, \`conceptSummary\`, \`hook3s\`, \`cta\`, per-scene \`title\`, \`onScreenText\`, concise \`actionDescription\` outline, \`expressionAndGaze\`, and \`productFocus\`. Do NOT output \`imagePrompt\`, \`veoVideoPrompt\`, or \`motionPlan\` (Sub-Agent 3B will choreograph detailed Motion Plan V4 right after this step).
-2. Delivery Mode is **visual_music_only**: ZERO spoken dialogue, ZERO talking/singing. Set \`durationSec\` = ${bp.targetLookSec} for EVERY Look scene.
+2. Delivery Mode is **visual_music_only**: ZERO spoken dialogue, ZERO talking/singing. Set \`durationSec\` = ${motionMode === "tiktok_dance" ? 8 : bp.targetLookSec} for EVERY Look scene.
 3. Keep Look 1 relaxed and candid (NOT a stiff ID-photo pose).
 4. Keep all Vietnamese text natural, Gen-Z Hanoi anti-hype (NO "siêu phẩm", "xin chào mọi người", "không thể bỏ qua").
 ${LOOKBOOK_SUBAGENT_3A_JSON_CONTRACT}`;
 
-    const object = await runWithKeyAndModelFallback(
-      "creative",
-      AI_MODELS.deep,
-      async (client, modelId, signal) => {
-        const res = await client.models.generateContent({
-          model: modelId,
-          contents: lookbookPostPrompt,
-          config: {
-            responseMimeType: "application/json",
-            maxOutputTokens: Math.min(getRecommendedMaxOutputTokens("deep"), 4096),
-            thinkingConfig: buildGenAiThinkingConfig(modelId, "deep"),
-            abortSignal: signal,
+    const deferStoryboard = Boolean(body.deferStoryboard);
+    const object: z.infer<typeof LookbookBriefSchema> = deferStoryboard
+      ? {
+          campaignTitle:
+            body.title?.trim() ||
+            `Lookbook ${orderedSets.length} Set — ${orderedSets[0].name.slice(0, 32)}`,
+          aestheticStyle: "Korean Minimalist Lookbook",
+          targetAudience: "Nữ 18-28 tuổi yêu thích phối đồ",
+          conceptSummary:
+            mainIdea ||
+            `Video Lookbook thử nhanh ${orderedSets.length} set đồ (${bp.titleVi}) — sẵn sàng cấu hình ở Bước 2.1 trước khi sinh Storyboard.`,
+          hook3s:
+            body.customHookHint?.trim() ||
+            `Phối ${orderedSets.length} set đồ ${heightText} ${weightKg}kg cùng Xu`,
+          cta: "Bình luận số Look bạn thích nhất nhé!",
+          scenes: [],
+        }
+      : await runWithKeyAndModelFallback(
+          "creative",
+          AI_MODELS.deep,
+          async (client, modelId, signal) => {
+            const res = await client.models.generateContent({
+              model: modelId,
+              contents: lookbookPostPrompt,
+              config: {
+                responseMimeType: "application/json",
+                maxOutputTokens: Math.min(getRecommendedMaxOutputTokens("deep"), 4096),
+                thinkingConfig: buildGenAiThinkingConfig(modelId, "deep"),
+                abortSignal: signal,
+              },
+            });
+            const text = res.text ?? "";
+            if (!text.trim()) throw new Error("Empty JSON response from Gemini (3A)");
+            return parseStructuredJson(text, LookbookBriefSchema);
           },
-        });
-        const text = res.text ?? "";
-        if (!text.trim()) throw new Error("Empty JSON response from Gemini (3A)");
-        return parseStructuredJson(text, LookbookBriefSchema);
-      },
-      {
-        label: "Agent03A-LookbookConcept",
-        agentId: "lookbook_storyboard",
-        perModelTimeoutMs: 16_000,
-        totalBudgetMs: 54_000,
-        modalities: ["text"],
-        cloudflareFallback: (cfModelId, signal) =>
-          runCloudflareStructuredObject({
-            modelId: cfModelId,
-            schema: LookbookBriefSchema,
-            prompt: lookbookPostPrompt,
-            maxOutputTokens: Math.min(getRecommendedMaxOutputTokens("deep"), 4096),
-            signal,
+          {
             label: "Agent03A-LookbookConcept",
-          }).then((r) => r.object),
-      }
-    );
+            agentId: "lookbook_storyboard",
+            perModelTimeoutMs: 16_000,
+            totalBudgetMs: 54_000,
+            modalities: ["text"],
+            cloudflareFallback: (cfModelId, signal) =>
+              runCloudflareStructuredObject({
+                modelId: cfModelId,
+                schema: LookbookBriefSchema,
+                prompt: lookbookPostPrompt,
+                maxOutputTokens: Math.min(getRecommendedMaxOutputTokens("deep"), 4096),
+                signal,
+                label: "Agent03A-LookbookConcept",
+              }).then((r) => r.object),
+          }
+        );
 
-    // Deterministic structured normalization shared by POST & PATCH
-    const normalizedScenes = normalizeLookbookScenes({
-      rawScenes: object.scenes,
-      orderedSets,
-      templateId,
-      hookTheme,
-      includeIntroBundle,
-      introStyle,
-      actingMode,
-      motionMode,
-      trendSelectionMode,
-      audioBeatMap: body.audioBeatMap ?? null,
-      nailPresetId,
-      nailDirective,
-      heightCm,
-      weightKg,
-      heightText,
-      hairDirective: activeHairMeta?.englishDirective,
-      backgroundType,
-      outdoorCameraMode,
-      resolvedBgLabel,
-      introDirective,
-      choreographyPlan,
-    });
+    // Deterministic structured normalization shared by POST & PATCH (empty when deferred to Step 2.1)
+    const normalizedScenes: VideoBriefScene[] = deferStoryboard
+      ? []
+      : normalizeLookbookScenes({
+          rawScenes: object.scenes,
+          orderedSets,
+          templateId,
+          hookTheme,
+          includeIntroBundle,
+          introStyle,
+          actingMode,
+          motionMode,
+          trendSelectionMode,
+          audioBeatMap: body.audioBeatMap ?? null,
+          nailPresetId,
+          nailDirective,
+          heightCm,
+          weightKg,
+          heightText,
+          hairDirective: activeHairMeta?.englishDirective,
+          backgroundType,
+          outdoorCameraMode,
+          resolvedBgLabel,
+          introDirective,
+          choreographyPlan,
+        });
 
     const lookbookConfig: LookbookCampaignConfig = {
       isLookbook: true,
@@ -1193,6 +1235,23 @@ export async function PATCH(request: Request) {
       )
       .join("\n");
 
+    const patchDancePromptBlock =
+      patchMotionMode === "tiktok_dance"
+        ? [
+            "=== HIGHEST PRIORITY OVERRIDE: TIKTOK TREND DANCE MODE (8s per Look) ===",
+            "User selected Motion Mode = 'tiktok_dance'. For EVERY Look scene (except Intro SC-01 if enabled), IGNORE static standing/turning editorial poses from the Template Blueprint and write crisp Vietnamese `actionDescription`, `expressionAndGaze`, and `microActions` matching the assigned TikTok Dance routine below:",
+            ...stylingSets.map((s, idx) => {
+              const presetId = resolveTrendPresetForScene({
+                selectionMode: patchTrendSelectionMode,
+                outfitText: `${s.name} ${stripWardrobePositionTag(s.englishVisualLock)}`,
+                sceneIndex: idx,
+                audioBeatMap: brief.audioBeatMap ?? null,
+              });
+              return `Look ${idx + 1} ("${s.name}"):\n${buildTrendStoryboardDirective(presetId, brief.audioBeatMap ?? null)}`;
+            }),
+          ].join("\n\n")
+        : "";
+
     const lookbookPatchPrompt = `You are Agent 03 — Viral TikTok Fashion Lookbook Director for Vietnamese KOC "${koc.name}" (${heightText} / ${weightKg}kg).
 Regenerate the complete **${totalScenes}-scene** vertical 9:16 Lookbook storyboard strictly conforming to Blueprint **${bp.blueprintVersion}** (${bp.creatorHandle}).
 - Character DNA (bone structure & proportions ONLY): ${koc.characterDna}
@@ -1212,7 +1271,7 @@ ${setsManifest}
 ${bp.templateCloneDirective}
 - Acting Mode:
 ${actingMode === "template_clone" ? `Follow ${bp.blueprintVersion} (${bp.creatorHandle}) cadence faithfully with subtle per-scene variation below.` : getActingModeVeoDirective(actingMode, mergedTemplateId, { compactForScene: true })}
-${patchChoreographyBlock ? `\n${patchChoreographyBlock}\n` : ""}${introDirective ? `- Intro SC-01:\n${introDirective}` : ""}
+${patchDancePromptBlock ? `\n${patchDancePromptBlock}\n` : patchChoreographyBlock ? `\n${patchChoreographyBlock}\n` : ""}${introDirective ? `- Intro SC-01:\n${introDirective}` : ""}
 - Hook Theme: ${HOOK_THEME_DIRECTIVES[hookTheme]}
 ${patchMainIdea ? `- User Main Concept / Core Theme (align hook, concept & Look onScreenText): "${patchMainIdea}"` : ""}
 ${prevCfg?.customHookHint ? `- Custom Hook Hint: "${prevCfg.customHookHint}"` : ""}

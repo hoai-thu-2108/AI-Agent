@@ -47,7 +47,9 @@ import {
 } from "@/types/agent";
 import {
   TIKTOK_TREND_PRESET_MAP,
+  formatTrendActionDescriptionVi,
   isSceneDanceEligible,
+  looksLikeDanceActionVi,
   normalizeMotionMode,
   normalizeTrendSelectionMode,
   resolveTrendPresetForScene,
@@ -438,7 +440,7 @@ ${beatChoreographyBlock}
    - Chi tiết cấu trúc nổi bật: ${(params.analysis.patternAndDesignLock ?? []).join("; ")}.
    ${stylingLockTable ? `\n${stylingLockTable}\n` : ""}
    - Makeup="${params.makeupDirective || "natural fresh makeup"}" | Hair="${params.hairDirective || "long straight jet-black hair with wispy see-through bangs"}".
-   - Chế độ chuyển động đang chọn: ${motionMode === "tiktok_dance" ? `Nhảy bắt trend TikTok (chỉ áp cho cảnh B-roll không thoại; cảnh veo_lip_sync vẫn giữ chest-up nói chuyện tự nhiên)` : "Pose dáng / Review tự nhiên (Mặc định)"}.
+   - Chế độ chuyển động đang chọn: ${motionMode === "tiktok_dance" ? `Nhảy bắt trend TikTok (chỉ áp cho cảnh B-roll không thoại: viết \`actionDescription\` mô tả Xu nhảy bắt beat / nhún vai / múa tay theo nhạc trend thay vì đứng pose tĩnh; cảnh veo_lip_sync vẫn giữ chest-up nói chuyện tự nhiên)` : "Pose dáng / Review tự nhiên (Mặc định)"}.
 3. ĐA DẠNG TƯ THẾ, HÀNH ĐỘNG & KHÓA NỀN 100%:
 ${UNIVERSAL_POSE_DIVERSITY_BLOCK}
 ${reviewChoreographyBlock ? `\n${reviewChoreographyBlock}\n` : ""}
@@ -565,6 +567,12 @@ ${humanRealismBlock}`;
 
     return {
       ...scene,
+      actionDescription:
+        assignedTrendPreset && assignedTrendPresetId
+          ? looksLikeDanceActionVi(scene.actionDescription)
+            ? scene.actionDescription
+            : formatTrendActionDescriptionVi(assignedTrendPresetId)
+          : scene.actionDescription,
       shotType:
         assignedTrendPreset?.framing === "medium_upper_body"
           ? "Medium upper-body 9:16 (Mid-thigh up)"

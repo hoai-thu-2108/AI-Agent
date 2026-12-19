@@ -3859,7 +3859,7 @@ export function StudioClient({ productId }: { productId: number }) {
             </button>
           </div>
 
-          {directorSubTab === "concept" && activeBrief && (
+          {directorSubTab === "concept" && activeBrief && activeBrief.scenes.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-indigo-200 bg-indigo-50/80 px-4 py-3 text-xs text-indigo-950">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex h-2 w-2 rounded-full bg-indigo-600" />
@@ -3954,6 +3954,7 @@ export function StudioClient({ productId }: { productId: number }) {
               onRegenerateStoryboard={async () => {
                 const cfg = resolveLookbookConfig(product);
                 if (!cfg || !activeBrief) return;
+                const wasEmptyStoryboard = (activeBrief.scenes ?? []).length === 0;
                 setRegeneratingLookbook(true);
                 setRegeneratingLookbookStage("Chặng 1/2: Lên Concept & Hook...");
                 setError(null);
@@ -4066,8 +4067,12 @@ export function StudioClient({ productId }: { productId: number }) {
                   setDirectorSubTab("storyboard");
                   showToast(
                     motionFallbackNotice
-                      ? "Đã sinh lại Concept & Storyboard (dùng khung Motion chuẩn do Chặng 2 bận)."
-                      : "Đã sinh lại Storyboard + Motion V4 chuẩn theo Template mới!"
+                      ? wasEmptyStoryboard
+                        ? "Đã sinh Concept & Storyboard cho Bước 2.2 (dùng khung Motion chuẩn do Chặng 2 bận)."
+                        : "Đã sinh lại Concept & Storyboard (dùng khung Motion chuẩn do Chặng 2 bận)."
+                      : wasEmptyStoryboard
+                        ? "Đã sinh Storyboard + Motion V4 cho Bước 2.2!"
+                        : "Đã sinh lại Storyboard + Motion V4 chuẩn theo Template mới!"
                   );
                 } catch (e) {
                   setError(
@@ -4974,20 +4979,20 @@ export function StudioClient({ productId }: { productId: number }) {
             </>
           )}
 
-          {directorSubTab === "storyboard" && !activeBrief && (
+          {directorSubTab === "storyboard" && (!activeBrief || activeBrief.scenes.length === 0) && (
             <div className="studio-card border-dashed p-10 text-center text-xs text-stone-500 space-y-3">
-              <p>Chưa có kịch bản nào cho sản phẩm này. Hãy thiết lập Concept ở <strong>Tab 2.1</strong> rồi bấm Tạo Kịch bản.</p>
+              <p>Chưa sinh Storyboard cho chiến dịch này. Hãy kiểm tra cấu hình ở <strong>Tab 2.1</strong> rồi bấm <strong>Sinh Storyboard</strong>.</p>
               <button
                 type="button"
                 onClick={() => setDirectorSubTab("concept")}
                 className="rounded-xl bg-violet-600 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-700"
               >
-                ← Về Tab 2.1 Thiết lập Concept
+                ← Về Tab 2.1 Thiết lập &amp; Sinh Storyboard
               </button>
             </div>
           )}
 
-          {directorSubTab === "storyboard" && activeBrief && editBrief && (
+          {directorSubTab === "storyboard" && activeBrief && activeBrief.scenes.length > 0 && editBrief && (
             <div className="studio-card space-y-5 p-6">
               {storyboardFreshBanner &&
                 storyboardFreshBanner.briefId === activeBrief.id && (

@@ -22,6 +22,12 @@ import {
   scoreLookbookStoryboard,
 } from "@/lib/lookbook-blueprints";
 import { stripWardrobePositionTag } from "@/lib/lookbook-prompt";
+import {
+  buildTrendStoryboardDirective,
+  formatTrendActionDescriptionVi,
+  isValidTikTokTrendPresetId,
+  looksLikeDanceActionVi,
+} from "@/lib/ai/skills/tiktok-dance-trends.skill";
 import type { VideoBriefScene } from "@/types/agent";
 
 export const maxDuration = 60;
@@ -187,11 +193,17 @@ export async function POST(request: Request) {
             ? "Intro bundle tease (bare face, holding folded outfits or touching A-frame rack)"
             : "Assigned Look outfit";
         const clipSec = sc.recommendedClipSec ?? bp.clipDurationSec;
+        const danceDirective =
+          sc.motionMode === "tiktok_dance" &&
+          sc.trendPresetId &&
+          isValidTikTokTrendPresetId(sc.trendPresetId)
+            ? `\n  ${buildTrendStoryboardDirective(sc.trendPresetId, brief.audioBeatMap ?? null)}`
+            : "";
         return `- SC-0${sc.sceneNumber} [${sc.sceneRole || "look_tryon"}] (${clipSec}s clip, display ${sc.durationSec}s)
   Title: "${sc.title}" | OnScreenText: "${sc.onScreenText || ""}"
   Shot: "${sc.shotType}" | Camera: "${sc.cameraMovement}"
   3A Outline: "${sc.actionDescription}"
-  Assigned Outfit Lock: "${outfitLock}"${sc.trendPresetId ? ` | TikTok Dance Preset: ${sc.trendPresetId}` : ""}`;
+  Assigned Outfit Lock: "${outfitLock}"${danceDirective}`;
       })
       .join("\n");
 
@@ -310,9 +322,20 @@ Return STRICT VALID JSON ONLY (NO markdown fences, NO extra text) with exact \`s
         phases: sc.motionPlan?.phases,
       });
 
+      const isDanceSc =
+        sc.motionMode === "tiktok_dance" &&
+        Boolean(sc.trendPresetId && isValidTikTokTrendPresetId(sc.trendPresetId));
+      const nextActionDescription = isDanceSc
+        ? looksLikeDanceActionVi(patch.actionDescription)
+          ? patch.actionDescription!.trim()
+          : looksLikeDanceActionVi(sc.actionDescription)
+            ? sc.actionDescription
+            : formatTrendActionDescriptionVi(sc.trendPresetId!)
+        : patch.actionDescription?.trim() || sc.actionDescription;
+
       return {
         ...sc,
-        actionDescription: patch.actionDescription?.trim() || sc.actionDescription,
+        actionDescription: nextActionDescription,
         expressionAndGaze: patch.expressionAndGaze?.trim() || sc.expressionAndGaze,
         microActions: patch.microActions?.length
           ? patch.microActions.slice(0, 3)
