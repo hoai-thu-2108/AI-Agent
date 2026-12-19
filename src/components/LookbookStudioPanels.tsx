@@ -584,7 +584,7 @@ export function LookbookStep2ConfigPanel({
                   Pose dáng / Tự nhiên (Mặc định · 3.5–4s đa dạng)
                 </option>
                 <option value="tiktok_dance">
-                  Nhảy bắt trend TikTok (8s · Chuẩn Veo 3 · 4 tổ hợp)
+                  Nhảy bắt trend TikTok (6s · Chuẩn Veo 3 · 4 tổ hợp)
                 </option>
               </select>
             </div>

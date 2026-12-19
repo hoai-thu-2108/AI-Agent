@@ -577,7 +577,9 @@ ${humanRealismBlock}`;
         assignedTrendPreset?.framing === "medium_upper_body"
           ? "Medium upper-body 9:16 (Mid-thigh up)"
           : scene.shotType,
-      durationSec: assignedTrendPreset ? 8 : normalizedDurationSec,
+      durationSec: assignedTrendPreset
+        ? assignedTrendPreset.recommendedClipSec
+        : normalizedDurationSec,
       recommendedClipSec: assignedTrendPreset
         ? assignedTrendPreset.recommendedClipSec
         : recommendedClipSec,

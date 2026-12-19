@@ -404,7 +404,7 @@ function resolveTargetLookWindow(params: {
   // Issue #1 & Codex Round-2 #5: Dedicated Dance timing — keep full 8s choreography at 1.0x,
   // clamped strictly with floor1 so trimDuration NEVER exceeds real MP4 duration (e.g. 7.76s -> 7.7s).
   if (isDanceScene(scene)) {
-    const plannedDanceSec = clamp(scene.recommendedClipSec ?? scene.durationSec ?? 8, 4.0, 8.0);
+    const plannedDanceSec = clamp(scene.recommendedClipSec ?? scene.durationSec ?? 6, 4.0, 8.0);
     const effectiveMax =
       typeof measuredMp4Sec === "number" && Number.isFinite(measuredMp4Sec) && measuredMp4Sec > 0.5
         ? floor1(Math.min(plannedDanceSec, measuredMp4Sec))

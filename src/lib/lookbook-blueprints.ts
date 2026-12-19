@@ -781,7 +781,7 @@ export function evaluateLookbookStoryboardFidelity(params: {
         sc.sceneRole === "intro_bundle"
           ? 1.8
           : isDanceScene(sc)
-            ? (sc.recommendedClipSec ?? 8)
+            ? (sc.recommendedClipSec ?? 6)
             : bp.targetLookSec;
       const durDiff =
         !isDanceScene(sc) &&

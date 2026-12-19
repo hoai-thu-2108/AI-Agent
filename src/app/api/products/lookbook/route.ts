@@ -736,7 +736,7 @@ export async function POST(request: Request) {
     const postDancePromptBlock =
       motionMode === "tiktok_dance"
         ? [
-            "=== HIGHEST PRIORITY OVERRIDE: TIKTOK TREND DANCE MODE (8s per Look) ===",
+            "=== HIGHEST PRIORITY OVERRIDE: TIKTOK TREND DANCE MODE (6s per Look) ===",
             "User selected Motion Mode = 'tiktok_dance'. For EVERY Look scene (except Intro SC-01 if enabled), IGNORE static standing/turning editorial poses from the Template Blueprint and write crisp Vietnamese `actionDescription`, `expressionAndGaze`, and `microActions` matching the assigned TikTok Dance routine below:",
             ...orderedSets.map((s, idx) => {
               const presetId = resolveTrendPresetForScene({
@@ -786,7 +786,7 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
 
 === MANDATORY SCENE RULES (SUB-AGENT 3A — CONCEPT, HOOK & BEAT OUTLINE) ===
 1. SUB-AGENT 3A ONLY: Focus 100% of your creativity on crisp Vietnamese \`campaignTitle\`, \`conceptSummary\`, \`hook3s\`, \`cta\`, per-scene \`title\`, \`onScreenText\`, concise \`actionDescription\` outline, \`expressionAndGaze\`, and \`productFocus\`. Do NOT output \`imagePrompt\`, \`veoVideoPrompt\`, or \`motionPlan\` (Sub-Agent 3B will choreograph detailed Motion Plan V4 right after this step).
-2. Delivery Mode is **visual_music_only**: ZERO spoken dialogue, ZERO talking/singing. Set \`durationSec\` = ${motionMode === "tiktok_dance" ? 8 : bp.targetLookSec} for EVERY Look scene.
+2. Delivery Mode is **visual_music_only**: ZERO spoken dialogue, ZERO talking/singing. Set \`durationSec\` = ${motionMode === "tiktok_dance" ? 6 : bp.targetLookSec} for EVERY Look scene.
 3. Keep Look 1 relaxed and candid (NOT a stiff ID-photo pose).
 4. Keep all Vietnamese text natural, Gen-Z Hanoi anti-hype (NO "siêu phẩm", "xin chào mọi người", "không thể bỏ qua").
 ${LOOKBOOK_SUBAGENT_3A_JSON_CONTRACT}`;
@@ -1238,7 +1238,7 @@ export async function PATCH(request: Request) {
     const patchDancePromptBlock =
       patchMotionMode === "tiktok_dance"
         ? [
-            "=== HIGHEST PRIORITY OVERRIDE: TIKTOK TREND DANCE MODE (8s per Look) ===",
+            "=== HIGHEST PRIORITY OVERRIDE: TIKTOK TREND DANCE MODE (6s per Look) ===",
             "User selected Motion Mode = 'tiktok_dance'. For EVERY Look scene (except Intro SC-01 if enabled), IGNORE static standing/turning editorial poses from the Template Blueprint and write crisp Vietnamese `actionDescription`, `expressionAndGaze`, and `microActions` matching the assigned TikTok Dance routine below:",
             ...stylingSets.map((s, idx) => {
               const presetId = resolveTrendPresetForScene({

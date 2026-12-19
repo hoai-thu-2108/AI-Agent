@@ -23,7 +23,7 @@ export interface TikTokTrendPreset {
   handRequirement: TrendHandRequirement;
   /** True when the routine specifically showcases flared/pleated skirt movement */
   requiresSkirtMovement?: boolean;
-  recommendedClipSec: 8;
+  recommendedClipSec: 6 | 8;
   targetBpm: number;
   biomechanicsDirective: string;
   openingRule: string;
@@ -49,24 +49,24 @@ export const TIKTOK_TREND_PRESETS: TikTokTrendPreset[] = [
     validationNoteVi: "Đã xác nhận bằng clip Veo 3 thực tế (9.8/10)",
     framing: "full_body",
     handRequirement: "two_hands_free",
-    recommendedClipSec: 8,
+    recommendedClipSec: 6,
     targetBpm: 125,
     biomechanicsDirective:
-      "Feet planted shoulder-width apart with soft bouncy knees; crisp opposite hip-hand counterpoint (S-curve); strictly 4 distinct, fluid beats across 8 seconds (~1.8s each) at upbeat tempo with zero pauses or stiff catalog freezing.",
+      "Feet planted shoulder-width apart with soft bouncy knees; crisp opposite hip-hand counterpoint (S-curve); strictly 4 snappy, continuous beats across 6 seconds (~1.3s each) at upbeat tempo with ZERO dead idle standing/smiling tail at the end.",
     openingRule:
-      "Unlock smoothly from the exact reference Start Frame—if legs or arms are crossed/posed, uncross cleanly into a shoulder-width groovy stance, snap eyes straight to the lens with a bright playful grin, and catch the beat.",
-    defaultBeatWindows: ["1.0-2.6s", "2.6-4.4s", "4.4-6.2s", "6.2-8.0s"],
+      "Unlock smoothly from the exact reference Start Frame in 0.0-0.6s—if legs or arms are crossed/posed, uncross cleanly into a shoulder-width groovy stance, snap eyes straight to the lens with a bright playful grin, and catch the beat immediately.",
+    defaultBeatWindows: ["0.6-2.0s", "2.0-3.4s", "3.4-4.7s", "4.7-6.0s"],
     coreBeatActions: [
       "Crisp left-right shoulder pop with light step-touch knee bounce, transferring weight left-to-right so her outfit/hem moves naturally on the beat.",
       "Cute double index-finger beat-point directly toward the camera lens, flowing smoothly into an alternating wrist-wave near shoulder height with 5 clear natural fingers.",
       "Playful single-finger tap gently beside her cheek paired with a crinkling eye-smile and slight brow lift (hand kept cleanly to the side, never blocking her face).",
-      "Confident hip-sway finish with one hand resting lightly on her hip while the opposite hand sweeps her hair smoothly off her shoulder, settling centered on X=50%.",
+      "Confident hip-sway finish with one hand resting lightly on her hip while the opposite hand sweeps her hair smoothly off her shoulder, settling briskly onto X=50% in the final 0.3s (5.7-6.0s).",
     ],
     coreBeats: [
-      "1.0-2.6s: Crisp left-right shoulder pop with light step-touch knee bounce, transferring weight left-to-right so her outfit/hem moves naturally on the beat.",
-      "2.6-4.4s: Cute double index-finger beat-point directly toward the camera lens, flowing smoothly into an alternating wrist-wave near shoulder height with 5 clear natural fingers.",
-      "4.4-6.2s: Playful single-finger tap gently beside her cheek paired with a crinkling eye-smile and slight brow lift (hand kept cleanly to the side, never blocking her face).",
-      "6.2-8.0s: Confident hip-sway finish with one hand resting lightly on her hip while the opposite hand sweeps her hair smoothly off her shoulder, settling centered on X=50%.",
+      "0.6-2.0s: Crisp left-right shoulder pop with light step-touch knee bounce, transferring weight left-to-right so her outfit/hem moves naturally on the beat.",
+      "2.0-3.4s: Cute double index-finger beat-point directly toward the camera lens, flowing smoothly into an alternating wrist-wave near shoulder height with 5 clear natural fingers.",
+      "3.4-4.7s: Playful single-finger tap gently beside her cheek paired with a crinkling eye-smile and slight brow lift (hand kept cleanly to the side, never blocking her face).",
+      "4.7-6.0s: Confident hip-sway finish with one hand resting lightly on her hip while the opposite hand sweeps her hair smoothly off her shoulder, settling briskly onto X=50% in the final 0.3s (5.7-6.0s).",
     ],
     endingPose:
       "Centered X=50% relaxed hip-sway stance facing the lens with a warm radiant smile and natural lingering hair inertia.",
@@ -85,24 +85,24 @@ export const TIKTOK_TREND_PRESETS: TikTokTrendPreset[] = [
     framing: "full_body",
     handRequirement: "two_hands_free",
     requiresSkirtMovement: true,
-    recommendedClipSec: 8,
+    recommendedClipSec: 6,
     targetBpm: 128,
     biomechanicsDirective:
-      "Feet planted shoulder-width apart with active bouncy bent knees; chest arm-roll rotates strictly INSIDE-TO-OUTSIDE; hips pop OPPOSITE to extending arms for strong S-curve momentum that whips flared/pleated skirts wide; strictly 4 bold beats across 8 seconds (~1.8s each) at snappy tempo with zero slow-motion.",
+      "Feet planted shoulder-width apart with active bouncy bent knees; chest arm-roll rotates strictly INSIDE-TO-OUTSIDE; hips pop OPPOSITE to extending arms for strong S-curve momentum that whips flared/pleated skirts wide; strictly 4 bold continuous beats across 6 seconds (~1.3s each) at snappy tempo with ZERO dead idle standing tail.",
     openingRule:
-      "Unlock immediately from the exact Start Frame pose (if a shoulder bag sits on one shoulder, let it stay slung securely without gripping so both arms are free), light up with a beaming smile, and bounce straight into the upbeat rhythm.",
-    defaultBeatWindows: ["0.9-2.5s", "2.5-4.4s", "4.4-6.2s", "6.2-8.0s"],
+      "Unlock immediately in 0.0-0.6s from the exact Start Frame pose, light up with a beaming smile, and bounce straight into the upbeat rhythm.",
+    defaultBeatWindows: ["0.6-2.0s", "2.0-3.4s", "3.4-4.7s", "4.7-6.0s"],
     coreBeatActions: [
       "Feet shoulder-width apart with bouncy knees; execute a crisp chest-level alternating circular hand-roll rotating INSIDE-TO-OUTSIDE in front of her chest while bobbing her shoulders energetically.",
       "Wide energetic side-step popping hips sharply LEFT while extending both arms outward horizontally with flexed open palms, whipping her skirt hem dramatically wide; rebound hips RIGHT so the skirt swings back cleanly.",
       "Snap both forearms forward at waist level with both open palms facing flat UPWARD in a bouncy beat-presenting groove, knees bouncing briskly so the skirt flares on every beat.",
-      "Snap both wide-open palms up beside both cheeks facing forward in a joyful beaming laugh (face 100% unobstructed) with one crisp final hip-pop, then settle back cleanly onto the centered X=50% axis.",
+      "Snap both wide-open palms up beside both cheeks facing forward in a joyful beaming laugh (face 100% unobstructed) with one crisp final hip-pop, settling briskly onto X=50% in the final 0.3s (5.7-6.0s).",
     ],
     coreBeats: [
-      "0.9-2.5s: Feet shoulder-width apart with bouncy knees; execute a crisp chest-level alternating circular hand-roll rotating INSIDE-TO-OUTSIDE in front of her chest while bobbing her shoulders energetically.",
-      "2.5-4.4s: Wide energetic side-step popping hips sharply LEFT while extending both arms outward horizontally with flexed open palms, whipping her skirt hem dramatically wide; rebound hips RIGHT so the skirt swings back cleanly.",
-      "4.4-6.2s: Snap both forearms forward at waist level with both open palms facing flat UPWARD in a bouncy beat-presenting groove, knees bouncing briskly so the skirt flares on every beat.",
-      "6.2-8.0s: Snap both wide-open palms up beside both cheeks facing forward in a joyful beaming laugh (face 100% unobstructed) with one crisp final hip-pop, then settle back cleanly onto the centered X=50% axis.",
+      "0.6-2.0s: Feet shoulder-width apart with bouncy knees; execute a crisp chest-level alternating circular hand-roll rotating INSIDE-TO-OUTSIDE in front of her chest while bobbing her shoulders energetically.",
+      "2.0-3.4s: Wide energetic side-step popping hips sharply LEFT while extending both arms outward horizontally with flexed open palms, whipping her skirt hem dramatically wide; rebound hips RIGHT so the skirt swings back cleanly.",
+      "3.4-4.7s: Snap both forearms forward at waist level with both open palms facing flat UPWARD in a bouncy beat-presenting groove, knees bouncing briskly so the skirt flares on every beat.",
+      "4.7-6.0s: Snap both wide-open palms up beside both cheeks facing forward in a joyful beaming laugh (face 100% unobstructed) with one crisp final hip-pop, settling briskly onto X=50% in the final 0.3s (5.7-6.0s).",
     ],
     endingPose:
       "Centered X=50% upright radiant stance, hands lowering naturally toward waist, skirt and hair carrying authentic lingering sway.",
@@ -120,24 +120,24 @@ export const TIKTOK_TREND_PRESETS: TikTokTrendPreset[] = [
     validationNoteVi: "Đang thử nghiệm — đã thiết kế lại 4 nhịp rõ khối 1 tay, chờ render xác nhận",
     framing: "full_body",
     handRequirement: "one_hand_bag_ok",
-    recommendedClipSec: 8,
+    recommendedClipSec: 6,
     targetBpm: 126,
     biomechanicsDirective:
-      "Keep the bag-side hand naturally hooked on the real bag strap on its exact reference shoulder WITHOUT stiffening the torso; feet step briskly shoulder-width apart with clear knee bounce and opposite hip-pop; free arm executes 4 bold, unmistakable gestures across 8 seconds (~1.8s each) at crisp upbeat tempo.",
+      "STRICT ONE-HAND BAG LOCK: Keep the bag-holding arm lowered and steadily gripping the exact bag handle/strap on its exact observed side of her body AND exact side of the frame (viewer's left or viewer's right) for ALL 6 seconds — NEVER switch hands, NEVER lift the bag hand for two-hand gestures. Feet step briskly shoulder-width apart with bouncy knees and opposite hip-pop; ONLY her opposite free arm executes 4 bold, unmistakable single-hand gestures across 6 seconds (~1.3s each) with ZERO idle standing tail.",
     openingRule:
-      "Unlock smoothly from the exact Start Frame—lock eyes straight into the lens with a sleek confident smile, keep the bag-side hand casually securing the real bag strap on its exact shoulder, and free the opposite arm to catch the beat.",
-    defaultBeatWindows: ["1.0-2.6s", "2.6-4.4s", "4.4-6.2s", "6.2-8.0s"],
+      "Unlock smoothly in 0.0-0.6s from the exact Start Frame—lock eyes straight into the lens with a sleek confident smile, keep the bag-holding hand steadily anchored down by her hip on its exact observed side, and free ONLY the opposite arm to catch the beat.",
+    defaultBeatWindows: ["0.6-2.0s", "2.0-3.4s", "3.4-4.7s", "4.7-6.0s"],
     coreBeatActions: [
-      "Brisk lateral side-step outward popping her front shoe/boot heel cleanly forward with a bold hip-pop opposite her free arm, clearly showcasing footwear and garment drape.",
-      "Free hand snaps into a crisp double index-finger beat-point directly toward the camera lens while her shoulders pop left-right in snappy rhythm.",
-      "Free hand rises cleanly beside her cheek forming a cheeky peace-sign V gesture paired with a playful wink and angled chin tilt (hand kept cleanly beside cheek, never covering face).",
-      "Free hand sweeps smoothly up to brush her hair off her shoulder as she steps cleanly back to the centered X=50% standing axis with a poised confident smile.",
+      "Brisk lateral side-step outward popping her front shoe/boot heel cleanly forward with a bold hip-pop opposite her free arm, clearly showcasing footwear and garment drape while the bag stays lowered and steady in its exact observed hand.",
+      "Her single free hand snaps into a crisp ONE-HAND single index-finger beat-point directly toward the camera lens while her shoulders pop left-right in snappy rhythm (bag-holding arm remains lowered by her hip — NEVER lift both hands).",
+      "Her single free hand rises cleanly beside her cheek forming a cheeky single-hand peace-sign V gesture paired with a playful wink and angled chin tilt (hand kept cleanly beside cheek, never covering face; bag stays anchored in the opposite hand).",
+      "Her single free hand sweeps smoothly up to brush her hair off her shoulder as she steps cleanly back to the centered X=50% axis, finishing briskly in the final 0.3s (5.7-6.0s) with the bag still firmly in its exact starting hand.",
     ],
     coreBeats: [
-      "1.0-2.6s: Brisk lateral side-step outward popping her front shoe/boot heel cleanly forward with a bold hip-pop opposite her free arm, clearly showcasing footwear and garment drape.",
-      "2.6-4.4s: Free hand snaps into a crisp double index-finger beat-point directly toward the camera lens while her shoulders pop left-right in snappy rhythm.",
-      "4.4-6.2s: Free hand rises cleanly beside her cheek forming a cheeky peace-sign V gesture paired with a playful wink and angled chin tilt (hand kept cleanly beside cheek, never covering face).",
-      "6.2-8.0s: Free hand sweeps smoothly up to brush her hair off her shoulder as she steps cleanly back to the centered X=50% standing axis with a poised confident smile.",
+      "0.6-2.0s: Brisk lateral side-step outward popping her front shoe/boot heel cleanly forward with a bold hip-pop opposite her free arm, clearly showcasing footwear and garment drape while the bag stays lowered and steady in its exact observed hand.",
+      "2.0-3.4s: Her single free hand snaps into a crisp ONE-HAND single index-finger beat-point directly toward the camera lens while her shoulders pop left-right in snappy rhythm (bag-holding arm remains lowered by her hip — NEVER lift both hands).",
+      "3.4-4.7s: Her single free hand rises cleanly beside her cheek forming a cheeky single-hand peace-sign V gesture paired with a playful wink and angled chin tilt (hand kept cleanly beside cheek, never covering face; bag stays anchored in the opposite hand).",
+      "4.7-6.0s: Her single free hand sweeps smoothly up to brush her hair off her shoulder as she steps cleanly back to the centered X=50% axis, finishing briskly in the final 0.3s (5.7-6.0s) with the bag still firmly in its exact starting hand.",
     ],
     endingPose:
       "Centered X=50% chic fashion stance, bag safely anchored on the exact same shoulder, free arm relaxing naturally, confident eye contact.",
@@ -155,24 +155,24 @@ export const TIKTOK_TREND_PRESETS: TikTokTrendPreset[] = [
     validationNoteVi: "Đã xác nhận bằng clip Veo 3 thực tế (9.5/10)",
     framing: "medium_upper_body",
     handRequirement: "two_hands_free",
-    recommendedClipSec: 8,
+    recommendedClipSec: 6,
     targetBpm: 120,
     biomechanicsDirective:
-      "Medium upper-body framing (mid-thigh up to just above head); keep both hands cleanly within shoulder-width and NEVER close to the camera lens or blocking her face; snappy upbeat tempo with 4 crystal-clear hand shapes (~1.8s each) and lively shoulder/head tilt.",
+      "Medium upper-body framing (mid-thigh up to just above head); keep both hands cleanly within shoulder-width and NEVER close to the camera lens or blocking her face; snappy upbeat tempo with 4 crystal-clear hand shapes across 6 seconds (~1.3s each) and lively shoulder/head tilt with ZERO idle standing tail.",
     openingRule:
-      "Start seamlessly from the exact medium upper-body Start Frame, break into a bright sweet smile directly into the lens, and lift both hands briskly to shoulder height to catch the beat.",
-    defaultBeatWindows: ["0.9-2.6s", "2.6-4.4s", "4.4-6.2s", "6.2-8.0s"],
+      "Start seamlessly in 0.0-0.6s from the exact medium upper-body Start Frame, break into a bright sweet smile directly into the lens, and lift both hands briskly to shoulder height to catch the beat.",
+    defaultBeatWindows: ["0.6-2.0s", "2.0-3.4s", "3.4-4.7s", "4.7-6.0s"],
     coreBeatActions: [
       "Crisp double open-palm wave beside both shoulders with a playful head tilt and upbeat rhythmic shoulder bob.",
       "Bring both hands smoothly together in front of her chest to form a clean, unmistakable two-hand heart shape while smiling warmly and bouncing her shoulders.",
       "Lift both hands cleanly beside both cheeks forming cute double peace-sign V fingers paired with a playful one-eye wink (face 100% unobstructed).",
-      "Crisp double index-finger point upward on the beat, then lower both hands smoothly toward waist level returning to the centered X=50% axis with a radiant smile.",
+      "Crisp double index-finger point upward on the beat, then lower both hands briskly toward waist level in the final 0.3s (5.7-6.0s) returning to X=50% with a radiant smile.",
     ],
     coreBeats: [
-      "0.9-2.6s: Crisp double open-palm wave beside both shoulders with a playful head tilt and upbeat rhythmic shoulder bob.",
-      "2.6-4.4s: Bring both hands smoothly together in front of her chest to form a clean, unmistakable two-hand heart shape while smiling warmly and bouncing her shoulders.",
-      "4.4-6.2s: Lift both hands cleanly beside both cheeks forming cute double peace-sign V fingers paired with a playful one-eye wink (face 100% unobstructed).",
-      "6.2-8.0s: Crisp double index-finger point upward on the beat, then lower both hands smoothly toward waist level returning to the centered X=50% axis with a radiant smile.",
+      "0.6-2.0s: Crisp double open-palm wave beside both shoulders with a playful head tilt and upbeat rhythmic shoulder bob.",
+      "2.0-3.4s: Bring both hands smoothly together in front of her chest to form a clean, unmistakable two-hand heart shape while smiling warmly and bouncing her shoulders.",
+      "3.4-4.7s: Lift both hands cleanly beside both cheeks forming cute double peace-sign V fingers paired with a playful one-eye wink (face 100% unobstructed).",
+      "4.7-6.0s: Crisp double index-finger point upward on the beat, then lower both hands briskly toward waist level in the final 0.3s (5.7-6.0s) returning to X=50% with a radiant smile.",
     ],
     endingPose:
       "Centered X=50% medium upper-body framing, hands lowered cleanly near waist, bright genuine eye-smile into the camera.",
@@ -439,13 +439,21 @@ export function computeDanceBeatTimings(
     };
   }
 
-  const clipLen = preset.recommendedClipSec; // 8.0s
-  // 1 musical bar = 4 beats; if very slow (<95 BPM), use 2-beat half-bar phrases (~1.3-1.9s)
+  const clipLen = preset.recommendedClipSec; // 6.0s (or 8.0s if overridden)
+  // Scale phrase duration cleanly to clipLen so all 4 beats stay snappy with zero 2s dead tail
   const rawBarSec = (60 / validBpm) * (validBpm < 95 ? 2 : 4);
-  const phraseSec = Math.max(1.4, Math.min(1.85, rawBarSec));
-  const rawOpeningEnd = Math.max(0.6, Math.min(1.3, round1(clipLen - 4 * phraseSec)));
+  const phraseSec =
+    clipLen <= 6
+      ? Math.max(1.15, Math.min(1.4, rawBarSec * 0.72))
+      : Math.max(1.4, Math.min(1.85, rawBarSec));
+  const minOpening = clipLen <= 6 ? 0.4 : 0.6;
+  const maxOpening = clipLen <= 6 ? 0.8 : 1.3;
+  const rawOpeningEnd = Math.max(
+    minOpening,
+    Math.min(maxOpening, round1(clipLen - 4 * phraseSec))
+  );
 
-  // Optional snap to actual detected downbeat/beat-grid timestamps inside [0.4, 7.7]
+  // Optional snap to actual detected downbeat/beat-grid timestamps inside [0.4, clipLen - 0.3]
   const rawBeats =
     audioBeatMap?.downbeatSec && audioBeatMap.downbeatSec.length > 0
       ? audioBeatMap.downbeatSec
@@ -474,10 +482,11 @@ export function computeDanceBeatTimings(
     return round1(Math.max(minBound, Math.min(maxBound, best)));
   };
 
-  const t0 = snapToBeat(rawOpeningEnd, 0.6, 1.3);
-  const t1 = snapToBeat(t0 + phraseSec, t0 + 1.3, 3.2);
-  const t2 = snapToBeat(t1 + phraseSec, t1 + 1.3, 5.1);
-  const t3 = snapToBeat(t2 + phraseSec, t2 + 1.3, 6.8);
+  const minStep = clipLen <= 6 ? 1.0 : 1.3;
+  const t0 = snapToBeat(rawOpeningEnd, minOpening, maxOpening);
+  const t1 = snapToBeat(t0 + phraseSec, t0 + minStep, round1(clipLen * 0.4));
+  const t2 = snapToBeat(t1 + phraseSec, t1 + minStep, round1(clipLen * 0.64));
+  const t3 = snapToBeat(t2 + phraseSec, t2 + minStep, round1(clipLen * 0.85));
 
   const beatWindows: [string, string, string, string] = [
     `${t0.toFixed(1)}-${t1.toFixed(1)}s`,
@@ -517,7 +526,7 @@ export function buildTrendStoryboardDirective(
   const preset = TIKTOK_TREND_PRESET_MAP[presetId];
   const timing = computeDanceBeatTimings(preset, audioBeatMap);
   return [
-    `[TIKTOK TREND DANCE OVERRIDE — ${preset.id} · ${preset.labelVi} · ${timing.effectiveBpm} BPM · 8s]`,
+    `[TIKTOK TREND DANCE OVERRIDE — ${preset.id} · ${preset.labelVi} · ${timing.effectiveBpm} BPM · ${preset.recommendedClipSec}s]`,
     `CRITICAL: This scene is a TikTok Trend Dance clip (NOT a static editorial standing/turning pose).`,
     `Write Vietnamese \`actionDescription\` describing Xu performing "${preset.labelVi}" (${preset.descriptionVi}) while wearing this outfit.`,
     `4 Dance Beats (${timing.syncSummary}):`,
@@ -555,9 +564,81 @@ export function buildTrendVisionDirective(
     ...preset.coreBeatActions.map(
       (action, i) => `  Beat ${i + 1} (${timing.beatWindows[i]}): ${action}`
     ),
-    `LOCKED ENDING POSE (for clean beat cut): ${preset.endingPose}`,
-    `BAG ADAPTATION RULE: If the real Step 3 photo clearly shows a shoulder/hobo bag in her hand even when a two-hand routine was chosen, keep that bag-side hand naturally securing the strap on its exact shoulder while the free hand carries the main gestures—NEVER let the bag teleport, float, or vanish.`,
+    `LOCKED ENDING POSE (brisk final 0.3s settle — ZERO 1.5-2s idle standing/smiling tail): ${preset.endingPose}`,
+    `HARD BAG-HAND LOCK (HIGHEST PRIORITY OVERRIDE — ZERO BAG TELEPORTING / HAND-SWITCHING):
+  - First inspect the attached Step 3 photo:
+    (A) If she is NOT holding a hand-held/top-handle/wrist/forearm/shoulder bag (or only wears a hands-free crossbody bag): perform the full two-hand choreography above normally.
+    (B) If the attached Step 3 photo shows ANY hand-held bag, top-handle bag, forearm bag, clutch, or shoulder bag occupying one hand/arm — EVEN IF a two-hand preset was selected above — you MUST AUTOMATICALLY switch to ONE-HAND CHOREOGRAPHY:
+        1. STRICTLY FORBIDDEN phrases: NEVER write "both hands", "both arms", "both forearms", "both open palms", "double index-finger", "double peace-sign", or "two-hand heart".
+        2. EXPLICIT BODY + SCREEN-SPACE LOCK: Name BOTH her exact anatomical hand AND its side of the 9:16 frame (e.g., "her right hand, on the viewer's left side of the frame, stays lowered beside her right hip firmly gripping the bag handle for all ${preset.recommendedClipSec} seconds"). The bag MUST NEVER switch hands, cross her body, float, or detach.
+        3. SINGLE FREE-ARM BEATS: Adapt all 4 beats so ONLY her opposite free arm performs crisp single-hand gestures (single-hand beat-point, single-arm hip-pop skirt flare, single-hand peace-sign V or cheek tap, single-hand hair sweep) while her bag-holding arm remains naturally lowered and grounded beside her hip.`,
   ].join("\n");
+}
+
+/**
+ * Deterministic safety net for Agent 04v:
+ * If the compiled Veo prompt or Vision observation clearly states that KOC is holding a bag
+ * in one hand/forearm, scrub any contradictory two-hand choreography phrases ("both hands",
+ * "both arms", "double index-finger", etc.) so Veo 3 never teleports/switches the bag across hands.
+ */
+export function enforceBagHandConsistencyInVeoPrompt(
+  prompt: string,
+  observedStartFrameVi?: string | null
+): { prompt: string; patched: boolean; bagHandSide: "right" | "left" | null } {
+  const combined = `${prompt}\n${observedStartFrameVi || ""}`;
+  const cleaned = stripNegatedBagClauses(combined);
+
+  const rightHandBagRe =
+    /\b(?:right\s+(?:hand|forearm|wrist|arm)[^.\n]{0,55}(?:holding|gripping|carrying|securing|resting\s+on)[^.\n]{0,45}(?:bag|handbag|purse|tote|clutch|strap|handle)|(?:bag|handbag|purse|tote|clutch)[^.\n]{0,45}(?:in|on)\s+her\s+right\s+(?:hand|forearm|wrist|arm))|tay\s+phải[^.\n]{0,35}(?:cầm|xách|giữ|đeo)[^.\n]{0,25}túi/i;
+  const leftHandBagRe =
+    /\b(?:left\s+(?:hand|forearm|wrist|arm)[^.\n]{0,55}(?:holding|gripping|carrying|securing|resting\s+on)[^.\n]{0,45}(?:bag|handbag|purse|tote|clutch|strap|handle)|(?:bag|handbag|purse|tote|clutch)[^.\n]{0,45}(?:in|on)\s+her\s+left\s+(?:hand|forearm|wrist|arm))|tay\s+trái[^.\n]{0,35}(?:cầm|xách|giữ|đeo)[^.\n]{0,25}túi/i;
+
+  const bagHandSide: "right" | "left" | null = rightHandBagRe.test(cleaned)
+    ? "right"
+    : leftHandBagRe.test(cleaned)
+      ? "left"
+      : null;
+
+  if (!bagHandSide) {
+    return { prompt, patched: false, bagHandSide: null };
+  }
+
+  const freeSide = bagHandSide === "right" ? "left" : "right";
+  const bagViewerSide = bagHandSide === "right" ? "viewer's left" : "viewer's right";
+
+  let out = prompt;
+  let patched = false;
+
+  const replacements: Array<[RegExp, string]> = [
+    [/\bdouble\s+index-finger\b/gi, "single index-finger"],
+    [/\bdouble\s+peace-sign\b/gi, "single-hand peace-sign"],
+    [/\bdouble\s+open-palm\b/gi, "single open-palm"],
+    [/\btwo-hand\s+heart\s+shape\b/gi, "playful single-hand cheek heart gesture"],
+    [/\bextending\s+both\s+arms\b/gi, `extending her free ${freeSide} arm`],
+    [/\bsnaps\s+both\s+forearms\b/gi, `snaps her free ${freeSide} forearm`],
+    [/\bbrings\s+both\s+(?:wide-)?open\s+palms\s+beside\s+her\s+cheeks\b/gi, `brings her free ${freeSide} open palm beside her cheek`],
+    [/\bsnaps\s+both\s+(?:wide-)?open\s+palms\s+up\s+beside\s+(?:both\s+)?cheeks\b/gi, `brings her free ${freeSide} open palm beside her cheek`],
+    [/\blift\s+both\s+hands\b/gi, `lift her free ${freeSide} hand`],
+    [/\blower\s+both\s+hands\b/gi, `lower her free ${freeSide} hand`],
+    [/\bbrings\s+her\s+hands\s+together\b/gi, `raises her free ${freeSide} hand`],
+    [/\bwith\s+both\s+open\s+palms\b/gi, `with her free ${freeSide} open palm`],
+    [/\balternating\s+circular\s+hand-roll\b/gi, `single-arm circular groove roll with her free ${freeSide} hand`],
+  ];
+
+  for (const [re, rep] of replacements) {
+    if (re.test(out)) {
+      out = out.replace(re, rep);
+      patched = true;
+    }
+  }
+
+  // Ensure explicit screen-space anchor is present so Veo 3 never mirrors/swaps bag hand
+  if (!/viewer's\s+(?:left|right)/i.test(out)) {
+    out = `${out.trim()} Her ${bagHandSide} hand (on the ${bagViewerSide} side of the frame) stays lowered beside her ${bagHandSide} hip gripping the bag throughout the entire clip, with zero hand-switching.`;
+    patched = true;
+  }
+
+  return { prompt: out, patched, bagHandSide };
 }
 
 function fnv1aHex(input: string): string {

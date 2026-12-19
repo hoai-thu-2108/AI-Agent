@@ -4620,7 +4620,7 @@ export function StudioClient({ productId }: { productId: number }) {
                         Pose dáng / Review tự nhiên (Mặc định)
                       </option>
                       <option value="tiktok_dance">
-                        Nhảy bắt trend TikTok (8s · Chuẩn Veo 3 · 4 tổ hợp)
+                        Nhảy bắt trend TikTok (6s · Chuẩn Veo 3 · 4 tổ hợp)
                       </option>
                     </select>
                   </div>

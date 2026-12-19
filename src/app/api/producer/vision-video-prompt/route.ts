@@ -23,6 +23,7 @@ import {
   TIKTOK_TREND_PRESET_MAP,
   buildTrendVisionDirective,
   computeVisionVideoInputFingerprint,
+  enforceBagHandConsistencyInVeoPrompt,
   isSceneDanceEligible,
   normalizeMotionMode,
   normalizeTrendSelectionMode,
@@ -342,7 +343,7 @@ CAREFULLY INSPECT THE ATTACHED REAL STEP-3 PHOTO FIRST before writing a single w
 
 Observe directly from the attached photo:
 1. Exact starting pose at 0.0s: leg stance (crossed, contrapposto, straight), exact arm & hand placement (folded, gripping bag strap, touching hair, near chin, relaxed), and head/gaze direction.
-2. Exact accessories & bag physics: where every bag/strap sits (e.g., left shoulder hobo strap, diagonal crossbody from left shoulder to right hip, or no bag), gloves, scarf, earmuffs, hair clip, boots/shoes.
+2. Exact accessories & bag physics: where every bag/strap sits in BOTH body space AND frame space (e.g., "her right hand, on the viewer's left side of the frame, gripping a small black top-handle bag down by her right hip", "left shoulder hobo strap on viewer's right", "diagonal crossbody", or "no bag"), gloves, scarf, earmuffs, hair clip, boots/shoes. If a bag occupies one hand/forearm, NEVER write two-hand gestures ("both hands/arms/palms") — keep that exact bag-holding hand lowered and steady on the same side throughout!
 3. Exact room architecture & lighting state: notice whether any visible room lamps (such as the curved wooden floor lamp or ceiling lamp) are switched OFF or ON, and lock lighting 100% constant.
 
 Now author ONE cohesive, production-grade English \`veoVideoPrompt\` (220–320 words) organized naturally into 4 layers (NO markdown headings, NO bullet clutter — clean natural cinematic paragraphs that Veo 3 executes with 9.8/10 fidelity):
@@ -422,6 +423,17 @@ RETURN STRICT VALID JSON ONLY (NO markdown fences, NO extra text):
         { error: `Vision Director trả về prompt quá ngắn cho SC-0${sceneNumber}.` },
         { status: 502 }
       );
+    }
+
+    // Deterministic safety post-check for bag-holding scenes:
+    // prevent contradictory two-hand gestures ("both hands/arms/open palms", "double index-finger")
+    // from ever reaching Veo 3 when KOC is holding a bag in one hand, and anchor body+frame side.
+    if (effectiveTrendPresetId) {
+      const bagCheck = enforceBagHandConsistencyInVeoPrompt(
+        compiledPrompt,
+        object.observedStartFrameVi
+      );
+      compiledPrompt = bagCheck.prompt;
     }
 
     // Deterministic safety post-check for Vietnamese Lip-Sync scenes:
