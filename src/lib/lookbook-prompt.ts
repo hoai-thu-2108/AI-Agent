@@ -270,6 +270,12 @@ export function buildLookbookFlowImagePrompt(
   const isOutdoorCustom = lookbookConfig.backgroundType === "outdoor_custom";
   const isDynamicOutdoorAngle =
     isOutdoorCustom && lookbookConfig.outdoorCameraMode === "dynamic_travel_angle";
+  const isTemplateCloneLook =
+    (lookbookConfig.actingMode ?? "template_clone") === "template_clone" &&
+    !isIntro &&
+    !scene.trendPresetId;
+  const isPaperDollTemplateClone =
+    isTemplateCloneLook && lookbookConfig.templateId === "paper_doll_match_cut";
   const resolvedBg =
     backgroundLabel || (isOutdoorCustom ? "Outdoor / Custom location" : "Locked room");
 
@@ -366,6 +372,7 @@ export function buildLookbookFlowImagePrompt(
       isDynamicOutdoorAngle,
       isIntroCloseup: isIntro && scene.framingEnum === "medium_closeup_intro",
       isMediumUpperBody,
+      targetBodyHeightPercent: isPaperDollTemplateClone ? 82 : undefined,
       shotType: scene.shotType,
       cameraMovement: scene.cameraMovement,
       resolvedBg,
@@ -378,14 +385,18 @@ export function buildLookbookFlowImagePrompt(
     hasCompiledImagePrompt
       ? `- Compiled Keyframe Start-Frame Direction (Agent 03b): ${compiledImagePromptDir}`
       : null,
-    `- Action & Pose: ${scene.actionDescription}`,
-    scene.actingPlan?.startFrameState
+    isTemplateCloneLook
+      ? `- Action & Pose (Template Clone 1:1): ${isPaperDollTemplateClone ? "Stand front-facing centered on the exact X=50% vertical axis (~82% frame height) with natural grounded poise and subtle garment/bag hand placement ONLY (ZERO 180° turns, ZERO stepping off-axis, ZERO back-turned poses)." : scene.actionDescription}`
+      : `- Action & Pose: ${scene.actionDescription}`,
+    !isTemplateCloneLook && scene.actingPlan?.startFrameState
       ? `- Start-Frame Resumable Moment: ${scene.actingPlan.startFrameState}${scene.actingPlan.handOccupancy ? ` | Hands: ${scene.actingPlan.handOccupancy}` : ""} (grounded contact shadows, natural framing space for opening motion, hands holding only visible props).`
-      : scene.motionPlan?.startingPose
+      : !isTemplateCloneLook && scene.motionPlan?.startingPose
         ? `- Start-Frame Motion Readiness: ${scene.motionPlan.startingPose}${scene.motionPlan.gazeTarget ? `; gaze: ${scene.motionPlan.gazeTarget}` : ""} (clear weight-bearing foot with grounded contact shadows, natural framing space for opening motion, hands holding only visible props).`
         : null,
-    `- Expression & Eye Gaze (Single Capture Moment): ${extractSingleMomentExpressionForStill(scene.actingPlan?.initialExpression || scene.expressionAndGaze)}`,
-    !isIntro
+    isTemplateCloneLook
+      ? `- Expression & Eye Gaze (Template Clone 1:1 Lock): Calm, cool, neutral minimalist editorial expression looking steadily into the lens with relaxed closed lips (STRICTLY ZERO open-tooth smile, ZERO wide grin, ZERO wink, ZERO pout, ZERO closed eyes, ZERO bashful/surprised acting).`
+      : `- Expression & Eye Gaze (Single Capture Moment): ${extractSingleMomentExpressionForStill(scene.actingPlan?.initialExpression || scene.expressionAndGaze)}`,
+    !isIntro && !isTemplateCloneLook
       ? `- ANTI-STIFFNESS & NATURAL CANDID POSE (CRITICAL — DO NOT CLONE PASSPORT/MANNEQUIN STANCE): Keep Xu's exact facial identity and centered ${isOutdoorCustom ? "standing spot" : "floor spot"}, but DO NOT copy a stiff straight-on standing pose or identical completed smile. Pose her NATURALLY at a resumable candid moment: ${scene.actingPlan?.bodyWeightShift || "relaxed contrapposto weight shift (one foot slightly forward, soft shoulder line)"}, natural asymmetric hand placement (${scene.actingPlan?.handOccupancy || "hands relaxed and asymmetric, touching only real visible garments/accessories"}), ${scene.actingPlan?.initialExpression || scene.expressionAndGaze?.trim() ? "expressing THIS scene's exact initial Expression & Eye Gaze above (never forcing a generic identical smile or camera stare)" : "calm lively eyes and unforced natural poise"}.${isLook1 ? ` Look 1 ${isOutdoorCustom ? "Scene Anchor locks ONLY the outdoor/custom environment" : "Room Anchor locks ONLY the room architecture"}, camera tripod distance & lighting — NEVER a stiff frozen body.` : ""}`
       : null,
     !isLook1 && roomAnchorUrl

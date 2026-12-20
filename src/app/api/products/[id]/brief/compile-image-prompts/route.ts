@@ -393,7 +393,7 @@ export async function POST(
                 `[TEMPLATE CLONE 1:1 LOCK — MINIMAL EXPRESSION & EXACT TEMPLATE POSE]:`,
                 `- Expression: Calm, cool, neutral minimalist fashion-editorial expression looking steadily into the camera lens with relaxed closed lips (STRICTLY ZERO open-tooth smile, ZERO wide grin, ZERO wink, ZERO pout, ZERO closed eyes, ZERO bashful/surprised acting).`,
                 isPaperDollMatchCut
-                  ? `- Pose (Paper-Doll Match-Cut ref-39@v1): Strictly front-facing standing centered on the exact X=50% vertical axis with identical camera distance and floor horizon across all Looks; only subtle natural hand/weight micro-variation (STRICTLY ZERO 180° turns, ZERO mid-step off-axis, ZERO back-turned over-the-shoulder poses, ZERO hands hidden behind back).`
+                  ? `- Pose & Scale (Paper-Doll Match-Cut ref-39@v1): Xu's full head-to-shoe figure MUST occupy ~82% of the vertical 9:16 frame height (~10% clean headroom above head, ~8% floor margin below uncropped shoes), standing strictly front-facing centered on the exact X=50% vertical axis with identical closer tripod distance (~2.5-2.7m) and floor horizon across all Looks; only subtle natural hand/weight micro-variation (STRICTLY ZERO 180° turns, ZERO mid-step off-axis, ZERO back-turned over-the-shoulder poses, ZERO hands hidden behind back).`
                   : `- Pose (${bp?.blueprintVersion || "Lookbook Template"}): Keep posture clean, grounded, and 100% faithful to the Template's framing and axis (ZERO exaggerated 180° spins, ZERO back-turned poses, ZERO theatrical gestures).`,
               ].join("\n")
             : "";

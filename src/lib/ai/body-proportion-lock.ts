@@ -52,6 +52,7 @@ export function buildCameraFramingDirective(params: {
   isDynamicOutdoorAngle?: boolean;
   isIntroCloseup?: boolean;
   isMediumUpperBody?: boolean;
+  targetBodyHeightPercent?: number;
   shotType?: string | null;
   cameraMovement?: string | null;
   resolvedBg?: string | null;
@@ -77,6 +78,19 @@ export function buildCameraFramingDirective(params: {
       `Position the tripod at chest-to-eye level with a clean 45mm–50mm portrait perspective in "${bg}". ` +
       `Frame KOC Xu cleanly from MID-THIGH UP to just above her head (leaving comfortable headroom above her head and generous elbow room on both sides so both hands can dance/gesture cleanly without touching frame edges). ` +
       `Do NOT frame shoes or floor; keep her exact ${heightCm}cm/${weightKg}kg head-to-shoulder and slender waist proportions from Reference 2 100% intact.`
+    );
+  }
+
+  if (params.targetBodyHeightPercent && params.targetBodyHeightPercent >= 78) {
+    const pct = Math.round(params.targetBodyHeightPercent);
+    const headroomPct = Math.max(6, Math.round((100 - pct) * 0.55));
+    const floorPct = Math.max(5, 100 - pct - headroomPct);
+    return (
+      `PAPER-DOLL MATCH-CUT FULL-BODY SCALE LOCK (~${pct}% FRAME HEIGHT — TRUE ${heightCm}cm PROPORTIONS): ` +
+      `Shoot from a closer locked full-body tripod distance (~2.5–2.7 meters away) with the camera positioned at WAIST-TO-HIP HEIGHT (~100–110cm off the floor) using a completely level 50mm portrait perspective in "${bg}". ` +
+      `Frame "${params.shotType || "Full-body centered"}" so Xu's entire figure from top of head to bottom of shoe soles occupies ~${pct}% of the vertical 9:16 frame height ` +
+      `(leaving ~${headroomPct}% clean headroom above the top of her head and ~${floorPct}% floor margin below her uncropped shoes), ` +
+      `centered strictly on the X=50% axis across every Look while keeping her tall slender ${heightCm}cm/${weightKg}kg ~7.5-head-tall silhouette and long lean legs from Reference 2 100% intact.`
     );
   }
 
