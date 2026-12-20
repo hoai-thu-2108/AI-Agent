@@ -84,17 +84,17 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
         beatType: "axis_hold",
         startSec: 0.0,
         endSec: 1.7,
-        labelVi: "Mở màn tự nhiên (biểu cảm 1 + chỉnh nhẹ túi/váy/tóc hoặc liếc gương)",
+        labelVi: "Đứng trục giữa X=50% trực diện, thần thái lạnh/trung tính chuẩn Paper-Doll",
         enDirective:
-          "0.0-1.7s: Stand centered on the locked floor axis (X=50%) with a relaxed contrapposto weight shift — immediately express the scene's opening expression (e.g., fitting-mirror glance, editorial cool neutrality, or curious glance at outfit detail) paired with a light opening micro-action.",
+          "0.0-1.7s: Stand front-facing centered on the locked floor axis (X=50%) with calm, cool neutral editorial expression (relaxed closed lips, steady direct lens gaze — ZERO exaggerated grin or off-axis turn).",
       },
       {
         beatType: "micro_pose",
         startSec: 1.7,
         endSec: 3.5,
-        labelVi: "Chuyển thái cực biểu cảm 2 + động tác cơ thể/đầu/tay biên độ rõ",
+        labelVi: "Chuyển trọng tâm nhẹ + micro-pose tay/váy/túi gọn ngay trên trục giữa",
         enDirective:
-          "1.7-3.5s: Clear expression contrast into the scene's peak expression (e.g., open-tooth smile, playful wink, tiny pout, or confident half-smirk) paired with the scene's primary high-visibility full-body/head/hand action (skirt-hem lift, gentle hip sway, toe-point, or hair sweep).",
+          "1.7-3.5s: Subtle controlled weight shift and clean micro-pose staying strictly on the centered X=50% axis (e.g., light hip-pop, slight shoulder angle, gentle hand adjust on bag/hem/hair) while maintaining poised cool-neutral editorial expression (ZERO 180° turns, ZERO open-tooth laugh, ZERO eyes closed).",
       },
       {
         beatType: "axis_reset",
@@ -102,7 +102,7 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
         endSec: 4.0,
         labelVi: "0.5s đệm giữ mượt về trục X=50% để cắt sạch ở ~3.5s",
         enDirective:
-          "3.5-4.0s: 0.5s smooth settle back toward the centered X=50% floor axis (identical camera distance and floor line) as a clean cut buffer at ~3.5s.",
+          "3.5-4.0s: 0.5s smooth settle back onto the exact centered X=50% front-facing axis (identical camera distance and floor line) for crisp paper-doll match-cut at ~3.5s.",
       },
     ],
     minLooks: 2,
@@ -112,12 +112,14 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
     preferredBpmRange: [118, 134],
     preferredMoodKeywords: ["beat", "house", "upbeat", "ootd", "remix", "tươi"],
     templateCloneDirective: `BLUEPRINT ref-39@v1 — "PAPER-DOLL MATCH-CUT" (@mania.cutie · 3.5s/Look ≥85% clip):
-- Framing: full_body_centered (100% locked static tripod, head-to-toe centered X=50%, ~20% headroom, ~12% bottom floor margin).
-- Camera Axis: static_tripod_locked (ZERO pan, ZERO zoom, identical camera distance & floor horizon across EVERY Look).
+- Framing: full_body_centered (100% locked static tripod, head-to-toe front-facing centered X=50%, ~20% headroom, ~12% bottom floor margin).
+- Camera Axis: static_tripod_locked (ZERO pan, ZERO zoom, identical camera distance & floor horizon across EVERY Look so outfits match-cut 1:1 on the exact same body silhouette).
+- Expression Lock (Template Clone 1:1): Cool, calm, neutral minimalist fashion-editorial expression with relaxed closed lips and steady gaze into the lens (STRICTLY ZERO open-tooth smile, ZERO exaggerated grin, ZERO winking, ZERO pouting, ZERO closed eyes, ZERO bashful/surprised acting).
+- Pose Lock: Keep KOC strictly front-facing on the centered X=50% axis across every Look with only subtle hand/weight micro-adjustments (STRICTLY ZERO 180° spins, ZERO stepping off-center, ZERO back-turned over-the-shoulder poses).
 - Required 3-beat choreography (4s clip, trimmed to ~3.4-3.5s):
-  1) 0.0-1.7s [axis_hold]: Centered X=50% relaxed contrapposto stance — immediately enter the scene's opening expression + light opening micro-action (NEVER stiff straight-on mannequin posture).
-  2) 1.7-3.5s [micro_pose]: Clear contrast shift into the scene's peak expression + primary high-visibility body/head/hand action (e.g., skirt-hem lift, hip sway, toe-point, hair sweep, playful wink/pout).
-  3) 3.5-4.0s [axis_reset]: Smooth 0.5s buffer settling back toward centered X=50% stance for crisp match-cut at ~3.5s.`,
+  1) 0.0-1.7s [axis_hold]: Front-facing centered X=50% poised stance with calm neutral editorial gaze and subtle hand placement.
+  2) 1.7-3.5s [micro_pose]: Subtle on-axis weight shift & clean garment/bag/hair micro-pose while keeping cool neutral expression.
+  3) 3.5-4.0s [axis_reset]: Smooth 0.5s settle back onto exact centered X=50% stance for crisp match-cut at ~3.5s.`,
     postProdSummaryVi:
       "Hard cut bắt beat, Clean Seoul + Glow nhẹ, Typography tối giản đỉnh khung, Loudness -14 LUFS & Loop Ending",
   },

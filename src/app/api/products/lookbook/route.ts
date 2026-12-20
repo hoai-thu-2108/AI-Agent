@@ -701,29 +701,31 @@ export async function POST(request: Request) {
         })
       : "";
 
-    const choreographyPlan = assignCampaignChoreographyPlan({
-      templateId,
-      deliveryMode: "visual_music_only",
-      category: "dress",
-      isOutdoor: backgroundType === "outdoor_custom",
-      isIntroArmBundle: introStyle === "arm_bundle",
-      actingMode,
-      seed: createFreshChoreographySeed(`lookbook-post-${templateId}-${orderedSets.length}`),
-      scenes: Array.from({ length: totalScenes }, (_, idx) => {
-        const isIntroSc = includeIntroBundle && idx === 0;
-        const sObj = isIntroSc ? null : orderedSets[includeIntroBundle ? idx - 1 : idx];
-        return {
-          sceneNumber: idx + 1,
-          isIntro: isIntroSc,
-          outfitText: sObj ? `${sObj.name} ${sObj.englishVisualLock}` : "",
-        };
-      }),
-    });
-    const choreographyPlanBlock = formatAssignedChoreographyPromptBlock(
-      choreographyPlan,
-      templateId,
-      introStyle
-    );
+    const choreographyPlan: AssignedSceneChoreography[] =
+      actingMode === "expressive_anti_ai"
+        ? assignCampaignChoreographyPlan({
+            templateId,
+            deliveryMode: "visual_music_only",
+            category: "dress",
+            isOutdoor: backgroundType === "outdoor_custom",
+            isIntroArmBundle: introStyle === "arm_bundle",
+            actingMode,
+            seed: createFreshChoreographySeed(`lookbook-post-${templateId}-${orderedSets.length}`),
+            scenes: Array.from({ length: totalScenes }, (_, idx) => {
+              const isIntroSc = includeIntroBundle && idx === 0;
+              const sObj = isIntroSc ? null : orderedSets[includeIntroBundle ? idx - 1 : idx];
+              return {
+                sceneNumber: idx + 1,
+                isIntro: isIntroSc,
+                outfitText: sObj ? `${sObj.name} ${sObj.englishVisualLock}` : "",
+              };
+            }),
+          })
+        : [];
+    const choreographyPlanBlock =
+      choreographyPlan.length > 0
+        ? formatAssignedChoreographyPromptBlock(choreographyPlan, templateId, introStyle)
+        : "";
     const postRawMakeups = filterCleanMakeupPresets(koc.makeupPresets);
     const postAvailableMakeups = postRawMakeups.some((m) => m.id === "bare_face")
       ? postRawMakeups
@@ -774,7 +776,7 @@ ${setsManifest}
 ${bp.templateCloneDirective}
 
 === ACTING & EXPRESSION DIRECTIVE ===
-${actingMode === "template_clone" ? `Follow ${bp.blueprintVersion} (${bp.creatorHandle}) cadence & posture faithfully while keeping flexible fingers and subtle per-scene variation below.` : getActingModeVeoDirective(actingMode, templateId, { compactForScene: true })}
+${actingMode === "template_clone" ? `STRICT TEMPLATE CLONE 1:1 (${bp.blueprintVersion} · ${bp.creatorHandle}): Keep KOC expression calm, cool, neutral minimalist editorial (relaxed closed lips, steady direct lens gaze — STRICTLY ZERO open-tooth smile, ZERO wink, ZERO pout, ZERO closed eyes, ZERO bashful/surprised acting) and keep poses strictly faithful to the Template axis (for paper_doll_match_cut: front-facing centered X=50% only, ZERO 180° turns, ZERO stepping off-axis, ZERO back-turned over-the-shoulder poses).` : getActingModeVeoDirective(actingMode, templateId, { compactForScene: true })}
 ${postDancePromptBlock ? `\n${postDancePromptBlock}\n` : choreographyPlanBlock ? `\n${choreographyPlanBlock}\n` : ""}
 
 ${introDirective ? `=== INTRO SCENE SC-01 DIRECTIVE (BARE FACE + ZERO FLOATING HANGERS) ===\n${introDirective}\n` : ""}
@@ -1205,29 +1207,31 @@ export async function PATCH(request: Request) {
     const introDirective = includeIntroBundle
       ? buildIntroBundlePromptDirective({ introStyle, setCount: stylingSets.length, colorSummary })
       : "";
-    const patchChoreographyPlan = assignCampaignChoreographyPlan({
-      templateId: mergedTemplateId,
-      deliveryMode: "visual_music_only",
-      category: product.category || "dress",
-      isOutdoor: patchBackgroundType === "outdoor_custom",
-      isIntroArmBundle: introStyle === "arm_bundle",
-      actingMode,
-      seed: createFreshChoreographySeed(`lookbook-patch-${productId}-${mergedTemplateId}`),
-      scenes: Array.from({ length: totalScenes }, (_, idx) => {
-        const isIntroSc = includeIntroBundle && idx === 0;
-        const sObj = isIntroSc ? null : stylingSets[includeIntroBundle ? idx - 1 : idx];
-        return {
-          sceneNumber: idx + 1,
-          isIntro: isIntroSc,
-          outfitText: sObj ? `${sObj.name} ${sObj.englishVisualLock}` : "",
-        };
-      }),
-    });
-    const patchChoreographyBlock = formatAssignedChoreographyPromptBlock(
-      patchChoreographyPlan,
-      mergedTemplateId,
-      introStyle
-    );
+    const patchChoreographyPlan: AssignedSceneChoreography[] =
+      actingMode === "expressive_anti_ai"
+        ? assignCampaignChoreographyPlan({
+            templateId: mergedTemplateId,
+            deliveryMode: "visual_music_only",
+            category: product.category || "dress",
+            isOutdoor: patchBackgroundType === "outdoor_custom",
+            isIntroArmBundle: introStyle === "arm_bundle",
+            actingMode,
+            seed: createFreshChoreographySeed(`lookbook-patch-${productId}-${mergedTemplateId}`),
+            scenes: Array.from({ length: totalScenes }, (_, idx) => {
+              const isIntroSc = includeIntroBundle && idx === 0;
+              const sObj = isIntroSc ? null : stylingSets[includeIntroBundle ? idx - 1 : idx];
+              return {
+                sceneNumber: idx + 1,
+                isIntro: isIntroSc,
+                outfitText: sObj ? `${sObj.name} ${sObj.englishVisualLock}` : "",
+              };
+            }),
+          })
+        : [];
+    const patchChoreographyBlock =
+      patchChoreographyPlan.length > 0
+        ? formatAssignedChoreographyPromptBlock(patchChoreographyPlan, mergedTemplateId, introStyle)
+        : "";
 
     const setsManifest = stylingSets
       .map(
@@ -1271,7 +1275,7 @@ ${setsManifest}
 - Blueprint:
 ${bp.templateCloneDirective}
 - Acting Mode:
-${actingMode === "template_clone" ? `Follow ${bp.blueprintVersion} (${bp.creatorHandle}) cadence faithfully with subtle per-scene variation below.` : getActingModeVeoDirective(actingMode, mergedTemplateId, { compactForScene: true })}
+${actingMode === "template_clone" ? `STRICT TEMPLATE CLONE 1:1 (${bp.blueprintVersion} · ${bp.creatorHandle}): Keep KOC expression calm, cool, neutral minimalist editorial (relaxed closed lips, steady direct lens gaze — STRICTLY ZERO open-tooth smile, ZERO wink, ZERO pout, ZERO closed eyes, ZERO bashful/surprised acting) and keep poses strictly faithful to the Template axis (for paper_doll_match_cut: front-facing centered X=50% only, ZERO 180° turns, ZERO stepping off-axis, ZERO back-turned over-the-shoulder poses).` : getActingModeVeoDirective(actingMode, mergedTemplateId, { compactForScene: true })}
 ${patchDancePromptBlock ? `\n${patchDancePromptBlock}\n` : patchChoreographyBlock ? `\n${patchChoreographyBlock}\n` : ""}${introDirective ? `- Intro SC-01:\n${introDirective}` : ""}
 - Hook Theme: ${HOOK_THEME_DIRECTIVES[hookTheme]}
 ${patchMainIdea ? `- User Main Concept / Core Theme (align hook, concept & Look onScreenText): "${patchMainIdea}"` : ""}

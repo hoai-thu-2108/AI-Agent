@@ -307,6 +307,11 @@ export async function POST(request: Request) {
       ? `Candid friend-filmed handheld smartphone motion at real-time 1.0x walking pace (${scene.cameraMovement || "natural gentle handheld"}).`
       : `Completely stationary tripod-locked smartphone camera — ZERO zoom, ZERO pan, ZERO tilt, ZERO handheld camera shake.`;
 
+    const isTemplateCloneLook =
+      isLookbook &&
+      (lookbookCfg?.actingMode ?? "template_clone") === "template_clone" &&
+      scene.sceneRole !== "intro_bundle";
+
     const choreographySection = effectiveTrendPresetId
       ? buildTrendVisionDirective(effectiveTrendPresetId, brief.audioBeatMap ?? null)
       : isLipSync
@@ -317,20 +322,35 @@ export async function POST(request: Request) {
             `LIP-SYNC & FACIAL ARTICULATION: ${VIETNAMESE_LIP_SYNC_DIRECTIVE}`,
             `GESTURE RULE: Keep framing eye-level medium close-up (chest-up) matching the photo; natural subtle hand/shoulder gestures below chin level—NEVER cover her mouth or touch her lips while speaking. Finish speaking cleanly by 7.2s and hold a warm closed-lip smile 7.2-8.0s.`,
           ].join("\n")
-        : [
-            `[NATURAL ANTI-AI FASHION ACTING MODE — ${clipSec}s · Real-Time 1.0x]`,
-            `Scene intent (Vi): ${scene.actionDescription}`,
-            `Expression & gaze target: ${scene.expressionAndGaze || "Natural candid KOC eye-contact and subtle smile"}`,
-            scene.actingPlan
-              ? `Acting plan: primaryAction="${scene.actingPlan.primaryAction}" | initialExpression="${scene.actingPlan.initialExpression}" | peakExpression="${scene.actingPlan.peakExpression}" | gazeProgression="${scene.actingPlan.gazeProgression}" | endingState="${scene.actingPlan.endingState}"`
-              : "",
-            scene.actionBeats && scene.actionBeats.length > 0
-              ? `Beat timing: ${scene.actionBeats.map((b) => `${b.startSec}-${b.endSec}s (${b.beatType}: ${b.description || ""})`).join(" -> ")}`
-              : "",
-            `PACING RULE: Real-time 1.0x everyday speed—NEVER slow-motion, NEVER stiff catalog mannequin freezing, crisp motivated gaze shifts and clean settle back onto centered X=50% axis.`,
-          ]
-            .filter(Boolean)
-            .join("\n");
+        : isTemplateCloneLook
+          ? [
+              `[TEMPLATE CLONE 1:1 MINIMAL EDITORIAL MODE — ${clipSec}s · Real-Time 1.0x]`,
+              bp ? `Template Blueprint: ${bp.blueprintVersion} (${bp.creatorHandle})` : "",
+              `EXPRESSION LOCK: Keep her expression calm, cool, neutral minimalist editorial with relaxed closed lips and steady lens gaze (STRICTLY ZERO open-tooth smile, ZERO exaggerated grin, ZERO wink, ZERO pout, ZERO closed eyes).`,
+              lookbookCfg?.templateId === "paper_doll_match_cut"
+                ? `POSE & AXIS LOCK (Paper-Doll Match-Cut): Stay strictly front-facing on the centered X=50% vertical axis with only subtle natural weight shift and clean hand/bag/hem micro-movements (ZERO 180° turns, ZERO stepping off-axis, ZERO back-turned poses) so consecutive Looks match-cut 1:1 cleanly.`
+                : `POSE LOCK: Stay 100% faithful to the Template's clean upright cadence without theatrical poses.`,
+              scene.actionBeats && scene.actionBeats.length > 0
+                ? `Beat timing: ${scene.actionBeats.map((b) => `${b.startSec}-${b.endSec}s (${b.beatType}: ${b.description || ""})`).join(" -> ")}`
+                : "",
+              `PACING RULE: Real-time 1.0x speed, clean settle onto X=50% for match-cut.`,
+            ]
+              .filter(Boolean)
+              .join("\n")
+          : [
+              `[NATURAL ANTI-AI FASHION ACTING MODE — ${clipSec}s · Real-Time 1.0x]`,
+              `Scene intent (Vi): ${scene.actionDescription}`,
+              `Expression & gaze target: ${scene.expressionAndGaze || "Natural candid KOC eye-contact and subtle smile"}`,
+              scene.actingPlan
+                ? `Acting plan: primaryAction="${scene.actingPlan.primaryAction}" | initialExpression="${scene.actingPlan.initialExpression}" | peakExpression="${scene.actingPlan.peakExpression}" | gazeProgression="${scene.actingPlan.gazeProgression}" | endingState="${scene.actingPlan.endingState}"`
+                : "",
+              scene.actionBeats && scene.actionBeats.length > 0
+                ? `Beat timing: ${scene.actionBeats.map((b) => `${b.startSec}-${b.endSec}s (${b.beatType}: ${b.description || ""})`).join(" -> ")}`
+                : "",
+              `PACING RULE: Real-time 1.0x everyday speed—NEVER slow-motion, NEVER stiff catalog mannequin freezing, crisp motivated gaze shifts and clean settle back onto centered X=50% axis.`,
+            ]
+              .filter(Boolean)
+              .join("\n");
 
     const audioRule = isLipSync
       ? `Clean intimate indoor dialogue voice ONLY matching [VOICE DNA LOCK — XU]; ZERO background music, ZERO extra breathing or crowd chatter.${activeAsmr ? ` Subtle foley: ${activeAsmr}` : ""}`

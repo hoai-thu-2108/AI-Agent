@@ -234,7 +234,7 @@ Your ONLY job is to choreograph natural, varied, non-repetitive Human Realism V4
 === BLUEPRINT & ACTING RULES ===
 ${bp.templateCloneDirective}
 - Acting Mode (${cfg.actingMode}):
-${cfg.actingMode === "template_clone" ? `Follow ${bp.blueprintVersion} cadence faithfully with subtle organic per-scene variation so consecutive Looks never repeat the exact same hand/head gesture.` : getActingModeVeoDirective(cfg.actingMode, cfg.templateId, { compactForScene: true })}
+${cfg.actingMode === "template_clone" ? `STRICT TEMPLATE CLONE 1:1 (${bp.blueprintVersion} · ${bp.creatorHandle}): Keep KOC expression calm, cool, neutral minimalist editorial with relaxed closed lips and direct lens gaze (STRICTLY ZERO open-tooth smile, ZERO wink, ZERO pout, ZERO closed eyes, ZERO bashful/surprised acting). Keep poses strictly aligned to the Template axis (for paper_doll_match_cut: front-facing centered X=50% with subtle hand/weight micro-adjustments ONLY — ZERO 180° turns, ZERO stepping off-axis, ZERO back-turned over-the-shoulder poses).` : getActingModeVeoDirective(cfg.actingMode, cfg.templateId, { compactForScene: true })}
 - Environment: ${cfg.backgroundType === "outdoor_custom" ? `Outdoor/Custom (${brief.backgroundLabel || "Outdoor"})` : `Indoor fixed room (${brief.backgroundLabel || "Phòng khách chính"})`}
 
 === HUMAN REALISM V4 DIRECTIVE ===

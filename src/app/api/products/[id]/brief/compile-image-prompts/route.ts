@@ -357,6 +357,10 @@ export async function POST(
 
     if (targets.length > 0) {
       const isOutdoor = lookbookCfg?.backgroundType === "outdoor_custom";
+      const isTemplateCloneCampaign =
+        isLookbook && (lookbookCfg?.actingMode ?? "template_clone") === "template_clone";
+      const isPaperDollMatchCut =
+        isLookbook && lookbookCfg?.templateId === "paper_doll_match_cut";
 
       const sceneSpecsText = targets
         .map((t) => {
@@ -380,12 +384,29 @@ export async function POST(
             isMediumUpperBody: isMediumUpper,
             isIntro: sc.sceneRole === "intro_bundle",
           });
+          const enforceTemplateCloneLock =
+            isTemplateCloneCampaign &&
+            !sc.trendPresetId &&
+            sc.sceneRole !== "intro_bundle";
+          const templateCloneLockDirective = enforceTemplateCloneLock
+            ? [
+                `[TEMPLATE CLONE 1:1 LOCK — MINIMAL EXPRESSION & EXACT TEMPLATE POSE]:`,
+                `- Expression: Calm, cool, neutral minimalist fashion-editorial expression looking steadily into the camera lens with relaxed closed lips (STRICTLY ZERO open-tooth smile, ZERO wide grin, ZERO wink, ZERO pout, ZERO closed eyes, ZERO bashful/surprised acting).`,
+                isPaperDollMatchCut
+                  ? `- Pose (Paper-Doll Match-Cut ref-39@v1): Strictly front-facing standing centered on the exact X=50% vertical axis with identical camera distance and floor horizon across all Looks; only subtle natural hand/weight micro-variation (STRICTLY ZERO 180° turns, ZERO mid-step off-axis, ZERO back-turned over-the-shoulder poses, ZERO hands hidden behind back).`
+                  : `- Pose (${bp?.blueprintVersion || "Lookbook Template"}): Keep posture clean, grounded, and 100% faithful to the Template's framing and axis (ZERO exaggerated 180° spins, ZERO back-turned poses, ZERO theatrical gestures).`,
+              ].join("\n")
+            : "";
           return [
             `--- SCENE SC-0${sc.sceneNumber}: "${sc.title}" ---`,
             `Role: ${sc.sceneRole || sc.purpose || "scene"} | Shot: ${sc.shotType} | Camera: ${sc.cameraMovement}`,
-            `Action plan (Vi): ${sc.actionDescription}`,
-            `Expression & gaze: ${sc.expressionAndGaze || "Natural relaxed KOC expression"}`,
-            !sc.trendPresetId && sc.actingPlan?.startFrameState
+            enforceTemplateCloneLock
+              ? `Action plan: Match ${bp?.blueprintVersion || "Template"} 1:1 — grounded editorial stance with subtle garment/bag hand placement only.`
+              : `Action plan (Vi): ${sc.actionDescription}`,
+            enforceTemplateCloneLock
+              ? `Expression & gaze: Calm, cool, neutral editorial gaze directly into the lens with relaxed closed lips (NO smile/wink/closed eyes).`
+              : `Expression & gaze: ${sc.expressionAndGaze || "Natural relaxed KOC expression"}`,
+            !enforceTemplateCloneLock && !sc.trendPresetId && sc.actingPlan?.startFrameState
               ? `Start-Frame physical pose: ${sc.actingPlan.startFrameState}`
               : "",
             `Makeup: ${t.makeupDirective}`,
@@ -393,6 +414,7 @@ export async function POST(
             `Nails: ${t.nailDirective}`,
             `EXACT OUTFIT / PRODUCT LOCK (COPY EVERY COLOR, PATTERN & ACCESSORY VERBATIM — ZERO DRIFT):\n${t.outfitLock}`,
             footwearFallback,
+            templateCloneLockDirective,
             trendDir,
             lipSyncLock,
           ]
@@ -415,7 +437,11 @@ ${bp ? `- Lookbook Blueprint: ${bp.blueprintVersion} (${bp.expectedFraming} · $
 
 === CRITICAL START-FRAME IMAGE RULES ===
 1. Every \`imagePrompt\` MUST produce a crisp, authentic vertical 9:16 iPhone/editorial fashion photo (realistic skin micro-texture, natural fabric folds, ZERO AI plastic glow, ZERO text/watermarks, ZERO extra unlisted props).
-2. Pose diversity & Start-Frame Physics: Place KOC Xu in a natural, candid, motion-ready pose (NOT a stiff ID-photo mannequin stare) that physically prepares for the scene's opening action (e.g. contrapposto stance, bag on exact consistent shoulder, unobstructed hands when needed for dance).
+2. Pose & Start-Frame Physics: ${
+        isTemplateCloneCampaign
+          ? "STRICT TEMPLATE CLONE 1:1 MODE — Follow each scene's [TEMPLATE CLONE 1:1 LOCK] strictly: keep KOC Xu's face calm/cool/neutral with relaxed closed lips and direct lens gaze, and keep her body aligned to the exact Template axis (e.g. centered X=50% front-facing for Paper-Doll Match-Cut, ZERO 180° turns, ZERO open-tooth smiles, ZERO closed eyes, ZERO looking back over shoulder)."
+          : "Place KOC Xu in a natural, candid, motion-ready pose (NOT a stiff ID-photo mannequin stare) that physically prepares for the scene's opening action (e.g. contrapposto stance, bag on exact consistent shoulder, unobstructed hands when needed for dance)."
+      }
 3. Include EVERY garment, shoe, bag, and accessory from that scene's EXACT OUTFIT / PRODUCT LOCK verbatim with zero color or item drift (and zero bleed from other looks).
 4. Strictly follow any [TREND DANCE START-FRAME LOCK], [FOOTWEAR FALLBACK], or chest-up lip-sync framing directive attached to a scene. NEVER write "barefoot" or show bare feet in full-body fashion shots; when an outfit lock omits shoes, always pair the outfit with tasteful 4–7cm heeled slingbacks/Mary Janes (or clean white sneakers for casual/denim sets).
 5. Return EXACTLY the ${targets.length} sceneNumber(s) listed below.
