@@ -533,6 +533,7 @@ function normalizeLookbookScenes(params: {
       trendSelectionMode,
       trendPresetId: assignedTrendPresetId,
       motionPlan,
+      motionEnriched: false,
       actingPlan: sceneActingPlan,
       promptSource: "ai",
     });

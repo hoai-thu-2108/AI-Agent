@@ -95,6 +95,7 @@ export async function POST(request: Request) {
       productId?: number;
       briefId?: number;
       sceneNumbers?: number[];
+      forceRegenerate?: boolean;
     };
 
     const productId = Number(body.productId);
@@ -147,20 +148,40 @@ export async function POST(request: Request) {
       );
     }
 
+    const forceRegenerate = Boolean(body.forceRegenerate);
     const requestedSet =
       Array.isArray(body.sceneNumbers) && body.sceneNumbers.length > 0
         ? new Set(body.sceneNumbers.map((n) => Number(n)).filter(Number.isFinite))
         : null;
 
-    const targetScenes = requestedSet
+    const requestedScenes = requestedSet
       ? allScenes.filter((sc) => requestedSet.has(sc.sceneNumber))
       : allScenes;
 
-    if (targetScenes.length === 0) {
+    if (requestedScenes.length === 0) {
       return NextResponse.json(
         { error: "Không tìm thấy cảnh phù hợp trong batch yêu cầu." },
         { status: 400 }
       );
+    }
+
+    // Checkpoint skip: never re-run Sub-Agent 3B on scenes already enriched unless forceRegenerate=true
+    const targetScenes = forceRegenerate
+      ? requestedScenes
+      : requestedScenes.filter((sc) => sc.motionEnriched !== true);
+
+    if (targetScenes.length === 0) {
+      const fidelityReport = scoreLookbookStoryboard(cfg, {
+        scenes: allScenes,
+        audioBeatMap: brief.audioBeatMap,
+        bgmTrackUrl: brief.bgmTrackUrl,
+      });
+      return NextResponse.json({
+        brief,
+        fidelityReport,
+        updatedSceneNumbers: [],
+        skipped: true,
+      });
     }
 
     const bp = LOOKBOOK_BLUEPRINTS[cfg.templateId];
@@ -344,6 +365,7 @@ Return STRICT VALID JSON ONLY (NO markdown fences, NO extra text) with exact \`s
           ? patch.productFocus.slice(0, 3)
           : sc.productFocus,
         motionPlan: normalizedMotion,
+        motionEnriched: true,
       };
     });
 

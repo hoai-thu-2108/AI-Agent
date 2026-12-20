@@ -3951,6 +3951,104 @@ export function StudioClient({ productId }: { productId: number }) {
               }}
               regeneratingStoryboard={regeneratingLookbook}
               regeneratingStoryboardLabel={regeneratingLookbookStage}
+              onResumeStoryboardMotion={async () => {
+                if (!activeBrief) return;
+                const pendingNums = (activeBrief.scenes ?? [])
+                  .filter((s) => s.motionEnriched === false)
+                  .map((s) => s.sceneNumber);
+                if (pendingNums.length === 0) {
+                  setDirectorSubTab("storyboard");
+                  showToast("Tất cả các cảnh đã hoàn tất Chặng 2/2!");
+                  return;
+                }
+                setRegeneratingLookbook(true);
+                setError(null);
+                try {
+                  let latestBrief: VideoBrief = activeBrief;
+                  let failedBatch = false;
+                  const batches: number[][] = [];
+                  for (let i = 0; i < pendingNums.length; i += 4) {
+                    batches.push(pendingNums.slice(i, i + 4));
+                  }
+                  for (let bIdx = 0; bIdx < batches.length; bIdx++) {
+                    setRegeneratingLookbookStage(
+                      batches.length > 1
+                        ? `Tiếp tục Chặng 2/2 (${bIdx + 1}/${batches.length}): Biên đạo ${batches[bIdx].map((n) => `SC-0${n}`).join(", ")}...`
+                        : `Tiếp tục Chặng 2/2: Biên đạo ${batches[bIdx].map((n) => `SC-0${n}`).join(", ")}...`
+                    );
+                    try {
+                      const mRes = await fetch("/api/products/lookbook/motion", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        signal: AbortSignal.timeout(62_000),
+                        body: JSON.stringify({
+                          productId: product.id,
+                          briefId: latestBrief.id,
+                          sceneNumbers: batches[bIdx],
+                        }),
+                      });
+                      const mJson = (await mRes.json().catch(() => ({}))) as {
+                        brief?: VideoBrief;
+                        error?: string;
+                      };
+                      if (mRes.ok && mJson.brief) {
+                        latestBrief = mJson.brief;
+                        setData((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                briefs: prev.briefs.map((b) =>
+                                  b.id === latestBrief.id ? latestBrief : b
+                                ),
+                              }
+                            : prev
+                        );
+                        setEditBrief({
+                          aestheticStyle: latestBrief.aestheticStyle,
+                          targetAudience: latestBrief.targetAudience,
+                          conceptSummary: latestBrief.conceptSummary,
+                          deliveryMode: latestBrief.deliveryMode,
+                          asmrPreset: latestBrief.asmrPreset,
+                          hook3s: latestBrief.hook3s,
+                          cta: latestBrief.cta,
+                          voiceoverScript: latestBrief.voiceoverScript ?? "",
+                          scenes: latestBrief.scenes,
+                        });
+                      } else {
+                        failedBatch = true;
+                        setError(
+                          mJson.error ||
+                            `Chặng 2/2 bị gián đoạn ở lô ${bIdx + 1}/${batches.length} — phần đã xong đã được lưu, bạn có thể bấm Tiếp tục Chặng 2/2.`
+                        );
+                        break;
+                      }
+                    } catch {
+                      failedBatch = true;
+                      setError(
+                        `Chặng 2/2 quá thời gian ở lô ${bIdx + 1}/${batches.length} — phần đã xong đã được lưu, bạn có thể bấm Tiếp tục Chặng 2/2.`
+                      );
+                      break;
+                    }
+                  }
+
+                  if (!failedBatch) {
+                    const now = new Date();
+                    const timeLabel = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+                    setStoryboardFreshBanner({
+                      timeLabel,
+                      sceneCount: latestBrief.scenes.length,
+                      briefId: latestBrief.id,
+                    });
+                    setDirectorSubTab("storyboard");
+                    showToast(
+                      `Đã hoàn tất Chặng 2/2 cho ${pendingNums.length} cảnh còn thiếu!`
+                    );
+                  }
+                } finally {
+                  setRegeneratingLookbook(false);
+                  setRegeneratingLookbookStage(null);
+                }
+              }}
               onRegenerateStoryboard={async () => {
                 const cfg = resolveLookbookConfig(product);
                 if (!cfg || !activeBrief) return;
@@ -3993,6 +4091,30 @@ export function StudioClient({ productId }: { productId: number }) {
                   }
 
                   let latestBrief: VideoBrief = j.brief;
+                  // Immediately persist Stage 1/2 checkpoint to UI state so partial progress is never lost
+                  setData((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          product: j.product ?? prev.product,
+                          briefs: prev.briefs.map((b) =>
+                            b.id === latestBrief.id ? latestBrief : b
+                          ),
+                        }
+                      : prev
+                  );
+                  setEditBrief({
+                    aestheticStyle: latestBrief.aestheticStyle,
+                    targetAudience: latestBrief.targetAudience,
+                    conceptSummary: latestBrief.conceptSummary,
+                    deliveryMode: latestBrief.deliveryMode,
+                    asmrPreset: latestBrief.asmrPreset,
+                    hook3s: latestBrief.hook3s,
+                    cta: latestBrief.cta,
+                    voiceoverScript: latestBrief.voiceoverScript ?? "",
+                    scenes: latestBrief.scenes,
+                  });
+
                   let motionFallbackNotice = false;
 
                   // Sub-Agent 3B: Enrich detailed acting & Human Realism V4 motionPlan (batches of <= 4 scenes)
@@ -4025,6 +4147,27 @@ export function StudioClient({ productId }: { productId: number }) {
                       };
                       if (mRes.ok && mJson.brief) {
                         latestBrief = mJson.brief;
+                        setData((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                briefs: prev.briefs.map((b) =>
+                                  b.id === latestBrief.id ? latestBrief : b
+                                ),
+                              }
+                            : prev
+                        );
+                        setEditBrief({
+                          aestheticStyle: latestBrief.aestheticStyle,
+                          targetAudience: latestBrief.targetAudience,
+                          conceptSummary: latestBrief.conceptSummary,
+                          deliveryMode: latestBrief.deliveryMode,
+                          asmrPreset: latestBrief.asmrPreset,
+                          hook3s: latestBrief.hook3s,
+                          cta: latestBrief.cta,
+                          voiceoverScript: latestBrief.voiceoverScript ?? "",
+                          scenes: latestBrief.scenes,
+                        });
                       } else {
                         motionFallbackNotice = true;
                         break;
@@ -4035,28 +4178,6 @@ export function StudioClient({ productId }: { productId: number }) {
                     }
                   }
 
-                  setData((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          product: j.product ?? prev.product,
-                          briefs: prev.briefs.map((b) =>
-                            b.id === latestBrief.id ? latestBrief : b
-                          ),
-                        }
-                      : prev
-                  );
-                  setEditBrief({
-                    aestheticStyle: latestBrief.aestheticStyle,
-                    targetAudience: latestBrief.targetAudience,
-                    conceptSummary: latestBrief.conceptSummary,
-                    deliveryMode: latestBrief.deliveryMode,
-                    asmrPreset: latestBrief.asmrPreset,
-                    hook3s: latestBrief.hook3s,
-                    cta: latestBrief.cta,
-                    voiceoverScript: latestBrief.voiceoverScript ?? "",
-                    scenes: latestBrief.scenes,
-                  });
                   const now = new Date();
                   const timeLabel = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
                   setStoryboardFreshBanner({
@@ -4064,12 +4185,12 @@ export function StudioClient({ productId }: { productId: number }) {
                     sceneCount: latestBrief.scenes.length,
                     briefId: latestBrief.id,
                   });
-                  setDirectorSubTab("storyboard");
+                  if (!motionFallbackNotice) {
+                    setDirectorSubTab("storyboard");
+                  }
                   showToast(
                     motionFallbackNotice
-                      ? wasEmptyStoryboard
-                        ? "Đã sinh Concept & Storyboard cho Bước 2.2 (dùng khung Motion chuẩn do Chặng 2 bận)."
-                        : "Đã sinh lại Concept & Storyboard (dùng khung Motion chuẩn do Chặng 2 bận)."
+                      ? "Đã lưu Chặng 1/2 (Chặng 2/2 bị gián đoạn) — bấm 'Tiếp tục Chặng 2/2' ở Tab 2.1 để chạy nốt phần còn thiếu."
                       : wasEmptyStoryboard
                         ? "Đã sinh Storyboard + Motion V4 cho Bước 2.2!"
                         : "Đã sinh lại Storyboard + Motion V4 chuẩn theo Template mới!"

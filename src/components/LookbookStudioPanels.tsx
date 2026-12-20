@@ -249,6 +249,7 @@ interface LookbookStep2ConfigPanelProps {
   onChangeNail: (id: string) => void;
   onChangeLookbookConfig: (patch: Partial<LookbookCampaignConfig>) => void;
   onRegenerateStoryboard?: () => Promise<void> | void;
+  onResumeStoryboardMotion?: () => Promise<void> | void;
   regeneratingStoryboard?: boolean;
   regeneratingStoryboardLabel?: string | null;
   hasUnsavedHairMakeup?: boolean;
@@ -272,6 +273,7 @@ export function LookbookStep2ConfigPanel({
   onChangeNail,
   onChangeLookbookConfig,
   onRegenerateStoryboard,
+  onResumeStoryboardMotion,
   regeneratingStoryboard,
   regeneratingStoryboardLabel,
   hasUnsavedHairMakeup,
@@ -280,6 +282,9 @@ export function LookbookStep2ConfigPanel({
 }: LookbookStep2ConfigPanelProps) {
   const bp = LOOKBOOK_BLUEPRINTS[lookbookConfig.templateId];
   const hasGeneratedScenes = scenes.length > 0;
+  const pendingMotionScenes = scenes.filter((sc) => sc.motionEnriched === false);
+  const hasPendingMotion = pendingMotionScenes.length > 0;
+  const completedMotionCount = scenes.length - pendingMotionScenes.length;
   const fidelity = scoreLookbookStoryboard(lookbookConfig, { scenes, audioBeatMap, bgmTrackUrl });
   const regenerateGuard = checkLookbookRegenerateBlocked(activeAsset ?? null);
 
@@ -383,6 +388,39 @@ export function LookbookStep2ConfigPanel({
                   ))}
               </div>
             )}
+          </div>
+        )}
+
+        {/* Checkpoint Resume Bar (when Stage 1/2 saved, Stage 2/2 interrupted partway) */}
+        {hasPendingMotion && !regenerateGuard.blocked && onResumeStoryboardMotion && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-[11px] text-amber-950">
+            <div className="space-y-0.5">
+              <div className="font-bold">
+                Đã lưu Chặng 1/2 ({completedMotionCount}/{scenes.length} cảnh đã xong Chặng 2/2)
+              </div>
+              <div>
+                Còn <strong>{pendingMotionScenes.length} cảnh</strong> chưa biên đạo Motion V4 (
+                {pendingMotionScenes.map((s) => `SC-0${s.sceneNumber}`).join(", ")}). Bấm nút bên cạnh để{" "}
+                <strong>chạy tiếp đúng phần còn thiếu</strong> — không tốn token chạy lại Chặng 1/2 hay các cảnh đã xong.
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={regeneratingStoryboard}
+              onClick={() => void onResumeStoryboardMotion()}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-1.5 text-[11px] font-bold text-white shadow-sm hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {regeneratingStoryboard ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {regeneratingStoryboard
+                  ? regeneratingStoryboardLabel || "Đang tiếp tục Chặng 2/2..."
+                  : `Tiếp tục Chặng 2/2 (${pendingMotionScenes.length} cảnh còn thiếu) →`}
+              </span>
+            </button>
           </div>
         )}
 

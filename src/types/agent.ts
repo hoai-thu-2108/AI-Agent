@@ -656,6 +656,8 @@ export interface VideoBriefScene {
   beatSyncCue?: string; // Concise Vietnamese beat choreography cue for UI
   /** Human Realism V4 structured motion plan (optional for legacy campaigns) */
   motionPlan?: MotionPlanV4 | null;
+  /** Checkpoint flag for Lookbook 2-stage storyboard: false after 3A, true after 3B Motion finishes (undefined on legacy briefs) */
+  motionEnriched?: boolean;
   /** Creative Director V3 structured acting & choreography plan (optional for legacy campaigns) */
   actingPlan?: SceneActingPlan | null;
   /** Distinguish AI-generated vs manually edited scene text so system never silently overwrites manual copy */
