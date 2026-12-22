@@ -137,6 +137,60 @@ export function buildCameraFramingDirective(params: {
 }
 
 /**
+ * Isolated Still-Photo Lookbook Body Lock (TikTok Photo Carousel ONLY — zero impact on Video flows).
+ * Prioritizes Reference 2's actual underlying body geometry without competing adjectives
+ * or unverified hardcoded geometric ratios.
+ */
+export function buildPhotoLookbookBodyLockDirective(params: {
+  heightCm?: number | null;
+  weightKg?: number | null;
+}): string {
+  const heightCm = params.heightCm || 167;
+  const weightKg = params.weightKg || 48;
+  return [
+    `- Preserve Xu's exact underlying slender body geometry from Reference 2 (${heightCm}cm / ${weightKg}kg supporting context): small naturally proportioned head (never enlarged to match close-up Reference 1), slender neck, delicate narrow shoulders, slim defined waist, narrow proportional hips, and long naturally tapered lean thighs, realistic kneecaps, and slender calves (never stiff mannequin-like or unnaturally thickened/shortened legs).`,
+    `- Thick knitwear, scarves, coats, or layered garments add outer fabric volume only while keeping her slender underlying silhouette from Reference 2 intact.`,
+  ].join("\n");
+}
+
+/**
+ * Isolated Still-Photo Lookbook Camera & Framing directive (TikTok Photo Carousel ONLY).
+ * Drops conflicting 50mm / 2.5-2.7m constraints and respects Reference 3's true perspective & room scale.
+ * - Indoor fixed rooms: ~76-78% frame height, ~7-8% bottom floor margin.
+ * - Outdoor / custom uploaded background (any bg other than fixed rooms): ~70% frame height, ~7-8% ground margin.
+ */
+export function buildPhotoLookbookCameraDirective(params: {
+  isOutdoorCustom: boolean;
+  isDynamicOutdoorAngle?: boolean;
+  shotType?: string | null;
+  cameraMovement?: string | null;
+  resolvedBg?: string | null;
+  useRoomAnchor?: boolean;
+}): string {
+  const bg =
+    params.resolvedBg ||
+    (params.isOutdoorCustom ? "Outdoor / Custom location" : "Fixed indoor room");
+
+  if (params.isOutdoorCustom) {
+    const angleClause =
+      params.isDynamicOutdoorAngle && params.useRoomAnchor
+        ? `Keep the same outdoor location ("${bg}"), sky palette, and ambient daylight from Reference 3 while shifting camera angle naturally by 15–25° for "${params.shotType || "Full-body"}".`
+        : `Preserve the original outdoor/custom environment, perspective, depth of field, and ambient daylight of Reference 3 ("${bg}").`;
+    return [
+      `- Vertical 9:16 raw candid iPhone 1x main camera photograph from a level waist-height perspective (undistorted vertical lines, never high-angle top-down).`,
+      `- ${angleClause}`,
+      `- Frame Xu's full head-to-shoe-sole figure at ~70% of vertical 9:16 frame height, leaving ~22–23% breathable sky/scenery headroom above her head and ~7–8% clean ground margin below her uncropped shoes with grounded contact shadows.`,
+    ].join("\n");
+  }
+
+  return [
+    `- Vertical 9:16 raw candid iPhone 1x main camera photograph from a level waist-height perspective (straight vertical door frames and walls, never high-angle top-down, never telephoto compression).`,
+    `- Preserve the original wide room architecture, perspective, furniture scale, and natural daylight of Reference 3 ("${bg}"; keep all interior lamps switched OFF). Do not distort room scale to force subject size.`,
+    `- Frame Xu's full head-to-shoe-sole figure at ~76–78% of vertical 9:16 frame height with realistic human scale relative to room doors and furniture, clean upper headroom below the ceiling soffit, and ~7–8% open floor margin below her uncropped shoes with grounded contact shadows.`,
+  ].join("\n");
+}
+
+/**
  * Converts a multi-beat video expression description (e.g. "Soft open-tooth smile transitioning to playful cheek puff")
  * into ONE single natural expression at capture time for static still photographs.
  */

@@ -1,6 +1,8 @@
 import {
   buildCameraFramingDirective,
   buildKocBodyProportionLockDirective,
+  buildPhotoLookbookBodyLockDirective,
+  buildPhotoLookbookCameraDirective,
   extractSingleMomentExpressionForStill,
   isCustomUploadedBackground,
 } from "@/lib/ai/body-proportion-lock";
@@ -357,6 +359,91 @@ export function buildLookbookFlowImagePrompt(
     isIntro,
   });
   const qaFixLines = buildConciseQaFixDirectives(qaReport);
+
+  // Isolated clean ~320-400 word Prompt Compiler for TikTok Photo Carousel Lookbook ONLY.
+  // Leaves Video Lookbook (outputMode !== "photo_carousel") 100% bit-for-bit untouched below.
+  if (isPhotoMode && !isIntro) {
+    const lookScenes = scenes.filter((s) => s.sceneRole !== "intro_bundle");
+    const lookIdx = Math.max(
+      0,
+      lookScenes.findIndex((s) => s.sceneNumber === scene.sceneNumber)
+    );
+    const usedPoseIds = new Set<string>();
+    let assigned: ReturnType<typeof assignPhotoDirectionForLook> | null = null;
+    for (let i = 0; i <= lookIdx; i++) {
+      const scAt = lookScenes[i];
+      const itemAt = scAt
+        ? findAssignedWardrobeItemForScene(scAt, scenes, stylingItems).item
+        : assignedItem;
+      const lockAt =
+        stripWardrobePositionTag(itemAt?.englishVisualLock) ||
+        stripWardrobePositionTag(scAt?.imagePrompt) ||
+        cleanVisualLock;
+      assigned = assignPhotoDirectionForLook({
+        lookIndex: i,
+        outfitText: `${itemAt?.name || scAt?.title || ""} ${lockAt}`,
+        vibe: photoVibe,
+        isOutdoor: isOutdoorCustom,
+        usedPoseIds,
+      });
+    }
+    const useRoomAnchor = Boolean(!isLook1 && roomAnchorUrl);
+    const photoRefOwnership = [
+      `- Reference 1 (KOC Face Lock — ${resolvedName}): Primary authority for facial identity${faceRef.isMakeupRef ? ` and "${faceRef.label}" makeup` : ""}.`,
+      `- Reference 2 (KOC Full-Body Lock — ${heightCm}cm / ${weightKg}kg): Primary authority for underlying body geometry and proportions.`,
+      useRoomAnchor
+        ? `- Reference 3 (Look 1 ${isOutdoorCustom ? "Scene" : "Room"} Anchor — "${resolvedBg}"): Primary authority for environment, perspective, and lighting ONLY (ignore the person/outfit in Reference 3).`
+        : `- Reference 3 (${isOutdoorCustom ? "Outdoor / Custom Background" : "Fixed Room Background"} — "${resolvedBg}"): Primary authority for environment, perspective, and lighting.`,
+      `- Reference 4 (Cropped Outfit Photo — "${assignedItem?.name || scene.title}"): Primary authority for garments, footwear, bags, hair accessories, and jewelry ONLY (discard any model face, hair, skin tone, pose, and body from Reference 4).`,
+    ];
+
+    const makeupHairHeading = faceRef.isMakeupRef
+      ? `Makeup (${makeupMeta?.name}, matching Reference 1)`
+      : `Makeup (${makeupMeta?.name}, applied over Reference 1)`;
+
+    return [
+      `REFERENCE OWNERSHIP (SC-0${scene.sceneNumber} · ${scene.title} — 4 ATTACHED IMAGES):`,
+      ...photoRefOwnership,
+      ``,
+      `FACE, SKIN, HAIR, MAKEUP & NAILS:`,
+      `- Preserve Xu's exact facial identity from Reference 1: natural almond eyes, eyelid fold, eyebrows, nose bridge, lip shape, and natural jawline (never doll-like or beauty-filtered).`,
+      `- Skin: authentic fair-rosy Vietnamese skin tone matched uniformly across face, neck, arms, hands, and legs with subtle natural pores and realistic ${isOutdoorCustom ? "outdoor" : "indoor"} daylight shading (raw candid iPhone look, no porcelain whitewash or plastic smoothing).`,
+      `- ${makeupHairHeading}: ${softenGlassSkinDirective(makeupMeta?.englishDirective)}`,
+      `- Hair (${hairMeta?.name}): ${hairMeta?.englishDirective}`,
+      `- Nails: ${nailDirective}`,
+      ``,
+      `BODY PROPORTIONS (PRIMARY AUTHORITY: REFERENCE 2):`,
+      buildPhotoLookbookBodyLockDirective({ heightCm, weightKg }),
+      ``,
+      `OUTFIT & ACCESSORIES (ONLY REFERENCE 4 — ZERO BLEED FROM OTHER LOOKS):`,
+      `- ${cleanVisualLock}`,
+      `- Reproduce every exact garment cut, fabric texture, color, footwear, bag, hair accessory, and jewelry detail shown in Reference 4.${footwearFallbackLine ? `\n- ${footwearFallbackLine}` : ""}`,
+      qaFixLines.length > 0
+        ? `\nPRIORITY QA CORRECTIONS (FIX FROM ORIGINAL 4 REFS):\n${qaFixLines.join("\n")}`
+        : null,
+      ``,
+      `POSE & EXPRESSION (STILL PHOTO LOOKBOOK — DO NOT COPY STIFF MODEL STANCE FROM REFERENCE 4):`,
+      assigned
+        ? `- Pose (${assigned.pose.labelVi}): ${assigned.pose.poseEn}`
+        : `- Pose: ${scene.actionDescription}`,
+      assigned
+        ? `- Expression (${assigned.expression.labelVi}): ${assigned.expression.expressionEn}`
+        : `- Expression: ${extractSingleMomentExpressionForStill(scene.expressionAndGaze)}`,
+      ``,
+      `CAMERA, FRAMING & ENVIRONMENT (PRIMARY AUTHORITY: REFERENCE 3):`,
+      buildPhotoLookbookCameraDirective({
+        isOutdoorCustom,
+        isDynamicOutdoorAngle,
+        shotType: scene.shotType,
+        cameraMovement: scene.cameraMovement,
+        resolvedBg,
+        useRoomAnchor,
+      }),
+      `- Realistic fabric creases, natural daylight, zero text or watermarks.`,
+    ]
+      .filter((l) => l !== null)
+      .join("\n");
+  }
 
   return [
     `=== GOOGLE FLOW 4-IMAGE REFERENCE CHECKLIST (SC-0${scene.sceneNumber} · ${scene.title}) ===`,
