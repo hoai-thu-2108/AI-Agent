@@ -408,6 +408,25 @@ export function buildIntroBundlePromptDirective(params: {
 - Natural Arm-Sweep Presentation Gesture (4s, single clear intent): Her OTHER free arm starts relaxed down at her side, bends smoothly up to align horizontally with the draped clothes on her opposite forearm, then opens/sweeps outward in a soft natural arc to the side with relaxed, softly curved fingers (inviting "let's try these on" gesture — real-time 1.0x cadence, ZERO stiff mittens or theatrical AI motion).`;
 }
 
+/** Deterministic helper: detect whether a Lookbook config or product is in TikTok Photo Carousel mode */
+export function isLookbookPhotoMode(
+  configOrProduct?:
+    | LookbookCampaignConfig
+    | { analysis?: ProductAnalysis | null }
+    | null
+): boolean {
+  if (!configOrProduct) return false;
+  if ("outputMode" in configOrProduct) {
+    return configOrProduct.outputMode === "photo_carousel";
+  }
+  if ("analysis" in configOrProduct) {
+    return (
+      configOrProduct.analysis?.lookbookConfig?.outputMode === "photo_carousel"
+    );
+  }
+  return false;
+}
+
 /** Deterministic helper: detect whether a product/campaign is a Lookbook campaign */
 export function isLookbookCampaign(product?: {
   notes?: string | null;
@@ -519,6 +538,87 @@ export function scoreLookbookStoryboard(
     bgmTrackUrl?: string | null;
   }
 ): LookbookStoryboardFidelityReport {
+  if (isLookbookPhotoMode(config)) {
+    const scenes = brief.scenes ?? [];
+    const expectedCount = config.wardrobeItemIds.length;
+    const hasAllLooks = scenes.length >= Math.max(2, expectedCount);
+    const allHavePoseAndExpr =
+      scenes.length > 0 &&
+      scenes.every(
+        (s) =>
+          (s.actionDescription || "").trim().length >= 12 &&
+          (s.expressionAndGaze || "").trim().length >= 8
+      );
+    const uniquePoses = new Set(
+      scenes.map((s) => (s.actionDescription || "").trim().toLowerCase())
+    ).size;
+    const score =
+      scenes.length === 0
+        ? null
+        : Math.round(
+            ((hasAllLooks ? 45 : 25) +
+              (allHavePoseAndExpr ? 35 : 20) +
+              (uniquePoses >= scenes.length ? 20 : 12)) *
+              100
+          ) / 100;
+    const passed = score !== null && score >= 95 && hasAllLooks && allHavePoseAndExpr;
+    return {
+      status: score === null ? "UNSCORABLE" : passed ? "PASS" : "FAIL",
+      rawScore: score,
+      diagnosticTier: score === null ? "unscorable" : passed ? "pass_gt_98" : "gate_failed",
+      blueprintVersion: "photo-carousel@v1",
+      allHardGatesPassed: hasAllLooks && allHavePoseAndExpr && uniquePoses >= scenes.length,
+      missingFields: [],
+      summaryVi:
+        score === null
+          ? "Chưa sinh kịch bản Pose & Biểu cảm cho bộ Ảnh Lookbook."
+          : passed
+            ? `Bộ Ảnh Lookbook đạt ${score.toFixed(0)}/100 — đủ ${scenes.length} Look với pose & biểu cảm đa dạng.`
+            : `Bộ Ảnh Lookbook đạt ${score.toFixed(0)}/100 — kiểm tra lại mô tả pose/biểu cảm cho đủ ${expectedCount} Look.`,
+      gates: [
+        {
+          id: "G1",
+          labelVi: "Đủ số lượng Look",
+          passed: hasAllLooks,
+          reasonVi: hasAllLooks
+            ? undefined
+            : `Cần đủ ${expectedCount} Look (hiện có ${scenes.length}).`,
+        },
+        {
+          id: "G2",
+          labelVi: "Pose dáng & biểu cảm riêng từng Look",
+          passed: allHavePoseAndExpr && uniquePoses >= scenes.length,
+          reasonVi:
+            allHavePoseAndExpr && uniquePoses >= scenes.length
+              ? undefined
+              : "Mỗi Look cần mô tả pose & biểu cảm tự nhiên riêng biệt.",
+        },
+      ],
+      components: [
+        {
+          id: "S1",
+          labelVi: "Số lượng Look",
+          earnedPoints: hasAllLooks ? 45 : 25,
+          maxPoints: 45,
+          detailVi: `${scenes.length}/${expectedCount} Look`,
+        },
+        {
+          id: "S2",
+          labelVi: "Pose & Biểu cảm",
+          earnedPoints: allHavePoseAndExpr ? 35 : 20,
+          maxPoints: 35,
+          detailVi: allHavePoseAndExpr ? "Đủ pose & biểu cảm từng Look" : "Thiếu mô tả pose/biểu cảm",
+        },
+        {
+          id: "S3",
+          labelVi: "Độ đa dạng dáng",
+          earnedPoints: uniquePoses >= scenes.length ? 20 : 12,
+          maxPoints: 20,
+          detailVi: `${uniquePoses}/${scenes.length} dáng pose riêng biệt`,
+        },
+      ],
+    };
+  }
   return evaluateLookbookStoryboardFidelity({
     templateId: config.templateId,
     blueprintVersion: config.blueprintVersion,

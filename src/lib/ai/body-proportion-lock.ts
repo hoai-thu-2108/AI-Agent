@@ -36,7 +36,7 @@ export function buildKocBodyProportionLockDirective(
     `EXACT KOC BODY PROPORTION LOCK (${heightCm}cm / ${weightKg}kg — TALL SLENDER MODEL SILHOUETTE, ~7.5–7.8 HEAD-HEIGHTS TALL, ANCHORED TO REFERENCE 2 FULL-BODY PHOTO): ` +
     `Match Xu's exact tall, lean, long-legged physique from Reference 2 (KOC Full-Body photo) across every environment and pose: ` +
     `keep her head small, delicate, and naturally proportioned (~1/7.5 to 1/8 of her total standing height, matching Reference 2's full-body head-to-shoulder ratio rather than Reference 1's close-up portrait scale), ` +
-    `narrow shoulders, slim elongated waist, slender arms, and long lean thighs & calves (legs visibly >52% of total standing height, accurate knee and ankle placement). ` +
+    `narrow shoulders, slim elongated waist, slender arms, and long naturally tapered lean thighs & calves (legs visibly >52% of total standing height, soft natural inner-thigh taper/hollow above the knee, realistic kneecap definition, gentle organic calf curve, and accurate ankle placement — STRICTLY ZERO ruler-straight, stiff cylindrical, or mannequin/doll-like tube legs). ` +
     `Render hair volume, hats, bags, and ruffled/layered outfits strictly as outer layers over this exact tall slender ${heightCm}cm frame.`
   );
 }

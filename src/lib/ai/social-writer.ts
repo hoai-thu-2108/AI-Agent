@@ -50,6 +50,8 @@ export async function generateSocialContent(params: {
   hook3s: string;
   cta: string;
   conceptSummary: string;
+  /** True when writing copy for a TikTok Photo Carousel Lookbook (swipeable still images, no video) */
+  isPhotoCarousel?: boolean;
 }): Promise<SocialPostData> {
   const heightCm = params.kocHeightCm || 167;
   const weightKg = params.kocWeightKg || 48;
@@ -62,17 +64,24 @@ export async function generateSocialContent(params: {
     )
     .join("\n");
 
+  const formatHint = params.isPhotoCarousel
+    ? `ĐỊNH DẠNG BÀI ĐĂNG (QUAN TRỌNG): Đây là bài đăng **Ảnh Lướt TikTok Photo Mode (Photo Carousel)** gồm nhiều tấm ảnh Look phối đồ — KHÔNG PHẢI video!
+- Tuyệt đối KHÔNG dùng chữ "xem hết video", "clip này", "quay cho mọi người xem".
+- Hãy viết hook & caption mời người xem **lướt qua từng ảnh** để xem các set phối đồ và bình luận số Look yêu thích (VD: "Lướt sang xem đủ bộ Look... 👉", "Team thích Look mấy comment cho Xu biết với nha").`
+    : `- Phong cách video: ${params.aestheticStyle}
+- Concept video: ${params.conceptSummary}
+- Hook 3s trong video: ${params.hook3s}`;
+
   const socialPrompt = `Bạn là Agent 05 — Chuyên gia viết Content bán hàng Thời trang trên TikTok & Facebook Việt Nam.
-Dựa trên thông tin sản phẩm và kịch bản video dưới đây, hãy viết bộ content tự nhiên, gần gũi như KOC review thật (tránh văn phong quảng cáo cứng nhắc).
+Dựa trên thông tin sản phẩm và ${params.isPhotoCarousel ? "bộ ảnh Lookbook" : "kịch bản video"} dưới đây, hãy viết bộ content tự nhiên, gần gũi như KOC review thật (tránh văn phong quảng cáo cứng nhắc).
 
 - Chỉ số KOC thật (KHÓA CỨNG, CẤM viết sai thành 1m52/nấm lùn): cao ${heightText} – ${weightKg}kg
 - Tên sản phẩm chính: ${params.productName}${params.selectedColor ? ` (Màu: ${params.selectedColor})` : ""}
 - Giá tham khảo: ${params.price || "Chưa nêu"}
 - Link gốc sản phẩm chính: ${params.sourceUrl || "[DÁN LINK TẠI ĐÂY]"}
 ${stylingCartLines ? `- Danh sách đồ phối kèm gắn thêm giỏ hàng (đưa gọn vào facebookFirstComment):\n${stylingCartLines}` : ""}
-- Phong cách video: ${params.aestheticStyle}
-- Concept video: ${params.conceptSummary}
-- Hook 3s trong video: ${params.hook3s}
+${formatHint}
+- Chủ đề / Concept: ${params.conceptSummary}
 - CTA định hướng: ${params.cta}
 - USP nổi bật: ${params.analysis.usp.join("; ")}
 - Chất liệu & form dáng thật (không bịa): ${params.analysis.materialEstimate} | ${params.analysis.silhouetteAndFit}

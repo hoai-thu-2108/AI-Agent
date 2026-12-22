@@ -5,7 +5,14 @@ import {
   isCustomUploadedBackground,
 } from "@/lib/ai/body-proportion-lock";
 import { buildTrendImageFramingDirective } from "@/lib/ai/skills/tiktok-dance-trends.skill";
-import { buildIntroBundlePromptDirective } from "@/lib/lookbook-blueprints";
+import {
+  buildIntroBundlePromptDirective,
+  isLookbookPhotoMode,
+} from "@/lib/lookbook-blueprints";
+import {
+  assignPhotoDirectionForLook,
+  buildPhotoLookbookPromptDirective,
+} from "@/lib/ai/skills/lookbook-photo-poses.skill";
 import {
   DEFAULT_MAKEUP_PRESETS,
   KOC_HAIR_PRESETS,
@@ -272,6 +279,8 @@ export function buildLookbookFlowImagePrompt(
   const heightCm = kocHeightCm || 167;
   const weightKg = kocWeightKg || 48;
   const resolvedName = kocName || "Xu";
+  const isPhotoMode = isLookbookPhotoMode(lookbookConfig);
+  const photoVibe = lookbookConfig.photoVibe ?? "natural_pretty";
   const isOutdoorCustom = isCustomUploadedBackground({
     backgroundType: lookbookConfig.backgroundType,
     backgroundImageUrl,
@@ -280,6 +289,7 @@ export function buildLookbookFlowImagePrompt(
   const isDynamicOutdoorAngle =
     isOutdoorCustom && lookbookConfig.outdoorCameraMode === "dynamic_travel_angle";
   const isTemplateCloneLook =
+    !isPhotoMode &&
     (lookbookConfig.actingMode ?? "template_clone") === "template_clone" &&
     !isIntro &&
     !scene.trendPresetId;
@@ -393,14 +403,50 @@ export function buildLookbookFlowImagePrompt(
       ? `- ${buildTrendImageFramingDirective(scene.trendPresetId)}`
       : null,
     hasCompiledImagePrompt
-      ? `- Compiled Keyframe Start-Frame Direction (Agent 03b): ${compiledImagePromptDir}`
+      ? `- ${isPhotoMode ? "Compiled Editorial Photo Direction (Agent 03b)" : "Compiled Keyframe Start-Frame Direction (Agent 03b)"}: ${compiledImagePromptDir}`
+      : null,
+    isPhotoMode && !isIntro
+      ? (() => {
+          const lookScenes = scenes.filter((s) => s.sceneRole !== "intro_bundle");
+          const lookIdx = Math.max(
+            0,
+            lookScenes.findIndex((s) => s.sceneNumber === scene.sceneNumber)
+          );
+          const usedPoseIds = new Set<string>();
+          let assigned = null as ReturnType<
+            typeof assignPhotoDirectionForLook
+          > | null;
+          for (let i = 0; i <= lookIdx; i++) {
+            const scAt = lookScenes[i];
+            const itemAt = scAt
+              ? findAssignedWardrobeItemForScene(scAt, scenes, stylingItems).item
+              : assignedItem;
+            const lockAt =
+              stripWardrobePositionTag(itemAt?.englishVisualLock) ||
+              stripWardrobePositionTag(scAt?.imagePrompt) ||
+              cleanVisualLock;
+            assigned = assignPhotoDirectionForLook({
+              lookIndex: i,
+              outfitText: `${itemAt?.name || scAt?.title || ""} ${lockAt}`,
+              vibe: photoVibe,
+              isOutdoor: isOutdoorCustom,
+              usedPoseIds,
+            });
+          }
+          if (!assigned) return null;
+          return buildPhotoLookbookPromptDirective({
+            vibe: photoVibe,
+            poseEn: assigned.pose.poseEn,
+            expressionEn: assigned.expression.expressionEn,
+          });
+        })()
       : null,
     isTemplateCloneLook
       ? `- Action & Pose (Template Clone 1:1): ${isPaperDollTemplateClone ? `Stand front-facing centered on the exact X=50% vertical axis (${isOutdoorCustom ? "~70%" : "~80–82%"} frame height) with natural grounded poise and subtle garment/bag hand placement ONLY (ZERO 180° turns, ZERO stepping off-axis, ZERO back-turned poses).` : scene.actionDescription}`
       : `- Action & Pose: ${scene.actionDescription}`,
-    !isTemplateCloneLook && scene.actingPlan?.startFrameState
+    !isPhotoMode && !isTemplateCloneLook && scene.actingPlan?.startFrameState
       ? `- Start-Frame Resumable Moment: ${scene.actingPlan.startFrameState}${scene.actingPlan.handOccupancy ? ` | Hands: ${scene.actingPlan.handOccupancy}` : ""} (grounded contact shadows, natural framing space for opening motion, hands holding only visible props).`
-      : !isTemplateCloneLook && scene.motionPlan?.startingPose
+      : !isPhotoMode && !isTemplateCloneLook && scene.motionPlan?.startingPose
         ? `- Start-Frame Motion Readiness: ${scene.motionPlan.startingPose}${scene.motionPlan.gazeTarget ? `; gaze: ${scene.motionPlan.gazeTarget}` : ""} (clear weight-bearing foot with grounded contact shadows, natural framing space for opening motion, hands holding only visible props).`
         : null,
     isTemplateCloneLook

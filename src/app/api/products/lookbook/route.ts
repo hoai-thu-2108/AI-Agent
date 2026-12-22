@@ -50,6 +50,10 @@ import {
   resolveTrendPresetForScene,
 } from "@/lib/ai/skills/tiktok-dance-trends.skill";
 import {
+  assignPhotoDirectionForLook,
+  PHOTO_LOOKBOOK_VIBES,
+} from "@/lib/ai/skills/lookbook-photo-poses.skill";
+import {
   DEFAULT_MAKEUP_PRESETS,
   KOC_HAIR_PRESETS,
   filterCleanMakeupPresets,
@@ -61,7 +65,9 @@ import {
   type LookbookCampaignConfig,
   type LookbookHookTheme,
   type LookbookIntroStyle,
+  type LookbookOutputMode,
   type MotionMode,
+  type PhotoLookbookVibe,
   type TrendSelectionMode,
   type LookbookOutdoorCameraMode,
   type LookbookTemplateId,
@@ -549,6 +555,62 @@ const HOOK_THEME_DIRECTIVES: Record<LookbookHookTheme, string> = {
   clean_no_text: `HOOK THEME = "CLEAN AESTHETIC (KHÔNG CHỮ TRÊN VIDEO)" — Toàn bộ onScreenText của các cảnh BẮT BUỘC để chuỗi rỗng "". Chỉ viết hook3s & cta gọn để dùng cho caption đăng bài; video sạch 100% tập trung vào visual & chuyển cảnh bắt beat nhạc trend.`,
 };
 
+function buildPhotoCarouselScenes(params: {
+  orderedSets: LookbookSetDescriptor[];
+  photoVibe: PhotoLookbookVibe;
+  isOutdoor: boolean;
+  nailPresetId: string;
+}): VideoBriefScene[] {
+  const usedPoseIds = new Set<string>();
+  return params.orderedSets.map((set, idx) => {
+    const assigned = assignPhotoDirectionForLook({
+      lookIndex: idx,
+      outfitText: `${set.name} ${stripWardrobePositionTag(set.englishVisualLock)}`,
+      vibe: params.photoVibe,
+      isOutdoor: params.isOutdoor,
+      usedPoseIds,
+    });
+    return {
+      sceneNumber: idx + 1,
+      title: `Look ${idx + 1}: ${set.name}`,
+      purpose: `Ảnh Lookbook TikTok — Look ${idx + 1} (${assigned.pose.labelVi})`,
+      durationSec: 0,
+      recommendedClipSec: 4,
+      shotType: "Full body 9:16 editorial",
+      framingEnum: "full_body_centered",
+      cameraAxisEnum: "static_tripod_locked",
+      cameraMovement: "Static still photo",
+      actionDescription: assigned.pose.poseVi,
+      expressionAndGaze: assigned.expression.expressionVi,
+      microActions: [
+        `Dáng pose: ${assigned.pose.labelVi}`,
+        `Sắc thái: ${assigned.expression.labelVi}`,
+      ],
+      productFocus: [set.name],
+      onScreenText: "",
+      voice: "",
+      speakingMode: "silent_broll",
+      transitionHint: undefined,
+      imagePrompt: "",
+      veoVideoPrompt: "",
+      veoPromptSource: "draft",
+      promptSource: "ai",
+      sceneRole: "look_tryon",
+      actingMode: "expressive_anti_ai",
+      actingPlan: null,
+      motionMode: "pose_default",
+      trendSelectionMode: "auto_by_accessories",
+      trendPresetId: null,
+      motionEnriched: true,
+      actionBeats: [],
+      assignedWardrobeItemId: set.id,
+      hairPresetId: null,
+      makeupPresetId: null,
+      nailPresetId: params.nailPresetId,
+    };
+  });
+}
+
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as {
@@ -570,6 +632,8 @@ export async function POST(request: Request) {
       motionMode?: MotionMode;
       trendSelectionMode?: TrendSelectionMode;
       nailPresetId?: string | null;
+      outputMode?: LookbookOutputMode;
+      photoVibe?: PhotoLookbookVibe;
       deferStoryboard?: boolean;
     };
 
@@ -584,14 +648,23 @@ export async function POST(request: Request) {
       );
     }
 
-    const includeIntroBundle = Boolean(body.includeIntroBundle);
+    const outputMode: LookbookOutputMode =
+      body.outputMode === "photo_carousel" ? "photo_carousel" : "video";
+    const isPhotoMode = outputMode === "photo_carousel";
+    const photoVibe: PhotoLookbookVibe =
+      body.photoVibe === "cool_editorial" ? "cool_editorial" : "natural_pretty";
+
+    const includeIntroBundle = isPhotoMode ? false : Boolean(body.includeIntroBundle);
     const introStyle: LookbookIntroStyle =
       body.introStyle === "rack_touch" ? "rack_touch" : "arm_bundle";
-    const actingMode: ActingMode =
-      body.actingMode === "expressive_anti_ai"
+    const actingMode: ActingMode = isPhotoMode
+      ? "expressive_anti_ai"
+      : body.actingMode === "expressive_anti_ai"
         ? "expressive_anti_ai"
         : "template_clone";
-    const motionMode: MotionMode = normalizeMotionMode(body.motionMode);
+    const motionMode: MotionMode = isPhotoMode
+      ? "pose_default"
+      : normalizeMotionMode(body.motionMode);
     const trendSelectionMode: TrendSelectionMode = normalizeTrendSelectionMode(
       body.trendSelectionMode
     );
@@ -795,23 +868,38 @@ ${body.title?.trim() ? `- Preferred Campaign Title: "${body.title.trim()}"` : ""
 ${LOOKBOOK_SUBAGENT_3A_JSON_CONTRACT}`;
 
     const deferStoryboard = Boolean(body.deferStoryboard);
-    const object: z.infer<typeof LookbookBriefSchema> = deferStoryboard
-      ? {
-          campaignTitle:
-            body.title?.trim() ||
-            `Lookbook ${orderedSets.length} Set — ${orderedSets[0].name.slice(0, 32)}`,
-          aestheticStyle: "Korean Minimalist Lookbook",
-          targetAudience: "Nữ 18-28 tuổi yêu thích phối đồ",
-          conceptSummary:
-            mainIdea ||
-            `Video Lookbook thử nhanh ${orderedSets.length} set đồ (${bp.titleVi}) — sẵn sàng cấu hình ở Bước 2.1 trước khi sinh Storyboard.`,
-          hook3s:
-            body.customHookHint?.trim() ||
-            `Phối ${orderedSets.length} set đồ ${heightText} ${weightKg}kg cùng Xu`,
-          cta: "Bình luận số Look bạn thích nhất nhé!",
-          scenes: [],
-        }
-      : await runWithKeyAndModelFallback(
+    const photoVibeMeta =
+      PHOTO_LOOKBOOK_VIBES.find((v) => v.id === photoVibe) ??
+      PHOTO_LOOKBOOK_VIBES[0];
+    const object: z.infer<typeof LookbookBriefSchema> =
+      deferStoryboard || isPhotoMode
+        ? {
+            campaignTitle:
+              body.title?.trim() ||
+              (isPhotoMode
+                ? `Ảnh Lookbook ${orderedSets.length} Set — ${orderedSets[0].name.slice(0, 32)}`
+                : `Lookbook ${orderedSets.length} Set — ${orderedSets[0].name.slice(0, 32)}`),
+            aestheticStyle:
+              isPhotoMode && photoVibe === "cool_editorial"
+                ? "Seoul Cool Editorial Lookbook"
+                : "Korean Minimalist Lookbook",
+            targetAudience: "Nữ 18-28 tuổi yêu thích phối đồ",
+            conceptSummary:
+              mainIdea ||
+              (isPhotoMode
+                ? `Bộ Ảnh Lookbook TikTok ${orderedSets.length} set đồ (Vibe: ${photoVibeMeta.labelVi}) — pose dáng tự nhiên tôn dáng ${heightText} / ${weightKg}kg.`
+                : `Video Lookbook thử nhanh ${orderedSets.length} set đồ (${bp.titleVi}) — sẵn sàng cấu hình ở Bước 2.1 trước khi sinh Storyboard.`),
+            hook3s:
+              body.customHookHint?.trim() ||
+              (isPhotoMode
+                ? `Lướt xem ${orderedSets.length} set phối đồ ${heightText} ${weightKg}kg cùng Xu`
+                : `Phối ${orderedSets.length} set đồ ${heightText} ${weightKg}kg cùng Xu`),
+            cta: isPhotoMode
+              ? "Lướt hết rồi bình luận số Look bạn thích nhất nha!"
+              : "Bình luận số Look bạn thích nhất nhé!",
+            scenes: [],
+          }
+        : await runWithKeyAndModelFallback(
           "creative",
           AI_MODELS.deep,
           async (client, modelId, signal) => {
@@ -850,7 +938,14 @@ ${LOOKBOOK_SUBAGENT_3A_JSON_CONTRACT}`;
     // Deterministic structured normalization shared by POST & PATCH (empty when deferred to Step 2.1)
     const normalizedScenes: VideoBriefScene[] = deferStoryboard
       ? []
-      : normalizeLookbookScenes({
+      : isPhotoMode
+        ? buildPhotoCarouselScenes({
+            orderedSets,
+            photoVibe,
+            isOutdoor: backgroundType === "outdoor_custom",
+            nailPresetId,
+          })
+        : normalizeLookbookScenes({
           rawScenes: object.scenes,
           orderedSets,
           templateId,
@@ -876,8 +971,10 @@ ${LOOKBOOK_SUBAGENT_3A_JSON_CONTRACT}`;
 
     const lookbookConfig: LookbookCampaignConfig = {
       isLookbook: true,
+      outputMode,
+      ...(isPhotoMode ? { photoVibe } : {}),
       templateId,
-      blueprintVersion: bp.blueprintVersion,
+      blueprintVersion: isPhotoMode ? "photo-carousel@v1" : bp.blueprintVersion,
       hookTheme,
       mainIdea: mainIdea || null,
       customHookHint: body.customHookHint?.trim() || null,
@@ -1099,6 +1196,22 @@ export async function PATCH(request: Request) {
     }
 
     const prevCfg = product.analysis.lookbookConfig;
+    const patchOutputMode: LookbookOutputMode =
+      body.lookbookConfig?.outputMode === "photo_carousel" ||
+      body.lookbookConfig?.outputMode === "video"
+        ? body.lookbookConfig.outputMode
+        : prevCfg?.outputMode === "photo_carousel"
+          ? "photo_carousel"
+          : "video";
+    const isPatchPhotoMode = patchOutputMode === "photo_carousel";
+    const patchPhotoVibe: PhotoLookbookVibe =
+      body.lookbookConfig?.photoVibe === "cool_editorial" ||
+      body.lookbookConfig?.photoVibe === "natural_pretty"
+        ? body.lookbookConfig.photoVibe
+        : prevCfg?.photoVibe === "cool_editorial"
+          ? "cool_editorial"
+          : "natural_pretty";
+
     const mergedTemplateId: LookbookTemplateId =
       body.lookbookConfig?.templateId && body.lookbookConfig.templateId in LOOKBOOK_BLUEPRINTS
         ? body.lookbookConfig.templateId
@@ -1111,21 +1224,25 @@ export async function PATCH(request: Request) {
       body.lookbookConfig?.hookTheme && body.lookbookConfig.hookTheme in HOOK_THEME_DIRECTIVES
         ? body.lookbookConfig.hookTheme
         : prevCfg?.hookTheme ?? "color_pairing";
-    const includeIntroBundle =
-      typeof body.lookbookConfig?.includeIntroBundle === "boolean"
+    const includeIntroBundle = isPatchPhotoMode
+      ? false
+      : typeof body.lookbookConfig?.includeIntroBundle === "boolean"
         ? body.lookbookConfig.includeIntroBundle
         : Boolean(prevCfg?.includeIntroBundle);
     const introStyle: LookbookIntroStyle =
       body.lookbookConfig?.introStyle === "rack_touch" || body.lookbookConfig?.introStyle === "arm_bundle"
         ? body.lookbookConfig.introStyle
         : prevCfg?.introStyle ?? "arm_bundle";
-    const actingMode: ActingMode =
-      body.lookbookConfig?.actingMode === "expressive_anti_ai" || body.lookbookConfig?.actingMode === "template_clone"
+    const actingMode: ActingMode = isPatchPhotoMode
+      ? "expressive_anti_ai"
+      : body.lookbookConfig?.actingMode === "expressive_anti_ai" || body.lookbookConfig?.actingMode === "template_clone"
         ? body.lookbookConfig.actingMode
         : prevCfg?.actingMode ?? "template_clone";
-    const patchMotionMode: MotionMode = normalizeMotionMode(
-      body.lookbookConfig?.motionMode ?? prevCfg?.motionMode
-    );
+    const patchMotionMode: MotionMode = isPatchPhotoMode
+      ? "pose_default"
+      : normalizeMotionMode(
+          body.lookbookConfig?.motionMode ?? prevCfg?.motionMode
+        );
     const patchTrendSelectionMode: TrendSelectionMode = normalizeTrendSelectionMode(
       body.lookbookConfig?.trendSelectionMode ?? prevCfg?.trendSelectionMode
     );
@@ -1283,7 +1400,25 @@ ${prevCfg?.customHookHint ? `- Custom Hook Hint: "${prevCfg.customHookHint}"` : 
 - SUB-AGENT 3A ONLY: Focus 100% on crisp Vietnamese \`conceptSummary\`, \`hook3s\`, \`cta\`, per-scene \`title\`, \`onScreenText\`, concise \`actionDescription\` outline, \`expressionAndGaze\`, and \`productFocus\`. Do NOT output \`imagePrompt\`, \`veoVideoPrompt\`, or \`motionPlan\` (Sub-Agent 3B will choreograph full Motion Plan V4 right after).
 ${LOOKBOOK_SUBAGENT_3A_JSON_CONTRACT}`;
 
-    const object = await runWithKeyAndModelFallback(
+    const object = isPatchPhotoMode
+      ? {
+          campaignTitle: product.name,
+          aestheticStyle:
+            patchPhotoVibe === "cool_editorial"
+              ? "Seoul Cool Editorial Lookbook"
+              : "Korean Minimalist Lookbook",
+          targetAudience: brief.targetAudience || "Nữ 18-28 tuổi yêu thích phối đồ",
+          conceptSummary:
+            patchMainIdea ||
+            brief.conceptSummary ||
+            `Bộ Ảnh Lookbook TikTok ${stylingSets.length} set đồ cho dáng ${heightText} / ${weightKg}kg.`,
+          hook3s:
+            brief.hook3s ||
+            `Lướt xem ${stylingSets.length} set phối đồ ${heightText} ${weightKg}kg cùng Xu`,
+          cta: brief.cta || "Lướt hết rồi bình luận số Look bạn thích nhất nha!",
+          scenes: [],
+        }
+      : await runWithKeyAndModelFallback(
       "creative",
       AI_MODELS.deep,
       async (client, modelId, signal) => {
@@ -1326,7 +1461,14 @@ ${LOOKBOOK_SUBAGENT_3A_JSON_CONTRACT}`;
       englishVisualLock: stripWardrobePositionTag(s.englishVisualLock),
       colorTags: [],
     }));
-    const normalizedScenes = normalizeLookbookScenes({
+    const normalizedScenes = isPatchPhotoMode
+      ? buildPhotoCarouselScenes({
+          orderedSets: orderedPatchSets,
+          photoVibe: patchPhotoVibe,
+          isOutdoor: patchBackgroundType === "outdoor_custom",
+          nailPresetId,
+        })
+      : normalizeLookbookScenes({
       rawScenes: object.scenes,
       orderedSets: orderedPatchSets,
       templateId: mergedTemplateId,
@@ -1352,8 +1494,10 @@ ${LOOKBOOK_SUBAGENT_3A_JSON_CONTRACT}`;
 
     const nextLookbookConfig: LookbookCampaignConfig = {
       isLookbook: true,
+      outputMode: patchOutputMode,
+      ...(isPatchPhotoMode ? { photoVibe: patchPhotoVibe } : {}),
       templateId: mergedTemplateId,
-      blueprintVersion: bp.blueprintVersion,
+      blueprintVersion: isPatchPhotoMode ? "photo-carousel@v1" : bp.blueprintVersion,
       hookTheme,
       mainIdea: patchMainIdea || null,
       customHookHint: prevCfg?.customHookHint ?? null,

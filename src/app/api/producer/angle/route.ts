@@ -7,7 +7,7 @@ import {
   generateSceneAngleImage,
 } from "@/lib/ai/video-producer";
 import { formatFriendlyAiError } from "@/lib/ai/clients";
-import { isLookbookCampaign } from "@/lib/lookbook-blueprints";
+import { isLookbookCampaign, isLookbookPhotoMode } from "@/lib/lookbook-blueprints";
 import { checkWardrobeCropReady } from "@/lib/wardrobe-crop";
 import { extractSceneOpeningMotionContext } from "@/lib/ai/skills/human-realism.skill";
 import {
@@ -187,7 +187,10 @@ export async function POST(request: Request) {
         makeupPreset: resolvedMakeup,
       });
 
-      const openingCtx = extractSceneOpeningMotionContext(scene);
+      const isPhotoMode = isLookbook && isLookbookPhotoMode(product);
+      const openingCtx = isPhotoMode
+        ? { plannedStartingPose: null, plannedOpeningAction: null, sceneFraming: null }
+        : extractSceneOpeningMotionContext(scene);
       const qaReport = await evaluateTryOnFidelity({
         tryOnImageUrl: targetAngleUrl,
         kocFaceUrl: isIntro ? koc.faceImageUrl : (resolvedFaceRef.url || koc.faceImageUrl),

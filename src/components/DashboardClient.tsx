@@ -37,12 +37,15 @@ import {
   type LookbookHookTheme,
   type LookbookIntroStyle,
   type LookbookOutdoorCameraMode,
+  type LookbookOutputMode,
   type LookbookTemplateId,
   type MotionMode,
+  type PhotoLookbookVibe,
   type ProductCategory,
   type TrendSelectionMode,
 } from "@/types/agent";
 import { TIKTOK_TREND_PRESETS } from "@/lib/ai/skills/tiktok-dance-trends.skill";
+import { PHOTO_LOOKBOOK_VIBES } from "@/lib/ai/skills/lookbook-photo-poses.skill";
 import {
   LOOKBOOK_BLUEPRINTS,
   pickTemplateMatchedBgm,
@@ -110,6 +113,10 @@ export function DashboardClient() {
   >("newest");
   const [lookbookTitle, setLookbookTitle] = useState("");
   const [lookbookMainIdea, setLookbookMainIdea] = useState("");
+  const [lookbookOutputMode, setLookbookOutputMode] =
+    useState<LookbookOutputMode>("video");
+  const [lookbookPhotoVibe, setLookbookPhotoVibe] =
+    useState<PhotoLookbookVibe>("natural_pretty");
   const [lookbookTemplateId, setLookbookTemplateId] =
     useState<LookbookTemplateId>("indoor_haul_detail");
   const [templateManuallyPicked, setTemplateManuallyPicked] = useState(false);
@@ -712,6 +719,11 @@ export function DashboardClient() {
         body: JSON.stringify({
           wardrobeItemIds: selectedWardrobeIds,
           title: lookbookTitle.trim() || undefined,
+          outputMode: lookbookOutputMode,
+          photoVibe:
+            lookbookOutputMode === "photo_carousel"
+              ? lookbookPhotoVibe
+              : undefined,
           templateId: lookbookTemplateId,
           hookTheme: lookbookHookTheme,
           mainIdea: lookbookMainIdea.trim() || undefined,
@@ -1380,68 +1392,140 @@ export function DashboardClient() {
             )}
           </div>
 
-          {/* BƯỚC 2: XẾP HẠNG & CHỌN TEMPLATE LOOKBOOK THEO SỐ SET */}
-          <div className="space-y-2 border-t border-zinc-100 pt-4">
+          {/* BƯỚC 2: CÔNG TẮC ĐẦU RA (VIDEO LOOKBOOK vs ẢNH LOOKBOOK TIKTOK PHOTO) */}
+          <div className="space-y-3 border-t border-zinc-100 pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="block text-xs font-bold text-zinc-900">
-                2. Gợi ý &amp; Xếp hạng Template Lookbook (đo chuẩn từ 3 video ref-39/40/41)
+                2. Chọn định dạng đầu ra Lookbook
               </label>
-              {selectedWardrobeIds.length >= 2 && (
-                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700">
-                  Đã tự xếp hạng cho {selectedWardrobeIds.length} set
-                </span>
-              )}
+              <div className="inline-flex rounded-xl border border-zinc-200 bg-zinc-100/80 p-0.5 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => setLookbookOutputMode("video")}
+                  className={cn(
+                    "rounded-lg px-3 py-1.5 transition",
+                    lookbookOutputMode === "video"
+                      ? "bg-zinc-900 text-white shadow-sm"
+                      : "text-zinc-600 hover:text-zinc-900"
+                  )}
+                >
+                  🎬 Video Lookbook
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLookbookOutputMode("photo_carousel")}
+                  className={cn(
+                    "rounded-lg px-3 py-1.5 transition",
+                    lookbookOutputMode === "photo_carousel"
+                      ? "bg-fuchsia-600 text-white shadow-sm"
+                      : "text-zinc-600 hover:text-zinc-900"
+                  )}
+                >
+                  📸 Ảnh Lookbook (TikTok Photo)
+                </button>
+              </div>
             </div>
-            <div className="grid gap-2.5 md:grid-cols-3">
-              {rankTemplatesForSetCount(Math.max(2, selectedWardrobeIds.length)).map(
-                (rec) => {
-                  const active = lookbookTemplateId === rec.templateId;
-                  return (
-                    <button
-                      key={rec.templateId}
-                      type="button"
-                      onClick={() => {
-                        setTemplateManuallyPicked(true);
-                        setLookbookTemplateId(rec.templateId);
-                        applyTemplateRoomAndBgm(rec.templateId);
-                      }}
-                      className={cn(
-                        "rounded-xl border p-3 text-left transition",
-                        active
-                          ? "border-fuchsia-500 bg-fuchsia-50/80 ring-1 ring-fuchsia-400"
-                          : "border-zinc-200 bg-white hover:border-zinc-300"
-                      )}
-                    >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="text-xs font-bold text-zinc-900">
-                          {rec.blueprint.titleVi}
-                        </span>
-                        <span
+
+            {lookbookOutputMode === "photo_carousel" ? (
+              <div className="space-y-2 rounded-xl border border-fuchsia-200/80 bg-fuchsia-50/40 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <span className="text-xs font-bold text-fuchsia-950">
+                    Chọn Vibe Biểu cảm &amp; Pose Ảnh Tĩnh (bỏ ràng buộc Start-Frame video)
+                  </span>
+                  <span className="rounded-full bg-fuchsia-100 px-2 py-0.5 text-[10px] font-semibold text-fuchsia-800">
+                    4 bước gọn · Không Veo 3 · Dùng Extension + ChatGPT
+                  </span>
+                </div>
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  {PHOTO_LOOKBOOK_VIBES.map((v) => {
+                    const active = lookbookPhotoVibe === v.id;
+                    return (
+                      <button
+                        key={v.id}
+                        type="button"
+                        onClick={() => setLookbookPhotoVibe(v.id)}
+                        className={cn(
+                          "rounded-xl border p-3 text-left transition",
+                          active
+                            ? "border-fuchsia-500 bg-white ring-1 ring-fuchsia-400"
+                            : "border-zinc-200 bg-white/75 hover:border-zinc-300"
+                        )}
+                      >
+                        <div className="text-xs font-bold text-zinc-900">
+                          {v.labelVi}
+                        </div>
+                        <p className="mt-1 text-[11px] leading-snug text-zinc-600">
+                          {v.shortDescVi}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-zinc-700">
+                    Gợi ý &amp; Xếp hạng Template Video (đo chuẩn từ 3 video ref-39/40/41)
+                  </span>
+                  {selectedWardrobeIds.length >= 2 && (
+                    <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                      Đã tự xếp hạng cho {selectedWardrobeIds.length} set
+                    </span>
+                  )}
+                </div>
+                <div className="grid gap-2.5 md:grid-cols-3">
+                  {rankTemplatesForSetCount(Math.max(2, selectedWardrobeIds.length)).map(
+                    (rec) => {
+                      const active = lookbookTemplateId === rec.templateId;
+                      return (
+                        <button
+                          key={rec.templateId}
+                          type="button"
+                          onClick={() => {
+                            setTemplateManuallyPicked(true);
+                            setLookbookTemplateId(rec.templateId);
+                            applyTemplateRoomAndBgm(rec.templateId);
+                          }}
                           className={cn(
-                            "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold",
-                            rec.rank === 1
-                              ? "bg-emerald-600 text-white"
-                              : rec.rank === 2
-                                ? "bg-violet-100 text-violet-800"
-                                : "bg-zinc-100 text-zinc-600"
+                            "rounded-xl border p-3 text-left transition",
+                            active
+                              ? "border-fuchsia-500 bg-fuchsia-50/80 ring-1 ring-fuchsia-400"
+                              : "border-zinc-200 bg-white hover:border-zinc-300"
                           )}
                         >
-                          {rec.badgeVi}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 text-[10px] font-semibold text-fuchsia-700">
-                        {rec.blueprint.subtitleVi}
-                      </div>
-                      <p className="mt-1 text-[11px] leading-snug text-zinc-600">
-                        {selectedWardrobeIds.length >= 2
-                          ? rec.reasonVi
-                          : rec.blueprint.descriptionVi}
-                      </p>
-                    </button>
-                  );
-                }
-              )}
-            </div>
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-xs font-bold text-zinc-900">
+                              {rec.blueprint.titleVi}
+                            </span>
+                            <span
+                              className={cn(
+                                "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold",
+                                rec.rank === 1
+                                  ? "bg-emerald-600 text-white"
+                                  : rec.rank === 2
+                                    ? "bg-violet-100 text-violet-800"
+                                    : "bg-zinc-100 text-zinc-600"
+                              )}
+                            >
+                              {rec.badgeVi}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 text-[10px] font-semibold text-fuchsia-700">
+                            {rec.blueprint.subtitleVi}
+                          </div>
+                          <p className="mt-1 text-[11px] leading-snug text-zinc-600">
+                            {selectedWardrobeIds.length >= 2
+                              ? rec.reasonVi
+                              : rec.blueprint.descriptionVi}
+                          </p>
+                        </button>
+                      );
+                    }
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* BƯỚC 3: AGENT HYBRID TỰ ĐIỀN HOOK, TÊN, BỐI CẢNH, NHẠC, INTRO & BIỂU CẢM */}
@@ -1710,6 +1794,7 @@ export function DashboardClient() {
                 )}
               </div>
 
+              {lookbookOutputMode === "video" && (
               <div>
                 <div className="mb-1 flex items-center justify-between gap-1">
                   <label className="block text-xs font-semibold text-zinc-700">
@@ -1745,9 +1830,11 @@ export function DashboardClient() {
                   ))}
                 </select>
               </div>
+              )}
             </div>
 
-            <div className="grid gap-3 md:grid-cols-2">
+            <div className={cn("grid gap-3", lookbookOutputMode === "video" ? "md:grid-cols-2" : "md:grid-cols-1")}>
+              {lookbookOutputMode === "video" && (
               <div>
                 <label className="mb-1 block text-xs font-semibold text-zinc-700">
                   Chế độ Biểu cảm &amp; Động tác Veo 3
@@ -1767,6 +1854,7 @@ export function DashboardClient() {
                   </option>
                 </select>
               </div>
+              )}
               <div>
                 <label className="mb-1 block text-xs font-semibold text-zinc-700">
                   Móng tay (Nails — Phương án A)
@@ -1785,6 +1873,8 @@ export function DashboardClient() {
               </div>
             </div>
 
+            {lookbookOutputMode === "video" && (
+            <>
             {/* Motion Mode (Pose dáng vs Nhảy bắt trend TikTok) */}
             <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-3">
               <div className="grid gap-3 md:grid-cols-2">
@@ -1913,6 +2003,8 @@ export function DashboardClient() {
                 </div>
               )}
             </div>
+            </>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2 pt-2">

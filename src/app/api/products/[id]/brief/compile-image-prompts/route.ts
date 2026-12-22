@@ -16,7 +16,12 @@ import {
   LOOKBOOK_BLUEPRINTS,
   buildIntroBundlePromptDirective,
   isLookbookCampaign,
+  isLookbookPhotoMode,
 } from "@/lib/lookbook-blueprints";
+import {
+  assignPhotoDirectionForLook,
+  buildPhotoLookbookPromptDirective,
+} from "@/lib/ai/skills/lookbook-photo-poses.skill";
 import { isCustomUploadedBackground } from "@/lib/ai/body-proportion-lock";
 import {
   resolveSmartFootwearFallbackDirective,
@@ -362,10 +367,17 @@ export async function POST(
         backgroundImageUrl: brief.backgroundImageUrl,
         homeBackgroundUrls: (koc.homeBackgrounds ?? []).map((b) => b.imageUrl),
       });
+      const isPhotoMode = isLookbook && isLookbookPhotoMode(lookbookCfg);
+      const photoVibe = lookbookCfg?.photoVibe ?? "natural_pretty";
+      const usedPhotoPoseIds = new Set<string>();
       const isTemplateCloneCampaign =
-        isLookbook && (lookbookCfg?.actingMode ?? "template_clone") === "template_clone";
+        isLookbook &&
+        !isPhotoMode &&
+        (lookbookCfg?.actingMode ?? "template_clone") === "template_clone";
       const isPaperDollMatchCut =
-        isLookbook && lookbookCfg?.templateId === "paper_doll_match_cut";
+        isLookbook &&
+        !isPhotoMode &&
+        lookbookCfg?.templateId === "paper_doll_match_cut";
 
       const sceneSpecsText = targets
         .map((t) => {
@@ -404,16 +416,32 @@ export async function POST(
                   : `- Pose (${bp?.blueprintVersion || "Lookbook Template"}): Keep posture clean, grounded, and 100% faithful to the Template's framing and axis (ZERO exaggerated 180° spins, ZERO back-turned poses, ZERO theatrical gestures).`,
               ].join("\n")
             : "";
+          const photoModeDirective = isPhotoMode
+            ? (() => {
+                const assigned = assignPhotoDirectionForLook({
+                  lookIndex: Math.max(0, sc.sceneNumber - 1),
+                  outfitText: `${sc.title || ""} ${t.outfitLock}`,
+                  vibe: photoVibe,
+                  isOutdoor,
+                  usedPoseIds: usedPhotoPoseIds,
+                });
+                return buildPhotoLookbookPromptDirective({
+                  vibe: photoVibe,
+                  poseEn: assigned.pose.poseEn,
+                  expressionEn: assigned.expression.expressionEn,
+                });
+              })()
+            : "";
           return [
             `--- SCENE SC-0${sc.sceneNumber}: "${sc.title}" ---`,
-            `Role: ${sc.sceneRole || sc.purpose || "scene"} | Shot: ${sc.shotType} | Camera: ${sc.cameraMovement}`,
+            `Role: ${sc.sceneRole || sc.purpose || "scene"} | Shot: ${sc.shotType} | Camera: ${isPhotoMode ? "Static still editorial photo (NOT video start-frame)" : sc.cameraMovement}`,
             enforceTemplateCloneLock
               ? `Action plan: Match ${bp?.blueprintVersion || "Template"} 1:1 — grounded editorial stance with subtle garment/bag hand placement only.`
               : `Action plan (Vi): ${sc.actionDescription}`,
             enforceTemplateCloneLock
               ? `Expression & gaze: Calm, cool, neutral editorial gaze directly into the lens with relaxed closed lips (NO smile/wink/closed eyes).`
               : `Expression & gaze: ${sc.expressionAndGaze || "Natural relaxed KOC expression"}`,
-            !enforceTemplateCloneLock && !sc.trendPresetId && sc.actingPlan?.startFrameState
+            !isPhotoMode && !enforceTemplateCloneLock && !sc.trendPresetId && sc.actingPlan?.startFrameState
               ? `Start-Frame physical pose: ${sc.actingPlan.startFrameState}`
               : "",
             `Makeup: ${t.makeupDirective}`,
@@ -421,6 +449,7 @@ export async function POST(
             `Nails: ${t.nailDirective}`,
             `EXACT OUTFIT / PRODUCT LOCK (COPY EVERY COLOR, PATTERN & ACCESSORY VERBATIM — ZERO DRIFT):\n${t.outfitLock}`,
             footwearFallback,
+            photoModeDirective,
             templateCloneLockDirective,
             trendDir,
             lipSyncLock,

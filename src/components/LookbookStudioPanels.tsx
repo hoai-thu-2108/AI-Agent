@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import {
   LOOKBOOK_BLUEPRINTS,
   checkLookbookRegenerateBlocked,
+  isLookbookPhotoMode,
   scoreLookbookStoryboard,
 } from "@/lib/lookbook-blueprints";
 import { isCustomUploadedBackground } from "@/lib/ai/body-proportion-lock";
@@ -33,6 +34,7 @@ import {
 import { LookbookCropModal } from "./LookbookCropModal";
 import { ImageMotionReadinessBadge } from "./HumanRealismPanel";
 import { TIKTOK_TREND_PRESETS } from "@/lib/ai/skills/tiktok-dance-trends.skill";
+import { PHOTO_LOOKBOOK_VIBES } from "@/lib/ai/skills/lookbook-photo-poses.skill";
 import {
   DEFAULT_MAKEUP_PRESETS,
   KOC_HAIR_PRESETS,
@@ -44,8 +46,10 @@ import {
   type LookbookCampaignConfig,
   type LookbookHookTheme,
   type LookbookIntroStyle,
+  type LookbookOutputMode,
   type LookbookTemplateId,
   type MotionMode,
+  type PhotoLookbookVibe,
   type SceneAsset,
   type StylingAccessoryItem,
   type TrendSelectionMode,
@@ -296,17 +300,67 @@ export function LookbookStep2ConfigPanel({
     ? rawMakeups
     : [DEFAULT_MAKEUP_PRESETS[0], ...rawMakeups];
 
+  const isPhotoMode = isLookbookPhotoMode(lookbookConfig);
+  const activePhotoVibe: PhotoLookbookVibe =
+    lookbookConfig.photoVibe === "cool_editorial"
+      ? "cool_editorial"
+      : "natural_pretty";
+
   return (
     <div className="space-y-4">
       <div className="studio-card space-y-4 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <div className="flex items-center gap-2 text-sm font-bold text-zinc-900">
+            <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-zinc-900">
               <Sparkles className="h-4 w-4 text-fuchsia-600" />
-              <span>Cấu hình Lookbook chuẩn ({bp.blueprintVersion})</span>
+              <span>
+                {isPhotoMode
+                  ? "Cấu hình Ảnh Lookbook (TikTok Photo Mode)"
+                  : `Cấu hình Lookbook chuẩn (${bp.blueprintVersion})`}
+              </span>
+              <div className="inline-flex rounded-lg border border-zinc-200 bg-zinc-100/80 p-0.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  disabled={regenerateGuard.blocked}
+                  onClick={() =>
+                    onChangeLookbookConfig({
+                      outputMode: "video" as LookbookOutputMode,
+                    })
+                  }
+                  className={cn(
+                    "rounded-md px-2 py-0.5 transition disabled:cursor-not-allowed disabled:opacity-60",
+                    !isPhotoMode
+                      ? "bg-zinc-900 text-white"
+                      : "text-zinc-600 hover:text-zinc-900"
+                  )}
+                >
+                  🎬 Video
+                </button>
+                <button
+                  type="button"
+                  disabled={regenerateGuard.blocked}
+                  onClick={() =>
+                    onChangeLookbookConfig({
+                      outputMode: "photo_carousel" as LookbookOutputMode,
+                      photoVibe: activePhotoVibe,
+                      includeIntroBundle: false,
+                    })
+                  }
+                  className={cn(
+                    "rounded-md px-2 py-0.5 transition disabled:cursor-not-allowed disabled:opacity-60",
+                    isPhotoMode
+                      ? "bg-fuchsia-600 text-white"
+                      : "text-zinc-600 hover:text-zinc-900"
+                  )}
+                >
+                  📸 Ảnh Lookbook
+                </button>
+              </div>
             </div>
             <p className="mt-0.5 text-xs text-zinc-500">
-              Đã ẩn các mục của luồng Review đơn (3 trục Concept, 8 Playbook, Lip-sync/Voiceover, ASMR).{" "}
+              {isPhotoMode
+                ? "Chế độ chuyên tạo bộ ảnh Lookbook 9:16 đăng TikTok Photo Mode (bỏ ràng buộc Start-Frame video, ẩn Bước Veo 3)."
+                : "Đã ẩn các mục của luồng Review đơn (3 trục Concept, 8 Playbook, Lip-sync/Voiceover, ASMR)."}{" "}
               {lookbookConfig.backgroundType === "outdoor_custom" ? (
                 <>
                   Bối cảnh ngoài trời / tùy chỉnh:{" "}
@@ -392,8 +446,8 @@ export function LookbookStep2ConfigPanel({
           </div>
         )}
 
-        {/* Checkpoint Resume Bar (when Stage 1/2 saved, Stage 2/2 interrupted partway) */}
-        {hasPendingMotion && !regenerateGuard.blocked && onResumeStoryboardMotion && (
+        {/* Checkpoint Resume Bar (only for Video Lookbook when Stage 2/2 interrupted partway) */}
+        {!isPhotoMode && hasPendingMotion && !regenerateGuard.blocked && onResumeStoryboardMotion && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-[11px] text-amber-950">
             <div className="space-y-0.5">
               <div className="font-bold">
@@ -478,6 +532,38 @@ export function LookbookStep2ConfigPanel({
           )}
         </div>
 
+        {isPhotoMode ? (
+          <div className="space-y-2 rounded-xl border border-fuchsia-200/80 bg-fuchsia-50/40 p-3">
+            <div className="text-xs font-bold text-fuchsia-950">
+              Vibe Biểu cảm &amp; Pose Ảnh Tĩnh (2 lựa chọn — tự phân bổ không trùng dáng giữa các Look)
+            </div>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {PHOTO_LOOKBOOK_VIBES.map((v) => {
+                const active = activePhotoVibe === v.id;
+                return (
+                  <button
+                    key={v.id}
+                    type="button"
+                    disabled={regenerateGuard.blocked}
+                    onClick={() => onChangeLookbookConfig({ photoVibe: v.id })}
+                    className={cn(
+                      "rounded-xl border p-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-65",
+                      active
+                        ? "border-fuchsia-500 bg-white ring-1 ring-fuchsia-400"
+                        : "border-zinc-200 bg-white/75 hover:border-zinc-300"
+                    )}
+                  >
+                    <div className="text-xs font-bold text-zinc-900">{v.labelVi}</div>
+                    <p className="mt-0.5 text-[11px] leading-snug text-zinc-600">
+                      {v.shortDescVi}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+        <>
         <div className="grid gap-3 md:grid-cols-4">
           <div>
             <label className="mb-1 block text-[11px] font-semibold text-zinc-700">
@@ -689,6 +775,8 @@ export function LookbookStep2ConfigPanel({
             )}
           </div>
         </div>
+        </>
+        )}
 
         {/* Default Hair, Makeup & Nails */}
         <div className="space-y-2 border-t border-zinc-100 pt-3">
@@ -886,6 +974,8 @@ export function LookbookStep3ImagesPanel({
   const [dragOverScene, setDragOverScene] = useState<number | null>(null);
   const [preparingBatchQa, setPreparingBatchQa] = useState(false);
   const [uploadingBg, setUploadingBg] = useState(false);
+  const [downloadingAllLooks, setDownloadingAllLooks] = useState(false);
+  const isPhotoMode = isLookbookPhotoMode(lookbookConfig);
   const isOutdoorCustomBg = isCustomUploadedBackground({
     backgroundType: lookbookConfig.backgroundType,
     backgroundImageUrl: activeBrief.backgroundImageUrl,
@@ -1250,6 +1340,46 @@ export function LookbookStep3ImagesPanel({
               )
             )}
 
+            {uploadedCount > 0 && (
+              <button
+                type="button"
+                disabled={downloadingAllLooks}
+                onClick={async () => {
+                  const readyLooks = activeBrief.scenes
+                    .map((sc) => {
+                      const sa = activeAsset?.sceneAssets.find(
+                        (x) => x.sceneNumber === sc.sceneNumber
+                      );
+                      return sa?.angleImageUrl
+                        ? { sceneNumber: sc.sceneNumber, url: sa.angleImageUrl }
+                        : null;
+                    })
+                    .filter((x): x is { sceneNumber: number; url: string } => Boolean(x));
+                  if (readyLooks.length === 0) return;
+                  setDownloadingAllLooks(true);
+                  try {
+                    for (const item of readyLooks) {
+                      onDownloadUrl(
+                        item.url,
+                        `look-${String(item.sceneNumber).padStart(2, "0")}.jpg`
+                      );
+                      await new Promise((r) => setTimeout(r, 350));
+                    }
+                  } finally {
+                    setDownloadingAllLooks(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/20 px-3 py-2 text-xs font-bold text-emerald-100 transition hover:bg-emerald-500/30 disabled:opacity-50"
+              >
+                {downloadingAllLooks ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                <span>Tải tất cả ảnh Look ({uploadedCount})</span>
+              </button>
+            )}
+
             <button
               type="button"
               disabled={uploadedCount === 0 || Boolean(visionProgressText)}
@@ -1270,8 +1400,12 @@ export function LookbookStep3ImagesPanel({
                 {visionProgressText
                   ? visionProgressText
                   : activeAsset?.imagesApproved
-                    ? "Đã duyệt Bộ Ảnh (Mở khóa Bước 4)"
-                    : "Duyệt Bộ Ảnh → Vision viết Prompt Video"}
+                    ? isPhotoMode
+                      ? "Đã duyệt Bộ Ảnh (Mở Bước 04 Caption)"
+                      : "Đã duyệt Bộ Ảnh (Mở khóa Bước 4)"
+                    : isPhotoMode
+                      ? "Duyệt Bộ Ảnh → Bước 04 Caption"
+                      : "Duyệt Bộ Ảnh → Vision viết Prompt Video"}
               </span>
             </button>
           </div>

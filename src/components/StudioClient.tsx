@@ -38,6 +38,7 @@ import { renderOutfitBoard } from "@/lib/video/outfit-board";
 import { buildFullVeoScenePrompt } from "@/lib/ai/veo-prompt-builder";
 import {
   isLookbookCampaign,
+  isLookbookPhotoMode,
   resolveLookbookConfig,
 } from "@/lib/lookbook-blueprints";
 import {
@@ -1961,12 +1962,17 @@ export function StudioClient({ productId }: { productId: number }) {
         }
       } else {
         let visionSummary = { total: 0, succeeded: 0, failed: 0 };
+        const isPhotoOnly = isLookbookPhotoMode(data?.product);
         if (action === "approve_images" && approved !== false) {
-          visionSummary = await runVisionDirectorBatchForApprovedImages(
-            activeBrief,
-            json.videoAsset
-          );
-          setActiveTab("video");
+          if (isPhotoOnly) {
+            setActiveTab("social");
+          } else {
+            visionSummary = await runVisionDirectorBatchForApprovedImages(
+              activeBrief,
+              json.videoAsset
+            );
+            setActiveTab("video");
+          }
         }
         if (
           !(action === "approve_images" && approved !== false && visionSummary.total > 0)
@@ -1977,7 +1983,9 @@ export function StudioClient({ productId }: { productId: number }) {
               : action === "select_history"
                 ? "Đã khôi phục phiên bản ảnh Try-on trước đó!"
                 : approved !== false
-                  ? "Đã duyệt Bộ Ảnh & mở khóa Bước 04 · Video Studio!"
+                  ? isPhotoOnly
+                    ? "Đã duyệt Bộ Ảnh & chuyển sang Bước 04 · Caption & Đăng bài!"
+                    : "Đã duyệt Bộ Ảnh & mở khóa Bước 04 · Video Studio!"
                   : "Đã bỏ duyệt ảnh để chỉnh sửa lại."
           );
         }
@@ -2978,24 +2986,30 @@ export function StudioClient({ productId }: { productId: number }) {
             done: Boolean(activeAsset?.imagesApproved),
             icon: ImageIcon,
           },
-          {
-            id: "video" as const,
-            step: "04",
-            label: "Video Studio",
-            sub: activeAsset?.finalMp4Url
-              ? "MP4 9:16 xong"
-              : `${readyStitchScenes.length} clip sẵn sàng`,
-            done: Boolean(activeAsset?.finalMp4Url),
-            icon: Film,
-          },
+          ...(!isLookbookPhotoMode(product)
+            ? [
+                {
+                  id: "video" as const,
+                  step: "04",
+                  label: "Video Studio",
+                  sub: activeAsset?.finalMp4Url
+                    ? "MP4 9:16 xong"
+                    : `${readyStitchScenes.length} clip sẵn sàng`,
+                  done: Boolean(activeAsset?.finalMp4Url),
+                  icon: Film,
+                },
+              ]
+            : []),
           {
             id: "social" as const,
-            step: "05",
+            step: isLookbookPhotoMode(product) ? "04" : "05",
             label: "Social & Export",
             sub:
               socialPosts.length > 0
                 ? `${socialPosts.length} bộ bài đăng`
-                : "TikTok & Facebook",
+                : isLookbookPhotoMode(product)
+                  ? "Caption TikTok Photo & FB"
+                  : "TikTok & Facebook",
             done: socialPosts.length > 0,
             icon: Megaphone,
           },
@@ -4121,10 +4135,10 @@ export function StudioClient({ productId }: { productId: number }) {
 
                   let motionFallbackNotice = false;
 
-                  // Sub-Agent 3B: Enrich detailed acting & Human Realism V4 motionPlan (batches of <= 4 scenes)
-                  const sceneNums = (latestBrief.scenes ?? []).map(
-                    (s) => s.sceneNumber
-                  );
+                  // Sub-Agent 3B: Enrich detailed acting & Human Realism V4 motionPlan (skipped in Photo Lookbook mode)
+                  const sceneNums = isLookbookPhotoMode(j.product ?? product)
+                    ? []
+                    : (latestBrief.scenes ?? []).map((s) => s.sceneNumber);
                   const batches: number[][] = [];
                   for (let i = 0; i < sceneNums.length; i += 4) {
                     batches.push(sceneNums.slice(i, i + 4));

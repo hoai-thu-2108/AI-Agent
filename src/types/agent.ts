@@ -465,6 +465,10 @@ export type LookbookOutdoorCameraMode =
   | "locked_match_cut"
   | "dynamic_travel_angle";
 
+export type LookbookOutputMode = "video" | "photo_carousel";
+
+export type PhotoLookbookVibe = "natural_pretty" | "cool_editorial";
+
 export type ActingMode = "template_clone" | "expressive_anti_ai";
 
 export type MotionMode = "pose_default" | "tiktok_dance";
@@ -503,6 +507,10 @@ export interface SceneActionBeat {
 
 export interface LookbookCampaignConfig {
   isLookbook: true;
+  /** Output format: standard video lookbook (default) vs TikTok Photo Carousel still-image lookbook */
+  outputMode?: LookbookOutputMode;
+  /** Still-photo pose & expression vibe (used only when outputMode === "photo_carousel") */
+  photoVibe?: PhotoLookbookVibe;
   templateId: LookbookTemplateId;
   blueprintVersion: string;
   hookTheme: LookbookHookTheme;
