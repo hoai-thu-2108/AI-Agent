@@ -177,14 +177,14 @@ export function buildPhotoLookbookCameraDirective(params: {
         ? `Keep the same outdoor location ("${bg}"), sky palette, and ambient daylight from Reference 3 while shifting camera angle naturally by 15–25° for "${params.shotType || "Full-body"}".`
         : `Preserve the original outdoor/custom environment, perspective, depth of field, and ambient daylight of Reference 3 ("${bg}").`;
     return [
-      `- Vertical 9:16 raw candid iPhone 1x main camera photograph from a level waist-height perspective (undistorted vertical lines, never high-angle top-down).`,
+      `- Vertical 9:16 raw candid iPhone 1x main camera photograph shot from waist-to-hip height with a subtle ~5° flattering upward tilt (naturally elongating her legs and keeping her head petite while keeping background lines natural — never dramatic low-angle distortion, never high-angle top-down).`,
       `- ${angleClause}`,
       `- Frame Xu's full head-to-shoe-sole figure at ~70% of vertical 9:16 frame height, leaving ~22–23% breathable sky/scenery headroom above her head and ~7–8% clean ground margin below her uncropped shoes with grounded contact shadows.`,
     ].join("\n");
   }
 
   return [
-    `- Vertical 9:16 raw candid iPhone 1x main camera photograph from a level waist-height perspective (straight vertical door frames and walls, never high-angle top-down, never telephoto compression).`,
+    `- Vertical 9:16 raw candid iPhone 1x main camera photograph shot from waist-to-hip height with a subtle ~5° flattering upward tilt (naturally elongating her legs and keeping her head petite while keeping room doors and walls clean and natural — never dramatic low-angle distortion, never high-angle top-down, never telephoto compression).`,
     `- Preserve the original wide room architecture, perspective, furniture scale, and natural daylight of Reference 3 ("${bg}"; keep all interior lamps switched OFF). Do not distort room scale to force subject size.`,
     `- Frame Xu's full head-to-shoe-sole figure at ~76–78% of vertical 9:16 frame height with realistic human scale relative to room doors and furniture, clean upper headroom below the ceiling soffit, and ~7–8% open floor margin below her uncropped shoes with grounded contact shadows.`,
   ].join("\n");
