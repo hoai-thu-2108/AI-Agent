@@ -17,6 +17,7 @@ import {
   buildIntroBundlePromptDirective,
   isLookbookCampaign,
 } from "@/lib/lookbook-blueprints";
+import { isCustomUploadedBackground } from "@/lib/ai/body-proportion-lock";
 import {
   resolveSmartFootwearFallbackDirective,
   softenGlassSkinDirective,
@@ -356,7 +357,11 @@ export async function POST(
     const compiledMap = new Map<number, string>();
 
     if (targets.length > 0) {
-      const isOutdoor = lookbookCfg?.backgroundType === "outdoor_custom";
+      const isOutdoor = isCustomUploadedBackground({
+        backgroundType: lookbookCfg?.backgroundType,
+        backgroundImageUrl: brief.backgroundImageUrl,
+        homeBackgroundUrls: (koc.homeBackgrounds ?? []).map((b) => b.imageUrl),
+      });
       const isTemplateCloneCampaign =
         isLookbook && (lookbookCfg?.actingMode ?? "template_clone") === "template_clone";
       const isPaperDollMatchCut =
@@ -393,7 +398,9 @@ export async function POST(
                 `[TEMPLATE CLONE 1:1 LOCK — MINIMAL EXPRESSION & EXACT TEMPLATE POSE]:`,
                 `- Expression: Calm, cool, neutral minimalist fashion-editorial expression looking steadily into the camera lens with relaxed closed lips (STRICTLY ZERO open-tooth smile, ZERO wide grin, ZERO wink, ZERO pout, ZERO closed eyes, ZERO bashful/surprised acting).`,
                 isPaperDollMatchCut
-                  ? `- Pose & Scale (Paper-Doll Match-Cut ref-39@v1): Xu's full head-to-shoe figure MUST occupy ~82% of the vertical 9:16 frame height (~10% clean headroom above head, ~8% floor margin below uncropped shoes), standing strictly front-facing centered on the exact X=50% vertical axis with identical closer tripod distance (~2.5-2.7m) and floor horizon across all Looks; only subtle natural hand/weight micro-variation (STRICTLY ZERO 180° turns, ZERO mid-step off-axis, ZERO back-turned over-the-shoulder poses, ZERO hands hidden behind back).`
+                  ? isOutdoor
+                    ? `- Pose & Scale (Paper-Doll Match-Cut ref-39@v1 — Outdoor / Custom BG): Xu's full head-to-shoe figure MUST occupy ~70% of the vertical 9:16 frame height (~22–23% breathable sky/scenery headroom above head, ~7–8% clean ground margin below uncropped shoes), standing strictly front-facing centered on the exact X=50% vertical axis with identical tripod distance and ground horizon across all Looks; only subtle natural hand/weight micro-variation (STRICTLY ZERO 180° turns, ZERO mid-step off-axis, ZERO back-turned over-the-shoulder poses, ZERO hands hidden behind back).`
+                    : `- Pose & Scale (Paper-Doll Match-Cut ref-39@v1 — Indoor): Xu's full head-to-shoe figure MUST occupy ~80–82% of the vertical 9:16 frame height (~10–12% clean headroom above head, ~7–8% floor margin below uncropped shoes), standing strictly front-facing centered on the exact X=50% vertical axis with identical closer tripod distance (~2.5-2.7m) and floor horizon across all Looks; only subtle natural hand/weight micro-variation (STRICTLY ZERO 180° turns, ZERO mid-step off-axis, ZERO back-turned over-the-shoulder poses, ZERO hands hidden behind back).`
                   : `- Pose (${bp?.blueprintVersion || "Lookbook Template"}): Keep posture clean, grounded, and 100% faithful to the Template's framing and axis (ZERO exaggerated 180° spins, ZERO back-turned poses, ZERO theatrical gestures).`,
               ].join("\n")
             : "";

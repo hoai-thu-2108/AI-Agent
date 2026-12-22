@@ -112,7 +112,7 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
     preferredBpmRange: [118, 134],
     preferredMoodKeywords: ["beat", "house", "upbeat", "ootd", "remix", "tươi"],
     templateCloneDirective: `BLUEPRINT ref-39@v1 — "PAPER-DOLL MATCH-CUT" (@mania.cutie · 3.5s/Look ≥85% clip):
-- Framing: full_body_centered (100% locked static tripod, head-to-toe front-facing centered X=50%, occupying ~82% of vertical 9:16 frame height with ~10% headroom above head and ~8% bottom floor margin below uncropped shoes in template_clone mode).
+- Framing: full_body_centered (100% locked static tripod, head-to-toe front-facing centered X=50%, occupying ~80–82% of vertical 9:16 frame height indoor with ~10–12% headroom and ~7–8% floor margin, or ~70% outdoor/custom uploaded background with ~22–23% headroom and ~7–8% ground margin in template_clone mode).
 - Camera Axis: static_tripod_locked (ZERO pan, ZERO zoom, identical camera distance & floor horizon across EVERY Look so outfits match-cut 1:1 on the exact same body silhouette).
 - Expression Lock (Template Clone 1:1): Cool, calm, neutral minimalist fashion-editorial expression with relaxed closed lips and steady gaze into the lens (STRICTLY ZERO open-tooth smile, ZERO exaggerated grin, ZERO winking, ZERO pouting, ZERO closed eyes, ZERO bashful/surprised acting).
 - Pose Lock: Keep KOC strictly front-facing on the centered X=50% axis across every Look with only subtle hand/weight micro-adjustments (STRICTLY ZERO 180° spins, ZERO stepping off-center, ZERO back-turned over-the-shoulder poses).

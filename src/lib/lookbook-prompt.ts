@@ -2,6 +2,7 @@ import {
   buildCameraFramingDirective,
   buildKocBodyProportionLockDirective,
   extractSingleMomentExpressionForStill,
+  isCustomUploadedBackground,
 } from "@/lib/ai/body-proportion-lock";
 import { buildTrendImageFramingDirective } from "@/lib/ai/skills/tiktok-dance-trends.skill";
 import { buildIntroBundlePromptDirective } from "@/lib/lookbook-blueprints";
@@ -206,6 +207,8 @@ export interface BuildLookbookFlowImagePromptParams {
   campaignHairPresetId?: string | null;
   campaignNailPresetId?: string | null;
   backgroundLabel?: string | null;
+  backgroundImageUrl?: string | null;
+  homeBackgroundUrls?: Array<string | null | undefined> | null;
   roomAnchorUrl?: string | null;
   qaReport?: TryOnQaReport | null;
 }
@@ -232,6 +235,8 @@ export function buildLookbookFlowImagePrompt(
     campaignHairPresetId,
     campaignNailPresetId,
     backgroundLabel,
+    backgroundImageUrl,
+    homeBackgroundUrls,
     roomAnchorUrl,
     qaReport,
   } = params;
@@ -267,7 +272,11 @@ export function buildLookbookFlowImagePrompt(
   const heightCm = kocHeightCm || 167;
   const weightKg = kocWeightKg || 48;
   const resolvedName = kocName || "Xu";
-  const isOutdoorCustom = lookbookConfig.backgroundType === "outdoor_custom";
+  const isOutdoorCustom = isCustomUploadedBackground({
+    backgroundType: lookbookConfig.backgroundType,
+    backgroundImageUrl,
+    homeBackgroundUrls,
+  });
   const isDynamicOutdoorAngle =
     isOutdoorCustom && lookbookConfig.outdoorCameraMode === "dynamic_travel_angle";
   const isTemplateCloneLook =
@@ -372,7 +381,8 @@ export function buildLookbookFlowImagePrompt(
       isDynamicOutdoorAngle,
       isIntroCloseup: isIntro && scene.framingEnum === "medium_closeup_intro",
       isMediumUpperBody,
-      targetBodyHeightPercent: isPaperDollTemplateClone ? 82 : undefined,
+      targetBodyHeightPercent:
+        isPaperDollTemplateClone && !isOutdoorCustom ? 82 : undefined,
       shotType: scene.shotType,
       cameraMovement: scene.cameraMovement,
       resolvedBg,
@@ -386,7 +396,7 @@ export function buildLookbookFlowImagePrompt(
       ? `- Compiled Keyframe Start-Frame Direction (Agent 03b): ${compiledImagePromptDir}`
       : null,
     isTemplateCloneLook
-      ? `- Action & Pose (Template Clone 1:1): ${isPaperDollTemplateClone ? "Stand front-facing centered on the exact X=50% vertical axis (~82% frame height) with natural grounded poise and subtle garment/bag hand placement ONLY (ZERO 180° turns, ZERO stepping off-axis, ZERO back-turned poses)." : scene.actionDescription}`
+      ? `- Action & Pose (Template Clone 1:1): ${isPaperDollTemplateClone ? `Stand front-facing centered on the exact X=50% vertical axis (${isOutdoorCustom ? "~70%" : "~80–82%"} frame height) with natural grounded poise and subtle garment/bag hand placement ONLY (ZERO 180° turns, ZERO stepping off-axis, ZERO back-turned poses).` : scene.actionDescription}`
       : `- Action & Pose: ${scene.actionDescription}`,
     !isTemplateCloneLook && scene.actingPlan?.startFrameState
       ? `- Start-Frame Resumable Moment: ${scene.actingPlan.startFrameState}${scene.actingPlan.handOccupancy ? ` | Hands: ${scene.actingPlan.handOccupancy}` : ""} (grounded contact shadows, natural framing space for opening motion, hands holding only visible props).`

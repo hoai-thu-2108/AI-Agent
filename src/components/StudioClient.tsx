@@ -2569,6 +2569,10 @@ export function StudioClient({ productId }: { productId: number }) {
                       data.koc?.defaultNailPresetId
                     ),
                   backgroundLabel: activeBrief.backgroundLabel,
+                  backgroundImageUrl: activeBrief.backgroundImageUrl,
+                  homeBackgroundUrls: (data.koc?.homeBackgrounds ?? []).map(
+                    (b) => b.imageUrl
+                  ),
                   roomAnchorUrl: roomAnchorUrlForExt,
                   qaReport: angleQaReports[sc.sceneNumber] ?? sa?.qaReport ?? null,
                 })

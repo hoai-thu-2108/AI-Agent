@@ -374,6 +374,8 @@ export async function POST(request: Request) {
         stylingItems,
         scenario: brief.scenario,
         backgroundImageUrl: isLookbook ? null : brief.backgroundImageUrl,
+        briefBackgroundImageUrl: brief.backgroundImageUrl,
+        homeBackgroundUrls: (koc.homeBackgrounds ?? []).map((b) => b.imageUrl),
         backgroundLabel: brief.backgroundLabel,
         makeupPreset: resolvedMakeup,
         hairPreset: resolvedHair,

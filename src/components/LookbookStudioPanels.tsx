@@ -21,6 +21,7 @@ import {
   checkLookbookRegenerateBlocked,
   scoreLookbookStoryboard,
 } from "@/lib/lookbook-blueprints";
+import { isCustomUploadedBackground } from "@/lib/ai/body-proportion-lock";
 import {
   buildLookbookFlowImagePrompt,
   findAssignedWardrobeItemForScene,
@@ -885,7 +886,11 @@ export function LookbookStep3ImagesPanel({
   const [dragOverScene, setDragOverScene] = useState<number | null>(null);
   const [preparingBatchQa, setPreparingBatchQa] = useState(false);
   const [uploadingBg, setUploadingBg] = useState(false);
-  const isOutdoorCustomBg = lookbookConfig.backgroundType === "outdoor_custom";
+  const isOutdoorCustomBg = isCustomUploadedBackground({
+    backgroundType: lookbookConfig.backgroundType,
+    backgroundImageUrl: activeBrief.backgroundImageUrl,
+    homeBackgroundUrls: (koc?.homeBackgrounds ?? []).map((b) => b.imageUrl),
+  });
   const [croppedPreviews, setCroppedPreviews] = useState<Record<string, string>>(
     {}
   );
@@ -1131,6 +1136,8 @@ export function LookbookStep3ImagesPanel({
       campaignHairPresetId: hairPresetId,
       campaignNailPresetId: nailPresetId,
       backgroundLabel: activeBrief.backgroundLabel,
+      backgroundImageUrl: activeBrief.backgroundImageUrl,
+      homeBackgroundUrls: (koc?.homeBackgrounds ?? []).map((b) => b.imageUrl),
       roomAnchorUrl,
       qaReport: activeQaForCopy,
     });

@@ -18,6 +18,7 @@ import {
   buildCameraFramingDirective,
   buildKocBodyProportionLockDirective,
   extractSingleMomentExpressionForStill,
+  isCustomUploadedBackground,
 } from "./body-proportion-lock";
 import {
   generateCloudflareFluxImage,
@@ -448,6 +449,8 @@ export async function generateMasterTryOnImage(params: {
   aestheticStyle: string;
   scenario?: string | null;
   backgroundImageUrl?: string | null;
+  briefBackgroundImageUrl?: string | null;
+  homeBackgroundUrls?: Array<string | null | undefined> | null;
   backgroundLabel?: string | null;
   makeupPreset?: { id: string; name: string; englishDirective: string } | null;
   hairPreset?: { id: string; name: string; englishDirective: string } | null;
@@ -1026,6 +1029,8 @@ export async function generateSceneAngleImage(params: {
   stylingItems?: StylingAccessoryItem[];
   scenario?: string | null;
   backgroundImageUrl?: string | null;
+  briefBackgroundImageUrl?: string | null;
+  homeBackgroundUrls?: Array<string | null | undefined> | null;
   backgroundLabel?: string | null;
   makeupPreset?: { id: string; name: string; englishDirective: string } | null;
   hairPreset?: { id: string; name: string; englishDirective: string } | null;
@@ -1076,8 +1081,12 @@ export async function generateSceneAngleImage(params: {
   const cleanProductLock = stripWardrobePositionTag(
     params.productAnalysis.englishProductLockPrompt
   );
-  const isOutdoorCustomLookbook =
-    params.productAnalysis.lookbookConfig?.backgroundType === "outdoor_custom";
+  const isOutdoorCustomLookbook = isCustomUploadedBackground({
+    backgroundType: params.productAnalysis.lookbookConfig?.backgroundType,
+    backgroundImageUrl:
+      params.briefBackgroundImageUrl ?? params.backgroundImageUrl,
+    homeBackgroundUrls: params.homeBackgroundUrls,
+  });
   const resolvedOutdoorBgLabel =
     params.backgroundLabel?.trim() || "Outdoor / Custom location";
   const previousQaFixLines = buildConciseQaFixDirectives(params.previousQaReport);

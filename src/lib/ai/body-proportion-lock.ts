@@ -42,10 +42,31 @@ export function buildKocBodyProportionLockDirective(
 }
 
 /**
+ * Returns true when the scene uses an outdoor or custom-uploaded background
+ * (either explicitly marked `outdoor_custom` OR using any uploaded background image
+ * different from KOC's fixed `homeBackgrounds` room photos).
+ */
+export function isCustomUploadedBackground(params: {
+  backgroundType?: string | null;
+  backgroundImageUrl?: string | null;
+  homeBackgroundUrls?: Array<string | null | undefined> | null;
+}): boolean {
+  if (params.backgroundType === "outdoor_custom") return true;
+  const bgUrl = (params.backgroundImageUrl || "").trim();
+  if (!bgUrl) return false;
+  const fixedUrls = (params.homeBackgroundUrls ?? [])
+    .map((u) => (u || "").trim())
+    .filter(Boolean);
+  if (fixedUrls.length === 0) return false;
+  return !fixedUrls.includes(bgUrl);
+}
+
+/**
  * Decoupled camera framing & subject-to-frame scale directive.
- * - Outdoor full-body (both static & dynamic travel angle): unified 65–68% head-to-shoe-sole height
+ * - Outdoor / custom uploaded background (any bg other than fixed home rooms):
+ *   unified ~70% head-to-shoe-sole height (~22–23% top headroom, ~7–8% bottom ground margin)
  *   so outdoor scenery breathes WITHOUT compressing Xu's proportions.
- * - Indoor & cafe: composition and action decide camera distance naturally (NO forced 65–68% default).
+ * - Indoor fixed room full-body: ~80–82% head-to-shoe-sole height (~10–12% headroom, ~7–8% floor margin).
  */
 export function buildCameraFramingDirective(params: {
   isOutdoorCustom: boolean;
@@ -81,6 +102,18 @@ export function buildCameraFramingDirective(params: {
     );
   }
 
+  if (params.isOutdoorCustom) {
+    const angleNote = params.isDynamicOutdoorAngle
+      ? `Compose "${params.shotType || "Full-body"}"${params.cameraMovement ? ` (${params.cameraMovement})` : ""} within the SAME outdoor/custom location ("${bg}"). `
+      : `Shoot at a natural waist-to-chest height with a level 45mm–50mm portrait perspective in "${bg}". `;
+    return (
+      `OUTDOOR / CUSTOM BACKGROUND FULL-BODY COMPOSITION & FRAME SCALE (~70% HEAD-TO-SHOE-SOLE — DECOUPLED FROM BODY LOCK): ` +
+      `${angleNote}` +
+      `Frame Xu's full figure from top of head to bottom of shoe soles at ~70% of the vertical 9:16 frame height, ` +
+      `leaving ~22–23% breathable open sky/scenery headroom above her head and ~7–8% clean ground/pathway margin below her uncropped shoes so the outdoor/custom scene breathes while her ${heightCm}cm/${weightKg}kg tall slender proportions from her original full-body reference stay 100% intact.`
+    );
+  }
+
   if (params.targetBodyHeightPercent && params.targetBodyHeightPercent >= 78) {
     const pct = Math.round(params.targetBodyHeightPercent);
     const headroomPct = Math.max(6, Math.round((100 - pct) * 0.55));
@@ -94,23 +127,11 @@ export function buildCameraFramingDirective(params: {
     );
   }
 
-  if (params.isOutdoorCustom) {
-    const angleNote = params.isDynamicOutdoorAngle
-      ? `Compose "${params.shotType || "Full-body"}"${params.cameraMovement ? ` (${params.cameraMovement})` : ""} within the SAME outdoor location ("${bg}"). `
-      : `Shoot at a natural waist-to-chest height with a level 45mm–50mm portrait perspective in "${bg}". `;
-    return (
-      `OUTDOOR FULL-BODY COMPOSITION & FRAME SCALE (65–68% HEAD-TO-SHOE-SOLE — DECOUPLED FROM BODY LOCK): ` +
-      `${angleNote}` +
-      `Frame Xu's full figure from top of head to bottom of shoe soles at ~65–68% of the vertical 9:16 frame height, ` +
-      `leaving breathable open sky/scenery headroom above and visible ground/pathway margin below her shoes so the outdoor landscape breathes while her ${heightCm}cm/${weightKg}kg tall slender proportions from her original full-body reference stay 100% intact.`
-    );
-  }
-
   return (
-    `INDOOR / CAFE CAMERA HEIGHT, DISTANCE & FULL-BODY SCALE LOCK (68–72% FRAME HEIGHT — TRUE ${heightCm}cm PROPORTIONS): ` +
-    `Shoot from a natural full-body tripod distance (~3.2–3.5 meters away) with the camera positioned at WAIST-TO-HIP HEIGHT (~105–115cm off the floor) using a completely level 50mm portrait perspective in "${bg}". ` +
-    `Frame "${params.shotType || "Full-body"}" so Xu's entire figure from top of head to bottom of shoe soles occupies ~68–72% of the vertical 9:16 frame height, ` +
-    `leaving generous natural headroom (~20–23% of frame height above her head so she sits naturally in true room scale) and clean floor margin (~6–8%) below her uncropped shoes, with comfortable open space on both sides, ` +
+    `INDOOR / CAFE CAMERA HEIGHT, DISTANCE & FULL-BODY SCALE LOCK (80–82% FRAME HEIGHT — TRUE ${heightCm}cm PROPORTIONS): ` +
+    `Shoot from a closer natural full-body tripod distance (~2.5–2.7 meters away) with the camera positioned at WAIST-TO-HIP HEIGHT (~100–110cm off the floor) using a completely level 50mm portrait perspective in "${bg}". ` +
+    `Frame "${params.shotType || "Full-body"}" so Xu's entire figure from top of head to bottom of shoe soles occupies ~80–82% of the vertical 9:16 frame height, ` +
+    `leaving clean natural headroom (~10–12% of frame height above her head) and clean floor margin (~7–8%) below her uncropped shoes, with comfortable open space on both sides, ` +
     `keeping her tall slender ${heightCm}cm/${weightKg}kg ~7.5-head-tall silhouette and long lean legs from Reference 2 100% intact.`
   );
 }
