@@ -11,9 +11,12 @@ import { isLookbookCampaign, isLookbookPhotoMode } from "@/lib/lookbook-blueprin
 import { checkWardrobeCropReady } from "@/lib/wardrobe-crop";
 import { extractSceneOpeningMotionContext } from "@/lib/ai/skills/human-realism.skill";
 import {
+  getDanceSourceById,
   isDanceScene,
   isDeprecatedTrendPresetId,
 } from "@/lib/ai/skills/tiktok-dance-trends.skill";
+import { buildDanceCampaignPlan } from "@/lib/ai/choreography-planner";
+import { resolveMotionAnchorAt } from "@/lib/ai/motion-anchor-resolver";
 import {
   OptimisticLockConflictError,
   updateVideoAssetAtomic,
@@ -192,14 +195,58 @@ export async function POST(request: Request) {
       });
 
       const isPhotoMode = isLookbook && isLookbookPhotoMode(product);
-      const openingCtx = isPhotoMode
-        ? { plannedStartingPose: null, plannedOpeningAction: null, sceneFraming: null }
-        : extractSceneOpeningMotionContext(scene);
       const isActiveDanceQa =
         !isPhotoMode &&
         !isIntro &&
         isDanceScene(scene) &&
         !isDeprecatedTrendPresetId(scene.trendPresetId);
+
+      // For Active Dance Look 2..N, resolve THIS Look's actual transition Start Frame
+      // from DanceCampaignPlan (renderStartSec) instead of falling back to t=0.00s actionDescription.
+      const openingCtx = isPhotoMode
+        ? { plannedStartingPose: null, plannedOpeningAction: null, sceneFraming: null }
+        : isActiveDanceQa && scene.trendPresetId
+          ? (() => {
+              const src = getDanceSourceById(scene.trendPresetId);
+              const sameTrendScenes = brief.scenes.filter(
+                (s) =>
+                  s.sceneRole !== "intro_bundle" &&
+                  isDanceScene(s) &&
+                  s.trendPresetId === scene.trendPresetId
+              );
+              const danceLookIdx = sameTrendScenes.findIndex(
+                (s) => s.sceneNumber === scene.sceneNumber
+              );
+              if (src && danceLookIdx >= 0 && sameTrendScenes.length > 0) {
+                const plan = buildDanceCampaignPlan({
+                  source: src,
+                  lookCount: sameTrendScenes.length,
+                  supportedRenderDurationsSec: [4, 6, 8],
+                });
+                const lookPlan = plan.looks[danceLookIdx];
+                if (lookPlan) {
+                  const anchor = resolveMotionAnchorAt(
+                    src.id,
+                    lookPlan.renderStartSec
+                  );
+                  const startPose =
+                    (scene.imagePrompt || "").trim() ||
+                    anchor.staticPose ||
+                    `Start frame at ${lookPlan.renderStartSec.toFixed(2)}s`;
+                  const openingAction = `Look ${lookPlan.lookIndex + 1} Dance Start Frame at ${lookPlan.renderStartSec.toFixed(2)}s (segment ${anchor.segmentId || "opening"}): ${anchor.staticPose || startPose} | Outgoing motion: ${anchor.outgoingMotion.summary}`;
+                  return {
+                    plannedStartingPose: startPose,
+                    plannedOpeningAction: openingAction,
+                    sceneFraming:
+                      src.framing === "medium_upper_body"
+                        ? "Medium upper-body 9:16 (mid-thigh up, no feet)"
+                        : scene.shotType || "Full-body 9:16",
+                  };
+                }
+              }
+              return extractSceneOpeningMotionContext(scene);
+            })()
+          : extractSceneOpeningMotionContext(scene);
       const qaReport = await evaluateTryOnFidelity({
         tryOnImageUrl: targetAngleUrl,
         kocFaceUrl: isIntro ? koc.faceImageUrl : (resolvedFaceRef.url || koc.faceImageUrl),

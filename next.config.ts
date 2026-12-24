@@ -9,6 +9,7 @@ const nextConfig: NextConfig = {
     "/api/producer/vision-video-prompt": [
       "./docs/refs/dance-references/**/*.json",
     ],
+    "/api/producer/angle": ["./docs/refs/dance-references/**/*.json"],
     "/api/producer/dance-preview": ["./docs/refs/phase2b-review/*.jpg"],
   },
   images: {
