@@ -41,7 +41,7 @@ export async function POST(
     }
 
     const sourceItems: StylingAccessoryItem[] = Array.isArray(body.stylingItems)
-      ? body.stylingItems.slice(0, 8)
+      ? body.stylingItems.slice(0, 10)
       : product.stylingItems ?? [];
 
     if (sourceItems.length === 0) {

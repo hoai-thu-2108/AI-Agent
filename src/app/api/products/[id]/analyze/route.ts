@@ -71,7 +71,7 @@ export async function POST(
         : analysis.availableColors?.[0] || analysis.colorPalette?.[0] || null;
 
     const existingStyling: StylingAccessoryItem[] = Array.isArray(body.stylingItems)
-      ? body.stylingItems.slice(0, 8)
+      ? body.stylingItems.slice(0, 10)
       : product.stylingItems ?? [];
 
     let nextStyling: StylingAccessoryItem[];
@@ -237,7 +237,7 @@ export async function PATCH(
           ? { selectedColor: body.selectedColor?.trim() || null }
           : {}),
         ...(Array.isArray(body.stylingItems)
-          ? { stylingItems: body.stylingItems.slice(0, 8) }
+          ? { stylingItems: body.stylingItems.slice(0, 10) }
           : {}),
         ...(typeof body.specApproved === "boolean"
           ? { specApproved: body.specApproved }
