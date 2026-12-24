@@ -14,6 +14,10 @@ import {
 } from "@/lib/db/optimistic-jsonb";
 import { deleteMediaUrl } from "@/lib/storage";
 import { getKocDefaultNailPresetId, type SceneAsset } from "@/types/agent";
+import {
+  isDanceScene,
+  isDeprecatedTrendPresetId,
+} from "@/lib/ai/skills/tiktok-dance-trends.skill";
 
 export const maxDuration = 60;
 
@@ -24,6 +28,7 @@ export async function POST(request: Request) {
       sceneNumber?: number;
       action?: "start" | "upload_pro" | "delete_video";
       videoUrl?: string;
+      overrideHandsFreeBlock?: boolean;
     };
 
     if (!body.briefId || !body.sceneNumber) {
@@ -155,6 +160,23 @@ export async function POST(request: Request) {
             "Chưa duyệt bộ ảnh Try-on! Hãy vào Bước 03 (Image Studio) kiểm tra họa tiết/KOC và bấm 'Duyệt Bộ Ảnh' trước khi render Veo 3 để tránh tốn quota.",
         },
         { status: 400 }
+      );
+    }
+
+    // Dance Mode Isolation: block default render if QA flagged bag/handheld prop on an active dance scene
+    if (
+      isDanceScene(scene) &&
+      !isDeprecatedTrendPresetId(scene.trendPresetId) &&
+      !body.overrideHandsFreeBlock &&
+      currentSceneAsset?.qaReport?.motionReadiness?.checks?.handsFreeForDance?.status === "fail"
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            `Cảnh SC-0${body.sceneNumber} đang bật TikTok Dance nhưng ảnh Bước 3 bị QA phát hiện vẫn còn túi xách/đạo cụ cầm tay (handsFreeForDance = fail). Hãy sửa/tạo lại ảnh Bước 3 không túi trước khi render!`,
+          blockedByHandsFreeQa: true,
+        },
+        { status: 422 }
       );
     }
 

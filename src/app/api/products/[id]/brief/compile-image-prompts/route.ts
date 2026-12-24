@@ -30,15 +30,23 @@ import {
 } from "@/lib/lookbook-prompt";
 import {
   TIKTOK_TREND_PRESET_MAP,
+  buildEffectiveDanceOutfitLock,
   buildTrendImageFramingDirective,
   computeImagePromptConfigFingerprint,
+  filterStylingItemsForDance,
   formatTrendActionDescriptionVi,
+  getDanceSourceById,
+  isDeprecatedTrendPresetId,
   isSceneDanceEligible,
   looksLikeDanceActionVi,
   normalizeMotionMode,
   normalizeTrendSelectionMode,
   resolveTrendPresetForScene,
 } from "@/lib/ai/skills/tiktok-dance-trends.skill";
+import { buildDanceCampaignPlan } from "@/lib/ai/choreography-planner";
+import { resolveMotionAnchorAt } from "@/lib/ai/motion-anchor-resolver";
+import { retargetMotionAnchorToXu } from "@/lib/ai/pose-retargeter";
+import type { TikTokTrendPresetId } from "@/types/agent";
 import {
   DEFAULT_MAKEUP_PRESETS,
   KOC_HAIR_PRESETS,
@@ -158,6 +166,7 @@ export async function POST(
     const preparedScenes: Array<{
       scene: VideoBriefScene;
       outfitLock: string;
+      isActiveDanceScene: boolean;
       makeupDirective: string;
       hairDirective: string;
       nailDirective: string;
@@ -345,9 +354,36 @@ export async function POST(
         skipReason = "already_compiled";
       }
 
+      const isActiveDanceScene = Boolean(
+        trendPreset && !isDeprecatedTrendPresetId(nextTrendPresetId)
+      );
+      const effectiveOutfitLock = isActiveDanceScene
+        ? isLookbook
+          ? buildEffectiveDanceOutfitLock(outfitLock)
+          : [
+              `MAIN PRODUCT: ${buildEffectiveDanceOutfitLock(product.analysis.englishProductLockPrompt)}`,
+              product.selectedColor ? `COLORWAY: ${product.selectedColor}` : "",
+              filterStylingItemsForDance(stylingItems).length > 0
+                ? `PAIRED STYLING ITEMS (BAGS/HANDHELD PROPS REMOVED FOR DANCE): ${filterStylingItemsForDance(
+                    stylingItems
+                  )
+                    .map(
+                      (it) =>
+                        `[${it.slot}] ${it.name}: ${buildEffectiveDanceOutfitLock(
+                          stripWardrobePositionTag(it.englishVisualLock)
+                        )}`
+                    )
+                    .join(" | ")}`
+                : "",
+            ]
+              .filter(Boolean)
+              .join("\n")
+        : outfitLock;
+
       preparedScenes.push({
         scene: updatedScene,
-        outfitLock,
+        outfitLock: effectiveOutfitLock,
+        isActiveDanceScene,
         makeupDirective: softenGlassSkinDirective(effMakeup?.englishDirective),
         hairDirective: effHair?.englishDirective || "long straight jet-black hair with wispy see-through bangs",
         nailDirective: resolveNailPresetDirective(effNailId),
@@ -379,11 +415,80 @@ export async function POST(
         !isPhotoMode &&
         lookbookCfg?.templateId === "paper_doll_match_cut";
 
+      // Phase 2B.4: Pre-compute deterministic DanceCampaignPlan per distinct trendId (supports multi-preset campaigns)
+      const activeDanceScenes = preparedScenes.filter((p) => p.isActiveDanceScene);
+      const dancePlanByTrendId = new Map<
+        TikTokTrendPresetId,
+        {
+          source: NonNullable<ReturnType<typeof getDanceSourceById>>;
+          plan: ReturnType<typeof buildDanceCampaignPlan>;
+          sceneNumbers: number[];
+          originHipX: number;
+        }
+      >();
+      const scenesByTrendId = new Map<TikTokTrendPresetId, number[]>();
+      for (const item of activeDanceScenes) {
+        const tid = item.scene.trendPresetId;
+        if (!tid) continue;
+        const list = scenesByTrendId.get(tid) ?? [];
+        list.push(item.scene.sceneNumber);
+        scenesByTrendId.set(tid, list);
+      }
+      for (const [tid, sceneNumbers] of scenesByTrendId.entries()) {
+        const src = getDanceSourceById(tid);
+        if (!src || sceneNumbers.length === 0) continue;
+        const plan = buildDanceCampaignPlan({
+          source: src,
+          lookCount: sceneNumbers.length,
+          supportedRenderDurationsSec: [4, 6, 8],
+        });
+        const originAnchor = resolveMotionAnchorAt(src.id, 0);
+        const originHipX = originAnchor.bodyLandmarks.hip_center?.x ?? 0.5;
+        dancePlanByTrendId.set(tid, { source: src, plan, sceneNumbers, originHipX });
+      }
+
       const sceneSpecsText = targets
         .map((t) => {
           const sc = t.scene;
+          const trendEntry =
+            t.isActiveDanceScene && sc.trendPresetId
+              ? dancePlanByTrendId.get(sc.trendPresetId) ?? null
+              : null;
+          const danceLookIdx = trendEntry
+            ? trendEntry.sceneNumbers.indexOf(sc.sceneNumber)
+            : -1;
+          const danceLookPlan =
+            trendEntry && danceLookIdx >= 0
+              ? trendEntry.plan.looks[danceLookIdx] ?? null
+              : null;
+          const dancePoseDirective =
+            t.isActiveDanceScene && danceLookPlan && trendEntry
+              ? (() => {
+                  const anchor = resolveMotionAnchorAt(
+                    trendEntry.source.id,
+                    danceLookPlan.renderStartSec
+                  );
+                  const retargeted = retargetMotionAnchorToXu({
+                    anchor,
+                    framing: trendEntry.source.framing,
+                    sourceOriginHipX: trendEntry.originHipX,
+                    outfitHasNoHat: !/\b(hat|beanie|cap|beret)\b|mũ/i.test(
+                      `${sc.title || ""} ${t.outfitLock}`
+                    ),
+                  });
+                  return [
+                    `[PHASE 2B.4 POSE-CONDITIONED START FRAME — ${anchor.id} · Strategy C 4-Ref Fallback (Structured Pose Directive)]`,
+                    retargeted.imagePoseDirective,
+                  ].join("\n");
+                })()
+              : "";
           const trendDir = sc.trendPresetId
-            ? buildTrendImageFramingDirective(sc.trendPresetId)
+            ? [
+                buildTrendImageFramingDirective(sc.trendPresetId),
+                dancePoseDirective,
+              ]
+                .filter(Boolean)
+                .join("\n")
             : "";
           const lipSyncLock =
             sc.speakingMode === "veo_lip_sync"
@@ -447,7 +552,9 @@ export async function POST(
             `Makeup: ${t.makeupDirective}`,
             `Hair: ${t.hairDirective}`,
             `Nails: ${t.nailDirective}`,
-            `EXACT OUTFIT / PRODUCT LOCK (COPY EVERY COLOR, PATTERN & ACCESSORY VERBATIM — ZERO DRIFT):\n${t.outfitLock}`,
+            t.isActiveDanceScene
+              ? `EFFECTIVE DANCE OUTFIT LOCK (PRESERVE GARMENTS, FOOTWEAR, JEWELRY & HAIR ACCESSORIES 100%; REMOVE ALL BAGS & HANDHELD PROPS EVEN IF SHOWN IN REFERENCE):\n${t.outfitLock}`
+              : `EXACT OUTFIT / PRODUCT LOCK (COPY EVERY COLOR, PATTERN & ACCESSORY VERBATIM — ZERO DRIFT):\n${t.outfitLock}`,
             footwearFallback,
             photoModeDirective,
             templateCloneLockDirective,
@@ -458,6 +565,9 @@ export async function POST(
             .join("\n");
         })
         .join("\n\n");
+
+      const allTargetsAreActiveDance = targets.every((t) => t.isActiveDanceScene);
+      const hasAnyActiveDance = targets.some((t) => t.isActiveDanceScene);
 
       const compilerPrompt = `You are Agent 03b — Specialist 9:16 Keyframe Image Prompt Compiler for Vietnamese Fashion KOC "${koc.name}" (${heightText} / ${weightKg}kg).
 Your ONLY job is to compile rich, photorealistic, motion-ready English \`imagePrompt\` strings (90–160 words each) for the ${targets.length} target scene(s) below.
@@ -474,11 +584,19 @@ ${bp ? `- Lookbook Blueprint: ${bp.blueprintVersion} (${bp.expectedFraming} · $
 === CRITICAL START-FRAME IMAGE RULES ===
 1. Every \`imagePrompt\` MUST produce a crisp, authentic vertical 9:16 iPhone/editorial fashion photo (realistic skin micro-texture, natural fabric folds, ZERO AI plastic glow, ZERO text/watermarks, ZERO extra unlisted props).
 2. Pose & Start-Frame Physics: ${
-        isTemplateCloneCampaign
-          ? "STRICT TEMPLATE CLONE 1:1 MODE — Follow each scene's [TEMPLATE CLONE 1:1 LOCK] strictly: keep KOC Xu's face calm/cool/neutral with relaxed closed lips and direct lens gaze, and keep her body aligned to the exact Template axis (e.g. centered X=50% front-facing for Paper-Doll Match-Cut, ZERO 180° turns, ZERO open-tooth smiles, ZERO closed eyes, ZERO looking back over shoulder)."
-          : "Place KOC Xu in a natural, candid, motion-ready pose (NOT a stiff ID-photo mannequin stare) that physically prepares for the scene's opening action (e.g. contrapposto stance, bag on exact consistent shoulder, unobstructed hands when needed for dance)."
+        allTargetsAreActiveDance
+          ? "STRICT TIKTOK DANCE START-FRAME MODE (Phase 2B.4) — Match each look's exact [PHASE 2B.4 POSE-CONDITIONED START FRAME] target static pose, body orientation, relative screen placement, and incoming motion energy. DO NOT force standing straight, DO NOT force arms relaxed at sides, DO NOT force X=50% centering when the dance shifts off-center, and ZERO fashion-catalog or contrapposto posing. Both hands must remain completely empty of bags/props while actively holding the required dance gesture."
+          : isTemplateCloneCampaign
+            ? `STRICT TEMPLATE CLONE 1:1 MODE${hasAnyActiveDance ? " (APPLIES ONLY TO NON-DANCE SCENES — scenes with [PHASE 2B.4 POSE-CONDITIONED START FRAME] or [TREND DANCE START-FRAME LOCK] MUST follow their exact Phase 2B.4 pose/placement/hands-free dance rules instead of static X=50% centering)" : ""} — Follow each scene's [TEMPLATE CLONE 1:1 LOCK] strictly: keep KOC Xu's face calm/cool/neutral with relaxed closed lips and direct lens gaze, and keep her body aligned to the exact Template axis (e.g. centered X=50% front-facing for Paper-Doll Match-Cut, ZERO 180° turns, ZERO open-tooth smiles, ZERO closed eyes, ZERO looking back over shoulder).`
+            : `Place KOC Xu in a natural, candid, motion-ready pose (NOT a stiff ID-photo mannequin stare) that physically prepares for the scene's opening action (e.g. contrapposto stance, bag on exact consistent shoulder for Fashion Showcase).${hasAnyActiveDance ? " For any scene carrying [PHASE 2B.4 POSE-CONDITIONED START FRAME], match its exact target static pose, body orientation, relative screen placement, and incoming motion energy with both hands completely empty of bags/props (DO NOT force standing straight or X=50% centering)." : ""}`
       }
-3. Include EVERY garment, shoe, bag, and accessory from that scene's EXACT OUTFIT / PRODUCT LOCK verbatim with zero color or item drift (and zero bleed from other looks).
+3. ${
+        allTargetsAreActiveDance
+          ? "For every Dance scene, strictly follow its EFFECTIVE DANCE OUTFIT LOCK: preserve EVERY garment, shoe, jewelry piece, belt, headwear, scarf, and hair accessory verbatim with zero color/item drift, while REMOVING all handbags, shoulder/crossbody/tote bags, backpacks, straps, and handheld props (reconstructing any occluded garment fabric cleanly)."
+          : hasAnyActiveDance
+            ? "For Fashion Showcase scenes, include EVERY garment, shoe, bag, and accessory from EXACT OUTFIT / PRODUCT LOCK verbatim; for Dance scenes carrying EFFECTIVE DANCE OUTFIT LOCK, preserve garments, footwear, jewelry & hair accessories 100% while REMOVING all bags and handheld props."
+            : "Include EVERY garment, shoe, bag, and accessory from that scene's EXACT OUTFIT / PRODUCT LOCK verbatim with zero color or item drift (and zero bleed from other looks)."
+      }
 4. Strictly follow any [TREND DANCE START-FRAME LOCK], [FOOTWEAR FALLBACK], or chest-up lip-sync framing directive attached to a scene. NEVER write "barefoot" or show bare feet in full-body fashion shots; when an outfit lock omits shoes, always pair the outfit with tasteful 4–7cm heeled slingbacks/Mary Janes (or clean white sneakers for casual/denim sets).
 5. Return EXACTLY the ${targets.length} sceneNumber(s) listed below.
 

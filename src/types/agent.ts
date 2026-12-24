@@ -715,6 +715,8 @@ export interface ImageMotionReadinessReport {
     expressionNaturalness?: ImageMotionReadinessCheck;
     handObjectInteraction?: ImageMotionReadinessCheck;
     openingMotionFit?: ImageMotionReadinessCheck;
+    /** Dance Mode QA: verifies both hands are empty & no bags/handheld props remain */
+    handsFreeForDance?: ImageMotionReadinessCheck;
   };
   suggestedMotionAdjustmentVi?: string | null;
 }

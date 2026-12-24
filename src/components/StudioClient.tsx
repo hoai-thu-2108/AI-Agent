@@ -51,6 +51,7 @@ import {
   LookbookStep2ConfigPanel,
   LookbookStep3ImagesPanel,
 } from "@/components/LookbookStudioPanels";
+import { DanceMotionPlanPanel } from "@/components/DanceMotionPlanPanel";
 import {
   HumanRealismStep2Panel,
   ImageMotionReadinessBadge,
@@ -108,9 +109,11 @@ import {
   type VideoFormat,
 } from "@/types/agent";
 import {
+  ACTIVE_TIKTOK_TREND_PRESETS,
   TIKTOK_TREND_PRESETS,
   TIKTOK_TREND_PRESET_MAP,
   computeVisionVideoInputFingerprint,
+  isDeprecatedTrendPresetId,
   isSceneDanceEligible,
   normalizeMotionMode,
   normalizeTrendSelectionMode,
@@ -1305,7 +1308,8 @@ export function StudioClient({ productId }: { productId: number }) {
   async function handleRunVisionVideoPromptForScene(
     sceneNumber: number,
     forceRegenerate = true,
-    briefSnapshotOverride?: VideoBrief
+    briefSnapshotOverride?: VideoBrief,
+    clipIndex?: number
   ): Promise<{ ok: boolean; skipped?: boolean; error?: string }> {
     const targetBrief = briefSnapshotOverride ?? activeBrief;
     if (!targetBrief) return { ok: false, error: "Chưa có Brief." };
@@ -1333,6 +1337,7 @@ export function StudioClient({ productId }: { productId: number }) {
         body: JSON.stringify({
           briefId: targetBriefId,
           sceneNumber,
+          ...(typeof clipIndex === "number" && clipIndex >= 0 ? { clipIndex } : {}),
           forceRegenerate,
           ...(sceneMotion !== uiMotion ? { motionModeOverride: uiMotion } : {}),
           ...(sceneTrendSel !== uiTrendSel
@@ -4759,7 +4764,7 @@ export function StudioClient({ productId }: { productId: number }) {
                         Pose dáng / Review tự nhiên (Mặc định)
                       </option>
                       <option value="tiktok_dance">
-                        Nhảy bắt trend TikTok (6s · Chuẩn Veo 3 · 4 tổ hợp)
+                        Nhảy bắt trend TikTok (Full Choreography · Đồng bộ phách nhạc)
                       </option>
                     </select>
                   </div>
@@ -4779,13 +4784,19 @@ export function StudioClient({ productId }: { productId: number }) {
                         className="w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-900"
                       >
                         <option value="auto_by_accessories">
-                          Tự lọc theo phụ kiện từng cảnh (ưu tiên bài Đã kiểm chứng)
+                          Tự chọn theo nhạc (BPM) &amp; khung hình (ưu tiên bài Đã kiểm chứng)
                         </option>
-                        {TIKTOK_TREND_PRESETS.map((preset) => (
+                        {ACTIVE_TIKTOK_TREND_PRESETS.map((preset) => (
                           <option key={preset.id} value={preset.id}>
                             [{preset.validationBadgeVi}] {preset.labelVi} ({preset.shortTagVi})
                           </option>
                         ))}
+                        {isDeprecatedTrendPresetId(trendSelectionMode) && (
+                          <option value={trendSelectionMode} disabled>
+                            [Ngừng dùng - Legacy]{" "}
+                            {TIKTOK_TREND_PRESETS.find((p) => p.id === trendSelectionMode)?.labelVi}
+                          </option>
+                        )}
                       </select>
                       {(() => {
                         const chosen = TIKTOK_TREND_PRESETS.find(
@@ -4794,8 +4805,7 @@ export function StudioClient({ productId }: { productId: number }) {
                         if (!chosen) {
                           return (
                             <p className="mt-1 text-[10px] text-indigo-800/80">
-                              Tự lọc hợp outfit (quần dài không chọn nhún váy, túi vai chọn 1 tay, giày giữ toàn thân) và ưu tiên bài{" "}
-                              <strong>Đã kiểm chứng</strong>.
+                              Chế độ Dance tự động loại bỏ túi xách/đạo cụ cầm tay ở Bước 3 để 2 tay tự do nhảy chuẩn (hợp cả quần dài lẫn váy, giày giữ toàn thân) và chọn bài khớp BPM &amp; khung hình.
                             </p>
                           );
                         }
@@ -5898,12 +5908,33 @@ export function StudioClient({ productId }: { productId: number }) {
               </div>
             </div>
           )}
+
+          {activeBrief && motionMode === "tiktok_dance" && (
+            <DanceMotionPlanPanel
+              briefId={activeBrief.id}
+              motionMode={motionMode}
+              trendSelectionMode={trendSelectionMode}
+              scenesSignature={`${activeBrief.id}:${motionMode}:${trendSelectionMode}:${(activeBrief.scenes ?? []).map((s) => `${s.sceneNumber}:${s.assignedWardrobeItemId ?? ""}:${s.trendPresetId ?? ""}:${(s.imagePrompt || "").length}`).join("|")}:${(activeAsset?.sceneAssets ?? []).map((a) => `${a.sceneNumber}:${a.qaReport?.motionReadiness?.checks?.handsFreeForDance?.status ?? ""}`).join("|")}`}
+              defaultExpanded={true}
+              onNotify={showToast}
+            />
+          )}
         </div>
       )}
 
       {/* ================= STAGE 03: IMAGE STUDIO (TRY-ON, MULTI-ANGLE, QA & APPROVAL) ================= */}
       {activeTab === "images" && (
         <div className="space-y-6">
+          {activeBrief && motionMode === "tiktok_dance" && (
+            <DanceMotionPlanPanel
+              briefId={activeBrief.id}
+              motionMode={motionMode}
+              trendSelectionMode={trendSelectionMode}
+              scenesSignature={`${activeBrief.id}:${motionMode}:${trendSelectionMode}:${(activeBrief.scenes ?? []).map((s) => `${s.sceneNumber}:${s.assignedWardrobeItemId ?? ""}:${s.trendPresetId ?? ""}:${(s.imagePrompt || "").length}`).join("|")}:${(activeAsset?.sceneAssets ?? []).map((a) => `${a.sceneNumber}:${a.qaReport?.motionReadiness?.checks?.handsFreeForDance?.status ?? ""}`).join("|")}`}
+              defaultExpanded={false}
+              onNotify={showToast}
+            />
+          )}
           {!activeBrief ? (
             <div className="studio-card border-dashed p-12 text-center text-sm text-stone-500">
               Hãy tạo Video Brief ở <strong>02 · Creative Studio</strong> trước khi vào Image Studio.
@@ -7206,6 +7237,24 @@ export function StudioClient({ productId }: { productId: number }) {
               )}
 
               {/* Sub-Tabs for Stage 04 */}
+              {motionMode === "tiktok_dance" && (
+                <DanceMotionPlanPanel
+                  briefId={activeBrief.id}
+                  motionMode={motionMode}
+                  trendSelectionMode={trendSelectionMode}
+                  scenesSignature={`${activeBrief.id}:${motionMode}:${trendSelectionMode}:${(activeBrief.scenes ?? []).map((s) => `${s.sceneNumber}:${s.assignedWardrobeItemId ?? ""}:${s.trendPresetId ?? ""}:${(s.veoVideoPrompt || "").length}`).join("|")}:${(activeAsset?.sceneAssets ?? []).map((a) => `${a.sceneNumber}:${a.qaReport?.motionReadiness?.checks?.handsFreeForDance?.status ?? ""}`).join("|")}`}
+                  defaultExpanded={false}
+                  onVisionPolishClip={(sceneNum, clipIdx) => {
+                    void handleRunVisionVideoPromptForScene(
+                      sceneNum,
+                      true,
+                      undefined,
+                      clipIdx
+                    );
+                  }}
+                  onNotify={showToast}
+                />
+              )}
               <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-purple-200/70 bg-white/90 p-1.5 shadow-xs">
                 <button
                   type="button"

@@ -15,6 +15,10 @@ import {
   isUpperBodyOnlyFraming,
 } from "./skills";
 import {
+  buildEffectiveDanceOutfitLock,
+  filterStylingItemsForDance,
+} from "./skills/tiktok-dance-trends.skill";
+import {
   buildCameraFramingDirective,
   buildKocBodyProportionLockDirective,
   extractSingleMomentExpressionForStill,
@@ -82,6 +86,7 @@ const MotionReadinessSchema = z
         expressionNaturalness: MotionCheckSchema,
         handObjectInteraction: MotionCheckSchema,
         openingMotionFit: MotionCheckSchema,
+        handsFreeForDance: MotionCheckSchema,
       })
       .optional(),
     suggestedMotionAdjustmentVi: z.string().optional(),
@@ -248,6 +253,9 @@ export function normalizeImageMotionReadiness(
     ...(normalizeReadinessCheck(rawChecks.openingMotionFit)
       ? { openingMotionFit: normalizeReadinessCheck(rawChecks.openingMotionFit) }
       : {}),
+    ...(normalizeReadinessCheck(rawChecks.handsFreeForDance)
+      ? { handsFreeForDance: normalizeReadinessCheck(rawChecks.handsFreeForDance) }
+      : {}),
   };
 
   const hasAnyCheck = Object.keys(checks).length > 0;
@@ -303,6 +311,13 @@ export function normalizeImageMotionReadiness(
     CENTERED_STANDING_POSE_RE.test(checks.openingMotionFit?.evidence || "");
 
   let forcedNotReady = false;
+  if (checks.handsFreeForDance?.status === "fail") {
+    forcedNotReady = true;
+    if (!suggestedMotionAdjustmentVi) {
+      suggestedMotionAdjustmentVi =
+        "Ảnh Bước 3 ở chế độ TikTok Dance vẫn còn túi xách hoặc đạo cụ cầm tay — hãy tạo lại/sửa ảnh để cả 2 tay hoàn toàn trống trước khi render video.";
+    }
+  }
   if (hasOffScreenEntry && imageAlreadyCentered) {
     forcedNotReady = true;
     checks.openingMotionFit = {
@@ -653,8 +668,13 @@ export async function evaluateTryOnFidelity(params: {
   /** Legacy alias kept for backward compatibility */
   plannedOpeningMotion?: string | null;
   sceneFraming?: string | null;
+  /** Dance Mode Isolation (Stage 1.5): exempts intentional bag/handheld-prop removal and requires `handsFreeForDance` check */
+  isDanceMode?: boolean;
 }): Promise<TryOnQaReport> {
-  const stylingItems = params.stylingItems ?? [];
+  const rawStylingItems = params.stylingItems ?? [];
+  const stylingItems = params.isDanceMode
+    ? filterStylingItemsForDance(rawStylingItems)
+    : rawStylingItems;
   const hasStylingItems = stylingItems.length > 0;
 
   const [tryOnImg, kocFace, kocFullBody, productImg, stylingRefs] = await Promise.all([
@@ -757,6 +777,27 @@ ${effectiveStartingPose ? `- Tư thế khởi đầu dự kiến (plannedStartin
   + Đối chiếu TRỰC TIẾP vị trí & tư thế thực tế trong Ảnh 1 với "Hành động mở cảnh giây 0 trong timeline": nếu Ảnh 1 đã đứng sẵn giữa khung mà hành động 0s yêu cầu bước từ ngoài khung/cửa vào, đánh dấu openingMotionFit = "fail", readyForVideo = false và gợi ý chỉnh rõ trong suggestedMotionAdjustmentVi.`
       : "";
 
+  const danceQaOverrideBlock = params.isDanceMode
+    ? `\n\nQUY TẮC BẮT BUỘC CHO CHẾ ĐỘ TIKTOK DANCE TREND (DANCE MODE ISOLATION — CỰC KỲ QUAN TRỌNG):
+- Trong chế độ TikTok Dance Trend, hệ thống CHỦ ĐÍCH LOẠI BỎ toàn bộ túi xách (túi đeo vai, túi đeo chéo, túi cầm tay, túi tote, balo, ví cầm tay, quai túi) và đạo cụ cầm tay (điện thoại, cốc cà phê, hoa, sách) để giải phóng 2 tay nhảy đúng vũ đạo gốc.
+- TUYỆT ĐỐI KHÔNG TRỪ ĐIỂM \`patternAndPrintMatch\`, \`silhouetteAndCutMatch\`, \`stylingAndAccessoriesMatch\` hay \`overallScore\` chỉ vì Ảnh 1 không có túi xách/đạo cụ cầm tay so với Ảnh 3 (ảnh gốc). Vẫn chấm nghiêm khắc quần áo, giày dép, trang sức, mũ/kính/khăn và phụ kiện tóc.
+- BẮT BUỘC kiểm tra trường \`motionReadiness.checks.handsFreeForDance\`:
+  + Nếu Ảnh 1 KHÔNG có túi xách (kể cả túi đeo vai/đeo chéo) và cả 2 bàn tay đều trống tự do: đánh dấu \`handsFreeForDance.status = "pass"\`.
+  + Nếu Ảnh 1 VẪN CÒN túi xách/quai túi hoặc tay đang cầm bất kỳ đạo cụ nào: đánh dấu \`handsFreeForDance.status = "fail"\`, \`readyForVideo = false\`, ghi rõ cảnh báo cần xóa túi/tạo lại ảnh Bước 3 không túi vào \`suggestedMotionAdjustmentVi\` và thêm câu lệnh xóa túi vào \`fullFixedPrompt\`.`
+    : "";
+
+  const effectivePatternLockLines = (params.productAnalysis.patternAndDesignLock ?? []).map(
+    (i) => {
+      const stripped = stripWardrobePositionTag(i);
+      return `- ${params.isDanceMode ? buildEffectiveDanceOutfitLock(stripped) : stripped}`;
+    }
+  );
+  const effectiveProductLockForPrompt = params.isDanceMode
+    ? buildEffectiveDanceOutfitLock(
+        stripWardrobePositionTag(params.productAnalysis.englishProductLockPrompt)
+      )
+    : stripWardrobePositionTag(params.productAnalysis.englishProductLockPrompt);
+
   const qaPromptText = params.isIntroBundle
     ? `Bạn là hệ thống QA kiểm định chất lượng ảnh **Intro Mặt Mộc Lookbook** (Before biến hình).
 Hãy đối chiếu thật kỹ 3 ảnh sau:
@@ -786,14 +827,14 @@ Hãy đối chiếu thật khắt khe ${totalImages} ảnh sau:
 - Ảnh 3: Ảnh sản phẩm chính gốc${fullBodyImageLine}${stylingImageLines}
 
 Danh sách chi tiết sản phẩm chính BẮT BUỘC PHẢI KHỚP (bao gồm cả phụ kiện tóc như kẹp tóc/nơ/hoa cài/băng đô và trang sức như nhẫn/vòng cổ/khuyên tai nếu có trong ảnh gốc):
-${params.productAnalysis.patternAndDesignLock.map((i) => `- ${stripWardrobePositionTag(i)}`).join("\n")}${stylingChecklistBlock}${makeupHairQaBlock}
+${effectivePatternLockLines.join("\n")}${stylingChecklistBlock}${makeupHairQaBlock}${danceQaOverrideBlock}
 
 ${getQaDefectRubricSkill(params.productCategory || "clothing", hasStylingItems)}
 
 Hãy chấm điểm trung thực (0-100) cho độ giống KOC (kocIdentityMatch), độ khớp họa tiết/đường may (patternAndPrintMatch), phom dáng (silhouetteAndCutMatch), màu sắc (colorAccuracy)${hasStylingItems ? ", và độ khớp đồ phối & phụ kiện (stylingAndAccessoriesMatch)" : ""}.
 QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi nào ("reason" là chuỗi rỗng ""), điểm của tiêu chí đó PHẢI nằm trong khoảng 92–100 (tuyệt đối không chấm 80–88 khi không phát hiện sai lệch).
 Điền đầy đủ "criteriaDetails" gồm score, reason (tiếng Việt nếu score < 100, chuỗi rỗng nếu 100) và fixPrompt (tiếng Anh ngắn gọn để ghép thẳng vào prompt tạo lại nếu score < 100, chuỗi rỗng nếu 100 — KHÔNG ghi "Image 1/2/3").
-ĐẶC BIỆT (Cách 1 — Full Fixed Prompt): Nếu overallScore < 85 hoặc có lỗi, hãy viết "fullFixedPrompt" là một prompt tiếng Anh ĐẦY ĐỦ, hoàn chỉnh, copy dán thẳng vào Google Flow / Whisk cùng KOC Face Lock Reference + Original Outfit Reference để tạo lại từ đầu (KHÔNG dùng ảnh Try-on lỗi làm tham chiếu, KHÔNG ghi "Image 1/2/3"), khóa chặt Product Lock ("${stripWardrobePositionTag(params.productAnalysis.englishProductLockPrompt)}")${params.makeupPreset ? `, giữ nguyên Makeup "${params.makeupPreset.name}" (${params.makeupPreset.englishDirective})` : ""}${params.hairPreset ? `, giữ nguyên Kiểu tóc "${params.hairPreset.name}" (${params.hairPreset.englishDirective})` : ""} và nhấn mạnh sửa chính xác từng lỗi vừa phát hiện.${bodyQaPromptBlock}${motionReadinessPromptBlock}`;
+ĐẶC BIỆT (Cách 1 — Full Fixed Prompt): Nếu overallScore < 85 hoặc có lỗi, hãy viết "fullFixedPrompt" là một prompt tiếng Anh ĐẦY ĐỦ, hoàn chỉnh, copy dán thẳng vào Google Flow / Whisk cùng KOC Face Lock Reference + Original Outfit Reference để tạo lại từ đầu (KHÔNG dùng ảnh Try-on lỗi làm tham chiếu, KHÔNG ghi "Image 1/2/3"), khóa chặt Product Lock ("${effectiveProductLockForPrompt}")${params.makeupPreset ? `, giữ nguyên Makeup "${params.makeupPreset.name}" (${params.makeupPreset.englishDirective})` : ""}${params.hairPreset ? `, giữ nguyên Kiểu tóc "${params.hairPreset.name}" (${params.hairPreset.englishDirective})` : ""} và nhấn mạnh sửa chính xác từng lỗi vừa phát hiện.${bodyQaPromptBlock}${motionReadinessPromptBlock}`;
 
   const qaImagesForCf: Array<{ mimeType: string; base64: string }> = [
     { mimeType: tryOnImg.mimeType, base64: tryOnImg.data },

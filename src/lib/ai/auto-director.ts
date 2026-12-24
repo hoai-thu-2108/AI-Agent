@@ -6,7 +6,13 @@ import {
   runWithKeyAndModelFallback,
 } from "./clients";
 import { isMotionQaStale } from "./video-motion-qa-shared";
-import { isDanceScene } from "@/lib/ai/skills/tiktok-dance-trends.skill";
+import { isDanceScene, getDanceSourceById } from "@/lib/ai/skills/tiktok-dance-trends.skill";
+import { buildDanceCampaignPlan } from "@/lib/ai/choreography-planner";
+import {
+  buildDanceAutoEditTimeline,
+  type DanceAutoEditBuildResult,
+  type ProvidedRenderClipMedia,
+} from "@/lib/video/dance-auto-edit";
 import { LOOKBOOK_BLUEPRINTS } from "@/lib/lookbook-blueprints";
 import type {
   AudioBeatMap,
@@ -736,6 +742,46 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
   const sceneNotes: AutoDirectorSceneNote[] = [];
   let usedMotionQaCount = 0;
 
+  // Phase 2D: Wire frame-quantized DanceAutoEditTimeline into live runAutoDirector
+  const phase2dDancePlan = buildPhase2dDanceAutoEditPlan({
+    scenes: input.scenes,
+    sceneAssets: input.sceneAssets,
+    masterAudioUrl: selectedBgmUrl,
+    measuredDurationsByScene: input.measuredDurationsByScene,
+    outputFps: 30,
+  });
+  const danceSceneSegmentMap = new Map<
+    number,
+    { trimStartSec: number; trimDurationSec: number; clipCount: number }
+  >();
+  if (phase2dDancePlan?.ok && phase2dDancePlan.timeline) {
+    const danceScenesList = input.scenes.filter((s) => isDanceScene(s));
+    for (const seg of phase2dDancePlan.timeline.clips) {
+      const parsedLookNum = parseInt(seg.lookId.replace(/^look-/i, ""), 10);
+      const lookIdx = Number.isFinite(parsedLookNum) ? Math.max(0, parsedLookNum - 1) : 0;
+      const sc = danceScenesList[lookIdx];
+      if (!sc) continue;
+      const existing = danceSceneSegmentMap.get(sc.sceneNumber);
+      if (!existing) {
+        danceSceneSegmentMap.set(sc.sceneNumber, {
+          trimStartSec: Math.round(seg.trimInSec * 100) / 100,
+          trimDurationSec: Math.round(seg.outputDurationSec * 100) / 100,
+          clipCount: 1,
+        });
+      } else {
+        existing.trimDurationSec =
+          Math.round((existing.trimDurationSec + seg.outputDurationSec) * 100) / 100;
+        existing.clipCount += 1;
+      }
+    }
+  }
+  const isContinuousDanceCampaign = Boolean(
+    phase2dDancePlan?.ok &&
+      phase2dDancePlan.timeline &&
+      input.scenes.length > 0 &&
+      input.scenes.every((s) => isDanceScene(s))
+  );
+
   input.scenes.forEach((sc, idx) => {
     const isFirst = idx === 0;
     const isLast = idx === input.scenes.length - 1;
@@ -796,12 +842,21 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
       trimSource = "manual_preserved";
       manualPreserved = true;
     } else if (isDance) {
-      trimStart = 0;
-      trimDur = lookWin.targetSec;
-      reasonVi = measuredMp4Sec
-        ? `Cảnh Nhảy bắt trend — giữ trọn vũ đạo ${trimDur}s ở tốc độ 1.0x (clamp theo MP4 ${floor1(measuredMp4Sec)}s)`
-        : `Cảnh Nhảy bắt trend — giữ trọn vũ đạo ${trimDur}s ở tốc độ 1.0x`;
-      trimSource = "quick";
+      const p2d = danceSceneSegmentMap.get(sc.sceneNumber);
+      if (p2d) {
+        trimStart = p2d.trimStartSec;
+        const maxAvail = measuredMp4Sec ? Math.max(0.5, floor1(measuredMp4Sec - trimStart)) : p2d.trimDurationSec;
+        trimDur = Math.min(p2d.trimDurationSec, maxAvail);
+        reasonVi = `Phase 2D Dance Timeline — cắt chuẩn phách ${trimDur}s (1.0x, Hard Cut, Master Audio)`;
+        trimSource = "quick";
+      } else {
+        trimStart = 0;
+        trimDur = lookWin.targetSec;
+        reasonVi = measuredMp4Sec
+          ? `Cảnh Nhảy bắt trend — giữ trọn vũ đạo ${trimDur}s ở tốc độ 1.0x (clamp theo MP4 ${floor1(measuredMp4Sec)}s)`
+          : `Cảnh Nhảy bắt trend — giữ trọn vũ đạo ${trimDur}s ở tốc độ 1.0x`;
+        trimSource = "quick";
+      }
     } else {
       const mqaSelection = motionQaReusableScenes.has(sc.sceneNumber)
         ? selectBestWindowFromMotionQa({
@@ -908,8 +963,9 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
     });
   });
 
-  const transitionMode: AutoEditTransitionMode =
-    isTransform && input.deliveryMode === "visual_music_only"
+  const transitionMode: AutoEditTransitionMode = isContinuousDanceCampaign
+    ? "cut"
+    : isTransform && input.deliveryMode === "visual_music_only"
       ? "cut"
       : smartPreset.transitionMode;
 
@@ -1015,9 +1071,11 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
       : "Audio -14 LUFS + BGM Fade-out 1.2s"
   );
 
-  // Group 4: Smart Editing (subtle Loop Ending for snappy Paper-Doll lookbooks <= 4 scenes)
+  // Group 4: Smart Editing (subtle Loop Ending for snappy Paper-Doll lookbooks <= 4 scenes; disabled for continuous Dance)
   const smartEditingV2: AutoEditV2Config["smartEditing"] | undefined =
-    lookbookCfg?.templateId === "paper_doll_match_cut" && orderedScenes.length <= 4
+    !isContinuousDanceCampaign &&
+    lookbookCfg?.templateId === "paper_doll_match_cut" &&
+    orderedScenes.length <= 4
       ? {
           loopEnding: {
             enabled: true,
@@ -1058,7 +1116,7 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
       bgmTrackTitle: selectedBgmTitle,
       bgmVolumePct: Math.round(smartPreset.recommendedBgmVolume * 100),
       audioBeatMap: selectedBeatMap,
-      keepNativeAudio: smartPreset.keepNativeAudio,
+      keepNativeAudio: isContinuousDanceCampaign ? false : smartPreset.keepNativeAudio,
       autoSfxMode,
       enableDynamicDucking: smartPreset.enableDynamicDucking,
       trimLeadingSilence: input.deliveryMode === "voiceover_broll",
@@ -1119,5 +1177,81 @@ export async function runAutoDirector(input: AutoDirectorInput): Promise<AutoDir
     summaryVi,
     sceneNotes,
   };
+}
+
+/**
+ * Phase 2D: Builds a frame-quantized DanceAutoEditTimeline directly from DanceCampaignPlan
+ * when `motionMode === "tiktok_dance"` (zero Paper-Doll 1.4s cuts, zero crossfades, 1.0x speed,
+ * single master audio track throughout). Leaves Fashion Showcase & legacy Pose campaigns untouched.
+ */
+export function buildPhase2dDanceAutoEditPlan(params: {
+  scenes: VideoBriefScene[];
+  sceneAssets: SceneAsset[];
+  masterAudioUrl: string | null | undefined;
+  measuredDurationsByScene?: Record<number, number> | null;
+  clipMediaByClipId?: Record<
+    string,
+    { mediaUrl: string; measuredDurationSec?: number }
+  > | null;
+  outputFps?: number;
+}): DanceAutoEditBuildResult | null {
+  const danceScenes = params.scenes.filter((s) => isDanceScene(s));
+  if (danceScenes.length === 0) return null;
+
+  const primaryTrendId = danceScenes[0].trendPresetId;
+  const source = primaryTrendId ? getDanceSourceById(primaryTrendId) : null;
+  if (!source) return null;
+
+  const plan = buildDanceCampaignPlan({
+    source,
+    lookCount: danceScenes.length,
+    outfits: danceScenes.map((s, idx) => ({
+      outfitId: String(s.assignedWardrobeItemId ?? `scene-${s.sceneNumber}`),
+      label: s.title || `Look ${idx + 1}`,
+    })),
+    supportedRenderDurationsSec: [4, 6, 8],
+  });
+
+  const assetByScene = new Map(
+    params.sceneAssets.map((a) => [a.sceneNumber, a])
+  );
+  const providedClips: ProvidedRenderClipMedia[] = [];
+  for (let i = 0; i < plan.looks.length; i++) {
+    const look = plan.looks[i];
+    const sc = danceScenes[i];
+    const sa = sc ? assetByScene.get(sc.sceneNumber) : undefined;
+    look.renderClips.forEach((rc, clipIdx) => {
+      const explicitMedia = params.clipMediaByClipId?.[rc.clipId];
+      if (explicitMedia?.mediaUrl) {
+        providedClips.push({
+          clipId: rc.clipId,
+          lookId: rc.lookId,
+          outfitId: rc.outfitId,
+          mediaUrl: explicitMedia.mediaUrl,
+          measuredDurationSec:
+            explicitMedia.measuredDurationSec ?? rc.renderDurationSec,
+        });
+      } else if (clipIdx === 0 && sa?.videoUrl) {
+        // Only map single-scene videoUrl to clip 0; never silently duplicate clip 0 onto clips 1..N
+        providedClips.push({
+          clipId: rc.clipId,
+          lookId: rc.lookId,
+          outfitId: rc.outfitId,
+          mediaUrl: sa.videoUrl,
+          measuredDurationSec:
+            params.measuredDurationsByScene?.[sc.sceneNumber] ??
+            rc.renderDurationSec,
+        });
+      }
+    });
+  }
+
+  return buildDanceAutoEditTimeline({
+    plan,
+    providedClips,
+    masterAudioUrl: params.masterAudioUrl,
+    musicStartSec: source.audioBeatMap.musicStartSec,
+    outputFps: params.outputFps ?? 30,
+  });
 }
 

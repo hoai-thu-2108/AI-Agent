@@ -44,7 +44,11 @@ import {
   type ProductCategory,
   type TrendSelectionMode,
 } from "@/types/agent";
-import { TIKTOK_TREND_PRESETS } from "@/lib/ai/skills/tiktok-dance-trends.skill";
+import {
+  ACTIVE_TIKTOK_TREND_PRESETS,
+  TIKTOK_TREND_PRESETS,
+  isDeprecatedTrendPresetId,
+} from "@/lib/ai/skills/tiktok-dance-trends.skill";
 import { PHOTO_LOOKBOOK_VIBES } from "@/lib/ai/skills/lookbook-photo-poses.skill";
 import {
   LOOKBOOK_BLUEPRINTS,
@@ -1913,13 +1917,19 @@ export function DashboardClient() {
                       className="w-full rounded-xl border border-indigo-300 bg-white px-3 py-2 text-xs font-medium text-zinc-900"
                     >
                       <option value="auto_by_accessories">
-                        Tự lọc theo phụ kiện từng Look (ưu tiên bài Đã kiểm chứng)
+                        Tự chọn theo nhạc (BPM) &amp; khung hình (ưu tiên bài Đã kiểm chứng)
                       </option>
-                      {TIKTOK_TREND_PRESETS.map((preset) => (
+                      {ACTIVE_TIKTOK_TREND_PRESETS.map((preset) => (
                         <option key={preset.id} value={preset.id}>
                           [{preset.validationBadgeVi}] {preset.labelVi} ({preset.shortTagVi})
                         </option>
                       ))}
+                      {isDeprecatedTrendPresetId(lookbookTrendSelectionMode) && (
+                        <option value={lookbookTrendSelectionMode} disabled>
+                          [Ngừng dùng - Legacy]{" "}
+                          {TIKTOK_TREND_PRESETS.find((p) => p.id === lookbookTrendSelectionMode)?.labelVi}
+                        </option>
+                      )}
                     </select>
                     {(() => {
                       const chosen = TIKTOK_TREND_PRESETS.find(
@@ -1928,8 +1938,7 @@ export function DashboardClient() {
                       if (!chosen) {
                         return (
                           <p className="mt-1 text-[10px] text-indigo-800/80">
-                            Tự lọc hợp outfit (quần dài không chọn nhún váy, túi vai chọn 1 tay) và ưu tiên bài{" "}
-                            <strong>Đã kiểm chứng</strong>.
+                            Chế độ Dance tự động loại bỏ túi xách/đạo cụ cầm tay ở Bước 3 để 2 tay tự do nhảy chuẩn (hợp cả quần dài lẫn váy) và ưu tiên bài khớp BPM &amp; khung hình.
                           </p>
                         );
                       }

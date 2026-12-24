@@ -1,0 +1,9 @@
+{
+  "trendId": "beat_point_cheek_tap",
+  "sourceFile": "ref4_ZSGHFycPB.mp4",
+  "sourceHash": "4b29e097e650aca0",
+  "extractorVersion": "2b.1-mediapipe-1.5.0",
+  "fps": 60.0,
+  "totalFrames": 788,
+  "framing": "full_body"
+}

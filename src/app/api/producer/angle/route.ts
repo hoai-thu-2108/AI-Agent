@@ -11,6 +11,10 @@ import { isLookbookCampaign, isLookbookPhotoMode } from "@/lib/lookbook-blueprin
 import { checkWardrobeCropReady } from "@/lib/wardrobe-crop";
 import { extractSceneOpeningMotionContext } from "@/lib/ai/skills/human-realism.skill";
 import {
+  isDanceScene,
+  isDeprecatedTrendPresetId,
+} from "@/lib/ai/skills/tiktok-dance-trends.skill";
+import {
   OptimisticLockConflictError,
   updateVideoAssetAtomic,
   updateVideoBriefAtomic,
@@ -191,6 +195,11 @@ export async function POST(request: Request) {
       const openingCtx = isPhotoMode
         ? { plannedStartingPose: null, plannedOpeningAction: null, sceneFraming: null }
         : extractSceneOpeningMotionContext(scene);
+      const isActiveDanceQa =
+        !isPhotoMode &&
+        !isIntro &&
+        isDanceScene(scene) &&
+        !isDeprecatedTrendPresetId(scene.trendPresetId);
       const qaReport = await evaluateTryOnFidelity({
         tryOnImageUrl: targetAngleUrl,
         kocFaceUrl: isIntro ? koc.faceImageUrl : (resolvedFaceRef.url || koc.faceImageUrl),
@@ -208,6 +217,7 @@ export async function POST(request: Request) {
         plannedStartingPose: openingCtx.plannedStartingPose,
         plannedOpeningAction: openingCtx.plannedOpeningAction,
         sceneFraming: openingCtx.sceneFraming,
+        isDanceMode: isActiveDanceQa,
       });
 
       // R01: Atomic Compare-And-Swap write on video_assets.sceneAssets + mid-flight media change guard

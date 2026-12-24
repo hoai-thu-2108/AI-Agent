@@ -21,14 +21,23 @@ import {
 } from "@/lib/ai/skills/veo-prompt-craft.skill";
 import {
   TIKTOK_TREND_PRESET_MAP,
+  buildEffectiveDanceOutfitLock,
   buildTrendVisionDirective,
   computeVisionVideoInputFingerprint,
   enforceBagHandConsistencyInVeoPrompt,
+  getDanceSourceById,
+  isDeprecatedTrendPresetId,
   isSceneDanceEligible,
   normalizeMotionMode,
   normalizeTrendSelectionMode,
   resolveTrendPresetForScene,
 } from "@/lib/ai/skills/tiktok-dance-trends.skill";
+import { buildDanceCampaignPlan } from "@/lib/ai/choreography-planner";
+import {
+  compileDanceRenderClipPrompt,
+  validateCompiledDancePrompt,
+  type CompiledDanceClipPrompt,
+} from "@/lib/ai/dance-video-prompt-compiler";
 import type {
   MotionMode,
   TikTokTrendPresetId,
@@ -74,9 +83,11 @@ export async function POST(request: Request) {
     const body = (await request.json()) as {
       briefId?: number;
       sceneNumber?: number;
+      clipIndex?: number;
       forceRegenerate?: boolean;
       motionModeOverride?: MotionMode;
       trendSelectionModeOverride?: TrendSelectionMode;
+      overrideHandsFreeBlock?: boolean;
     };
 
     const briefId = Number(body.briefId);
@@ -236,12 +247,64 @@ export async function POST(request: Request) {
         ? LOOKBOOK_BLUEPRINTS[lookbookCfg.templateId]
         : null;
 
-    const clipSec: 4 | 6 | 8 = effectiveTrendPresetId
-      ? TIKTOK_TREND_PRESET_MAP[effectiveTrendPresetId].recommendedClipSec
-      : isLipSync
-        ? 8
-        : scene.recommendedClipSec ??
-          (bp ? bp.clipDurationSec : scene.durationSec <= 5 ? 4 : 8);
+    const isActiveDanceMode = Boolean(
+      effectiveTrendPresetId && !isDeprecatedTrendPresetId(effectiveTrendPresetId)
+    );
+
+    const effectiveOutfitLockText = isActiveDanceMode
+      ? buildEffectiveDanceOutfitLock(outfitLockText)
+      : outfitLockText;
+
+    // Phase 2C: Deterministic Dance Video Prompt Compiler (single source of truth for active dance mode)
+    const activeDanceSource =
+      isActiveDanceMode && effectiveTrendPresetId
+        ? getDanceSourceById(effectiveTrendPresetId)
+        : null;
+    const totalDanceLooks = (brief.scenes ?? []).filter(
+      (s) => s.sceneRole !== "intro_bundle" && s.speakingMode !== "veo_lip_sync"
+    ).length;
+    const requestedClipIndex =
+      typeof body.clipIndex === "number" && Number.isInteger(body.clipIndex) && body.clipIndex >= 0
+        ? body.clipIndex
+        : 0;
+    let compiledDanceClip: CompiledDanceClipPrompt | null = null;
+    let activeTargetRenderClip:
+      | ReturnType<typeof buildDanceCampaignPlan>["looks"][number]["renderClips"][number]
+      | null = null;
+    if (activeDanceSource && totalDanceLooks > 0) {
+      const dancePlan = buildDanceCampaignPlan({
+        source: activeDanceSource,
+        lookCount: totalDanceLooks,
+        supportedRenderDurationsSec: [4, 6, 8],
+      });
+      const targetLookPlan =
+        dancePlan.looks[Math.min(lookIndex, dancePlan.looks.length - 1)];
+      const safeClipIdx = targetLookPlan
+        ? Math.min(requestedClipIndex, Math.max(0, targetLookPlan.renderClips.length - 1))
+        : 0;
+      const targetRenderClip = targetLookPlan?.renderClips[safeClipIdx] ?? null;
+      if (targetLookPlan && targetRenderClip) {
+        activeTargetRenderClip = targetRenderClip;
+        compiledDanceClip = compileDanceRenderClipPrompt({
+          plan: dancePlan,
+          look: targetLookPlan,
+          clip: targetRenderClip,
+          kocName: koc.name,
+          outfitLock: effectiveOutfitLockText,
+          backgroundLock:
+            brief.backgroundLabel?.trim() || "Locked KOC apartment room",
+        });
+      }
+    }
+
+    const clipSec: 4 | 6 | 8 = compiledDanceClip
+      ? (compiledDanceClip.renderDurationSec as 4 | 6 | 8)
+      : effectiveTrendPresetId
+        ? TIKTOK_TREND_PRESET_MAP[effectiveTrendPresetId].recommendedClipSec
+        : isLipSync
+          ? 8
+          : scene.recommendedClipSec ??
+            (bp ? bp.clipDurationSec : scene.durationSec <= 5 ? 4 : 8);
 
     const nextInputFingerprint = computeVisionVideoInputFingerprint({
       imageUrl,
@@ -251,7 +314,10 @@ export async function POST(request: Request) {
       speakingMode: scene.speakingMode,
       voice: scene.voice,
       asmrPreset: scene.asmrPreset || brief.asmrPreset || "none",
-      actionDescription: scene.actionDescription,
+      actionDescription:
+        requestedClipIndex > 0
+          ? `${scene.actionDescription}::clip=${requestedClipIndex}`
+          : scene.actionDescription,
       recommendedClipSec: clipSec,
       audioBeatMap: brief.audioBeatMap ?? null,
     });
@@ -294,6 +360,21 @@ export async function POST(request: Request) {
       }
     }
 
+    if (
+      isActiveDanceMode &&
+      !body.overrideHandsFreeBlock &&
+      sa?.qaReport?.motionReadiness?.checks?.handsFreeForDance?.status === "fail"
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            `Cảnh SC-0${sceneNumber} ở chế độ TikTok Dance đang bị QA cảnh báo còn túi xách/đạo cụ cầm tay (handsFreeForDance = fail). Hãy sửa/tạo lại ảnh Bước 3 không túi để 2 tay tự do trước khi sinh prompt nhảy!`,
+          blockedByHandsFreeQa: true,
+        },
+        { status: 422 }
+      );
+    }
+
     const imageData = await fetchMediaAsBase64(imageUrl);
 
     const activeAsmr =
@@ -312,11 +393,13 @@ export async function POST(request: Request) {
       (lookbookCfg?.actingMode ?? "template_clone") === "template_clone" &&
       scene.sceneRole !== "intro_bundle";
 
-    const choreographySection = effectiveTrendPresetId
-      ? buildTrendVisionDirective(effectiveTrendPresetId, brief.audioBeatMap ?? null)
-      : isLipSync
-        ? [
-            `[TALKING HEAD VIETNAMESE LIP-SYNC MODE — ${clipSec}s]`,
+    const choreographySection = compiledDanceClip
+      ? compiledDanceClip.visionPolishSystemContext
+      : effectiveTrendPresetId
+        ? buildTrendVisionDirective(effectiveTrendPresetId, brief.audioBeatMap ?? null)
+        : isLipSync
+          ? [
+              `[TALKING HEAD VIETNAMESE LIP-SYNC MODE — ${clipSec}s]`,
             `Exact Vietnamese Dialogue (MUST embed verbatim): Dialogue (Vietnamese): "${scene.voice!.trim()}"`,
             `[VOICE DNA LOCK — XU]: ${XU_VOICE_DNA_LOCK}`,
             `LIP-SYNC & FACIAL ARTICULATION: ${VIETNAMESE_LIP_SYNC_DIRECTIVE}`,
@@ -362,19 +445,21 @@ export async function POST(request: Request) {
 CAREFULLY INSPECT THE ATTACHED REAL STEP-3 PHOTO FIRST before writing a single word!
 
 Observe directly from the attached photo:
-1. Exact starting pose at 0.0s: leg stance (crossed, contrapposto, straight), exact arm & hand placement (folded, gripping bag strap, touching hair, near chin, relaxed), and head/gaze direction.
-2. Exact accessories & bag physics: where every bag/strap sits in BOTH body space AND frame space (e.g., "her right hand, on the viewer's left side of the frame, gripping a small black top-handle bag down by her right hip", "left shoulder hobo strap on viewer's right", "diagonal crossbody", or "no bag"), gloves, scarf, earmuffs, hair clip, boots/shoes. If a bag occupies one hand/forearm, NEVER write two-hand gestures ("both hands/arms/palms") — keep that exact bag-holding hand lowered and steady on the same side throughout!
+1. Exact starting pose at 0.0s: leg stance (crossed, contrapposto, straight), exact arm & hand placement, and head/gaze direction.
+2. ${isActiveDanceMode
+  ? `Exact outfit & hands-free dance readiness: observe the garments, footwear, jewelry, and headwear from the attached photo. Both hands MUST execute the full two-hand TikTok dance choreography faithfully — NEVER convert two-hand choreography into single-hand gestures and NEVER add fashion modeling poses, garment adjustments, or hair sweeping unless explicitly listed in the choreography below.`
+  : `Exact accessories & bag physics: where every bag/strap sits in BOTH body space AND frame space (e.g., "her right hand, on the viewer's left side of the frame, gripping a small black top-handle bag down by her right hip", "left shoulder hobo strap on viewer's right", "diagonal crossbody", or "no bag"), gloves, scarf, earmuffs, hair clip, boots/shoes.`}
 3. Exact room architecture & lighting state: notice whether any visible room lamps (such as the curved wooden floor lamp or ceiling lamp) are switched OFF or ON, and lock lighting 100% constant.
 
 Now author ONE cohesive, production-grade English \`veoVideoPrompt\` (220–320 words) organized naturally into 4 layers (NO markdown headings, NO bullet clutter — clean natural cinematic paragraphs that Veo 3 executes with 9.8/10 fidelity):
 
-1. **Format & Seamless Opening (0.0–1.0s):** Vertical 9:16 candid home-filmed / fashion video (${clipSec}s, real-time 1.0x speed). Start 100% seamlessly from the EXACT pose, hands, legs, gaze, and bag position you observed in the attached photo, unlocking smoothly into motion with ZERO teleportation.
+1. **Format & Seamless Opening (0.0–1.0s):** Vertical 9:16 candid home-filmed / fashion video (${clipSec}s, real-time 1.0x speed). Start 100% seamlessly from the EXACT pose, hands, legs, and gaze you observed in the attached photo, unlocking smoothly into motion with ZERO teleportation.
 2. **Core Choreography / Action (STRICTLY FOLLOW BELOW):**
 ${choreographySection}
-3. **Hyper-Realistic Human Physics & Anti-AI Details:** Authentic weight transfer, natural hair/scarf/skirt trailing inertia, realistic fabric folds and knit/leather sheen, bag staying physically anchored on the exact observed shoulder/hip without slipping or morphing, genuine irregular blinking, crinkling eye-smile, and authentic iPhone daylight texture with ZERO plastic AI smoothing.
+3. **Hyper-Realistic Human Physics & Anti-AI Details:** Authentic weight transfer, natural hair and garment fabric inertia, realistic folds and knit/leather sheen, genuine irregular blinking, expressive natural facial muscles, and authentic iPhone daylight texture with ZERO plastic AI smoothing.
 4. **Strict Continuity & Technical Locks:**
    - Camera: ${cameraRule}
-   - Outfit & Identity Lock: Preserve 100% identical facial identity (KOC ${koc.name}), exact hemline/skirt length, exact garments & accessories observed in the photo (${outfitLockText.slice(0, 500)}), and 5 crisp natural fingers on both hands.
+   - Outfit & Identity Lock: Preserve 100% identical facial identity (KOC ${koc.name}), exact hemline length, exact garments & wearable accessories observed in the photo (${effectiveOutfitLockText.slice(0, 500)}), and 5 crisp natural fingers on both hands.
    - Lighting Lock: Keep room lighting 100% constant and preserve the exact lamp state observed in the photo (if visible room lamps are OFF, explicitly state "keep all visible room lamps switched OFF throughout").
    - Audio Lock: ${audioRule}
 
@@ -445,10 +530,24 @@ RETURN STRICT VALID JSON ONLY (NO markdown fences, NO extra text):
       );
     }
 
-    // Deterministic safety post-check for bag-holding scenes:
-    // prevent contradictory two-hand gestures ("both hands/arms/open palms", "double index-finger")
-    // from ever reaching Veo 3 when KOC is holding a bag in one hand, and anchor body+frame side.
-    if (effectiveTrendPresetId) {
+    // Phase 2C: Strict validation + deterministic fallback when active dance compiler is used
+    if (compiledDanceClip && activeDanceSource && activeTargetRenderClip) {
+      const check = validateCompiledDancePrompt({
+        prompt: compiledPrompt,
+        clip: activeTargetRenderClip,
+        framing: activeDanceSource.framing,
+      });
+      if (!check.ok) {
+        console.warn(
+          `[Agent04v-SC0${sceneNumber}] Vision output failed Phase 2C validation (${check.errors.join("; ")}) — falling back to verified deterministic compiler prompt.`
+        );
+        compiledPrompt = compiledDanceClip.compiledPrompt;
+      }
+    }
+
+    // Legacy bag-hand post-check ONLY for deprecated `one_hand_bag_groove` campaigns.
+    // Active Dance Mode presets NEVER run enforceBagHandConsistencyInVeoPrompt().
+    if (effectiveTrendPresetId && isDeprecatedTrendPresetId(effectiveTrendPresetId)) {
       const bagCheck = enforceBagHandConsistencyInVeoPrompt(
         compiledPrompt,
         object.observedStartFrameVi

@@ -14,6 +14,10 @@ import {
 } from "@/lib/ai/video-producer";
 import { formatFriendlyAiError } from "@/lib/ai/clients";
 import { extractSceneOpeningMotionContext } from "@/lib/ai/skills/human-realism.skill";
+import {
+  isDanceScene,
+  isDeprecatedTrendPresetId,
+} from "@/lib/ai/skills/tiktok-dance-trends.skill";
 import { deleteMediaUrl } from "@/lib/storage";
 import {
   DEFAULT_MAKEUP_PRESETS,
@@ -143,6 +147,11 @@ export async function POST(request: Request) {
 
       const firstScene = brief.scenes[0];
       const openingCtx = extractSceneOpeningMotionContext(firstScene);
+      const isActiveDanceQa = Boolean(
+        firstScene &&
+          isDanceScene(firstScene) &&
+          !isDeprecatedTrendPresetId(firstScene.trendPresetId)
+      );
       const qaReport = await evaluateTryOnFidelity({
         tryOnImageUrl: targetUrl,
         kocFaceUrl: resolvedFaceRef.url || koc.faceImageUrl,
@@ -157,6 +166,7 @@ export async function POST(request: Request) {
         plannedStartingPose: openingCtx.plannedStartingPose,
         plannedOpeningAction: openingCtx.plannedOpeningAction,
         sceneFraming: openingCtx.sceneFraming || "Full-body 9:16",
+        isDanceMode: isActiveDanceQa,
       });
 
       // Re-verify masterTryOnImageUrl hasn't changed while Vision QA was running
