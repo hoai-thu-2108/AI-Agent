@@ -573,7 +573,7 @@ async function analyzeClipsWithGeminiVision(params: {
       return asset?.videoUrl ? { scene: sc, videoUrl: asset.videoUrl } : null;
     })
     .filter((x): x is { scene: VideoBriefScene; videoUrl: string } => Boolean(x))
-    .slice(0, 8); // Analyze up to all 8 clips (split into 2 parallel batches when > 3 clips)
+    .slice(0, 10); // Analyze up to all 10 clips (split into 2 parallel batches when > 3 clips)
 
   if (readyClips.length === 0) return results;
 

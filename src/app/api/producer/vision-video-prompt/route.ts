@@ -785,7 +785,7 @@ RETURN STRICT VALID JSON ONLY (NO markdown fences, NO extra text):
         const nextTotalDurationSec = Math.max(
           4,
           Math.min(
-            64,
+            80,
             Math.round(nextScenes.reduce((sum, s) => sum + (s.durationSec || 4), 0))
           )
         );

@@ -669,7 +669,7 @@ export async function POST(request: Request) {
       body.trendSelectionMode
     );
 
-    const maxSets = includeIntroBundle ? 7 : 8;
+    const maxSets = includeIntroBundle ? 9 : 10;
     const selectedIds = rawIds.slice(0, maxSets);
 
     const db = getDb();
@@ -1258,11 +1258,11 @@ export async function PATCH(request: Request) {
         { status: 400 }
       );
     }
-    if (includeIntroBundle && stylingSets.length >= 8) {
+    if (includeIntroBundle && stylingSets.length >= 10) {
       return NextResponse.json(
         {
           error:
-            "Chiến dịch đang có 8 set đồ — không thể bật thêm cảnh SC-01 Intro (tối đa 8 cảnh tổng).",
+            "Chiến dịch đang có 10 set đồ — không thể bật thêm cảnh SC-01 Intro (tối đa 10 cảnh tổng).",
         },
         { status: 400 }
       );

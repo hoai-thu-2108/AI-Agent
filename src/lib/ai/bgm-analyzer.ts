@@ -20,11 +20,11 @@ function buildFallbackCuts(durationSec: number, beatDropSec: number, bpm: number
   const step = bpm >= 112 ? 2.0 : 2.5;
   const cuts: number[] = [];
   let t = beatDropSec > 1.0 ? beatDropSec : step;
-  while (t < Math.min(durationSec, 20)) {
+  while (t < Math.min(durationSec, 26)) {
     cuts.push(round1(t));
     t += step;
   }
-  return cuts.slice(0, 8);
+  return cuts.slice(0, 10);
 }
 
 /**

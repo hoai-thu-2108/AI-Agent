@@ -576,7 +576,7 @@ export function DashboardClient() {
   }
 
   function toggleWardrobeSelection(id: number) {
-    const maxCount = lookbookIncludeIntro ? 7 : 8;
+    const maxCount = lookbookIncludeIntro ? 9 : 10;
     setSelectedWardrobeIds((prev) => {
       const next = prev.includes(id)
         ? prev.filter((x) => x !== id)
@@ -586,7 +586,7 @@ export function DashboardClient() {
       if (!prev.includes(id) && prev.length >= maxCount) {
         showToast(
           lookbookIncludeIntro
-            ? `Đang bật cảnh Intro nên chọn tối đa ${maxCount} set đồ (tổng 8 cảnh). Tắt Intro để chọn tối đa 8 set.`
+            ? `Đang bật cảnh Intro nên chọn tối đa ${maxCount} set đồ (tổng 10 cảnh). Tắt Intro để chọn tối đa 10 set.`
             : `Mỗi video Lookbook chọn tối đa ${maxCount} set đồ.`,
           "warning"
         );
@@ -1199,7 +1199,7 @@ export function DashboardClient() {
                 <span>Tạo Video Lookbook (Try-on Nhiều Set + Nhạc Trend · 0% Thoại)</span>
               </div>
               <p className="mt-0.5 text-xs text-zinc-500">
-                Chọn 2–8 set đồ từ Tủ đồ của Xu (mặc định mới nhất lên trên) để dựng video biến hình / phối màu kéo view &amp; tương tác mà chưa cần review bán hàng.
+                Chọn 2–10 set đồ từ Tủ đồ của Xu (mặc định mới nhất lên trên) để dựng video biến hình / phối màu kéo view &amp; tương tác mà chưa cần review bán hàng.
               </p>
             </div>
             <Link
@@ -1962,19 +1962,19 @@ export function DashboardClient() {
                 <input
                   type="checkbox"
                   checked={lookbookIncludeIntro}
-                  disabled={!lookbookIncludeIntro && selectedWardrobeIds.length >= 8}
+                  disabled={!lookbookIncludeIntro && selectedWardrobeIds.length >= 10}
                   onChange={(e) => {
                     const checked = e.target.checked;
                     setLookbookIncludeIntro(checked);
-                    if (checked && selectedWardrobeIds.length > 7) {
-                      setSelectedWardrobeIds((prev) => prev.slice(0, 7));
-                      showToast("Đã giữ 7 set đầu để chừa 1 cảnh cho SC-01 Intro (tổng 8 cảnh).", "warning");
+                    if (checked && selectedWardrobeIds.length > 9) {
+                      setSelectedWardrobeIds((prev) => prev.slice(0, 9));
+                      showToast("Đã giữ 9 set đầu để chừa 1 cảnh cho SC-01 Intro (tổng 10 cảnh).", "warning");
                     }
                   }}
                   className="h-3.5 w-3.5 rounded accent-fuchsia-600 disabled:opacity-50"
                 />
                 <span>
-                  Thêm cảnh SC-01 Intro nhá hàng (mặt mộc, tối đa 7 set + 1 Intro = 8 cảnh)
+                  Thêm cảnh SC-01 Intro nhá hàng (mặt mộc, tối đa 9 set + 1 Intro = 10 cảnh)
                 </span>
               </label>
               {lookbookIncludeIntro && (

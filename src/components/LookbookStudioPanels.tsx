@@ -657,15 +657,15 @@ export function LookbookStep2ConfigPanel({
         <label
           className={cn(
             "inline-flex items-center gap-2 text-xs font-medium",
-            regenerateGuard.blocked || lookbookConfig.wardrobeItemIds.length >= 8
+            regenerateGuard.blocked || lookbookConfig.wardrobeItemIds.length >= 10
               ? "cursor-not-allowed text-zinc-400"
               : "cursor-pointer text-zinc-700"
           )}
           title={
             regenerateGuard.blocked
               ? regenerateGuard.messageVi ?? undefined
-              : lookbookConfig.wardrobeItemIds.length >= 8
-                ? "Chiến dịch đang có 8 set đồ (tối đa 7 set nếu bật cảnh Intro)"
+              : lookbookConfig.wardrobeItemIds.length >= 10
+                ? "Chiến dịch đang có 10 set đồ (tối đa 9 set nếu bật cảnh Intro)"
                 : undefined
           }
         >
@@ -674,7 +674,7 @@ export function LookbookStep2ConfigPanel({
             checked={lookbookConfig.includeIntroBundle}
             disabled={
               regenerateGuard.blocked ||
-              lookbookConfig.wardrobeItemIds.length >= 8
+              lookbookConfig.wardrobeItemIds.length >= 10
             }
             onChange={(e) =>
               onChangeLookbookConfig({ includeIntroBundle: e.target.checked })
@@ -682,9 +682,9 @@ export function LookbookStep2ConfigPanel({
             className="h-3.5 w-3.5 rounded accent-fuchsia-600 disabled:opacity-50"
           />
           <span>
-            Bật cảnh SC-01 Intro nhá hàng (mặt mộc, tối đa 7 set)
-            {lookbookConfig.wardrobeItemIds.length >= 8
-              ? " — đang có 8 set nên tự khóa"
+            Bật cảnh SC-01 Intro nhá hàng (mặt mộc, tối đa 9 set)
+            {lookbookConfig.wardrobeItemIds.length >= 10
+              ? " — đang có 10 set nên tự khóa"
               : regenerateGuard.blocked
                 ? " — đã khóa do đang có media"
                 : ""}

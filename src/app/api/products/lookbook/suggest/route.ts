@@ -37,7 +37,7 @@ export async function POST(request: Request) {
     const mainIdea = typeof body.mainIdea === "string" ? body.mainIdea.trim() : "";
 
     const ids = Array.isArray(body.wardrobeItemIds)
-      ? body.wardrobeItemIds.filter((id) => Number.isInteger(id) && id > 0).slice(0, 8)
+      ? body.wardrobeItemIds.filter((id) => Number.isInteger(id) && id > 0).slice(0, 10)
       : [];
 
     if (ids.length < 2) {
