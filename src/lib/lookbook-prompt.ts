@@ -321,10 +321,77 @@ function sanitizeStillPoseDirective(text?: string | null): string {
   if (!cleaned) return "";
   return cleaned
     .replace(/\[(?:TREND DANCE|PHASE 2B\.4|TEMPLATE CLONE|FOOTWEAR FALLBACK)[^\]]*\]/gi, "")
+    .replace(
+      /;?\s*captured\s+mid[- ]moment\s+before\s+the\s+peak\s+action(?:\s*\([^)]*\))?(?:,?\s*NOT\s+a\s+finished\s+frozen\s+smile)?/gi,
+      ""
+    )
+    .replace(/,?\s*NOT\s+a\s+finished\s+frozen\s+smile/gi, "")
+    .replace(/\bbefore\s+the\s+main\s+gesture\b/gi, "")
     .replace(/\b\d+(?:\.\d+)?\s*[-–]\s*\d+(?:\.\d+)?s\b:?\s*/gi, "")
     .replace(/\b\d+(?:\.\d+)?\s*BPM\b/gi, "")
     .replace(/\s{2,}/g, " ")
+    .replace(/[,;:\-–—\s]+$/g, "")
     .trim();
+}
+
+function buildConcreteFashionOpeningPose(params: {
+  startState: string;
+  weightNote: string;
+  handNote: string;
+  lookIdx: number;
+  outfitContextText: string;
+  isNonFullBodyFraming: boolean;
+}): string {
+  const { startState, weightNote, handNote, lookIdx, outfitContextText, isNonFullBodyFraming } =
+    params;
+
+  const cleanedStart = sanitizeStillPoseDirective(startState);
+  const combinedSource = `${cleanedStart} ${weightNote}`.trim();
+
+  // Detect supporting leg from actingPlan or alternate cleanly by lookIdx
+  const weightOnRight =
+    /\bright\s+(?:supporting\s+)?leg\b|chân\s+phải/i.test(combinedSource) &&
+    !/\bleft\s+(?:supporting\s+)?leg\b|chân\s+trái/i.test(combinedSource);
+  const weightOnLeft =
+    /\bleft\s+(?:supporting\s+)?leg\b|chân\s+trái/i.test(combinedSource) ||
+    (!weightOnRight && lookIdx % 2 === 0);
+
+  const hasConcreteFootKnee =
+    /\b(?:knee|knees|foot|feet|ankle|toes?|heel|stepped|stance)\b/i.test(cleanedStart);
+  const hasConcreteLeftRightHands =
+    /\bleft\s+(?:hand|arm|fingertips?)\b/i.test(`${cleanedStart} ${handNote}`) &&
+    /\bright\s+(?:hand|arm|fingertips?)\b/i.test(`${cleanedStart} ${handNote}`);
+
+  const outfitHasVisibleBag =
+    /\b(?:handbag|shoulder\s*bag|crossbody\s*bag|tote\s*bag|purse|clutch|mini\s+bag|bag\s*strap)\b|túi\s*(?:xách|đeo|vai|chéo)/i.test(
+      outfitContextText.replace(NEGATED_BAG_PHRASE_RE, " ")
+    );
+
+  const legsPart = isNonFullBodyFraming
+    ? weightOnLeft
+      ? "Weight resting naturally toward her left side with torso angled ~8° off-center and shoulders softly relaxed."
+      : "Weight resting naturally toward her right side with torso angled ~8° off-center and shoulders softly relaxed."
+    : weightOnLeft
+      ? "Standing grounded with weight on her straight left supporting leg; right knee softly relaxed with her right foot placed slightly forward and angled gently outward (~12°), both shoes resting flat and naturally on the floor; hips shifted subtly left with torso angled ~8–10° and right shoulder slightly forward."
+      : "Standing grounded with weight on her straight right supporting leg; left knee softly relaxed with her left foot placed slightly forward and angled gently outward (~12°), both shoes resting flat and naturally on the floor; hips shifted subtly right with torso angled ~8–10° and left shoulder slightly forward.";
+
+  const handsPart = hasConcreteLeftRightHands
+    ? sanitizeStillPoseDirective(handNote)
+    : outfitHasVisibleBag
+      ? lookIdx % 2 === 0
+        ? "Right hand lightly holds the bag strap near her shoulder/hip without covering the garment; left arm hangs relaxed beside her left thigh with softly curved fingers."
+        : "Left hand lightly holds the bag strap near her shoulder/hip without covering the garment; right arm hangs relaxed beside her right thigh with softly curved fingers."
+      : [
+          "Left hand rests lightly near her left waist/hip with relaxed fingers; right arm hangs naturally beside her right thigh with softly curved fingers.",
+          "Right hand rests lightly near her right waist/hip with relaxed fingers; left arm hangs naturally beside her left thigh with softly curved fingers.",
+          "Left fingertips gently graze the side drape of the outfit near her thigh; right arm hangs relaxed beside her right hip with naturally curved fingers.",
+          "Right elbow is softly bent with her right hand relaxed near her waist; left arm hangs loosely beside her left thigh with relaxed fingers.",
+        ][Math.abs(lookIdx) % 4];
+
+  if (hasConcreteFootKnee && hasConcreteLeftRightHands) {
+    return [cleanedStart, handsPart].filter(Boolean).join(" ").trim();
+  }
+  return `${legsPart} ${handsPart}`.trim();
 }
 
 export function findAssignedWardrobeItemForScene(
@@ -536,9 +603,14 @@ export function buildLookbookFlowImagePrompt(
         ? `3. Use image 3 for the original outdoor/custom setting ("${resolvedBg}"), ground surface, natural ambient daylight, and camera perspective.`
         : `3. Use image 3 for the original room ("${resolvedBg}"), architecture, natural daylight, and camera perspective.`;
 
+  const hasFootwearFallback = Boolean(footwearFallbackLine);
   const image4RoleLine = isActiveDance
-    ? `4. Use image 4 only for this look's garments, footwear, jewelry, and wearable accessories. Omit bags, bag straps and handheld props even if visible in image 4, reconstructing occluded fabric cleanly so both hands stay empty for dancing. Preserve garment straps and footwear straps visible in image 4. Ignore the reference model's face, hair, skin tone, physique, and pose, and do not carry over any outfit from image 3 or earlier looks.`
-    : `4. Use image 4 only for this look's garments and the accessories visible in image 4. Ignore the reference model's face, hair, skin tone, physique, and pose, and do not carry over any outfit from image 3 or earlier looks.`;
+    ? hasFootwearFallback
+      ? `4. Use image 4 only for this look's garments, jewelry, and wearable accessories (footwear is supplemented below since shoes are not visible in image 4). Omit bags, bag straps and handheld props even if visible in image 4, reconstructing occluded fabric cleanly so both hands stay empty for dancing. Preserve garment straps visible in image 4. Ignore the reference model's face, hair, skin tone, physique, and pose, and do not carry over any outfit from image 3 or earlier looks.`
+      : `4. Use image 4 only for this look's garments, footwear, jewelry, and wearable accessories. Omit bags, bag straps and handheld props even if visible in image 4, reconstructing occluded fabric cleanly so both hands stay empty for dancing. Preserve garment straps and footwear straps visible in image 4. Ignore the reference model's face, hair, skin tone, physique, and pose, and do not carry over any outfit from image 3 or earlier looks.`
+    : hasFootwearFallback
+      ? `4. Use image 4 only for this look's garments and the accessories visible in image 4 (footwear is supplemented below since shoes are not visible in image 4). Ignore the reference model's face, hair, skin tone, physique, and pose, and do not carry over any outfit from image 3 or earlier looks.`
+      : `4. Use image 4 only for this look's garments and the accessories visible in image 4. Ignore the reference model's face, hair, skin tone, physique, and pose, and do not carry over any outfit from image 3 or earlier looks.`;
 
   const openingLines = isIntro
     ? [
@@ -613,8 +685,12 @@ export function buildLookbookFlowImagePrompt(
         `OUTFIT & ACCESSORIES (IMAGE 4 ONLY):`,
         `- ${cleanVisualLock}`,
         isActiveDance
-          ? `- Match only the garments, footwear, jewelry, and wearable accessories visible in image 4 (neckline, sleeves/straps, layering, fit, fabric, color, pattern, hem length). Omit bags, bag straps and handheld props. Preserve garment straps and footwear straps visible in image 4.`
-          : `- Match only the garments, footwear, and accessories visible in image 4 (neckline, sleeves/straps, layering, fit, fabric, color, pattern, hem length). Do not invent trims or props not shown in image 4.`,
+          ? hasFootwearFallback
+            ? `- Match only the garments, jewelry, and wearable accessories visible in image 4 (neckline, sleeves/straps, layering, fit, fabric, color, pattern, hem length). Omit bags, bag straps and handheld props. Preserve garment straps visible in image 4. Sole exception: follow the footwear pairing below because shoes are not shown in image 4.`
+            : `- Match only the garments, footwear, jewelry, and wearable accessories visible in image 4 (neckline, sleeves/straps, layering, fit, fabric, color, pattern, hem length). Omit bags, bag straps and handheld props. Preserve garment straps and footwear straps visible in image 4.`
+          : hasFootwearFallback
+            ? `- Match only the garments and accessories visible in image 4 (neckline, sleeves/straps, layering, fit, fabric, color, pattern, hem length). Do not invent trims or props not shown in image 4 (sole exception: follow the footwear pairing below because shoes are not visible in image 4).`
+            : `- Match only the garments, footwear, and accessories visible in image 4 (neckline, sleeves/straps, layering, fit, fabric, color, pattern, hem length). Do not invent trims or props not shown in image 4.`,
         !isNonFullBodyFraming
           ? hasLongPants
             ? `- Feet & hem: Keep both feet and shoe soles inside the frame with ${isOutdoorCustom ? "ground" : "floor"} margin below; let the long pant hem drape naturally over part of the shoes without shortening the pants.`
@@ -859,37 +935,33 @@ export function buildLookbookFlowImagePrompt(
     const startState = (scene.actingPlan?.startFrameState || "").trim();
     const weightNote = (scene.actingPlan?.bodyWeightShift || "").trim();
     const handNote = (scene.actingPlan?.handOccupancy || "").trim();
-    const compiledFashionUsable =
-      hasCompiledImagePrompt &&
-      !HAS_MULTI_ACTION_SEQUENCE_RE.test(compiledImagePromptDir);
+    const lookScenesForPose = scenes.filter((s) => s.sceneRole !== "intro_bundle");
+    const fashionLookIdx = Math.max(
+      0,
+      lookScenesForPose.findIndex((s) => s.sceneNumber === scene.sceneNumber)
+    );
 
-    const openingPose = startState
-      ? [
-          startState,
-          weightNote && !/\bweight\b/i.test(startState) ? weightNote : "",
-          handNote && !/\bhand\b/i.test(startState) ? `Hands: ${handNote}` : "",
-        ]
-          .filter(Boolean)
-          .join(". ")
-      : scene.motionPlan?.startingPose
-        ? `${scene.motionPlan.startingPose}${scene.motionPlan.gazeTarget ? `. Gaze: ${scene.motionPlan.gazeTarget}` : ""}`
-        : compiledFashionUsable
-          ? sanitizeStillPoseDirective(compiledImagePromptDir)
-          : `Relaxed natural standing pose with gentle weight shift onto one leg and unforced asymmetric hand placement touching only real visible garments or accessories.`;
-
-    const cleanedOpeningPose = sanitizeStillPoseDirective(openingPose);
-    const openingPoseHasExpr = HAS_EXPRESSION_OR_GAZE_RE.test(cleanedOpeningPose);
+    const concreteOpeningPose = buildConcreteFashionOpeningPose({
+      startState:
+        startState ||
+        (scene.motionPlan?.startingPose
+          ? `${scene.motionPlan.startingPose}`
+          : ""),
+      weightNote,
+      handNote,
+      lookIdx: fashionLookIdx,
+      outfitContextText,
+      isNonFullBodyFraming,
+    });
     const singleExpr = extractSingleMomentExpressionForStill(
       scene.actingPlan?.initialExpression || scene.expressionAndGaze
     );
 
     return [
       `SINGLE-MOMENT POSE & EXPRESSION:`,
-      `- Opening Pose: ${cleanedOpeningPose}`,
-      openingPoseHasExpr ? null : `- Expression & Gaze: ${singleExpr}`,
-    ]
-      .filter((l) => l !== null)
-      .join("\n");
+      `- Opening Pose: ${concreteOpeningPose}`,
+      `- Expression & Gaze: ${singleExpr}`,
+    ].join("\n");
   })();
 
   return [
