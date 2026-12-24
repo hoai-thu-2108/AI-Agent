@@ -494,16 +494,36 @@ export async function POST(
             sc.speakingMode === "veo_lip_sync"
               ? "MANDATORY FRAMING: Vertical 9:16 eye-level medium close-up (chest-up framing) so her face is crisp for Vietnamese lip-sync."
               : "";
+          const presetFraming = sc.trendPresetId
+            ? TIKTOK_TREND_PRESET_MAP[sc.trendPresetId]?.framing
+            : undefined;
           const isMediumUpper =
             sc.speakingMode === "veo_lip_sync" ||
-            (sc.trendPresetId
-              ? TIKTOK_TREND_PRESET_MAP[sc.trendPresetId]?.framing ===
-                "medium_upper_body"
-              : false);
+            sc.framingEnum === "medium_upper_body" ||
+            presetFraming === "medium_upper_body" ||
+            (!sc.framingEnum &&
+              !presetFraming &&
+              /medium\s+upper|mid[- ]?thigh|nửa\s*người|từ\s*đùi/i.test(
+                sc.shotType || ""
+              ));
+          const isCloseupOrNonFullBody =
+            sc.framingEnum === "closeup_detail" ||
+            sc.framingEnum === "medium_closeup_intro" ||
+            sc.speakingMode === "veo_lip_sync" ||
+            /close[- ]?up|cận\s*(?:cảnh|chi\s*tiết|mặt)|mid[- ]?thigh|chest[- ]?up|upper[- ]?body|nửa\s*người/i.test(
+              sc.shotType || ""
+            );
+          const isEligibleLookbookIndoorFullBody =
+            isLookbook &&
+            !isOutdoor &&
+            sc.sceneRole !== "intro_bundle" &&
+            !isMediumUpper &&
+            !isCloseupOrNonFullBody &&
+            !(presetFraming && presetFraming !== "full_body");
           const footwearFallback = resolveSmartFootwearFallbackDirective({
             outfitText: `${sc.title || ""} ${t.outfitLock}`,
             isOutdoorCustom: isOutdoor,
-            isMediumUpperBody: isMediumUpper,
+            isMediumUpperBody: isMediumUpper || isCloseupOrNonFullBody,
             isIntro: sc.sceneRole === "intro_bundle",
           });
           const enforceTemplateCloneLock =
@@ -514,11 +534,11 @@ export async function POST(
             ? [
                 `[TEMPLATE CLONE 1:1 LOCK — MINIMAL EXPRESSION & EXACT TEMPLATE POSE]:`,
                 `- Expression: Calm, cool, neutral minimalist fashion-editorial expression looking steadily into the camera lens with relaxed closed lips (STRICTLY ZERO open-tooth smile, ZERO wide grin, ZERO wink, ZERO pout, ZERO closed eyes, ZERO bashful/surprised acting).`,
-                isPaperDollMatchCut
-                  ? isOutdoor
+                isPaperDollMatchCut && isEligibleLookbookIndoorFullBody
+                  ? `- Pose & Scale (Paper-Doll Match-Cut — Indoor): Xu's full head-to-shoe figure should occupy ~80% of the vertical 9:16 frame height (reference balance: ~81% subject, ~11% headroom, ~8% floor margin below uncropped shoes) with natural iPhone 18 Pro Max 1x waist/belly-height (~85–95cm) gentle ~2–3° upward perspective, standing front-facing centered on the vertical axis across all Looks with only subtle natural hand/weight micro-variation (no 180° turns, no stepping off-axis, no back-turned poses).`
+                  : isPaperDollMatchCut && isOutdoor && !isMediumUpper && !isCloseupOrNonFullBody
                     ? `- Pose & Scale (Paper-Doll Match-Cut ref-39@v1 — Outdoor / Custom BG): Xu's full head-to-shoe figure MUST occupy ~70% of the vertical 9:16 frame height (~22–23% breathable sky/scenery headroom above head, ~7–8% clean ground margin below uncropped shoes), standing strictly front-facing centered on the exact X=50% vertical axis with identical tripod distance and ground horizon across all Looks; only subtle natural hand/weight micro-variation (STRICTLY ZERO 180° turns, ZERO mid-step off-axis, ZERO back-turned over-the-shoulder poses, ZERO hands hidden behind back).`
-                    : `- Pose & Scale (Paper-Doll Match-Cut ref-39@v1 — Indoor): Xu's full head-to-shoe figure MUST occupy ~80–82% of the vertical 9:16 frame height (~10–12% clean headroom above head, ~7–8% floor margin below uncropped shoes), standing strictly front-facing centered on the exact X=50% vertical axis with identical closer tripod distance (~2.5-2.7m) and floor horizon across all Looks; only subtle natural hand/weight micro-variation (STRICTLY ZERO 180° turns, ZERO mid-step off-axis, ZERO back-turned over-the-shoulder poses, ZERO hands hidden behind back).`
-                  : `- Pose (${bp?.blueprintVersion || "Lookbook Template"}): Keep posture clean, grounded, and 100% faithful to the Template's framing and axis (ZERO exaggerated 180° spins, ZERO back-turned poses, ZERO theatrical gestures).`,
+                    : `- Pose (${bp?.blueprintVersion || "Lookbook Template"}): Keep posture clean, grounded, and 100% faithful to this scene's assigned framing (${sc.framingEnum || sc.shotType}) and axis (ZERO exaggerated 180° spins, ZERO back-turned poses, ZERO theatrical gestures).`,
               ].join("\n")
             : "";
           const photoModeDirective = isPhotoMode
@@ -537,6 +557,11 @@ export async function POST(
                 });
               })()
             : "";
+          const indoorFullBodyCameraNote =
+            isEligibleLookbookIndoorFullBody &&
+            !(enforceTemplateCloneLock && isPaperDollMatchCut)
+              ? `Indoor Full-Body Camera (this scene only): Candid vertical 9:16 iPhone 18 Pro Max 1x rear-camera aesthetic, waist/belly height (~85–95cm reference), gentle ~2–3° upward tilt, flexible natural distance, ~80% subject height (~81% person / ~11% headroom / ~8% floor margin below uncropped shoes) — avoid conflicting 50mm / 2.5–2.7m / 100–110cm optical specs.`
+              : "";
           return [
             `--- SCENE SC-0${sc.sceneNumber}: "${sc.title}" ---`,
             `Role: ${sc.sceneRole || sc.purpose || "scene"} | Shot: ${sc.shotType} | Camera: ${isPhotoMode ? "Static still editorial photo (NOT video start-frame)" : sc.cameraMovement}`,
@@ -553,9 +578,10 @@ export async function POST(
             `Hair: ${t.hairDirective}`,
             `Nails: ${t.nailDirective}`,
             t.isActiveDanceScene
-              ? `EFFECTIVE DANCE OUTFIT LOCK (PRESERVE GARMENTS, FOOTWEAR, JEWELRY & HAIR ACCESSORIES 100%; REMOVE ALL BAGS & HANDHELD PROPS EVEN IF SHOWN IN REFERENCE):\n${t.outfitLock}`
+              ? `EFFECTIVE DANCE OUTFIT LOCK (PRESERVE GARMENTS, FOOTWEAR, JEWELRY & HAIR ACCESSORIES 100%; OMIT BAGS, BAG STRAPS & HANDHELD PROPS EVEN IF SHOWN IN REFERENCE):\n${t.outfitLock}`
               : `EXACT OUTFIT / PRODUCT LOCK (COPY EVERY COLOR, PATTERN & ACCESSORY VERBATIM — ZERO DRIFT):\n${t.outfitLock}`,
             footwearFallback,
+            indoorFullBodyCameraNote,
             photoModeDirective,
             templateCloneLockDirective,
             trendDir,
@@ -582,7 +608,11 @@ Your ONLY job is to compile rich, photorealistic, motion-ready English \`imagePr
 ${bp ? `- Lookbook Blueprint: ${bp.blueprintVersion} (${bp.expectedFraming} · ${bp.expectedCameraAxis}).` : ""}
 
 === CRITICAL START-FRAME IMAGE RULES ===
-1. Every \`imagePrompt\` MUST produce a crisp, authentic vertical 9:16 iPhone/editorial fashion photo (realistic skin micro-texture, natural fabric folds, ZERO AI plastic glow, ZERO text/watermarks, ZERO extra unlisted props).
+1. ${
+        isLookbook
+          ? "Every `imagePrompt` MUST describe ONE single photorealistic vertical 9:16 fashion photograph at ONE single captured moment (one pose, one hand configuration, one expression, one gaze; specify supporting leg and left/right hand from Xu's perspective when known; realistic skin micro-texture, natural fabric folds, ZERO AI plastic glow, ZERO text/watermarks, ZERO collage or split frames, ZERO extra unlisted props). NEVER include BPM, timeline timestamps, routine names, multi-step sequential actions, camera movement over time, or ending states. Apply any per-scene `Indoor Full-Body Camera (this scene only)` note ONLY to that scene; never apply indoor full-body camera rules to outdoor, intro, close-up, lip-sync, or medium upper-body shots."
+          : "Every `imagePrompt` MUST produce a crisp, authentic vertical 9:16 iPhone/editorial fashion photo (realistic skin micro-texture, natural fabric folds, ZERO AI plastic glow, ZERO text/watermarks, ZERO extra unlisted props)."
+      }
 2. Pose & Start-Frame Physics: ${
         allTargetsAreActiveDance
           ? "STRICT TIKTOK DANCE START-FRAME MODE (Phase 2B.4) — Match each look's exact [PHASE 2B.4 POSE-CONDITIONED START FRAME] target static pose, body orientation, relative screen placement, and incoming motion energy. DO NOT force standing straight, DO NOT force arms relaxed at sides, DO NOT force X=50% centering when the dance shifts off-center, and ZERO fashion-catalog or contrapposto posing. Both hands must remain completely empty of bags/props while actively holding the required dance gesture."
@@ -592,7 +622,7 @@ ${bp ? `- Lookbook Blueprint: ${bp.blueprintVersion} (${bp.expectedFraming} · $
       }
 3. ${
         allTargetsAreActiveDance
-          ? "For every Dance scene, strictly follow its EFFECTIVE DANCE OUTFIT LOCK: preserve EVERY garment, shoe, jewelry piece, belt, headwear, scarf, and hair accessory verbatim with zero color/item drift, while REMOVING all handbags, shoulder/crossbody/tote bags, backpacks, straps, and handheld props (reconstructing any occluded garment fabric cleanly)."
+          ? "For every Dance scene, strictly follow its EFFECTIVE DANCE OUTFIT LOCK: preserve EVERY garment, shoe, jewelry piece, belt, headwear, scarf, and hair accessory verbatim with zero color/item drift, while REMOVING all handbags, shoulder/crossbody/tote bags, backpacks, bag straps, and handheld props (preserve garment straps and footwear straps visible in the outfit reference; reconstruct any occluded garment fabric cleanly)."
           : hasAnyActiveDance
             ? "For Fashion Showcase scenes, include EVERY garment, shoe, bag, and accessory from EXACT OUTFIT / PRODUCT LOCK verbatim; for Dance scenes carrying EFFECTIVE DANCE OUTFIT LOCK, preserve garments, footwear, jewelry & hair accessories 100% while REMOVING all bags and handheld props."
             : "Include EVERY garment, shoe, bag, and accessory from that scene's EXACT OUTFIT / PRODUCT LOCK verbatim with zero color or item drift (and zero bleed from other looks)."

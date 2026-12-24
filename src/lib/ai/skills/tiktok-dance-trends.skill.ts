@@ -234,7 +234,7 @@ export const TIKTOK_TREND_PRESETS: TikTokTrendPreset[] = [
     endingPose:
       "Centered upright medium upper-body stance with both hands releasing softly outward beside shoulders right after the two-index cheek touch, bright sweet smile.",
     imageStartFrameDirective:
-      "Medium upper-body vertical 9:16 framing (framed strictly from mid-thigh up to just above the head, matching an indoor TikTok tripod distance). Both hands completely empty and free (NO bags, straps, or handheld props), arms relaxed ready to dance.",
+      "Medium upper-body vertical 9:16 framing (framed strictly from mid-thigh up to just above the head, matching an indoor TikTok tripod distance). Both hands completely empty and free (NO bags, bag straps, or handheld props; preserve garment straps visible in the outfit reference), arms relaxed ready to dance.",
   },
 ];
 

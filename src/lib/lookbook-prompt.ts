@@ -1,20 +1,23 @@
 import {
   buildCameraFramingDirective,
-  buildKocBodyProportionLockDirective,
+  buildLookbookBodyLockDirective,
+  buildLookbookIndoorFullBodyCameraDirective,
+  buildLookbookIndoorFullBodyProportionsBlock,
   buildPhotoLookbookBodyLockDirective,
   buildPhotoLookbookCameraDirective,
   extractSingleMomentExpressionForStill,
   isCustomUploadedBackground,
 } from "@/lib/ai/body-proportion-lock";
-import { buildTrendImageFramingDirective } from "@/lib/ai/skills/tiktok-dance-trends.skill";
+import {
+  TIKTOK_TREND_PRESET_MAP,
+  buildEffectiveDanceOutfitLock,
+  isDeprecatedTrendPresetId,
+} from "@/lib/ai/skills/tiktok-dance-trends.skill";
 import {
   buildIntroBundlePromptDirective,
   isLookbookPhotoMode,
 } from "@/lib/lookbook-blueprints";
-import {
-  assignPhotoDirectionForLook,
-  buildPhotoLookbookPromptDirective,
-} from "@/lib/ai/skills/lookbook-photo-poses.skill";
+import { assignPhotoDirectionForLook } from "@/lib/ai/skills/lookbook-photo-poses.skill";
 import {
   DEFAULT_MAKEUP_PRESETS,
   KOC_HAIR_PRESETS,
@@ -126,10 +129,71 @@ export function softenGlassSkinDirective(directive?: string | null): string {
     );
 }
 
+const BENIGN_ACCEPTABLE_QA_RE =
+  /\b(within\s+acceptable|acceptable\s+(?:range|tolerance|variation)|natural\s+(?:fabric\s+)?(?:drape|curvature|folds?)|sọc\s+cong\s+nhẹ\s+tự\s+nhiên|trong\s+ngưỡng\s+chấp\s+nhận|không\s+cần\s+sửa|no\s+(?:fix|action|correction)\s+(?:needed|required))\b/i;
+
+const EXPLICIT_ACCEPTABLE_CONCLUSION_RE =
+  /(?:(?:nhưng|nhung)\s+)?(?:vẫn\s+)?trong\s+ngưỡng\s+chấp\s+nhận(?:\s+được)?|\b(?:still\s+)?within\s+acceptable\s+(?:range|limits?|tolerance)|\bacceptable\s+(?:range|tolerance|variation)\b|không\s+cần\s+sửa|\bno\s+(?:fix|action|correction)\s+(?:needed|required)\b/i;
+
+const HARD_MISSING_ITEM_DEFECT_RE =
+  /\b(missing|absent|omitted|wrong\s+color|extra\s+limb|extra\s+finger)\b|thiếu\s+\S+|sai\s+màu/i;
+
+const REAL_QA_DEFECT_RE =
+  /\b(missing|wrong|incorrect|mismatch|extra|blurred|distort\w*|deform\w*|crooked|asymmetr\w*|too\s+(?:big|small|large|long|short|wide|narrow|bright|dark|tight|loose)|off[- ]color|absent|lost|omit\w*|broken|duplicate|merged|fused|swap\w*|wrongly|misaligned|cut\s*off|cropped|thiếu|sai|lệch|méo|biến\s*dạng|mất|thừa|nhầm)\b/i;
+
+const BODY_PROPORTION_ISSUE_RE =
+  /\b(head[- ]to[- ]body|head[- ]to[- ]shoulder|head\s+(?:too\s+)?(?:large|big|small)|body\s+proportion\w*|torso\s+(?:too\s+)?(?:long|short|wide|compressed|enlarged)|leg\s+length|legs?\s+(?:too\s+)?(?:short|long|thick|compressed)|waist\s+(?:too\s+)?(?:wide|thick|narrow|pinched|boxy)|shoulder\s+width|tỷ\s*lệ\s*(?:cơ\s*thể|đầu|chân|thân))\b/i;
+
+function isPurelyAcceptableQaNote(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  if (
+    EXPLICIT_ACCEPTABLE_CONCLUSION_RE.test(trimmed) &&
+    !HARD_MISSING_ITEM_DEFECT_RE.test(trimmed)
+  ) {
+    return true;
+  }
+  if (REAL_QA_DEFECT_RE.test(trimmed)) return false;
+  return BENIGN_ACCEPTABLE_QA_RE.test(trimmed);
+}
+
+/**
+ * Keeps only actionable defect clauses when a QA issue mixes a real defect
+ * with a harmless observation (e.g. "Missing a button, natural fabric folds.").
+ */
+function extractActionableQaIssue(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed || isPurelyAcceptableQaNote(trimmed)) return "";
+  const clauses = trimmed
+    .split(/\s*[,;]\s+/)
+    .map((c) => c.replace(/\.+$/, "").trim())
+    .filter(Boolean);
+  if (clauses.length <= 1) return trimmed;
+  const actionable = clauses.filter((c) => !isPurelyAcceptableQaNote(c));
+  if (actionable.length === 0) return "";
+  if (actionable.length === clauses.length) return trimmed;
+  return `${actionable.join(", ")}.`;
+}
+
+/**
+ * Single-pass replacement of QA-internal Image 2/3/4 labels to unnumbered role labels.
+ * Safe for both ChatGPT Lookbook prompts and shared API image generators with different ref orders.
+ */
+function sanitizeQaImageRefLabels(text: string, isIntro = false): string {
+  if (isIntro) return text;
+  return text.replace(/\bImage\s*([234])\b/gi, (_, num: string) => {
+    if (num === "2") return "KOC Face Lock Reference";
+    if (num === "3") return "Outfit Reference";
+    return "KOC Full-Body Reference";
+  });
+}
+
 export function buildConciseQaFixDirectives(
-  qaReport?: TryOnQaReport | null
+  qaReport?: TryOnQaReport | null,
+  options?: { isIntro?: boolean }
 ): string[] {
   if (!qaReport) return [];
+  const isIntro = Boolean(options?.isIntro);
   const lines: string[] = [];
   const details = qaReport.criteriaDetails;
   if (details) {
@@ -144,35 +208,123 @@ export function buildConciseQaFixDirectives(
     ];
     for (const [label, item] of entries) {
       if (!item || item.score >= 95) continue;
-      const rawDirective = item.fixPrompt?.trim() || item.reason?.trim();
+      const fix = item.fixPrompt?.trim();
+      const reason = item.reason?.trim();
+      if (!fix && reason && isPurelyAcceptableQaNote(reason)) continue;
+      const rawDirective = fix || reason;
       if (!rawDirective) continue;
-      // Sanitize any accidental QA-internal "Image 1/2/3" references to index-neutral role labels
-      const cleaned = rawDirective
-        .replace(/\bImage\s*2\b/gi, "KOC Face Lock Reference")
-        .replace(/\bImage\s*3\b/gi, "Original Outfit Reference")
-        .replace(/\bImage\s*4\b/gi, "KOC Full-Body Reference");
-      lines.push(`- [${label} · ${item.score}%] ${cleaned}`);
+      lines.push(
+        `- [${label} · ${item.score}%] ${sanitizeQaImageRefLabels(rawDirective, isIntro)}`
+      );
     }
   }
   const bodyQa = qaReport.bodyProportionQa;
-  // Strictly > 95% threshold: score <= 95 triggers body proportion repair
+  const handledBodyIssues = new Set(
+    (bodyQa?.issues ?? []).map((s) => s.trim().toLowerCase()).filter(Boolean)
+  );
+  // Strictly > 95% threshold: score <= 95 triggers body proportion repair; 96+ does not.
   if (bodyQa && bodyQa.score <= 95) {
-    const bodyFix =
+    const rawBodyFix =
       bodyQa.fixPrompt?.trim() ||
-      bodyQa.issues.join("; ").trim() ||
-      "Restore Xu's exact 1m67/48kg head-to-body, shoulder, waist, torso, and leg proportions from KOC Full-Body Reference.";
-    lines.push(
-      `- [Body Proportions · ${bodyQa.score}% (target >95%)] ${bodyFix
-        .replace(/\bImage\s*4\b/gi, "KOC Full-Body Reference")
-        .replace(/\bImage\s*2\b/gi, "KOC Face Lock Reference")}`
-    );
+      bodyQa.issues
+        .filter((iss) => iss.trim() && !isPurelyAcceptableQaNote(iss))
+        .join("; ")
+        .trim();
+    const finalBodyFix = rawBodyFix
+      ? sanitizeQaImageRefLabels(rawBodyFix, isIntro)
+      : "Restore Xu's natural head-to-body, shoulder, waist, torso, and leg proportions from KOC Full-Body Reference.";
+    lines.push(`- [Body Proportions · ${bodyQa.score}%] ${finalBodyFix}`);
   }
-  if (lines.length === 0 && qaReport.issues?.length) {
+  // Fallback for reports lacking structured criteriaDetails (even if bodyProportionQa exists).
+  // Never duplicates handled body issues and never bypasses a passing bodyProportionQa (> 95).
+  if (!details && qaReport.issues?.length) {
     for (const iss of qaReport.issues) {
-      if (iss.trim()) lines.push(`- Fix defect: ${iss.trim()}`);
+      const trimmed = iss.trim();
+      if (!trimmed) continue;
+      if (handledBodyIssues.has(trimmed.toLowerCase())) continue;
+      if (bodyQa && bodyQa.score > 95 && BODY_PROPORTION_ISSUE_RE.test(trimmed)) {
+        continue;
+      }
+      const actionable = extractActionableQaIssue(trimmed);
+      if (!actionable) continue;
+      lines.push(`- ${sanitizeQaImageRefLabels(actionable, isIntro)}`);
     }
   }
   return lines;
+}
+
+const HAS_EXPRESSION_OR_GAZE_RE =
+  /\b(smile|smiling|smirk(?:ing)?|grin(?:ning)?|frown(?:ing)?|pout(?:ing)?|wink(?:ing)?|gaze|gazing|glanc(?:e|es|ing)|look(?:s|ing)?\s+(?:at|into|toward|away|to\s+(?:her|the)|left|right|down|up|straight)|eye\s+contact|eyes?\s+(?:closed|shut|open|soft|bright|lively|looking|gazing|focused)|both\s+eyes|expression|lips?|mouth|chin\s+tilted|head\s+tilted|serene|cheerful|neutral\s+face|cool\s+(?:face|expression)|calm\s+(?:face|expression)|staring)\b/i;
+
+const HAS_MULTI_ACTION_SEQUENCE_RE =
+  /\b(?:then|followed\s+by|after\s+that|switches?\s+to|transitions?\s+(?:in)?to|moves?\s+into|before\s+(?:shifting|turning|snapping))\b|\b\d+(?:\.\d+)?\s*[-–]\s*\d+(?:\.\d+)?s\b|\b\d+(?:\.\d+)?\s*BPM\b|(?:(?:\b(?:point(?:s|ing)?|v[- ]?sign|peace\s+sign|hair\s+sweep|sweeping\s+hair|brush(?:es|ing)?\s+(?:her\s+)?hair|hair\s+tuck|cheek\s+tap|heart\s+gesture|waving|flashing\s+a?\s*v)\b|chỉ\s+tay|giơ\s*v|vuốt\s+tóc)[\s\S]{0,60}){2,}/i;
+
+const NEGATED_BAG_PHRASE_RE =
+  /\b(?:no|without|zero|omit(?:s|ted|ting)?|free\s+of|empty\s+of)\s+(?:any\s+|all\s+)?(?:(?:black|white|brown|beige|leather|quilted|structured)\s+)*(?:handbags?|shoulder\s*bags?|crossbody\s*bags?|tote\s*bags?|purses?|backpacks?|bags?|bag\s*straps?|handheld\s*props?|props?)\b|\b(?:handbags?|shoulder\s*bags?|crossbody\s*bags?|tote\s*bags?|purses?|backpacks?|bags?|bag\s*straps?)\s+(?:removed|omitted|stripped)\b/gi;
+
+const POSITIVE_BAG_HOLDING_RE =
+  /\b(?:grip(?:s|ping)?|grab(?:s|bing)?|hold(?:s|ing)?|carry(?:ing)?|carries|clutch(?:es|ing)?|cradl(?:es?|ing)|rest(?:s|ing)?\s+(?:lightly\s+)?on|touch(?:es|ing)?|adjust(?:s|ing)?|tuck(?:s|ed|ing)?)\b[^.,;]{0,40}\b(?:handbag|shoulder\s*bag|crossbody\s*bag|tote\s*bag|purse|backpack|bag\s*strap|leather\s*bag|bag)\b|\b(?:handbag|shoulder\s*bag|crossbody\s*bag|tote\s*bag|purse|backpack|bag\s*strap|leather\s*bag)\b|giữ\s+quai\s+túi|cầm\s+túi/i;
+
+function hasBagHoldingActionInPose(text: string): boolean {
+  const withoutNegations = text.replace(NEGATED_BAG_PHRASE_RE, " ");
+  return POSITIVE_BAG_HOLDING_RE.test(withoutNegations);
+}
+
+const NON_PANT_DENIM_RE =
+  /\b(?:jean|denim)\s+(?:jacket|coat|vest|shirt|top|blouse|skirt|dress|bag|hat|cap)\b|áo\s*(?:khoác\s*)?(?:jean|denim|bò)|chân\s*váy\s*(?:jean|denim|bò)/gi;
+
+const SHORT_OR_CROPPED_PANT_RE =
+  /\b(?:skorts?|shorts)\b|\b(?:cropped|capri|ankle[- ]length|above[- ]ankle|midi)\s+(?:(?:wide[- ]leg|straight[- ]leg|denim|blue|black|white)\s+)*(?:jeans?|pants?|trousers?|denim)\b|\b(?:jeans?|pants?|trousers?)\s+(?:cropped|above\s+ankle)\b|quần\s*(?:(?:jean|bò|vải|kaki|âu|tây|ống\s*rộng)\s+)*(?:short(?!\s*[-–]\s*sleeve|\s+sleeve|\s+hair|\s+jacket)\b|lửng|cộc|ngố|trên\s*mắt\s*cá)(?:\s*(?:jean|bò|ống\s*rộng))?/i;
+
+const LONG_PANT_NOUN_RE =
+  /\b(?:floor[- ]length|full[- ]length|extra[- ]long|long)\s+(?:(?:wide[- ]leg|straight[- ]leg|baggy|flare|medium[- ]blue|light[- ]blue|dark[- ]blue|classic|relaxed|blue|black|denim)\s+)*(?:jeans?|pants?|trousers?|slacks)\b|\b(?:draping|falling)\s+(?:softly\s+)?over\s+(?:part\s+of\s+)?(?:the\s+)?shoes?\b|\btouching\s+(?:the\s+)?(?:floor|shoes?)\b|quần\s*(?:(?:jean|bò|âu|tây|cargo|suông|ống\s*rộng)\s+)*dài\b|\bjean\s*dài\b|chạm\s*(?:sàn|giày)|phủ\s*giày/i;
+
+const HAS_PANT_NOUN_RE =
+  /\b(?:jeans?|pants?|trousers?|slacks|palazzo|culottes?)\b|quần\b/i;
+
+function hasLongPantsForHemRule(outfitText: string): boolean {
+  // Specific short/cropped bottom length overrides generic set-name tokens ("quần jean", "quần ống rộng").
+  if (SHORT_OR_CROPPED_PANT_RE.test(outfitText)) return false;
+  const cleaned = outfitText.replace(NON_PANT_DENIM_RE, " ");
+  // Length/drape phrases like "touching the floor" or "draping over the shoes" only trigger the pant-hem rule when pants are actually present.
+  if (!HAS_PANT_NOUN_RE.test(cleaned)) return false;
+  return LONG_PANT_NOUN_RE.test(cleaned);
+}
+
+/**
+ * Extracts ONLY the initial static state (t=0) from a DanceSegment field for still-image fallback,
+ * discarding subsequent motion ("then ...", "followed by ...", "-> ...") and all timestamps/empty parens.
+ */
+function extractInitialDanceStateForStill(raw?: string | null): string {
+  const trimmed = (raw || "").trim();
+  if (!trimmed || /^(?:out_of_frame|none|n\/a)$/i.test(trimmed)) return "";
+  const initialClause = trimmed.split(
+    /\s*(?:,?\s*\bthen\b|\bfollowed\s+by\b|\btransitioning\s+(?:in)?to\b|\bshifting\s+(?:in)?to\b|\bmoving\s+(?:in)?to\b|->|→)/i
+  )[0];
+  return initialClause
+    .replace(/\(\s*\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?s\s*\)/gi, "")
+    .replace(/\b\d+(?:\.\d+)?\s*[-–]\s*\d+(?:\.\d+)?s\b:?\s*/gi, "")
+    .replace(/\b\d+(?:\.\d+)?s\b/gi, "")
+    .replace(/\b\d+(?:\.\d+)?\s*BPM\b/gi, "")
+    .replace(/\(\s*\)/g, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/[,;:\-–—\s.]+$/g, "")
+    .trim();
+}
+
+/**
+ * Strips video-only metadata (BPM, timeline timestamps, routine tags, technical IDs)
+ * from a single-moment still image description without truncating legitimate pose text.
+ */
+function sanitizeStillPoseDirective(text?: string | null): string {
+  const cleaned = (text || "").trim();
+  if (!cleaned) return "";
+  return cleaned
+    .replace(/\[(?:TREND DANCE|PHASE 2B\.4|TEMPLATE CLONE|FOOTWEAR FALLBACK)[^\]]*\]/gi, "")
+    .replace(/\b\d+(?:\.\d+)?\s*[-–]\s*\d+(?:\.\d+)?s\b:?\s*/gi, "")
+    .replace(/\b\d+(?:\.\d+)?\s*BPM\b/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 }
 
 export function findAssignedWardrobeItemForScene(
@@ -305,31 +457,104 @@ export function buildLookbookFlowImagePrompt(
     makeupPreset: makeupMeta,
   });
 
-  const refChecklist = isIntro
+  const isActiveDance = Boolean(
+    !isIntro &&
+      !isPhotoMode &&
+      scene.trendPresetId &&
+      !isDeprecatedTrendPresetId(scene.trendPresetId)
+  );
+  const useRoomAnchor = Boolean(!isLook1 && roomAnchorUrl);
+  // BUG 07: Never fall back to scene.imagePrompt for outfit description or outfit inference.
+  const strippedVisualLock = stripWardrobePositionTag(
+    assignedItem?.englishVisualLock
+  );
+  const cleanVisualLock = strippedVisualLock
+    ? isActiveDance
+      ? buildEffectiveDanceOutfitLock(strippedVisualLock)
+      : strippedVisualLock
+    : assignedItem?.name?.trim()
+      ? `Outfit set "${assignedItem.name.trim()}" — follow the exact garments and details visible in image 4.`
+      : `Follow the exact outfit and details visible in image 4.`;
+  const compiledImagePromptDir = stripWardrobePositionTag(scene.imagePrompt);
+  const hasCompiledImagePrompt = compiledImagePromptDir.length >= 30;
+  const isUserEditedPrompt =
+    scene.promptSource === "user_edited" && compiledImagePromptDir.length > 0;
+  const presetFraming = scene.trendPresetId
+    ? TIKTOK_TREND_PRESET_MAP[scene.trendPresetId]?.framing
+    : undefined;
+  const isMediumUpperBody =
+    !isIntro &&
+    (scene.framingEnum === "medium_upper_body" ||
+      presetFraming === "medium_upper_body" ||
+      (!scene.framingEnum &&
+        !presetFraming &&
+        /medium\s+upper|mid[- ]?thigh|nửa\s*người|từ\s*đùi/i.test(
+          scene.shotType || ""
+        )));
+  const isCloseupDetail =
+    !isIntro &&
+    (scene.framingEnum === "closeup_detail" ||
+      scene.speakingMode === "veo_lip_sync" ||
+      (!scene.framingEnum &&
+        /close[- ]?up|cận\s*(?:cảnh|chi\s*tiết|mặt)/i.test(
+          scene.shotType || ""
+        )));
+  const isNonFullBodyFraming = isMediumUpperBody || isCloseupDetail;
+  const outfitContextText = [
+    assignedItem?.name?.trim() || "",
+    strippedVisualLock
+      ? isActiveDance
+        ? buildEffectiveDanceOutfitLock(strippedVisualLock)
+        : strippedVisualLock
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" | ");
+  const footwearFallbackLine = resolveSmartFootwearFallbackDirective({
+    outfitText: outfitContextText,
+    isOutdoorCustom,
+    isMediumUpperBody: isNonFullBodyFraming,
+    isIntro,
+  });
+  const qaFixLines = buildConciseQaFixDirectives(qaReport, { isIntro });
+
+  const image3RoleLine = isIntro
+    ? roomAnchorUrl
+      ? isOutdoorCustom
+        ? `3. Use image 3 for the outdoor/custom setting ("${resolvedBg}"), ground surface, natural ambient daylight, and camera perspective.`
+        : `3. Use image 3 for the room ("${resolvedBg}"), natural daylight, dark walnut floor, and camera perspective.`
+      : isOutdoorCustom
+        ? `3. Use image 3 for the outdoor/custom setting ("${resolvedBg}"), natural ambient daylight, and camera perspective.`
+        : `3. Use image 3 for the room ("${resolvedBg}"), architecture, natural daylight, and camera perspective.`
+    : useRoomAnchor
+      ? isDynamicOutdoorAngle
+        ? `3. Keep the same outdoor location ("${resolvedBg}"), sky palette, and natural ambient daylight from image 3 while shifting the camera angle naturally by 15–25° for this shot. Ignore any previous clothing, hair, pose, or expression in image 3.`
+        : isMediumUpperBody
+          ? `3. Match the ${isOutdoorCustom ? "location, ambient daylight" : "room, daylight"}, and camera perspective in image 3. If ${resolvedName} appears there in a comparable medium upper-body shot, also match her apparent scale and head-to-shoulder balance in the frame; if image 3 is an empty ${isOutdoorCustom ? "scene" : "room"}, inherit only the environment, daylight, and perspective. Ignore her previous clothing, hair, pose, and expression.`
+          : `3. Match the ${isOutdoorCustom ? "location, ground surface, ambient daylight" : "room, daylight"}, and camera perspective in image 3. If ${resolvedName} appears there in a comparable full-body shot, also match her apparent scale relative to ${isOutdoorCustom ? "the surroundings" : "doors and furniture"}, head-to-body balance in the frame, standing depth, and ${isOutdoorCustom ? "ground" : "floor"} contact where compatible with this look's pose${isActiveDance ? " (without forcing identical joint positions, foot placement, or strict center when the opening dance stance differs)" : ""}. If image 3 is an empty ${isOutdoorCustom ? "scene" : "room"}, inherit only the environment, daylight, and perspective. Ignore her previous clothing, hair, pose, and expression.`
+      : isOutdoorCustom
+        ? `3. Use image 3 for the original outdoor/custom setting ("${resolvedBg}"), ground surface, natural ambient daylight, and camera perspective.`
+        : `3. Use image 3 for the original room ("${resolvedBg}"), architecture, natural daylight, and camera perspective.`;
+
+  const image4RoleLine = isActiveDance
+    ? `4. Use image 4 only for this look's garments, footwear, jewelry, and wearable accessories. Omit bags, bag straps and handheld props even if visible in image 4, reconstructing occluded fabric cleanly so both hands stay empty for dancing. Preserve garment straps and footwear straps visible in image 4. Ignore the reference model's face, hair, skin tone, physique, and pose, and do not carry over any outfit from image 3 or earlier looks.`
+    : `4. Use image 4 only for this look's garments and the accessories visible in image 4. Ignore the reference model's face, hair, skin tone, physique, and pose, and do not carry over any outfit from image 3 or earlier looks.`;
+
+  const openingLines = isIntro
     ? [
-        `1. KOC Face Lock photo (${resolvedName} front portrait — LOCKS 100% FACIAL IDENTITY${faceRef.isMakeupRef ? ` & "${faceRef.label}" makeup tone` : ""})`,
-        `2. KOC Full-Body photo (${heightCm}cm / ${weightKg}kg — LOCKS 100% BODY PROPORTIONS: head-to-body, shoulders, waist, hip, torso, arms, legs & joint positions)`,
-        roomAnchorUrl
-          ? isOutdoorCustom
-            ? `3. Look 1 Scene Anchor photo (LOCKS outdoor/custom environment, ground surface, natural ambient lighting & camera axis)`
-            : `3. Look 1 Room Anchor photo (LOCKS room lighting, walls, walnut floor & camera axis)`
-          : isOutdoorCustom
-            ? `3. Outdoor / Custom Background photo ("${resolvedBg}" — LOCKS environment & ambient daylight)`
-            : `3. Fixed Room Background photo ("${resolvedBg}" — LOCKS room architecture & daylight)`,
+        `Create one photorealistic vertical 9:16 fashion photograph of ${resolvedName} for an outfit-haul intro scene. Use only the three images attached to this message, in the order listed below. Show one person in a single scene, with no text, watermarks, collage, or alternate views.`,
+        ``,
+        `1. Use image 1 for ${resolvedName}'s facial identity${faceRef.isMakeupRef ? ` and the "${faceRef.label}" makeup look described below` : " and apply the selected makeup described below"}.`,
+        `2. Use image 2 for her natural build and body proportions (${heightCm}cm, ${weightKg}kg).`,
+        image3RoleLine,
       ]
     : [
-        `1. KOC Face Lock photo (${resolvedName} front portrait — LOCKS 100% FACIAL IDENTITY${faceRef.isMakeupRef ? ` & "${faceRef.label}" makeup tone` : ""})`,
-        `2. KOC Full-Body photo (${heightCm}cm / ${weightKg}kg — LOCKS 100% BODY PROPORTIONS: head-to-body, head-to-shoulder, waist, hip, torso, arms, thighs, calves & elbow/wrist/knee/ankle alignment)`,
-        !isLook1 && roomAnchorUrl
-          ? isDynamicOutdoorAngle
-            ? `3. Look 1 Scene Anchor photo (LOCKS SAME outdoor location, sky color, scenery & ambient daylight — shift camera angle/perspective naturally by 15–25° for "${scene.shotType}")`
-            : isOutdoorCustom
-              ? `3. Look 1 Scene Anchor photo (LOCKS outdoor/custom environment, ground line & ambient daylight)`
-              : `3. Look 1 Room Anchor photo (LOCKS room architecture, floor line & daylight)`
-          : isOutdoorCustom
-            ? `3. Outdoor / Custom Background photo ("${resolvedBg}" — LOCKS environment & ambient daylight)`
-            : `3. Fixed Room Background photo ("${resolvedBg}" — LOCKS room architecture & daylight)`,
-        `4. Approved cropped outfit photo for ONLY this Look ("${assignedItem?.name || scene.title}" — LOCKS ONLY garments, footwear, bags & accessories; discard any model face/body)`,
+        `Create one photorealistic vertical 9:16 fashion photograph of ${resolvedName} wearing the outfit in image 4. Use only the four images attached to this message, in the order listed below. Show one person in a single scene, with no text, watermarks, collage, split frames, or alternate views.`,
+        ``,
+        `1. Use image 1 for ${resolvedName}'s facial identity${faceRef.isMakeupRef ? ` and the "${faceRef.label}" makeup look described below` : " and apply the selected makeup described below"}.`,
+        `2. Use image 2 for her natural build and body proportions (${heightCm}cm, ${weightKg}kg).`,
+        image3RoleLine,
+        image4RoleLine,
       ];
 
   const introBlock = isIntro
@@ -343,25 +568,69 @@ export function buildLookbookFlowImagePrompt(
       })
     : null;
 
-  const cleanVisualLock =
-    stripWardrobePositionTag(assignedItem?.englishVisualLock) ||
-    stripWardrobePositionTag(scene.imagePrompt);
-  const compiledImagePromptDir = stripWardrobePositionTag(scene.imagePrompt);
-  const hasCompiledImagePrompt = compiledImagePromptDir.length >= 30;
-  const isMediumUpperBody =
-    !isIntro &&
-    (scene.framingEnum === "medium_upper_body" ||
-      scene.trendPresetId === "closeup_hand_heart_dance");
-  const footwearFallbackLine = resolveSmartFootwearFallbackDirective({
-    outfitText: `${assignedItem?.name || ""} ${cleanVisualLock}`,
-    isOutdoorCustom,
-    isMediumUpperBody,
-    isIntro,
-  });
-  const qaFixLines = buildConciseQaFixDirectives(qaReport);
+  const identityAndPresetsBlock = [
+    `IDENTITY, SKIN, MAKEUP, HAIR & NAILS:`,
+    `- Face & Skin: Keep ${resolvedName}'s facial identity from image 1 (natural almond eyes, eyelid fold, nose bridge, lip fullness, soft natural jawline — no doll/Douyin eyes or artificial V-line) with authentic fair-rosy Vietnamese skin tone, subtle fine pores, and natural ${isOutdoorCustom ? "outdoor" : "indoor"} daylight shading across face, neck, arms, hands, and legs (no beauty smoothing or porcelain whitewash).`,
+    characterDna
+      ? `- Character DNA (structure/proportions only; selected makeup and hairstyle below override any bare-face or default hair wording in DNA): ${characterDna}`
+      : null,
+    `- Makeup (${makeupMeta?.name}${faceRef.isMakeupRef ? ", matching image 1" : ""}): ${softenGlassSkinDirective(makeupMeta?.englishDirective)}`,
+    `- Hairstyle (${hairMeta?.name}): ${hairMeta?.englishDirective}`,
+    `- Nails: ${nailDirective}`,
+  ]
+    .filter((l) => l !== null)
+    .join("\n");
 
-  // Isolated clean ~320-400 word Prompt Compiler for TikTok Photo Carousel Lookbook ONLY.
-  // Leaves Video Lookbook (outputMode !== "photo_carousel") 100% bit-for-bit untouched below.
+  const useIndoorFullBodyCOrCPlus =
+    !isIntro && !isOutdoorCustom && !isNonFullBodyFraming;
+  const bodyBlock = [
+    `BODY PROPORTIONS:`,
+    useIndoorFullBodyCOrCPlus
+      ? buildLookbookIndoorFullBodyProportionsBlock({
+          kocName: resolvedName,
+          heightCm,
+          weightKg,
+          outfitText: outfitContextText,
+        })
+      : isPhotoMode && !isIntro
+        ? buildPhotoLookbookBodyLockDirective({
+            heightCm,
+            weightKg,
+            outfitText: outfitContextText,
+          })
+        : `- ${buildLookbookBodyLockDirective({
+            heightCm,
+            weightKg,
+            outfitText: outfitContextText,
+            isMediumUpperBody,
+          })}`,
+  ].join("\n");
+
+  const hasLongPants = hasLongPantsForHemRule(outfitContextText);
+  const outfitBlock = isIntro
+    ? `INTRO SCENE DIRECTION:\n${introBlock}`
+    : [
+        `OUTFIT & ACCESSORIES (IMAGE 4 ONLY):`,
+        `- ${cleanVisualLock}`,
+        isActiveDance
+          ? `- Match only the garments, footwear, jewelry, and wearable accessories visible in image 4 (neckline, sleeves/straps, layering, fit, fabric, color, pattern, hem length). Omit bags, bag straps and handheld props. Preserve garment straps and footwear straps visible in image 4.`
+          : `- Match only the garments, footwear, and accessories visible in image 4 (neckline, sleeves/straps, layering, fit, fabric, color, pattern, hem length). Do not invent trims or props not shown in image 4.`,
+        !isNonFullBodyFraming
+          ? hasLongPants
+            ? `- Feet & hem: Keep both feet and shoe soles inside the frame with ${isOutdoorCustom ? "ground" : "floor"} margin below; let the long pant hem drape naturally over part of the shoes without shortening the pants.`
+            : `- Feet framing: Keep both feet and shoe soles cleanly inside the frame with ${isOutdoorCustom ? "ground" : "floor"} margin below.`
+          : null,
+        footwearFallbackLine ? `- ${footwearFallbackLine}` : null,
+      ]
+        .filter((l) => l !== null)
+        .join("\n");
+
+  const qaBlock =
+    qaFixLines.length > 0
+      ? `PRIORITY QA CORRECTIONS (APPLY FROM THE 4 ATTACHED IMAGES):\n${qaFixLines.join("\n")}`
+      : null;
+
+  // Isolated Still-Photo Lookbook branch (TikTok Photo Carousel)
   if (isPhotoMode && !isIntro) {
     const lookScenes = scenes.filter((s) => s.sceneRole !== "intro_bundle");
     const lookIdx = Math.max(
@@ -375,62 +644,36 @@ export function buildLookbookFlowImagePrompt(
       const itemAt = scAt
         ? findAssignedWardrobeItemForScene(scAt, scenes, stylingItems).item
         : assignedItem;
-      const lockAt =
-        stripWardrobePositionTag(itemAt?.englishVisualLock) ||
-        stripWardrobePositionTag(scAt?.imagePrompt) ||
-        cleanVisualLock;
+      // BUG 07: Never pull scene.imagePrompt into outfit inference for photo pose selection
+      const lockAt = stripWardrobePositionTag(itemAt?.englishVisualLock);
       assigned = assignPhotoDirectionForLook({
         lookIndex: i,
-        outfitText: `${itemAt?.name || scAt?.title || ""} ${lockAt}`,
+        outfitText: `${itemAt?.name || scAt?.title || ""} ${lockAt}`.trim(),
         vibe: photoVibe,
         isOutdoor: isOutdoorCustom,
         usedPoseIds,
       });
     }
-    const useRoomAnchor = Boolean(!isLook1 && roomAnchorUrl);
-    const photoRefOwnership = [
-      `- Reference 1 (KOC Face Lock — ${resolvedName}): Primary authority for facial identity${faceRef.isMakeupRef ? ` and "${faceRef.label}" makeup` : ""}.`,
-      `- Reference 2 (KOC Full-Body Lock — ${heightCm}cm / ${weightKg}kg): Primary authority for underlying body geometry and proportions.`,
-      useRoomAnchor
-        ? `- Reference 3 (Look 1 ${isOutdoorCustom ? "Scene" : "Room"} Anchor — "${resolvedBg}"): Primary authority for environment, perspective, and lighting ONLY (ignore the person/outfit in Reference 3).`
-        : `- Reference 3 (${isOutdoorCustom ? "Outdoor / Custom Background" : "Fixed Room Background"} — "${resolvedBg}"): Primary authority for environment, perspective, and lighting.`,
-      `- Reference 4 (Cropped Outfit Photo — "${assignedItem?.name || scene.title}"): Primary authority for garments, footwear, bags, hair accessories, and jewelry ONLY (discard any model face, hair, skin tone, pose, and body from Reference 4).`,
-    ];
 
-    const makeupHairHeading = faceRef.isMakeupRef
-      ? `Makeup (${makeupMeta?.name}, matching Reference 1)`
-      : `Makeup (${makeupMeta?.name}, applied over Reference 1)`;
+    const poseSection = [
+      `SINGLE-MOMENT POSE & EXPRESSION:`,
+      isUserEditedPrompt
+        ? `- Custom Direction: ${compiledImagePromptDir}`
+        : assigned
+          ? `- Pose: ${assigned.pose.poseEn}`
+          : `- Pose: ${sanitizeStillPoseDirective(scene.actingPlan?.startFrameState) || "Natural relaxed standing pose with weight shifted gently onto one leg."}`,
+      isUserEditedPrompt
+        ? null
+        : assigned
+          ? `- Expression & Gaze: ${assigned.expression.expressionEn}`
+          : `- Expression & Gaze: ${extractSingleMomentExpressionForStill(scene.actingPlan?.initialExpression || scene.expressionAndGaze)}`,
+      `- Capture one single candid still moment (never copy a stiff catalog stance from image 4).`,
+    ]
+      .filter((l) => l !== null)
+      .join("\n");
 
-    return [
-      `REFERENCE OWNERSHIP (SC-0${scene.sceneNumber} · ${scene.title} — 4 ATTACHED IMAGES):`,
-      ...photoRefOwnership,
-      ``,
-      `FACE, SKIN, HAIR, MAKEUP & NAILS:`,
-      `- Preserve Xu's exact facial identity from Reference 1: natural almond eyes, eyelid fold, eyebrows, nose bridge, lip shape, and natural jawline (never doll-like or beauty-filtered).`,
-      `- Skin: authentic fair-rosy Vietnamese skin tone matched uniformly across face, neck, arms, hands, and legs with subtle natural pores and realistic ${isOutdoorCustom ? "outdoor" : "indoor"} daylight shading (raw candid iPhone look, no porcelain whitewash or plastic smoothing).`,
-      `- ${makeupHairHeading}: ${softenGlassSkinDirective(makeupMeta?.englishDirective)}`,
-      `- Hair (${hairMeta?.name}): ${hairMeta?.englishDirective}`,
-      `- Nails: ${nailDirective}`,
-      ``,
-      `BODY PROPORTIONS (PRIMARY AUTHORITY: REFERENCE 2):`,
-      buildPhotoLookbookBodyLockDirective({ heightCm, weightKg }),
-      ``,
-      `OUTFIT & ACCESSORIES (ONLY REFERENCE 4 — ZERO BLEED FROM OTHER LOOKS):`,
-      `- ${cleanVisualLock}`,
-      `- Reproduce every exact garment cut, fabric texture, color, footwear, bag, hair accessory, and jewelry detail shown in Reference 4.${footwearFallbackLine ? `\n- ${footwearFallbackLine}` : ""}`,
-      qaFixLines.length > 0
-        ? `\nPRIORITY QA CORRECTIONS (FIX FROM ORIGINAL 4 REFS):\n${qaFixLines.join("\n")}`
-        : null,
-      ``,
-      `POSE & EXPRESSION (STILL PHOTO LOOKBOOK — DO NOT COPY STIFF MODEL STANCE FROM REFERENCE 4):`,
-      assigned
-        ? `- Pose (${assigned.pose.labelVi}): ${assigned.pose.poseEn}`
-        : `- Pose: ${scene.actionDescription}`,
-      assigned
-        ? `- Expression (${assigned.expression.labelVi}): ${assigned.expression.expressionEn}`
-        : `- Expression: ${extractSingleMomentExpressionForStill(scene.expressionAndGaze)}`,
-      ``,
-      `CAMERA, FRAMING & ENVIRONMENT (PRIMARY AUTHORITY: REFERENCE 3):`,
+    const cameraSection = [
+      `CAMERA, FRAMING & ENVIRONMENT:`,
       buildPhotoLookbookCameraDirective({
         isOutdoorCustom,
         isDynamicOutdoorAngle,
@@ -439,120 +682,229 @@ export function buildLookbookFlowImagePrompt(
         resolvedBg,
         useRoomAnchor,
       }),
-      `- Realistic fabric creases, natural daylight, zero text or watermarks.`,
+    ].join("\n");
+
+    return [
+      ...openingLines,
+      ``,
+      identityAndPresetsBlock,
+      ``,
+      bodyBlock,
+      ``,
+      outfitBlock,
+      qaBlock ? `\n${qaBlock}` : null,
+      ``,
+      poseSection,
+      ``,
+      cameraSection,
     ]
       .filter((l) => l !== null)
       .join("\n");
   }
 
+  // Video Lookbook (Fashion Showcase, Template Clone, Active Dance, or Intro)
+  const cameraSection = (() => {
+    const isIntroCloseup = isIntro && scene.framingEnum === "medium_closeup_intro";
+    if (isCloseupDetail) {
+      return [
+        `CAMERA, FRAMING & ENVIRONMENT:`,
+        `- Candid vertical 9:16 close-up detail shot in "${resolvedBg}" (${isOutdoorCustom ? "natural outdoor ambient daylight" : "natural room daylight, interior lamps OFF"}), focused cleanly on the requested detail area without forcing full-body framing or showing feet.`,
+      ].join("\n");
+    }
+    if (isIntroCloseup || isMediumUpperBody || isOutdoorCustom) {
+      return [
+        `CAMERA, FRAMING & ENVIRONMENT:`,
+        `- ${buildCameraFramingDirective({
+          isOutdoorCustom,
+          isDynamicOutdoorAngle,
+          isIntroCloseup,
+          isMediumUpperBody,
+          shotType: scene.shotType,
+          cameraMovement: scene.cameraMovement,
+          resolvedBg,
+          heightCm,
+          weightKg,
+        })}`,
+        `- Natural candid 9:16 photograph in authentic daylight, realistic fabric creases, no text or watermarks.`,
+      ].join("\n");
+    }
+
+    return [
+      `CAMERA, FRAMING & ENVIRONMENT:`,
+      buildLookbookIndoorFullBodyCameraDirective({
+        resolvedBg,
+        useRoomAnchor,
+        isPaperDollAxis: isPaperDollTemplateClone,
+        isActiveDance,
+      }),
+    ].join("\n");
+  })();
+
+  const poseAndExpressionSection = (() => {
+    if (isIntro) {
+      if (isUserEditedPrompt) {
+        return [
+          `SINGLE-MOMENT POSE & EXPRESSION:`,
+          `- Custom Direction: ${compiledImagePromptDir}`,
+        ].join("\n");
+      }
+      const introPoseLine =
+        hasCompiledImagePrompt &&
+        !HAS_MULTI_ACTION_SEQUENCE_RE.test(compiledImagePromptDir)
+          ? sanitizeStillPoseDirective(compiledImagePromptDir)
+          : `Relaxed candid standing stance holding the folded outfit bundle naturally.`;
+      const introPoseHasExpr = HAS_EXPRESSION_OR_GAZE_RE.test(introPoseLine);
+      return [
+        `SINGLE-MOMENT POSE & EXPRESSION:`,
+        `- Pose: ${introPoseLine}`,
+        introPoseHasExpr
+          ? null
+          : `- Expression & Gaze: ${extractSingleMomentExpressionForStill(scene.actingPlan?.initialExpression || scene.expressionAndGaze)}`,
+      ]
+        .filter((l) => l !== null)
+        .join("\n");
+    }
+
+    if (isActiveDance && scene.trendPresetId) {
+      if (isUserEditedPrompt) {
+        return [
+          `SINGLE-MOMENT OPENING DANCE POSE & EXPRESSION:`,
+          `- Custom Direction: ${compiledImagePromptDir}`,
+          `- Keep both hands empty while holding this opening dance pose (do not force arms down, a fashion pose, or strict center if the dance stance shifts).`,
+        ].join("\n");
+      }
+      const preset = TIKTOK_TREND_PRESET_MAP[scene.trendPresetId];
+      // BUG 02: Reject legacy/corrupted AI dance prompts with positive bag-holding or multi-action sequences,
+      // while preserving valid poses that mention negated bag phrases like "no shoulder bag".
+      const compiledDanceUsable =
+        hasCompiledImagePrompt &&
+        !hasBagHoldingActionInPose(compiledImagePromptDir) &&
+        !HAS_MULTI_ACTION_SEQUENCE_RE.test(compiledImagePromptDir);
+      const firstSeg = preset?.sourceData?.choreographyTimeline?.[0];
+      const structuredOpeningFallback = firstSeg
+        ? (() => {
+            const torsoInit = extractInitialDanceStateForStill(firstSeg.torso);
+            const shouldersInit = extractInitialDanceStateForStill(firstSeg.shoulders);
+            const rightHandInit = extractInitialDanceStateForStill(firstSeg.rightHand);
+            const leftHandInit = extractInitialDanceStateForStill(firstSeg.leftHand);
+            const footworkInit = !isMediumUpperBody
+              ? extractInitialDanceStateForStill(firstSeg.footwork)
+              : "";
+            return [
+              torsoInit ? `Torso: ${torsoInit}` : "",
+              shouldersInit ? `Shoulders: ${shouldersInit}` : "",
+              rightHandInit ? `Right hand: ${rightHandInit}` : "",
+              leftHandInit ? `Left hand: ${leftHandInit}` : "",
+              footworkInit ? `Footwork: ${footworkInit}` : "",
+            ]
+              .filter(Boolean)
+              .join(" | ");
+          })()
+        : "";
+      const dancePoseLine = compiledDanceUsable
+        ? sanitizeStillPoseDirective(compiledImagePromptDir)
+        : sanitizeStillPoseDirective(
+            structuredOpeningFallback || preset?.imageStartFrameDirective
+          ) ||
+          "Upright front-facing opening dance stance with soft knees and both hands empty and ready for choreography.";
+      const dancePoseHasExpr = HAS_EXPRESSION_OR_GAZE_RE.test(dancePoseLine);
+      const danceExprLine = extractSingleMomentExpressionForStill(
+        firstSeg?.facialExpression ||
+          scene.actingPlan?.initialExpression ||
+          scene.expressionAndGaze
+      );
+      return [
+        `SINGLE-MOMENT OPENING DANCE POSE & EXPRESSION:`,
+        `- Opening Pose: ${dancePoseLine}`,
+        `- Keep both hands empty while holding this opening dance pose (do not force arms down, a fashion pose, or strict center if the dance stance shifts).`,
+        dancePoseHasExpr ? null : `- Expression & Gaze: ${danceExprLine}`,
+      ]
+        .filter((l) => l !== null)
+        .join("\n");
+    }
+
+    if (isTemplateCloneLook) {
+      if (isUserEditedPrompt) {
+        return [
+          `SINGLE-MOMENT POSE & EXPRESSION:`,
+          `- Custom Direction: ${compiledImagePromptDir}`,
+        ].join("\n");
+      }
+      const templatePoseLine = isPaperDollTemplateClone
+        ? `Stand front-facing centered on the vertical axis with natural grounded poise and subtle garment/bag hand placement only (no 180° turn, no stepping off-axis, no back-turned pose).`
+        : hasCompiledImagePrompt &&
+            !HAS_MULTI_ACTION_SEQUENCE_RE.test(compiledImagePromptDir)
+          ? sanitizeStillPoseDirective(compiledImagePromptDir)
+          : `Clean grounded front-facing stance aligned with the template axis (no exaggerated turns or theatrical gestures).`;
+      const templatePoseHasExpr = HAS_EXPRESSION_OR_GAZE_RE.test(templatePoseLine);
+      return [
+        `SINGLE-MOMENT POSE & EXPRESSION:`,
+        `- Pose: ${templatePoseLine}`,
+        templatePoseHasExpr
+          ? null
+          : `- Expression & Gaze: Calm, neutral minimalist editorial expression looking steadily into the lens with relaxed closed lips (no open-tooth smile, wink, pout, or closed eyes).`,
+      ]
+        .filter((l) => l !== null)
+        .join("\n");
+    }
+
+    // Standard Video Fashion Showcase — ONE opening pose, ONE hand configuration, ONE initial expression
+    if (isUserEditedPrompt) {
+      return [
+        `SINGLE-MOMENT POSE & EXPRESSION:`,
+        `- Custom Direction: ${compiledImagePromptDir}`,
+      ].join("\n");
+    }
+
+    const startState = (scene.actingPlan?.startFrameState || "").trim();
+    const weightNote = (scene.actingPlan?.bodyWeightShift || "").trim();
+    const handNote = (scene.actingPlan?.handOccupancy || "").trim();
+    const compiledFashionUsable =
+      hasCompiledImagePrompt &&
+      !HAS_MULTI_ACTION_SEQUENCE_RE.test(compiledImagePromptDir);
+
+    const openingPose = startState
+      ? [
+          startState,
+          weightNote && !/\bweight\b/i.test(startState) ? weightNote : "",
+          handNote && !/\bhand\b/i.test(startState) ? `Hands: ${handNote}` : "",
+        ]
+          .filter(Boolean)
+          .join(". ")
+      : scene.motionPlan?.startingPose
+        ? `${scene.motionPlan.startingPose}${scene.motionPlan.gazeTarget ? `. Gaze: ${scene.motionPlan.gazeTarget}` : ""}`
+        : compiledFashionUsable
+          ? sanitizeStillPoseDirective(compiledImagePromptDir)
+          : `Relaxed natural standing pose with gentle weight shift onto one leg and unforced asymmetric hand placement touching only real visible garments or accessories.`;
+
+    const cleanedOpeningPose = sanitizeStillPoseDirective(openingPose);
+    const openingPoseHasExpr = HAS_EXPRESSION_OR_GAZE_RE.test(cleanedOpeningPose);
+    const singleExpr = extractSingleMomentExpressionForStill(
+      scene.actingPlan?.initialExpression || scene.expressionAndGaze
+    );
+
+    return [
+      `SINGLE-MOMENT POSE & EXPRESSION:`,
+      `- Opening Pose: ${cleanedOpeningPose}`,
+      openingPoseHasExpr ? null : `- Expression & Gaze: ${singleExpr}`,
+    ]
+      .filter((l) => l !== null)
+      .join("\n");
+  })();
+
   return [
-    `=== GOOGLE FLOW 4-IMAGE REFERENCE CHECKLIST (SC-0${scene.sceneNumber} · ${scene.title}) ===`,
-    ...refChecklist,
+    ...openingLines,
     ``,
-    `=== NON-NEGOTIABLE 100% EXACT KOC FACE IDENTITY, PROPORTIONS, SKIN, HAIR, MAKEUP & NAILS LOCK (HIGHEST PRIORITY) ===`,
-    `- EXACT FACE LOCK (ZERO DRIFT — ANTI-DOUYIN / ANTI-DOLL FACE): The woman in the output MUST be a 100% IDENTICAL, unmistakable match to Reference 1 (KOC Face Lock) and Reference 2 (${heightCm}cm / ${weightKg}kg). Preserve verbatim her EXACT natural almond eye shape (do NOT enlarge into round doll/anime/Douyin eyes), eyelid fold, eyebrow arch, natural nose bridge & soft tip, lip shape & fullness, softer natural jawline & chin (do NOT sharpen into an artificial pointy V-line chin), and hairline. Even when wearing a hat or standing at a full-body outdoor distance, keep her face 100% faithful to Reference 1 (never let hat brim shadows or Reference 4's model face alter her features).`,
-    `- ${buildKocBodyProportionLockDirective({ heightCm, weightKg, context: "image" })}`,
-    `- NATURAL REALISTIC SKIN TONE & UNRETOUCHED LIMB TEXTURE LOCK (RAW IPHONE LOOK): Preserve 100% of Xu's authentic natural fair-rosy Vietnamese skin tone from Reference 1 & Reference 2 UNIFORMLY matched across face, neck, collarbones, arms, hands, knees, and legs. Render unretouched real-human skin with visible fine pores, subtle natural skin grain, authentic wrist/knuckle/kneecap/ankle contours, and true ${isOutdoorCustom ? "natural outdoor ambient" : "room"} shading on thighs and arms (looks like a raw candid iPhone camera photo with zero beauty app). STRICTLY FORBIDDEN: bleached/overexposed pale whitewash, waxy/porcelain/plastic/airbrushed doll skin, smooth featureless legs or arms, added freckles/blemishes, Douyin whitening/smoothing filter, or copying the overly whitened skin tone of any model in Reference 4 (Outfit photo).`,
-    `- STRICTLY FORBIDDEN (ZERO FACE-BLENDING OR ANCHOR FACE COPY): Do NOT generate a generic AI Vietnamese/Douyin face, do NOT alter or beauty-filter her facial bone structure, and STRICTLY IGNORE & DISCARD the head, face, identity, hairstyle, skin tone, and body of any model shown in Reference 4 (Outfit photo)${!isLook1 && roomAnchorUrl ? " AND strictly IGNORE the small full-body face in Reference 3 (Look 1 Anchor) — Reference 3 locks ONLY the environment & lighting; ALWAYS draw 100% of Xu's facial features directly from Reference 1 (close-up Face Lock) to prevent multi-generation face drift" : " or Reference 3 (Background Anchor)"}. Transfer ONLY the garments, footwear, bags, hats, AND every visible hair accessory (hair clips, bows, floral pins, headbands) & jewelry (rings, necklaces, earrings, bracelets) from Reference 4 onto Xu's exact face, hairstyle & tall slender body from Reference 1 & 2.`,
-    characterDna
-      ? `- Character DNA (facial bone structure & body proportions ONLY): ${characterDna}`
-      : null,
-    faceRef.isMakeupRef
-      ? `- MAKEUP & HAIR LOCK (MATCH REFERENCE 1 MAKEUP + APPLY REQUIRED HAIRSTYLE):`
-      : `- REQUIRED MAKEUP & HAIR OVERRIDE (SUPERSEDES ANY BARE-FACE / NO-MAKEUP LOOK IN REFERENCE 1 OR CHARACTER DNA):`,
-    `  * Makeup (${makeupMeta?.name}): ${softenGlassSkinDirective(makeupMeta?.englishDirective)}`,
-    `  * Hairstyle (${hairMeta?.name}): ${hairMeta?.englishDirective}`,
-    `  * Nails: ${nailDirective}`,
+    identityAndPresetsBlock,
     ``,
-    isIntro
-      ? `=== INTRO SCENE DIRECTION (ZERO FLOATING HANGERS) ===\n${introBlock}`
-      : `=== SINGLE-LOOK OUTFIT & ACCESSORIES LOCK (100% ISOLATED — ZERO BLEED FROM OTHER LOOKS) ===\n- Dress KOC Xu ONLY in Reference 4 ("${assignedItem?.name || scene.title}"):\n- Visual Lock: ${cleanVisualLock}\n- STRICT DETAIL PRESERVATION: Reproduce EVERY exact dress/garment structure (neckline, straps/sleeves, bodice/corset/3D floral appliqués, ruffle tier count, lace texture, hemline length), exact sock ruffles/bows, exact shoe silhouette/hardware, bag, AND all visible hair accessories (clips/bows/floral pins/headbands) and jewelry (rings/necklaces/earrings/bracelets) shown in Reference 4.${footwearFallbackLine ? `\n- ${footwearFallbackLine}` : ""}`,
-    qaFixLines.length > 0
-      ? `\n=== PRIORITY QA CORRECTIONS (MUST FIX EVERY ITEM BELOW FROM ORIGINAL 4 REFS) ===\n${qaFixLines.join("\n")}`
-      : null,
+    bodyBlock,
     ``,
-    `=== FRAMING, CAMERA DISTANCE, POSE & ${isOutdoorCustom ? "SCENE ANCHOR" : "ROOM ANCHOR"} LOCK ===`,
-    `- Shot / Framing: ${scene.shotType} (${scene.framingEnum || "full_body_centered"})${isDynamicOutdoorAngle && scene.cameraMovement ? ` · Camera Move Intent: ${scene.cameraMovement}` : ""}`,
-    `- ${buildCameraFramingDirective({
-      isOutdoorCustom,
-      isDynamicOutdoorAngle,
-      isIntroCloseup: isIntro && scene.framingEnum === "medium_closeup_intro",
-      isMediumUpperBody,
-      targetBodyHeightPercent:
-        isPaperDollTemplateClone && !isOutdoorCustom ? 82 : undefined,
-      shotType: scene.shotType,
-      cameraMovement: scene.cameraMovement,
-      resolvedBg,
-      heightCm,
-      weightKg,
-    })}`,
-    scene.trendPresetId
-      ? `- ${buildTrendImageFramingDirective(scene.trendPresetId)}`
-      : null,
-    hasCompiledImagePrompt
-      ? `- ${isPhotoMode ? "Compiled Editorial Photo Direction (Agent 03b)" : "Compiled Keyframe Start-Frame Direction (Agent 03b)"}: ${compiledImagePromptDir}`
-      : null,
-    isPhotoMode && !isIntro
-      ? (() => {
-          const lookScenes = scenes.filter((s) => s.sceneRole !== "intro_bundle");
-          const lookIdx = Math.max(
-            0,
-            lookScenes.findIndex((s) => s.sceneNumber === scene.sceneNumber)
-          );
-          const usedPoseIds = new Set<string>();
-          let assigned = null as ReturnType<
-            typeof assignPhotoDirectionForLook
-          > | null;
-          for (let i = 0; i <= lookIdx; i++) {
-            const scAt = lookScenes[i];
-            const itemAt = scAt
-              ? findAssignedWardrobeItemForScene(scAt, scenes, stylingItems).item
-              : assignedItem;
-            const lockAt =
-              stripWardrobePositionTag(itemAt?.englishVisualLock) ||
-              stripWardrobePositionTag(scAt?.imagePrompt) ||
-              cleanVisualLock;
-            assigned = assignPhotoDirectionForLook({
-              lookIndex: i,
-              outfitText: `${itemAt?.name || scAt?.title || ""} ${lockAt}`,
-              vibe: photoVibe,
-              isOutdoor: isOutdoorCustom,
-              usedPoseIds,
-            });
-          }
-          if (!assigned) return null;
-          return buildPhotoLookbookPromptDirective({
-            vibe: photoVibe,
-            poseEn: assigned.pose.poseEn,
-            expressionEn: assigned.expression.expressionEn,
-          });
-        })()
-      : null,
-    isTemplateCloneLook
-      ? `- Action & Pose (Template Clone 1:1): ${isPaperDollTemplateClone ? `Stand front-facing centered on the exact X=50% vertical axis (${isOutdoorCustom ? "~70%" : "~80–82%"} frame height) with natural grounded poise and subtle garment/bag hand placement ONLY (ZERO 180° turns, ZERO stepping off-axis, ZERO back-turned poses).` : scene.actionDescription}`
-      : `- Action & Pose: ${scene.actionDescription}`,
-    !isPhotoMode && !isTemplateCloneLook && scene.actingPlan?.startFrameState
-      ? `- Start-Frame Resumable Moment: ${scene.actingPlan.startFrameState}${scene.actingPlan.handOccupancy ? ` | Hands: ${scene.actingPlan.handOccupancy}` : ""} (grounded contact shadows, natural framing space for opening motion, hands holding only visible props).`
-      : !isPhotoMode && !isTemplateCloneLook && scene.motionPlan?.startingPose
-        ? `- Start-Frame Motion Readiness: ${scene.motionPlan.startingPose}${scene.motionPlan.gazeTarget ? `; gaze: ${scene.motionPlan.gazeTarget}` : ""} (clear weight-bearing foot with grounded contact shadows, natural framing space for opening motion, hands holding only visible props).`
-        : null,
-    isTemplateCloneLook
-      ? `- Expression & Eye Gaze (Template Clone 1:1 Lock): Calm, cool, neutral minimalist editorial expression looking steadily into the lens with relaxed closed lips (STRICTLY ZERO open-tooth smile, ZERO wide grin, ZERO wink, ZERO pout, ZERO closed eyes, ZERO bashful/surprised acting).`
-      : `- Expression & Eye Gaze (Single Capture Moment): ${extractSingleMomentExpressionForStill(scene.actingPlan?.initialExpression || scene.expressionAndGaze)}`,
-    !isIntro && !isTemplateCloneLook
-      ? `- ANTI-STIFFNESS & NATURAL CANDID POSE (CRITICAL — DO NOT CLONE PASSPORT/MANNEQUIN STANCE): Keep Xu's exact facial identity and centered ${isOutdoorCustom ? "standing spot" : "floor spot"}, but DO NOT copy a stiff straight-on standing pose or identical completed smile. Pose her NATURALLY at a resumable candid moment: ${scene.actingPlan?.bodyWeightShift || "relaxed contrapposto weight shift (one foot slightly forward, soft shoulder line)"}, natural asymmetric hand placement (${scene.actingPlan?.handOccupancy || "hands relaxed and asymmetric, touching only real visible garments/accessories"}), ${scene.actingPlan?.initialExpression || scene.expressionAndGaze?.trim() ? "expressing THIS scene's exact initial Expression & Eye Gaze above (never forcing a generic identical smile or camera stare)" : "calm lively eyes and unforced natural poise"}.${isLook1 ? ` Look 1 ${isOutdoorCustom ? "Scene Anchor locks ONLY the outdoor/custom environment" : "Room Anchor locks ONLY the room architecture"}, camera tripod distance & lighting — NEVER a stiff frozen body.` : ""}`
-      : null,
-    !isLook1 && roomAnchorUrl
-      ? isDynamicOutdoorAngle
-        ? `- TRAVEL VLOG SCENE CONTINUITY LOCK (SAME LOCATION, FRESH CAMERA ANGLE): Keep the SAME outdoor location ("${resolvedBg}"), identical sky color, foliage/mountain/street scenery palette, and natural ambient daylight from Reference 3 (Look 1 Scene Anchor), while naturally shifting the camera angle & framing by 15–25° to match THIS Look's assigned shot ("${scene.shotType}") — like filming multiple natural angles on the same trip. Do NOT change weather, time of day, or replace with an indoor room.`
-        : isOutdoorCustom
-          ? `- SCENE ANCHOR LOCK (CRITICAL): Preserve 100% IDENTICAL outdoor/custom location, ground surface, background scenery, camera distance, and natural ambient daylight from Reference 3 (Look 1 Scene Anchor) so outfit match-cuts seamlessly. Do NOT replace with an indoor room or walnut floor.`
-          : `- ROOM ANCHOR LOCK (CRITICAL): Preserve 100% IDENTICAL walls, dark walnut floor, door/furniture, camera distance, and directional daylight from Reference 3 (Look 1 Room Anchor) so outfit match-cuts seamlessly.`
-      : isOutdoorCustom
-        ? `- OUTDOOR / CUSTOM BACKGROUND LOCK (CRITICAL): Place KOC naturally inside the EXACT environment from Reference 3 ("${resolvedBg}"), preserving identical scenery, ground surface, depth of field, and natural ambient daylight with grounded contact shadows. Do NOT generate indoor apartment walls or dark walnut wood flooring.`
-        : `- ROOM BACKGROUND LOCK (CRITICAL): Place KOC inside the EXACT room from Reference 3 ("${resolvedBg}"), identical walls, walnut flooring, and natural daylight.`,
+    outfitBlock,
+    qaBlock ? `\n${qaBlock}` : null,
     ``,
-    `Raw unretouched candid 9:16 vertical iPhone 16 Pro photograph shot by a friend in natural daylight, authentic skin pores and realistic arm/hand/knee/leg contours (zero beauty-filter retouching, zero glossy magazine airbrushing), realistic fabric creases, grounded ${isOutdoorCustom ? "ground" : "floor"} contact shadows, ZERO text or watermarks.`,
+    poseAndExpressionSection,
+    ``,
+    cameraSection,
   ]
     .filter((l) => l !== null)
     .join("\n");

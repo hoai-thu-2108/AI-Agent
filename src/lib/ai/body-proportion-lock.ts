@@ -137,27 +137,382 @@ export function buildCameraFramingDirective(params: {
 }
 
 /**
+ * Outfit-aware visible-body guidance for Lookbook ChatGPT image prompts.
+ * Uses only existing outfit name + englishVisualLock without inventing hidden anatomy.
+ */
+export function buildOutfitAwareBodyVisibilityNote(
+  outfitText?: string | null,
+  options?: { isMediumUpperBody?: boolean }
+): string {
+  const text = (outfitText || "").trim();
+  const isMediumUpperBody = Boolean(options?.isMediumUpperBody);
+  if (!text) {
+    return isMediumUpperBody
+      ? "Let the upper garments drape naturally as outer layers over Xu's true slender frame from image 2."
+      : "Let the garments drape naturally as outer layers over Xu's true slender frame from image 2.";
+  }
+
+  const notes: string[] = [];
+
+  if (!isMediumUpperBody) {
+    const isShortOrMiniBottom =
+      /\b(mini\s*(?:skirt|dress)|short\s+(?:skirt|dress)|pleated\s+mini|skorts?|shorts)\b|váy\s*ngắn|chân\s*váy\s*ngắn|quần\s*(?:(?:jean|bò|ống\s*rộng|vải|kaki)\s+)*short(?!\s*[-–]\s*sleeve|\s+sleeve|\s+hair|\s+jacket)\b(?:\s*(?:jean|bò|ống\s*rộng))?/i.test(
+        text
+      );
+    const isCroppedPantBottom =
+      /\b(?:cropped|capri|ankle[- ]length|above[- ]ankle)\s+(?:(?:wide[- ]leg|straight[- ]leg|denim|blue|black|white)\s+)*(?:jeans?|pants?|trousers?|denim)\b|\b(?:jeans?|pants?|trousers?)\s+(?:cropped|above\s+ankle)\b|quần\s*(?:(?:jean|bò|vải|kaki|âu|tây|ống\s*rộng)\s+)*(?:lửng|cộc|ngố|trên\s*mắt\s*cá)(?:\s*(?:jean|bò|ống\s*rộng))?/i.test(
+        text
+      );
+    const isLongPantOrLongSkirt =
+      /\b((?:floor[- ]length|full[- ]length)\s+(?:wide[- ]leg\s+|straight[- ]leg\s+)?(?:jeans?|trousers?|pants?)|wide[- ]leg\s+(?:jeans?|trousers?|pants?)|palazzo|culottes?|baggy\s+(?:jeans?|trousers?|pants?)|flare\s+(?:jeans?|trousers?|pants?)|maxi\s+(?:skirt|dress)|long\s+(?:skirt|dress))\b|quần\s*(?:dài|jean\s*dài|bò\s*dài|ống\s*rộng|suông\s*dài)|váy\s*dài|đầm\s*dài/i.test(
+        text
+      );
+
+    if (isShortOrMiniBottom) {
+      notes.push(
+        "keep natural slender thigh, kneecap, and calf contours with realistic skin texture"
+      );
+    } else if (!isCroppedPantBottom && isLongPantOrLongSkirt) {
+      notes.push(
+        "preserve the natural drape and full volume of wide-leg pants or long skirts without forcing exposed knees or calves"
+      );
+    }
+  }
+
+  if (
+    /\b(off[- ]?shoulder|strapless|halter|boat[- ]?neck|square[- ]?neck|camisole|spaghetti\s+strap)\b|trễ\s*vai|cúp\s*ngực|hai\s*dây/i.test(
+      text
+    )
+  ) {
+    notes.push(
+      "keep her delicate shoulders, slender neck, and natural collarbone line clean and proportional"
+    );
+  }
+
+  if (
+    /\b(oversized|boxy|chunky\s+knit|draped\s+(?:over\s+the\s+)?shoulders?|trench|coat|puffer|blazer|hoodie|loose[- ]fit)\b|form\s*rộng|choàng\s*vai|áo\s*khoác/i.test(
+      text
+    )
+  ) {
+    notes.push(
+      "let looser or layered pieces add natural outer fabric volume only without thickening her underlying frame"
+    );
+  }
+
+  if (notes.length === 0) {
+    return isMediumUpperBody
+      ? "Let the upper garments drape naturally as outer layers over Xu's true slender frame from image 2."
+      : "Let the garments drape naturally as outer layers over Xu's true slender frame from image 2.";
+  }
+
+  const joined = notes.join("; ");
+  return `${joined.charAt(0).toUpperCase()}${joined.slice(1)}.`;
+}
+
+/**
+ * Unified Lookbook Body Lock (isolated for ChatGPT Lookbook image prompts — Photo & Video).
+ * Anchors strictly to image 2 without hardcoded 7.5–7.8 head-count or >52% leg-ratio overrides.
+ */
+export function buildLookbookBodyLockDirective(params: {
+  heightCm?: number | null;
+  weightKg?: number | null;
+  outfitText?: string | null;
+  isMediumUpperBody?: boolean;
+}): string {
+  const heightCm = params.heightCm || 167;
+  const weightKg = params.weightKg || 48;
+  const visibilityNote = buildOutfitAwareBodyVisibilityNote(params.outfitText, {
+    isMediumUpperBody: params.isMediumUpperBody,
+  });
+
+  if (params.isMediumUpperBody) {
+    return (
+      `Match image 2 (${heightCm}cm, ${weightKg}kg) for Xu's slender upper-body proportions (head-to-shoulder ratio, neck, collarbone, torso, waist, and arms) ` +
+      `using natural perspective and posture without artificially shrinking her head or altering her frame. ${visibilityNote}`
+    );
+  }
+
+  return (
+    `Match image 2 (${heightCm}cm, ${weightKg}kg) for Xu's natural proportions (head-to-shoulder and head-to-body ratio, upper torso, slim waist, hips, arms, and leg length). ` +
+    `Use natural framing, gentle perspective, and posture to avoid an oversized head, enlarged upper body, or compressed legs — without artificially shrinking her head, stretching her legs, or pinching her waist. ${visibilityNote}`
+  );
+}
+
+const NEGATED_BODY_OUTFIT_EN_RE =
+  /\b(?:no|without|zero|not\s+wearing|omit(?:s|ted|ting)?)\s+(?:any\s+|all\s+)?(?:(?:knitted|knit|wool|faux[- ]fur|black|white|long|short|full[- ]length|floor[- ]length|cropped|high[- ]waisted|wide[- ]leg|straight[- ]leg|pleated|flared|denim|leather|chunky|oversized|fitted|maxi|midi)\s+){0,4}(?:shorts|skorts?|mini[- ]?skirts?|mini[- ]?dress(?:es)?|short\s+skirts?|short\s+dress(?:es)?|skirts?|dress(?:es)?|scarves|scarf|leg\s+warmers?|sweaters?|cardigans?|coats?|jackets?|jeans?|pants?|trousers?|slacks|bags?|handbags?)\b/gi;
+
+const NEGATED_BODY_OUTFIT_VI_RE =
+  /(?:^|[\s,;|.(])(?:không(?:\s+(?:mặc|đội|mang|đeo|dùng|có|kèm))?|bỏ|loại\s+bỏ)\s+(?:(?:chiếc|cái|bộ)\s+)?(?:quần\s*(?:(?:jean|bò|vải|kaki|ống\s*rộng)\s+)*(?:short|ngắn|dài|lửng|jean|bò)|chân\s*váy(?:\s+(?:xếp\s*ly|ren|xòe|ôm))*\s*(?:ngắn|dài|midi|maxi)|váy(?:\s+(?:liền|xếp\s*ly|ren|xòe|ôm))*\s*(?:ngắn|dài|midi|maxi)|đầm\s*(?:ngắn|dài|midi|maxi)|khăn(?:\s*(?:len|quàng))?|tất\s*ống|áo\s*(?:len|khoác|cardigan))/gi;
+
+const C_PLUS_SHORT_BOTTOM_RE =
+  /\b(?:mini[- ]?skirts?|mini[- ]?dress(?:es)?|short\s+(?:skirt|dress)|pleated\s+mini(?:\s*skirt)?|skorts?|shorts)\b|chân\s*váy(?:\s+(?:xếp\s*ly|ren|jean|bò|chữ\s*a|kaki|dạ|xòe|ôm))*\s+ngắn|váy(?:\s+(?:liền|xếp\s*ly|ren|xòe|ôm|chữ\s*a))*\s+ngắn|đầm(?:\s+(?:xếp\s*ly|ren|xòe|ôm|chữ\s*a))*\s+ngắn|quần\s*(?:(?:jean|bò|vải|kaki|ống\s*rộng|giả\s*váy)\s+)*(?:short(?!\s*[-–]\s*sleeve|\s+sleeve|\s+hair|\s+jacket)\b|ngắn)(?:\s*(?:jean|bò|ống\s*rộng))?|quần\s*giả\s*váy(?:\s*(?:ngắn|dạng\s*short))?/i;
+
+const EXPLICIT_NON_C_PLUS_BOTTOM_RE =
+  /\b(?:maxi\s+(?:skirt|dress)|midi\s+(?:skirt|dress)|long\s+(?:skirt|dress|pants?|trousers?|jeans?|slacks)|culottes?|palazzo|(?:floor[- ]length|full[- ]length)\s+(?:(?:wide[- ]leg|straight[- ]leg|baggy|flare|denim|blue|black)\s+)*(?:jeans?|pants?|trousers?|slacks|silhouette|hemline)|(?:cropped|capri|ankle[- ]length)\s+(?:(?:wide[- ]leg|straight[- ]leg|denim|blue|black)\s+)*(?:jeans?|pants?|trousers?))\b|váy\s*(?:dài|midi|maxi)|đầm\s*(?:dài|midi|maxi)|quần\s*(?:(?:jean|bò|vải|kaki|âu|tây|ống\s*rộng)\s+)*(?:dài|lửng|cộc|ngố)/i;
+
+const CROPPED_JEANS_RE =
+  /\b(?:cropped|capri|ankle[- ]length|above[- ]ankle)\s+(?:(?:wide[- ]leg|straight[- ]leg|denim|blue|black|white)\s+)*jeans?\b|\bjeans?\s+(?:cropped|above\s+ankle)\b|quần\s*(?:(?:jean|bò)\s+)*(?:lửng|cộc|ngố)/i;
+
+const NON_JEANS_FLOOR_LENGTH_RE =
+  /\b(?:floor[- ]length|full[- ]length)\s+(?:[\w-]+\s+){0,4}(?:coat|trench|cardigan|blazer|jacket|dress|skirt|vest|cape|gown|duster|kimono|robe)\b/gi;
+
+const OTHER_GARMENT_NOUN_RE =
+  /\b(?:coat|trench|cardigan|blazer|jacket|dress|skirt|vest|cape|gown|duster|kimono|robe|blouse|shirt|sweater|top|tee)\b/i;
+
+function stripNegatedBodyOutfitClauses(field: string): string {
+  return field
+    .replace(NEGATED_BODY_OUTFIT_EN_RE, " ")
+    .replace(NEGATED_BODY_OUTFIT_VI_RE, " ");
+}
+
+function fieldHasFloorLengthJeans(field: string): boolean {
+  if (CROPPED_JEANS_RE.test(field)) return false;
+  const cleaned = field.replace(NON_JEANS_FLOOR_LENGTH_RE, " ");
+  if (!/\bjeans?\b/i.test(cleaned)) return false;
+
+  // Split into garment sub-clauses so length belonging to a coat/dress/cardigan never bleeds onto jeans.
+  const subClauses = cleaned
+    .split(
+      /[.;]|\b(?:paired\s+with|layered\s+with|layered\s+over|worn\s+(?:with|over|under)|while)\b|\band\s+(?:a|an|the)\b/i
+    )
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  for (const clause of subClauses) {
+    if (!/\b(?:jeans?|denim)\b/i.test(clause)) continue;
+    // Pre-noun floor-length/full-length directly modifying jeans
+    if (
+      /\b(?:floor[- ]length|full[- ]length)\s+(?:(?:high[- ]waisted|wide[- ]leg|straight[- ]leg|relaxed|baggy|flare|light[- ]wash|light[- ]blue|blue|black|denim)\s+){0,4}jeans?\b/i.test(
+        clause
+      )
+    ) {
+      return true;
+    }
+    // Post-noun floor-length/full-length describing jeans/denim within the same clause without crossing another garment noun
+    const postMatch = clause.match(
+      /\b(?:jeans?|denim)\b([^.;]*?)\b(?:floor[- ]length|full[- ]length)\b/i
+    );
+    if (postMatch && !OTHER_GARMENT_NOUN_RE.test(postMatch[1])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function fieldHasFittedCardigan(field: string): boolean {
+  if (!/\bcardigan\b/i.test(field)) return false;
+  // Reject oversized/loose cardigan
+  if (
+    /\b(?:oversized|loose[- ]fit|boxy|chunky|slouchy)\s+(?:[\w-]+\s+){0,3}cardigan\b/i.test(
+      field
+    )
+  ) {
+    return false;
+  }
+  // Pre-noun fitted/slim-fit before cardigan without crossing another garment noun or preposition
+  const preMatch = field.match(
+    /\b(?:fitted|slim[- ]?fit)\b([^.;,]{0,45})\bcardigan\b/i
+  );
+  if (
+    preMatch &&
+    !/\b(?:blouse|top|tee|t-?shirt|shirt|sweater|vest|dress|skirt|jeans?|pants?|trousers?|coat|jacket|under|over|with|and)\b/i.test(
+      preMatch[1]
+    )
+  ) {
+    return true;
+  }
+  // Post-noun slim-fit/fitted directly modifying cardigan (handles both ", slim fit," and "with a slim fit")
+  const postMatch = field.match(
+    /\bcardigan\b([^.;]{0,45}?)\b(?:slim[- ]?fit|fitted)\b(?!\s+(?:[\w-]+\s+){0,3}(?:jeans?|pants?|trousers?|skirt|dress|coat|jacket|blouse|sweater))/i
+  );
+  if (
+    postMatch &&
+    !/\b(?:jeans?|pants?|trousers?|skirt|dress|coat|jacket|blouse|sweater|paired\s+with)\b/i.test(
+      postMatch[1]
+    )
+  ) {
+    return true;
+  }
+  // Explicit "The top features ... slim fit" sentence when cardigan is the top
+  const sentences = field.split(/[.;]|\bwhile\b/i);
+  for (const s of sentences) {
+    if (
+      /\bthe\s+top\s+features\b/i.test(s) &&
+      /\b(?:slim[- ]?fit|fitted)\b/i.test(s)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Approved Body Proportions C (default) and C+ (mini skirt, mini dress, shorts, skort)
+ * strictly for ChatGPT Lookbook indoor full-body photographs (Photo & Video, Look 1..N).
+ * Preserves field boundaries (" | ") between set name and visual lock.
+ */
+export function buildLookbookIndoorFullBodyProportionsBlock(params: {
+  kocName?: string | null;
+  heightCm?: number | null;
+  weightKg?: number | null;
+  outfitText?: string | null;
+}): string {
+  const name = (params.kocName || "Xu").trim() || "Xu";
+  const heightCm = params.heightCm || 167;
+  const weightKg = params.weightKg || 48;
+  const raw = (params.outfitText || "").trim();
+
+  // Preserve field boundary between set name and visual lock (joined by " | ")
+  // and strip negated item clauses before classification.
+  const fields = raw
+    .split(/\s*\|\s*/)
+    .map((f) => stripNegatedBodyOutfitClauses(f).trim())
+    .filter(Boolean);
+
+  const hasCPlusSignal = fields.some((f) => C_PLUS_SHORT_BOTTOM_RE.test(f));
+  const hasExplicitNonCPlusSignal = fields.some((f) =>
+    EXPLICIT_NON_C_PLUS_BOTTOM_RE.test(f)
+  );
+  const hasUnresolvedContradiction = hasCPlusSignal && hasExplicitNonCPlusSignal;
+  const useCPlus = hasCPlusSignal && !hasUnresolvedContradiction;
+
+  if (useCPlus) {
+    const hasOversizedKnittedSweater = fields.some((f) =>
+      /\boversized\s+(?:(?:cable[- ]knit|knitted|knit|chunky|wool|pullover)\s+){0,3}sweater\b|áo\s*len\s*(?:form\s*)?rộng/i.test(
+        f
+      )
+    );
+    const hasScarf = fields.some((f) =>
+      /\b(?:knitted\s+|knit\s+|wool\s+|cozy\s+)?scarf\b|khăn\s*(?:len|quàng)/i.test(f)
+    );
+    const hasNonFlaredMiniSkirt =
+      fields.some((f) =>
+        /\b(?:mini[- ]?skirt|short\s+skirt)\b|chân\s*váy(?:\s+(?:ren|jean|bò|dạ|ôm))*\s+ngắn/i.test(
+          f
+        )
+      ) &&
+      !fields.some((f) =>
+        /\bflared\s+(?:[\w-]+\s+){0,3}(?:mini[- ]?skirt|short\s+skirt)\b|váy\s*(?:[\wÀ-ỹ-]+\s+){0,3}xòe/i.test(
+          f
+        )
+      );
+    const hasLegWarmers = fields.some((f) =>
+      /\b(?:knitted\s+|knit\s+|chunky\s+)?leg\s+warmers?\b|tất\s*ống/i.test(f)
+    );
+    const isLook3SweaterScarfSkirtLegWarmers =
+      hasOversizedKnittedSweater &&
+      hasScarf &&
+      hasNonFlaredMiniSkirt &&
+      hasLegWarmers;
+
+    const middleLines = isLook3SweaterScarfSkirtLegWarmers
+      ? [
+          `- Let the oversized knitted sweater and scarf drape naturally over her slender frame according to their original fit. Keep the knitwear's volume confined to the fabric itself. Preserve her compact underlying torso, natural shoulder width and high hip position beneath the loose clothing. Maintain the original sweater length and relaxed silhouette without artificially tightening, cropping or tucking it.`,
+          `- Let the short skirt follow the natural contour of her hips and upper thighs, maintaining its original hem length. Preserve a graceful, uninterrupted visual leg line extending from her natural hip position through the thighs and knees to the ankles. Let the knitted leg warmers gather naturally around the lower calves without visually shortening or thickening the underlying legs.`,
+        ]
+      : [
+          `- Preserve the original fit, layering and fabric volume from image 4 while keeping her natural shoulder width and compact underlying torso.`,
+          `- Maintain the original hem length and silhouette from image 4. Preserve a graceful, uninterrupted visual leg line extending from her natural hip position through the thighs and knees to the ankles.`,
+        ];
+
+    return [
+      `- Use image 2 (${heightCm}cm, ${weightKg}kg) as the anatomical foundation for ${name}'s authentic physique, preserving her recognizable body shape, natural curves, delicate bone structure and slender feminine build. Present her with a naturally tall, graceful, long-legged fashion silhouette through flattering posture and photographic perspective.`,
+      `- Maintain a proportionally petite head relative to her full standing height, delicate relaxed shoulders, a slender neck and a visually compact upper torso. Preserve a naturally elevated waistline and high hip position, creating a harmonious upper-to-lower body balance with a visually longer lower body.`,
+      `- Give particular attention to the elegant visual length of her legs. Preserve a long, slender upper-thigh line from the hip joint to the knee, balanced with naturally elongated lower legs, softly defined knees and gently tapered calves. Her legs should appear graceful and naturally long while retaining healthy, realistic fullness around the hips and upper thighs.`,
+      `- Preserve the natural feminine transition from her defined waist into softly rounded hips and proportionate thighs. Maintain a slender, balanced silhouette with realistic muscle and soft-tissue contours. Keep her body visually light, poised and vertically elongated without making her excessively thin.`,
+      ...middleLines,
+      `- The overall impression should be a naturally tall and slender ${heightCm}cm fashion model photographed from a flattering waist-level perspective, with a compact upper body and elegant long legs. Achieve this through realistic perspective, posture and anatomical balance while preserving ${name}'s authentic physique.`,
+      `- Avoid an oversized head, broad or heavy upper body, excessively long torso, low-set hips, compressed thighs, short-looking legs, bulky calves, oversized feet, unnaturally stretched limbs, exaggerated thigh gaps, artificially tiny heads or unrealistic runway-model anatomy.`,
+    ].join("\n");
+  }
+
+  // Method C (default for all indoor full-body outfits outside C+)
+  const anyCroppedJeans = fields.some((f) => CROPPED_JEANS_RE.test(f));
+  const hasFloorLengthJeans =
+    !hasUnresolvedContradiction &&
+    !anyCroppedJeans &&
+    fields.some((f) => fieldHasFloorLengthJeans(f));
+
+  const isLook2StripedSweaterWideJeans =
+    hasFloorLengthJeans &&
+    fields.some((f) =>
+      /\bstriped\s+(?:(?:long[- ]sleeve|short[- ]sleeve|crewneck|knit|cotton|fitted)\s+){0,4}(?:top|tee|t-?shirt|shirt|blouse)\b|áo\s*(?:thun\s*)?sọc/i.test(
+        f
+      )
+    ) &&
+    fields.some((f) =>
+      /\bburgundy\s+sweater\b/i.test(f) &&
+      /\b(?:tied|draped)\s+over\s+(?:the\s+)?shoulders?\b/i.test(f)
+    ) &&
+    fields.some(
+      (f) =>
+        fieldHasFloorLengthJeans(f) &&
+        /\bwide[- ]leg\s+(?:denim\s+)?jeans?\b/i.test(f)
+    ) &&
+    !fields.some((f) => /\bcardigan\b/i.test(f));
+
+  const isLook1FittedCardiganLongJeans =
+    !isLook2StripedSweaterWideJeans &&
+    hasFloorLengthJeans &&
+    fields.some((f) => fieldHasFittedCardigan(f));
+
+  const closingLine = isLook2StripedSweaterWideJeans
+    ? `- Let the striped top follow her natural torso according to its original fit, with the burgundy sweater draping softly over her shoulders. Allow the layered fabric to add natural garment volume without widening her underlying shoulders or thickening her upper body. Let the wide-leg jeans skim her hips and upper thighs before falling freely to the shoes. Keep a long, continuous leg line through the drape of the denim. Avoid enlarging the upper body, shrinking the head, pinching the waist, narrowing the hips or stretching the legs.`
+    : isLook1FittedCardiganLongJeans
+      ? `- Let the fitted cardigan follow her waist and the jeans skim her hips and upper thighs before falling freely to the shoes. Keep a long, continuous leg line through the drape of the denim. Avoid enlarging the upper body, shrinking the head, pinching the waist, narrowing the hips or stretching the legs.`
+      : `- Let the garments follow their original fit and drape from image 4. Preserve the natural fabric volume without widening her underlying frame. Maintain the original hem lengths and coverage while preserving a naturally elongated silhouette. Avoid enlarging the upper body, shrinking the head, pinching the waist, narrowing the hips or stretching the legs.`;
+
+  return [
+    `- Use image 2 (${heightCm}cm, ${weightKg}kg) as the guide for ${name}'s full standing silhouette. Match the size of her head relative to her shoulders and total height, the distance from her shoulders to her natural waist, and the length of her legs relative to her torso.`,
+    `- Keep her shoulders relaxed and her collarbone line soft. Let her upper body look compact and softly shaped, with a defined waist flowing gradually into gently rounded hips. Preserve the natural fullness of her hips and upper thighs as seen in image 2.`,
+    closingLine,
+  ].join("\n");
+}
+
+/**
  * Isolated Still-Photo Lookbook Body Lock (TikTok Photo Carousel ONLY — zero impact on Video flows).
- * Prioritizes Reference 2's actual underlying body geometry without competing adjectives
- * or unverified hardcoded geometric ratios.
+ * Delegates to the unified Lookbook Body Lock anchored to image 2.
  */
 export function buildPhotoLookbookBodyLockDirective(params: {
   heightCm?: number | null;
   weightKg?: number | null;
+  outfitText?: string | null;
 }): string {
-  const heightCm = params.heightCm || 167;
-  const weightKg = params.weightKg || 48;
+  return `- ${buildLookbookBodyLockDirective({
+    heightCm: params.heightCm,
+    weightKg: params.weightKg,
+    outfitText: params.outfitText,
+  })}`;
+}
+
+/**
+ * Unified Indoor Full-Body Camera & Framing directive for Lookbook ChatGPT prompts
+ * (both Photo Lookbook and standard indoor full-body Video Lookbook).
+ * Removes conflicting 50mm / 2.5-2.7m / 100-110cm / iPhone 16 Pro / 76-78% directives.
+ */
+export function buildLookbookIndoorFullBodyCameraDirective(params: {
+  resolvedBg?: string | null;
+  useRoomAnchor?: boolean;
+  isPaperDollAxis?: boolean;
+  isActiveDance?: boolean;
+}): string {
+  const bg = params.resolvedBg || "the indoor room";
+  const axisNote = params.isPaperDollAxis
+    ? " Keep Xu centered on the vertical axis across looks."
+    : params.isActiveDance
+      ? " Keep her natural horizontal dance placement rather than forcing center."
+      : "";
+
   return [
-    `- Preserve Xu's exact underlying slender body geometry from Reference 2 (${heightCm}cm / ${weightKg}kg supporting context): small naturally proportioned head (never enlarged to match close-up Reference 1), slender neck, delicate narrow shoulders, slim defined waist, narrow proportional hips, and long naturally tapered lean thighs, realistic kneecaps, and slender calves (never stiff mannequin-like or unnaturally thickened/shortened legs).`,
-    `- Thick knitwear, scarves, coats, or layered garments add outer fabric volume only while keeping her slender underlying silhouette from Reference 2 intact.`,
+    `- Candid vertical 9:16 iPhone 18 Pro Max 1x rear-camera photograph in "${bg}" (natural room daylight, interior lamps OFF, realistic fabric creases, natural wall and door lines).`,
+    `- Full-body framing from head to shoe soles: camera near waist/belly height (~85–95cm reference) with a slight upward tilt (~2–3° reference) and flexible natural distance. Aim for Xu to fill ~80% of frame height (reference balance: ~81% subject, ~11% headroom, ~8% floor margin below uncropped shoes with grounded shadows), prioritizing natural perspective and ${params.useRoomAnchor ? "consistent scale with image 3" : "balanced room composition"} over rigid numbers.${axisNote}`,
   ].join("\n");
 }
 
 /**
  * Isolated Still-Photo Lookbook Camera & Framing directive (TikTok Photo Carousel ONLY).
- * Drops conflicting 50mm / 2.5-2.7m constraints and respects Reference 3's true perspective & room scale.
- * - Indoor fixed rooms: ~76-78% frame height, ~7-8% bottom floor margin.
- * - Outdoor / custom uploaded background (any bg other than fixed rooms): ~70% frame height, ~7-8% ground margin.
+ * - Indoor fixed rooms: unified iPhone 18 Pro Max 1x, ~85-95cm, ~2-3° slight upward tilt, ~80% subject height.
+ * - Outdoor / custom uploaded background: preserved ~70% subject height (~22-23% headroom, ~7-8% ground margin).
  */
 export function buildPhotoLookbookCameraDirective(params: {
   isOutdoorCustom: boolean;
@@ -174,20 +529,19 @@ export function buildPhotoLookbookCameraDirective(params: {
   if (params.isOutdoorCustom) {
     const angleClause =
       params.isDynamicOutdoorAngle && params.useRoomAnchor
-        ? `Keep the same outdoor location ("${bg}"), sky palette, and ambient daylight from Reference 3 while shifting camera angle naturally by 15–25° for "${params.shotType || "Full-body"}".`
-        : `Preserve the original outdoor/custom environment, perspective, depth of field, and ambient daylight of Reference 3 ("${bg}").`;
+        ? `Keep the same outdoor location ("${bg}"), sky palette, and ambient daylight from image 3 while shifting camera angle naturally by 15–25° for "${params.shotType || "Full-body"}".`
+        : `Preserve the original outdoor/custom environment, perspective, depth of field, and ambient daylight of image 3 ("${bg}").`;
     return [
-      `- Vertical 9:16 raw candid iPhone 1x main camera photograph shot from waist-to-hip height with a subtle ~5° flattering upward tilt (naturally elongating her legs and keeping her head petite while keeping background lines natural — never dramatic low-angle distortion, never high-angle top-down).`,
+      `- Natural candid vertical 9:16 photograph as if taken on an iPhone 18 Pro Max 1x main rear camera from waist/belly height with a gentle flattering upward tilt (keeping background lines natural, never dramatic low-angle distortion or high-angle top-down).`,
       `- ${angleClause}`,
       `- Frame Xu's full head-to-shoe-sole figure at ~70% of vertical 9:16 frame height, leaving ~22–23% breathable sky/scenery headroom above her head and ~7–8% clean ground margin below her uncropped shoes with grounded contact shadows.`,
     ].join("\n");
   }
 
-  return [
-    `- Vertical 9:16 raw candid iPhone 1x main camera photograph shot from waist-to-hip height with a subtle ~5° flattering upward tilt (naturally elongating her legs and keeping her head petite while keeping room doors and walls clean and natural — never dramatic low-angle distortion, never high-angle top-down, never telephoto compression).`,
-    `- Preserve the original wide room architecture, perspective, furniture scale, and natural daylight of Reference 3 ("${bg}"; keep all interior lamps switched OFF). Do not distort room scale to force subject size.`,
-    `- Frame Xu's full head-to-shoe-sole figure at ~76–78% of vertical 9:16 frame height with realistic human scale relative to room doors and furniture, clean upper headroom below the ceiling soffit, and ~7–8% open floor margin below her uncropped shoes with grounded contact shadows.`,
-  ].join("\n");
+  return buildLookbookIndoorFullBodyCameraDirective({
+    resolvedBg: bg,
+    useRoomAnchor: params.useRoomAnchor,
+  });
 }
 
 /**
