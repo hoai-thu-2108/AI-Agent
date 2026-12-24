@@ -239,10 +239,10 @@ export function buildLookbookBodyLockDirective(params: {
 }
 
 const NEGATED_BODY_OUTFIT_EN_RE =
-  /\b(?:no|without|zero|not\s+wearing|omit(?:s|ted|ting)?)\s+(?:any\s+|all\s+)?(?:(?:knitted|knit|wool|faux[- ]fur|black|white|long|short|full[- ]length|floor[- ]length|cropped|high[- ]waisted|wide[- ]leg|straight[- ]leg|pleated|flared|denim|leather|chunky|oversized|fitted|maxi|midi)\s+){0,4}(?:shorts|skorts?|mini[- ]?skirts?|mini[- ]?dress(?:es)?|short\s+skirts?|short\s+dress(?:es)?|skirts?|dress(?:es)?|scarves|scarf|leg\s+warmers?|sweaters?|cardigans?|coats?|jackets?|jeans?|pants?|trousers?|slacks|bags?|handbags?)\b/gi;
+  /\b(?:no|without|zero|not\s+wearing|omit(?:s|ted|ting)?)\s+(?:any\s+|all\s+)?(?:(?:knitted|knit|wool|faux[- ]fur|black|white|long|short|full[- ]length|floor[- ]length|cropped|high[- ]waisted|wide[- ]leg|straight[- ]leg|pleated|flared|denim|leather|chunky|oversized|fitted|maxi|midi|mid[- ]?thigh|above[- ]?(?:the[- ]?)?knee)\s+){0,4}(?:shorts|skorts?|mini[- ]?skirts?|mini[- ]?dress(?:es)?|short\s+skirts?|short\s+dress(?:es)?|skirts?|dress(?:es)?|scarves|scarf|leg\s+warmers?|sweaters?|cardigans?|coats?|jackets?|jeans?|pants?|trousers?|slacks|bags?|handbags?)(?:\s+(?:reaching|ending(?:\s+at)?|hitting|falling(?:\s+at)?|at)\s+(?:mid[- ]?thigh|above[- ]?(?:the[- ]?)?knee))?\b/gi;
 
 const NEGATED_BODY_OUTFIT_VI_RE =
-  /(?:^|[\s,;|.(])(?:không(?:\s+(?:mặc|đội|mang|đeo|dùng|có|kèm))?|bỏ|loại\s+bỏ)\s+(?:(?:chiếc|cái|bộ)\s+)?(?:quần\s*(?:(?:jean|bò|vải|kaki|ống\s*rộng)\s+)*(?:short|ngắn|dài|lửng|jean|bò)|chân\s*váy(?:\s+(?:xếp\s*ly|ren|xòe|ôm))*\s*(?:ngắn|dài|midi|maxi)|váy(?:\s+(?:liền|xếp\s*ly|ren|xòe|ôm))*\s*(?:ngắn|dài|midi|maxi)|đầm\s*(?:ngắn|dài|midi|maxi)|khăn(?:\s*(?:len|quàng))?|tất\s*ống|áo\s*(?:len|khoác|cardigan))/gi;
+  /(?:^|[\s,;|.(])(?:không(?:\s+(?:mặc|đội|mang|đeo|dùng|có|kèm))?|bỏ|loại\s+bỏ)\s+(?:(?:chiếc|cái|bộ)\s+)?(?:quần\s*(?:(?:jean|bò|vải|kaki|ống\s*rộng)\s+)*(?:short|ngắn|dài|lửng|jean|bò)|chân\s*váy(?:\s+(?:xếp\s*ly|ren|xòe|ôm|dài))*\s*(?:ngắn|dài|midi|maxi|ngang\s*đùi|giữa\s*đùi|trên\s*(?:đầu\s*)?gối)|váy(?:\s+(?:liền|xếp\s*ly|ren|xòe|ôm|dài))*\s*(?:ngắn|dài|midi|maxi|ngang\s*đùi|giữa\s*đùi|trên\s*(?:đầu\s*)?gối)|đầm(?:\s+(?:xếp\s*ly|ren|xòe|ôm|dài))*\s*(?:ngắn|dài|midi|maxi|ngang\s*đùi|giữa\s*đùi|trên\s*(?:đầu\s*)?gối)|khăn(?:\s*(?:len|quàng))?|tất\s*ống|áo\s*(?:len|khoác|cardigan))/gi;
 
 const C_PLUS_SHORT_BOTTOM_RE =
   /\b(?:mini[- ]?skirts?|mini[- ]?dress(?:es)?|short\s+(?:skirt|dress)|pleated\s+mini(?:\s*skirt)?|skorts?|shorts)\b|chân\s*váy(?:\s+(?:xếp\s*ly|ren|jean|bò|chữ\s*a|kaki|dạ|xòe|ôm))*\s+ngắn|váy(?:\s+(?:liền|xếp\s*ly|ren|xòe|ôm|chữ\s*a))*\s+ngắn|đầm(?:\s+(?:xếp\s*ly|ren|xòe|ôm|chữ\s*a))*\s+ngắn|quần\s*(?:(?:jean|bò|vải|kaki|ống\s*rộng|giả\s*váy)\s+)*(?:short(?!\s*[-–]\s*sleeve|\s+sleeve|\s+hair|\s+jacket)\b|ngắn)(?:\s*(?:jean|bò|ống\s*rộng))?|quần\s*giả\s*váy(?:\s*(?:ngắn|dạng\s*short))?/i;
@@ -258,6 +258,77 @@ const NON_JEANS_FLOOR_LENGTH_RE =
 
 const OTHER_GARMENT_NOUN_RE =
   /\b(?:coat|trench|cardigan|blazer|jacket|dress|skirt|vest|cape|gown|duster|kimono|robe|blouse|shirt|sweater|top|tee)\b/i;
+
+const NON_SKIRT_DRESS_GARMENT_EN_RE =
+  /\b(?:coat|trench|cardigan|blazer|jacket|vest|cape|duster|kimono|robe|blouse|shirt|sweater|hoodie|top|tee|tunic|jeans?|pants?|trousers?|slacks|shorts|boots?|socks?|stockings?|leg\s+warmers?|tights|shoes?|heels?)\b/i;
+
+const NON_SKIRT_DRESS_GARMENT_VI_RE =
+  /(?:áo(?:\s+(?:khoác|len|dạ|cardigan|blazer|sơ\s*mi|phông|thun|kiểu))?|quần|bốt|giày|tất|vớ)/i;
+
+const FRAMING_MID_THIGH_RE =
+  /\b(?:framed?|framing|shot|crop(?:ped)?|composition)\s+(?:from\s+)?(?:the\s+)?mid[- ]?thigh(?:\s+up)?\b|\bfrom\s+mid[- ]?thigh\s+up\b|\bmid[- ]?thigh\s+(?:up\s+)?(?:framing|shot|crop|portrait)\b|khung\s*hình\s*(?:từ\s*)?(?:ngang|giữa)\s*đùi|cắt\s*(?:từ\s*)?(?:ngang|giữa)\s*đùi/gi;
+
+const NON_SKIRT_DRESS_SHORT_LENGTH_EN_RE =
+  /\b(?:mid[- ]?thigh|above[- ]?(?:the[- ]?)?knee|over[- ]?(?:the[- ]?)?knee)\s+(?:[\w-]+\s+){0,3}(?:coat|trench|cardigan|blazer|jacket|vest|sweater|hoodie|top|shirt|blouse|tunic|boots?|socks?|stockings?|leg\s+warmers?|tights)\b/gi;
+
+const NON_SKIRT_DRESS_SHORT_LENGTH_VI_RE =
+  /(?:áo(?:\s+(?:khoác|len|dạ|cardigan|blazer|sơ\s*mi|phông|thun))?|bốt|giày\s*bốt|tất(?:\s*(?:cao|ống|đùi))?|vớ)\s+(?:dài\s+|cao\s+)?(?:ngang\s*đùi|giữa\s*đùi|trên\s*(?:đầu\s*)?gối)/gi;
+
+/**
+ * Detects short skirt/dress via explicit length phrases (mid-thigh, above-knee,
+ * above-the-knee, ngang đùi, trên gối, etc.) strictly anchored to a skirt/dress/váy/đầm
+ * noun in the same clause — never via standalone "hem", framing descriptions, coats,
+ * boots, or socks, and never bleeding across garments or field boundaries.
+ */
+function fieldHasShortLengthSkirtOrDress(field: string): boolean {
+  if (!/(?:mid[- ]?thigh|above[- ]?(?:the[- ]?)?knee|ngang\s*đùi|giữa\s*đùi|trên\s*(?:đầu\s*)?gối)/i.test(field)) {
+    return false;
+  }
+
+  const subClauses = field
+    .split(
+      /[.;]|\b(?:paired\s+with|layered\s+with|layered\s+over|worn\s+(?:with|over|under)|under\s+(?:a|an|the)|over\s+(?:a|an|the)|while)\b|\band\s+(?:a|an|the)\b|\b(?:kết\s*hợp\s*với|phối\s*(?:với|cùng)|mặc\s*(?:với|cùng|ngoài|trong))\b/i
+    )
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  for (const rawClause of subClauses) {
+    const clause = rawClause
+      .replace(FRAMING_MID_THIGH_RE, " ")
+      .replace(NON_SKIRT_DRESS_SHORT_LENGTH_EN_RE, " ")
+      .replace(NON_SKIRT_DRESS_SHORT_LENGTH_VI_RE, " ")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+    if (!clause) continue;
+
+    // English pre-noun: "mid-thigh pleated skirt", "above-the-knee A-line dress"
+    if (
+      /\b(?:mid[- ]?thigh|above[- ]?(?:the[- ]?)?knee)\s+(?:(?:a[- ]?line|pleated|flared|fitted|bodycon|pinafore|wrap|tiered|ruffled|coquette|babydoll|denim|tweed|velvet|knit|knitted|cotton|silk|chiffon|plaid|floral|red|black|white|pink|blue|cream|beige|burgundy|deep|dark|light|short|slightly|softly)\s+){0,4}(?:skirts?|dress(?:es)?)\b/i.test(
+        clause
+      )
+    ) {
+      return true;
+    }
+
+    // English post-noun: "The skirt is slightly flared, reaching mid-thigh", "dress ending above the knee"
+    const postEn = clause.match(
+      /\b(?:skirts?|dress(?:es)?)\b([^.;]{0,70}?)\b(?:mid[- ]?thigh|above[- ]?(?:the[- ]?)?knee)\b/i
+    );
+    if (postEn && !NON_SKIRT_DRESS_GARMENT_EN_RE.test(postEn[1])) {
+      return true;
+    }
+
+    // Vietnamese: "váy dài ngang đùi", "chân váy trên gối", "đầm xòe dài trên đầu gối"
+    const postVi = clause.match(
+      /(?:chân\s*váy|váy|đầm)([^.;]{0,50}?)(?:ngang\s*đùi|giữa\s*đùi|trên\s*(?:đầu\s*)?gối)/i
+    );
+    if (postVi && !NON_SKIRT_DRESS_GARMENT_VI_RE.test(postVi[1])) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 function stripNegatedBodyOutfitClauses(field: string): string {
   return field
@@ -369,7 +440,9 @@ export function buildLookbookIndoorFullBodyProportionsBlock(params: {
     .map((f) => stripNegatedBodyOutfitClauses(f).trim())
     .filter(Boolean);
 
-  const hasCPlusSignal = fields.some((f) => C_PLUS_SHORT_BOTTOM_RE.test(f));
+  const hasCPlusSignal = fields.some(
+    (f) => C_PLUS_SHORT_BOTTOM_RE.test(f) || fieldHasShortLengthSkirtOrDress(f)
+  );
   const hasExplicitNonCPlusSignal = fields.some((f) =>
     EXPLICIT_NON_C_PLUS_BOTTOM_RE.test(f)
   );
