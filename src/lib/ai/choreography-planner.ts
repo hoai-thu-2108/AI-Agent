@@ -729,9 +729,9 @@ function optimizeCutsWithDP(params: {
         }
         const ratio = dur / Math.max(0.25, idealPart);
         if (ratio < balancingConfig.minRatioOfAvg) {
-          balanceCost += 0.45 * (balancingConfig.minRatioOfAvg - ratio + 0.3);
+          balanceCost += 0.95 * (balancingConfig.minRatioOfAvg - ratio + 0.35);
         } else if (ratio > balancingConfig.maxRatioOfAvg) {
-          balanceCost += 0.45 * (ratio - balancingConfig.maxRatioOfAvg + 0.3);
+          balanceCost += 0.95 * (ratio - balancingConfig.maxRatioOfAvg + 0.35);
         }
 
         // 2) Cut point quality & motion safety (HIGHEST PRIORITY)

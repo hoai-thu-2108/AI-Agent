@@ -1471,7 +1471,8 @@ export function StudioClient({ productId }: { productId: number }) {
       scene.speakingMode === "veo_lip_sync" &&
       Boolean(scene.voice?.trim());
     const clipSec: 4 | 6 | 8 = effTrendId
-      ? TIKTOK_TREND_PRESET_MAP[effTrendId].recommendedClipSec
+      ? (scene.recommendedClipSec ??
+          TIKTOK_TREND_PRESET_MAP[effTrendId].recommendedClipSec)
       : isLipSync
         ? 8
         : scene.recommendedClipSec ??

@@ -411,12 +411,21 @@ export function DanceMotionPlanPanel({
     [onNotify]
   );
 
-  const warningCount = useMemo(
-    () =>
-      (planData?.warnings?.length ?? 0) +
-      (planData?.looks?.reduce((acc, l) => acc + l.warnings.length, 0) ?? 0),
-    [planData]
-  );
+  const { actualWarnings, infoNotes } = useMemo(() => {
+    const all = planData?.warnings ?? [];
+    const warns: string[] = [];
+    const infos: string[] = [];
+    for (const w of all) {
+      if (/^\[INFO\]/i.test(w.trim())) {
+        infos.push(w.replace(/^\[INFO\]\s*/i, ""));
+      } else {
+        warns.push(w.replace(/^\[WARNING\]\s*/i, ""));
+      }
+    }
+    return { actualWarnings: warns, infoNotes: infos };
+  }, [planData]);
+
+  const warningCount = actualWarnings.length;
 
   // Strictly isolated: NEVER render in Fashion Showcase mode
   if (!isDanceActive) return null;
@@ -447,11 +456,15 @@ export function DanceMotionPlanPanel({
                   {planData.sourceDurationSec?.toFixed(2)}s
                 </span>
               )}
-              {warningCount > 0 && (
+              {warningCount > 0 ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
                   <AlertTriangle className="h-3 w-3" /> {warningCount} cảnh báo
                 </span>
-              )}
+              ) : infoNotes.length > 0 ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-800">
+                  {infoNotes.length} ghi chú
+                </span>
+              ) : null}
             </div>
             <p className="text-[11px] text-slate-600">
               {planData?.enabled
@@ -497,16 +510,30 @@ export function DanceMotionPlanPanel({
 
       {expanded && planData?.enabled && planData.looks && (
         <div className="mt-4 space-y-3">
-          {/* Global campaign continuity warnings */}
-          {planData.warnings && planData.warnings.length > 0 && (
+          {/* Global campaign continuity warnings (actual warnings only) */}
+          {actualWarnings.length > 0 && (
             <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3 text-xs text-amber-900">
               <div className="mb-1 flex items-center gap-1.5 font-bold">
                 <ShieldAlert className="h-3.5 w-3.5 text-amber-700" />
                 Cảnh báo Continuity toàn bài
               </div>
               <ul className="list-disc space-y-0.5 pl-4 text-[11px]">
-                {planData.warnings.map((w, i) => (
+                {actualWarnings.map((w, i) => (
                   <li key={i}>{w}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {/* Non-blocking technical info notes */}
+          {infoNotes.length > 0 && (
+            <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-2.5 text-xs text-sky-900">
+              <div className="mb-1 font-semibold text-sky-800">
+                Ghi chú kỹ thuật ({infoNotes.length}) — không ảnh hưởng luồng tạo ảnh/video
+              </div>
+              <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-sky-800/90">
+                {infoNotes.map((note, i) => (
+                  <li key={i}>{note}</li>
                 ))}
               </ul>
             </div>
