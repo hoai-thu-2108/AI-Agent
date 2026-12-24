@@ -703,12 +703,41 @@ RETURN STRICT VALID JSON ONLY (NO markdown fences, NO extra text):
           latestLbCfg.templateId in LOOKBOOK_BLUEPRINTS
             ? LOOKBOOK_BLUEPRINTS[latestLbCfg.templateId]
             : null;
-        const latestClipSec: 4 | 6 | 8 = latestTrendPresetId
-          ? TIKTOK_TREND_PRESET_MAP[latestTrendPresetId].recommendedClipSec
-          : latestIsLipSync
-            ? 8
-            : latestScene.recommendedClipSec ??
-              (latestBp ? latestBp.clipDurationSec : latestScene.durationSec <= 5 ? 4 : 8);
+        const latestIsActiveDance = Boolean(
+          latestTrendPresetId && !isDeprecatedTrendPresetId(latestTrendPresetId)
+        );
+        const latestCompiledClipSec: (4 | 6 | 8) | null = (() => {
+          if (!latestIsActiveDance || !latestTrendPresetId) return null;
+          const latestSrc = getDanceSourceById(latestTrendPresetId);
+          if (!latestSrc) return null;
+          const latestDanceScenes = (latest.scenes ?? []).filter(
+            (s) =>
+              s.sceneRole !== "intro_bundle" &&
+              isSceneDanceEligible(s, latestEffMotion)
+          );
+          const latestDanceIdx = latestDanceScenes.findIndex(
+            (s) => s.sceneNumber === sceneNumber
+          );
+          if (latestDanceScenes.length === 0 || latestDanceIdx < 0) return null;
+          const latestPlan = buildDanceCampaignPlan({
+            source: latestSrc,
+            lookCount: latestDanceScenes.length,
+            supportedRenderDurationsSec: [4, 6, 8],
+          });
+          const latestLook = latestPlan.looks[latestDanceIdx];
+          const latestClip =
+            latestLook?.renderClips[requestedClipIndex] ??
+            latestLook?.renderClips[0];
+          return latestClip ? (latestClip.renderDurationSec as 4 | 6 | 8) : null;
+        })();
+        const latestClipSec: 4 | 6 | 8 = latestCompiledClipSec
+          ? latestCompiledClipSec
+          : latestTrendPresetId
+            ? TIKTOK_TREND_PRESET_MAP[latestTrendPresetId].recommendedClipSec
+            : latestIsLipSync
+              ? 8
+              : latestScene.recommendedClipSec ??
+                (latestBp ? latestBp.clipDurationSec : latestScene.durationSec <= 5 ? 4 : 8);
 
         const latestFingerprint = computeVisionVideoInputFingerprint({
           imageUrl: latestImageUrl,
@@ -718,7 +747,10 @@ RETURN STRICT VALID JSON ONLY (NO markdown fences, NO extra text):
           speakingMode: latestScene.speakingMode,
           voice: latestScene.voice,
           asmrPreset: latestScene.asmrPreset || latest.asmrPreset || "none",
-          actionDescription: latestScene.actionDescription,
+          actionDescription:
+            requestedClipIndex > 0
+              ? `${latestScene.actionDescription}::clip=${requestedClipIndex}`
+              : latestScene.actionDescription,
           recommendedClipSec: latestClipSec,
           audioBeatMap: latest.audioBeatMap ?? null,
         });
