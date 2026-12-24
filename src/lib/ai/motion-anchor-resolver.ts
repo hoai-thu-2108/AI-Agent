@@ -273,6 +273,18 @@ function describeVelocitySummary(
   return parts.length > 0 ? parts.join("; ") : "settled/minimal motion";
 }
 
+function stripSequentialMotionClause(raw?: string | null): string {
+  const trimmed = (raw || "").trim();
+  if (!trimmed || /^(?:out_of_frame|none|n\/a)$/i.test(trimmed)) return "";
+  return trimmed
+    .split(/\s*(?:,?\s*\bthen\b|\bfollowed\s+by\b|\btransitioning\s+(?:in)?to\b|->|→)/i)[0]
+    .replace(/\(\s*\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?s\s*\)/gi, "")
+    .replace(/\(\s*\)/g, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/[,;:\-–—\s.]+$/g, "")
+    .trim();
+}
+
 function summarizeStaticPoseFromLandmarks(
   frame: CachedMotionFrame,
   seg: DanceSegment | null
@@ -292,6 +304,14 @@ function summarizeStaticPoseFromLandmarks(
   if (lw && ls && lw.status !== "missing") {
     const pos = lw.y < ls.y - 0.05 ? "raised above shoulder" : lw.y < ls.y + 0.12 ? "at chest/shoulder height" : "lowered near hip/waist";
     parts.push(`left wrist ${pos}`);
+  }
+  if (seg) {
+    const hips = stripSequentialMotionClause(seg.hips);
+    const knees = stripSequentialMotionClause(seg.knees);
+    const footwork = stripSequentialMotionClause(seg.footwork);
+    if (hips) parts.push(`hips: ${hips}`);
+    if (knees) parts.push(`knees: ${knees}`);
+    if (footwork) parts.push(`feet/stance: ${footwork}`);
   }
   if (frame.headRollDeg !== null) {
     const tilt =

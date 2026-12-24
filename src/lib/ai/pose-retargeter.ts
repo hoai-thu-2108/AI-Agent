@@ -265,12 +265,17 @@ export function retargetMotionAnchorToXu(params: {
         ? `shifted naturally to X=${Math.round(targetHipX * 100)}% (slightly left of center)`
         : `shifted naturally to X=${Math.round(targetHipX * 100)}% (slightly right of center)`;
 
+  const isStartOfDance = anchor.timestampSec <= 0.05;
+  const startFrameStateNote = isStartOfDance
+    ? `Start-of-Dance Opening Stance (0.00s Start Frame): poised, grounded starting position ready to begin the routine — NEVER describe her as "captured mid-dance" or "performing a TikTok dance".`
+    : `Transition Start Frame (${anchor.timestampSec.toFixed(2)}s): crisp, grounded single-moment opening posture at this transition beat (incoming: ${anchor.incomingMotion.summary}; outgoing: ${anchor.outgoingMotion.summary}) — NEVER describe her as "captured mid-dance" or motion-blurred.`;
+
   const poseDirectiveParts = [
     `TARGET DANCE START POSE (${anchor.id} · ${anchor.timestampSec.toFixed(2)}s · ${framing}):`,
     `- Placement & Scale: Preserve Xu's 1m67/48kg slender proportions inside her stationary 9:16 tripod room, ${xPlacementText}${floorContactY ? ` with grounded floor contact at Y≈${Math.round(floorContactY * 100)}%` : ""}.`,
-    `- Body State: ${anchor.staticPose || `Facing ${anchor.bodyFacing}, supporting leg: ${anchor.supportingLeg}`}.`,
-    `- Incoming Motion Context: ${anchor.incomingMotion.summary} -> Outgoing: ${anchor.outgoingMotion.summary} (capture natural mid-dance energy, NOT stiff catalog standing).`,
-    `- Hands Free: Both hands completely empty (NO bags, straps, or props) while actively holding the exact dance arm/hand geometry above.`,
+    `- Full Body State (upper + lower body): ${anchor.staticPose || `Facing ${anchor.bodyFacing}, supporting leg: ${anchor.supportingLeg}`}.`,
+    `- Start-Frame State: ${startFrameStateNote}`,
+    `- Hands Free: Both hands completely empty (NO bags, bag straps, or handheld props; preserve garment straps and footwear straps) while holding the exact opening arm/hand geometry above.`,
   ];
   if (outfitHasNoHat) {
     poseDirectiveParts.push(

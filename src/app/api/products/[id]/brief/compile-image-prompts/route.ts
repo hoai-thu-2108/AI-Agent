@@ -596,7 +596,11 @@ export async function POST(
       const hasAnyActiveDance = targets.some((t) => t.isActiveDanceScene);
 
       const compilerPrompt = `You are Agent 03b — Specialist 9:16 Keyframe Image Prompt Compiler for Vietnamese Fashion KOC "${koc.name}" (${heightText} / ${weightKg}kg).
-Your ONLY job is to compile rich, photorealistic, motion-ready English \`imagePrompt\` strings (90–160 words each) for the ${targets.length} target scene(s) below.
+Your ONLY job is to compile ${
+        isLookbook && allTargetsAreActiveDance
+          ? "concise, pose-focused English Start-Frame `imagePrompt` strings (35–65 words each)"
+          : "rich, photorealistic, motion-ready English `imagePrompt` strings (90–160 words each)"
+      } for the ${targets.length} target scene(s) below.
 
 === KOC IDENTITY & ENVIRONMENT LOCK ===
 - Character DNA (bone structure & proportions ONLY — NEVER let bare-face DNA override the per-scene Makeup directive below): ${koc.characterDna}
@@ -615,7 +619,11 @@ ${bp ? `- Lookbook Blueprint: ${bp.blueprintVersion} (${bp.expectedFraming} · $
       }
 2. Pose & Start-Frame Physics: ${
         allTargetsAreActiveDance
-          ? "STRICT TIKTOK DANCE START-FRAME MODE (Phase 2B.4) — Match each look's exact [PHASE 2B.4 POSE-CONDITIONED START FRAME] target static pose, body orientation, relative screen placement, and incoming motion energy. DO NOT force standing straight, DO NOT force arms relaxed at sides, DO NOT force X=50% centering when the dance shifts off-center, and ZERO fashion-catalog or contrapposto posing. Both hands must remain completely empty of bags/props while actively holding the required dance gesture."
+          ? `STRICT TIKTOK DANCE START-FRAME MODE (Phase 2B.4) — Match each look's exact [PHASE 2B.4 POSE-CONDITIONED START FRAME] target static pose, body orientation, relative horizontal placement, and grounded lower-body stance. NEVER write "captured mid-dance" or "performing a TikTok dance" — describe a crisp, grounded Start Frame. For full-body dance scenes, ALWAYS specify BOTH upper body (torso, shoulders, exact left & right arm/hand placement, both hands empty) AND lower body (hips, weight-bearing supporting leg, knee state, and feet placement) plus single-moment facial expression and eye gaze.${
+              isLookbook
+                ? " IMPORTANT FOR LOOKBOOK DANCE: Keep each `imagePrompt` concise (35–65 words) and strictly focused on POSE, LOWER-BODY STANCE, PLACEMENT, EXPRESSION, and GAZE — DO NOT repeat character age/ethnicity/hair/makeup, outfit garment lists, room walls/flooring/lighting, or camera specs (those are already rendered by dedicated Identity, Body Proportions, Outfit, and Camera blocks)."
+                : ""
+            } DO NOT force standing straight, DO NOT force arms relaxed at sides, DO NOT force X=50% centering when the dance shifts off-center, and ZERO fashion-catalog or contrapposto posing.`
           : isTemplateCloneCampaign
             ? `STRICT TEMPLATE CLONE 1:1 MODE${hasAnyActiveDance ? " (APPLIES ONLY TO NON-DANCE SCENES — scenes with [PHASE 2B.4 POSE-CONDITIONED START FRAME] or [TREND DANCE START-FRAME LOCK] MUST follow their exact Phase 2B.4 pose/placement/hands-free dance rules instead of static X=50% centering)" : ""} — Follow each scene's [TEMPLATE CLONE 1:1 LOCK] strictly: keep KOC Xu's face calm/cool/neutral with relaxed closed lips and direct lens gaze, and keep her body aligned to the exact Template axis (e.g. centered X=50% front-facing for Paper-Doll Match-Cut, ZERO 180° turns, ZERO open-tooth smiles, ZERO closed eyes, ZERO looking back over shoulder).`
             : `Place KOC Xu in a natural, candid, motion-ready pose (NOT a stiff ID-photo mannequin stare) that physically prepares for the scene's opening action (e.g. contrapposto stance, bag on exact consistent shoulder for Fashion Showcase).${hasAnyActiveDance ? " For any scene carrying [PHASE 2B.4 POSE-CONDITIONED START FRAME], match its exact target static pose, body orientation, relative screen placement, and incoming motion energy with both hands completely empty of bags/props (DO NOT force standing straight or X=50% centering)." : ""}`
