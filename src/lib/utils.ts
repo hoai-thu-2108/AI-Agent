@@ -237,16 +237,32 @@ export function triggerDownload(url: string, filename: string) {
 }
 
 /**
- * Sorts wardrobe items by recency ("newest" | "oldest") while keeping items
- * created together in the same AI collage-split batch (5s bucket) in natural
- * Set 1 -> Set N order (id ASC) in BOTH directions (never using `.reverse()`).
+ * Sorts wardrobe items by recency ("newest" | "oldest").
+ * - Distinct sets uploaded together in one batch (5s bucket) follow the active direction
+ *   (e.g. Set 50 -> Set 49 -> ... -> Set 45 for "newest").
+ * - Sibling Looks split from the SAME collage (same Set N or shared imageUrl) stay in
+ *   natural Look 1 -> Look N ascending order in BOTH directions.
  */
 export function sortWardrobeItemsByRecency<
-  T extends { id: number; createdAt?: Date | string | null },
+  T extends {
+    id: number;
+    name?: string | null;
+    imageUrl?: string | null;
+    createdAt?: Date | string | null;
+  },
 >(items: T[], order: "newest" | "oldest" = "newest"): T[] {
   const bucketOf = (item: T) => {
     const ts = item.createdAt ? new Date(item.createdAt).getTime() : 0;
     return Number.isFinite(ts) ? Math.floor(ts / 5000) : 0;
+  };
+  const parseSetLook = (name?: string | null) => {
+    const raw = (name || "").trim();
+    const setMatch = raw.match(/^Set\s*(\d+)\b/i);
+    const lookMatch = raw.match(/\bLook\s*(\d+)\b/i);
+    return {
+      setNum: setMatch ? Number(setMatch[1]) : null,
+      lookNum: lookMatch ? Number(lookMatch[1]) : null,
+    };
   };
   return [...items].sort((a, b) => {
     const ba = bucketOf(a);
@@ -254,6 +270,20 @@ export function sortWardrobeItemsByRecency<
     if (ba !== bb) {
       return order === "newest" ? bb - ba : ba - bb;
     }
-    return a.id - b.id;
+    const pa = parseSetLook(a.name);
+    const pb = parseSetLook(b.name);
+    const sameCollageGroup =
+      (pa.setNum !== null && pa.setNum === pb.setNum) ||
+      Boolean(a.imageUrl && b.imageUrl && a.imageUrl === b.imageUrl);
+    if (sameCollageGroup) {
+      if (pa.lookNum !== null && pb.lookNum !== null && pa.lookNum !== pb.lookNum) {
+        return pa.lookNum - pb.lookNum;
+      }
+      return a.id - b.id;
+    }
+    if (pa.setNum !== null && pb.setNum !== null && pa.setNum !== pb.setNum) {
+      return order === "newest" ? pb.setNum - pa.setNum : pa.setNum - pb.setNum;
+    }
+    return order === "newest" ? b.id - a.id : a.id - b.id;
   });
 }
