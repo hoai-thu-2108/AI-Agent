@@ -647,7 +647,7 @@ export function buildLookbookFlowImagePrompt(
       ? `- Character DNA (structure/proportions only; selected makeup and hairstyle below override any bare-face or default hair wording in DNA): ${characterDna}`
       : null,
     `- Makeup (${makeupMeta?.name}${faceRef.isMakeupRef ? ", matching image 1" : ""}): ${softenGlassSkinDirective(makeupMeta?.englishDirective)}`,
-    `- Hairstyle (${hairMeta?.name}): ${hairMeta?.englishDirective}`,
+    `- Hairstyle (${hairMeta?.name}): ${hairMeta?.englishDirective} Keep hair sleek and lying naturally close to the crown with low natural crown volume (no puffy or bulky hair on top).`,
     `- Nails: ${nailDirective}`,
   ]
     .filter((l) => l !== null)
