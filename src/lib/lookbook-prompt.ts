@@ -642,7 +642,7 @@ export function buildLookbookFlowImagePrompt(
 
   const identityAndPresetsBlock = [
     `IDENTITY, SKIN, MAKEUP, HAIR & NAILS:`,
-    `- Face & Skin: Keep ${resolvedName}'s facial identity from image 1 (natural almond eyes, eyelid fold, nose bridge, lip fullness, soft natural jawline — no doll/Douyin eyes or artificial V-line) with authentic fair-rosy Vietnamese skin tone, subtle fine pores, and natural ${isOutdoorCustom ? "outdoor" : "indoor"} daylight shading across face, neck, arms, hands, and legs (no beauty smoothing or porcelain whitewash).`,
+    `- Face & Skin: Keep ${resolvedName}'s facial identity from image 1 (natural almond eyes, eyelid fold, nose bridge, lip fullness, soft natural jawline — no doll/Douyin eyes or artificial V-line) with authentic fair-rosy Vietnamese skin tone, unretouched candid iPhone photo texture with subtle natural sensor grain, fine pores, and authentic soft ${isOutdoorCustom ? "outdoor" : "indoor"} daylight shadows around her eyes, collarbone, arms, hands, and knees (zero beauty-app airbrushing or porcelain whitewash).`,
     characterDna
       ? `- Character DNA (structure/proportions only; selected makeup and hairstyle below override any bare-face or default hair wording in DNA): ${characterDna}`
       : null,
@@ -918,7 +918,7 @@ export function buildLookbookFlowImagePrompt(
         `- Pose: ${templatePoseLine}`,
         templatePoseHasExpr
           ? null
-          : `- Expression & Gaze: Calm, neutral minimalist editorial expression looking steadily into the lens with relaxed closed lips (no open-tooth smile, wink, pout, or closed eyes).`,
+          : `- Expression & Gaze: Calm, poised minimalist editorial expression with soft lively eyes, gently relaxed lips with a subtle hint of natural warmth (no open-tooth smile, wink, pout, or closed eyes), and a natural 3–5° head tilt.`,
       ]
         .filter((l) => l !== null)
         .join("\n");

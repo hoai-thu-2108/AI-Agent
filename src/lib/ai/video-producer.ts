@@ -200,6 +200,7 @@ export interface NormalizeImageMotionReadinessContext {
   sceneFraming?: string | null;
   plannedStartingPose?: string | null;
   plannedOpeningAction?: string | null;
+  isDanceMode?: boolean;
 }
 
 const OFF_SCREEN_ENTRY_RE =
@@ -253,7 +254,7 @@ export function normalizeImageMotionReadiness(
     ...(normalizeReadinessCheck(rawChecks.openingMotionFit)
       ? { openingMotionFit: normalizeReadinessCheck(rawChecks.openingMotionFit) }
       : {}),
-    ...(normalizeReadinessCheck(rawChecks.handsFreeForDance)
+    ...(ctx?.isDanceMode && normalizeReadinessCheck(rawChecks.handsFreeForDance)
       ? { handsFreeForDance: normalizeReadinessCheck(rawChecks.handsFreeForDance) }
       : {}),
   };
@@ -310,16 +311,17 @@ export function normalizeImageMotionReadiness(
     CENTERED_STANDING_POSE_RE.test(observedPose) ||
     CENTERED_STANDING_POSE_RE.test(checks.openingMotionFit?.evidence || "");
 
-  let forcedNotReady = false;
-  if (checks.handsFreeForDance?.status === "fail") {
-    forcedNotReady = true;
+  let forcedByHandsFree = false;
+  let forcedByOffScreenEntry = false;
+  if (ctx?.isDanceMode && checks.handsFreeForDance?.status === "fail") {
+    forcedByHandsFree = true;
     if (!suggestedMotionAdjustmentVi) {
       suggestedMotionAdjustmentVi =
         "Ảnh Bước 3 ở chế độ TikTok Dance vẫn còn túi xách hoặc đạo cụ cầm tay — hãy tạo lại/sửa ảnh để cả 2 tay hoàn toàn trống trước khi render video.";
     }
   }
   if (hasOffScreenEntry && imageAlreadyCentered) {
-    forcedNotReady = true;
+    forcedByOffScreenEntry = true;
     checks.openingMotionFit = {
       status: "fail",
       evidence:
@@ -334,6 +336,7 @@ export function normalizeImageMotionReadiness(
     }
   }
 
+  const forcedNotReady = forcedByHandsFree || forcedByOffScreenEntry;
   const checkValues = Object.values(checks);
   const hasFailCheck = checkValues.some((c) => c?.status === "fail");
   const readyForVideo =
@@ -345,9 +348,10 @@ export function normalizeImageMotionReadiness(
 
   return {
     readyForVideo,
-    summaryVi:
-      forcedNotReady
-        ? "Ảnh đang đứng giữa khung, không khớp hành động mở cảnh bước từ ngoài khung vào."
+    summaryVi: forcedByOffScreenEntry
+      ? "Ảnh đang đứng giữa khung, không khớp hành động mở cảnh bước từ ngoài khung vào."
+      : forcedByHandsFree
+        ? "Ảnh Bước 3 ở chế độ TikTok Dance vẫn còn túi xách hoặc đạo cụ cầm tay."
         : summaryVi ||
           (readyForVideo
             ? "Tư thế và ánh sáng đạt chuẩn để bắt đầu quay Veo 3."
@@ -743,7 +747,7 @@ ${params.faceRefHasMakeup
         : `- Ảnh 2 (chân dung KOC gốc) là ảnh mặt mộc/tự nhiên — CHỈ dùng để đối chiếu CẤU TRÚC XƯƠNG MẶT & ĐƯỜNG NÉT GỐC (hình dáng mắt, sống mũi, khuôn môi, gò má, đường viền hàm, cằm).`
       }
 ${params.makeupPreset
-        ? `- Tone Makeup NGƯỜI DÙNG ĐÃ CHỦ ĐỘNG CHỌN cho ảnh này: "${params.makeupPreset.name}" (${params.makeupPreset.englishDirective}).`
+        ? `- Tone Makeup NGƯỜI DÙNG ĐÃ CHỦ ĐỘNG CHỌN cho ảnh này: "${params.makeupPreset.name}" (${softenGlassSkinDirective(params.makeupPreset.englishDirective)}).`
         : ""
       }${params.hairPreset
         ? `\n- Kiểu Tóc NGƯỜI DÙNG ĐÃ CHỦ ĐỘNG CHỌN cho ảnh này: "${params.hairPreset.name}" (${params.hairPreset.englishDirective}).`
@@ -753,7 +757,7 @@ ${params.faceRefHasMakeup
         ? `- ĐỐI CHIẾU MAKEUP & KIỂU TÓC: Ảnh 2 ĐÃ có sẵn đúng tone makeup "${params.makeupPreset?.name || ""}" — hãy đối chiếu CẢ cấu trúc xương mặt gốc LẪN độ khớp lớp makeup. TUYỆT ĐỐI KHÔNG trừ điểm "kocIdentityMatch" chỉ vì kiểu tóc khác với Ảnh 2 nếu kiểu tóc đã khớp Kiểu Tóc người dùng chọn.`
         : `- TUYỆT ĐỐI KHÔNG TRỪ ĐIỂM "kocIdentityMatch" chỉ vì lớp trang điểm (son đậm/tây, kẻ mắt, đánh khối, má hồng, chân mày) hoặc kiểu tóc khác với ảnh mặt mộc gốc ở Ảnh 2! Chỉ trừ điểm "kocIdentityMatch" nếu biến dạng cấu trúc gương mặt thành người khác.`
       }
-- Khi viết "fixPrompt" và "fullFixedPrompt": TUYỆT ĐỐI KHÔNG dùng số thứ tự nội bộ "Image 1 / Image 2 / Image 3" (hãy gọi rõ vai trò là "KOC Face Lock Reference" và "Original Outfit Reference"), và BẮT BUỘC giữ nguyên tone Makeup ("${params.makeupPreset?.englishDirective || ""}") và Kiểu Tóc ("${params.hairPreset?.englishDirective || ""}") mà người dùng đã chọn!`
+- Khi viết "fixPrompt" và "fullFixedPrompt": TUYỆT ĐỐI KHÔNG dùng số thứ tự nội bộ "Image 1 / Image 2 / Image 3" (hãy gọi rõ vai trò là "KOC Face Lock Reference" và "Original Outfit Reference"), và BẮT BUỘC giữ nguyên tone Makeup ("${softenGlassSkinDirective(params.makeupPreset?.englishDirective) || ""}") và Kiểu Tóc ("${params.hairPreset?.englishDirective || ""}") mà người dùng đã chọn!`
       : "";
 
   const isOutdoorCustomQa =
@@ -834,7 +838,7 @@ ${getQaDefectRubricSkill(params.productCategory || "clothing", hasStylingItems)}
 Hãy chấm điểm trung thực (0-100) cho độ giống KOC (kocIdentityMatch), độ khớp họa tiết/đường may (patternAndPrintMatch), phom dáng (silhouetteAndCutMatch), màu sắc (colorAccuracy)${hasStylingItems ? ", và độ khớp đồ phối & phụ kiện (stylingAndAccessoriesMatch)" : ""}.
 QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi nào ("reason" là chuỗi rỗng ""), điểm của tiêu chí đó PHẢI nằm trong khoảng 92–100 (tuyệt đối không chấm 80–88 khi không phát hiện sai lệch).
 Điền đầy đủ "criteriaDetails" gồm score, reason (tiếng Việt nếu score < 100, chuỗi rỗng nếu 100) và fixPrompt (tiếng Anh ngắn gọn để ghép thẳng vào prompt tạo lại nếu score < 100, chuỗi rỗng nếu 100 — KHÔNG ghi "Image 1/2/3").
-ĐẶC BIỆT (Cách 1 — Full Fixed Prompt): Nếu overallScore < 85 hoặc có lỗi, hãy viết "fullFixedPrompt" là một prompt tiếng Anh ĐẦY ĐỦ, hoàn chỉnh, copy dán thẳng vào Google Flow / Whisk cùng KOC Face Lock Reference + Original Outfit Reference để tạo lại từ đầu (KHÔNG dùng ảnh Try-on lỗi làm tham chiếu, KHÔNG ghi "Image 1/2/3"), khóa chặt Product Lock ("${effectiveProductLockForPrompt}")${params.makeupPreset ? `, giữ nguyên Makeup "${params.makeupPreset.name}" (${params.makeupPreset.englishDirective})` : ""}${params.hairPreset ? `, giữ nguyên Kiểu tóc "${params.hairPreset.name}" (${params.hairPreset.englishDirective})` : ""} và nhấn mạnh sửa chính xác từng lỗi vừa phát hiện.${bodyQaPromptBlock}${motionReadinessPromptBlock}`;
+ĐẶC BIỆT (Cách 1 — Full Fixed Prompt): Nếu overallScore < 85 hoặc có lỗi, hãy viết "fullFixedPrompt" là một prompt tiếng Anh ĐẦY ĐỦ, hoàn chỉnh, copy dán thẳng vào Google Flow / Whisk cùng KOC Face Lock Reference + Original Outfit Reference để tạo lại từ đầu (KHÔNG dùng ảnh Try-on lỗi làm tham chiếu, KHÔNG ghi "Image 1/2/3"), khóa chặt Product Lock ("${effectiveProductLockForPrompt}")${params.makeupPreset ? `, giữ nguyên Makeup "${params.makeupPreset.name}" (${softenGlassSkinDirective(params.makeupPreset.englishDirective)})` : ""}${params.hairPreset ? `, giữ nguyên Kiểu tóc "${params.hairPreset.name}" (${params.hairPreset.englishDirective})` : ""} và nhấn mạnh sửa chính xác từng lỗi vừa phát hiện.${bodyQaPromptBlock}${motionReadinessPromptBlock}`;
 
   const qaImagesForCf: Array<{ mimeType: string; base64: string }> = [
     { mimeType: tryOnImg.mimeType, base64: tryOnImg.data },
@@ -988,6 +992,7 @@ QUY TẮC CHUẨN HÓA THANG ĐIỂM: Nếu một tiêu chí KHÔNG có lỗi n�
     sceneFraming: params.sceneFraming,
     plannedStartingPose: effectiveStartingPose,
     plannedOpeningAction: effectiveOpeningAction,
+    isDanceMode: Boolean(params.isDanceMode),
   });
 
   const rawBodyQa = object.bodyProportionQa;
