@@ -11,6 +11,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import { sortWardrobeItemsByRecency, uploadFileToServer } from "@/lib/utils";
 import type { KocWardrobeItem } from "@/db/schema";
@@ -46,7 +47,8 @@ export function WardrobeClient() {
   const [styleTagsText, setStyleTagsText] = useState("");
   const [affiliateUrl, setAffiliateUrl] = useState("");
   const [priceNote, setPriceNote] = useState("");
-  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [imageUrls, setImageUrls] = useState<string[]>([]);
+  const [uploadProgress, setUploadProgress] = useState<string | null>(null);
   const [englishVisualLock, setEnglishVisualLock] = useState("");
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -110,23 +112,49 @@ export function WardrobeClient() {
     loadWardrobe();
   }, []);
 
-  async function handleUploadImage(file: File) {
+  const nextAutoSetNumber = (() => {
+    let maxNum = 0;
+    for (const it of items) {
+      const m = (it.name || "").match(/^\s*Set\s*(\d+)\b/i);
+      if (m) {
+        const n = Number(m[1]);
+        if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      }
+    }
+    return maxNum + 1;
+  })();
+
+  async function handleUploadImages(files: FileList | File[]) {
+    const list = Array.from(files).slice(0, 25);
+    if (list.length === 0) return;
     setUploading(true);
     setError(null);
+    const uploaded: string[] = [];
     try {
-      const url = await uploadFileToServer(file, "koc");
-      setImageUrl(url);
+      for (let i = 0; i < list.length; i++) {
+        setUploadProgress(`Đang tải ${i + 1}/${list.length}...`);
+        const url = await uploadFileToServer(list[i], "koc");
+        uploaded.push(url);
+      }
+      setImageUrls((prev) => [...prev, ...uploaded].slice(0, 25));
+      if (uploaded.length > 1) {
+        showToast(`Đã tải lên ${uploaded.length} ảnh mẫu (R2)!`);
+      }
     } catch (e) {
+      if (uploaded.length > 0) {
+        setImageUrls((prev) => [...prev, ...uploaded].slice(0, 25));
+      }
       setError(e instanceof Error ? e.message : "Upload ảnh thất bại.");
     } finally {
       setUploading(false);
+      setUploadProgress(null);
     }
   }
 
   async function handleAddItem(e: React.FormEvent) {
     e.preventDefault();
-    if (!name.trim()) {
-      setError("Vui lòng nhập tên món đồ.");
+    if (!name.trim() && imageUrls.length === 0) {
+      setError("Vui lòng nhập tên món đồ hoặc tải lên ít nhất 1 ảnh.");
       return;
     }
     setSaving(true);
@@ -148,19 +176,26 @@ export function WardrobeClient() {
             .filter(Boolean),
           affiliateUrl: affiliateUrl.trim() || null,
           priceNote: priceNote.trim() || null,
-          imageUrl,
+          imageUrl: imageUrls[0] ?? null,
+          imageUrls,
           englishVisualLock: englishVisualLock.trim(),
         }),
       });
       const data = (await res.json()) as {
         item?: KocWardrobeItem;
+        items?: KocWardrobeItem[];
         error?: string;
       };
-      if (!res.ok || !data.item) {
+      const createdList = data.items?.length
+        ? data.items
+        : data.item
+          ? [data.item]
+          : [];
+      if (!res.ok || createdList.length === 0) {
         throw new Error(data.error || "Thêm món vào Tủ đồ thất bại.");
       }
       setItems((prev) =>
-        [data.item!, ...prev].sort((a, b) =>
+        [...createdList, ...prev].sort((a, b) =>
           (a.name || "").localeCompare(b.name || "", "vi", {
             numeric: true,
             sensitivity: "base",
@@ -172,9 +207,13 @@ export function WardrobeClient() {
       setStyleTagsText("");
       setAffiliateUrl("");
       setPriceNote("");
-      setImageUrl(null);
+      setImageUrls([]);
       setEnglishVisualLock("");
-      showToast("Đã lưu món đồ vào Tủ đồ cố định của Xu!");
+      showToast(
+        createdList.length > 1
+          ? `Đã lưu ${createdList.length} set (${createdList[0].name} → ${createdList[createdList.length - 1].name}) vào Tủ đồ của Xu!`
+          : `Đã lưu "${createdList[0].name}" vào Tủ đồ cố định của Xu!`
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi thêm món đồ.");
     } finally {
@@ -268,14 +307,20 @@ export function WardrobeClient() {
           </div>
           <div className="md:col-span-2">
             <label className="mb-1 block text-xs font-semibold text-zinc-600">
-              Tên món đồ *
+              Tên món đồ{" "}
+              <span className="font-normal text-zinc-400">
+                (để trống sẽ tự đặt Set {nextAutoSetNumber}
+                {imageUrls.length > 1
+                  ? ` → Set ${nextAutoSetNumber + imageUrls.length - 1}`
+                  : ""}
+                )
+              </span>
             </label>
             <input
               type="text"
-              required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="VD: Giày Mary Jane đen bóng đế bệt 3cm"
+              placeholder={`Để trống để tự đặt "Set ${nextAutoSetNumber}"${imageUrls.length > 1 ? `..Set ${nextAutoSetNumber + imageUrls.length - 1}` : ""} hoặc nhập tên riêng...`}
               className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs"
             />
           </div>
@@ -332,7 +377,7 @@ export function WardrobeClient() {
           </div>
         </div>
 
-        <div className="grid items-center gap-3 md:grid-cols-12">
+        <div className="grid items-start gap-3 md:grid-cols-12">
           <div className="md:col-span-4">
             <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-violet-300 bg-violet-50/50 px-3 py-2.5 text-xs font-semibold text-violet-700 hover:bg-violet-50">
               {uploading ? (
@@ -340,25 +385,75 @@ export function WardrobeClient() {
               ) : (
                 <Upload className="h-4 w-4" />
               )}
-              <span>{imageUrl ? "Đổi ảnh mẫu" : "Tải ảnh mẫu (R2)"}</span>
+              <span>
+                {uploading
+                  ? uploadProgress || "Đang tải..."
+                  : imageUrls.length > 0
+                    ? `Thêm ảnh mẫu (${imageUrls.length} ảnh)`
+                    : "Tải 1 hoặc nhiều ảnh set (R2)"}
+              </span>
               <input
                 type="file"
                 accept="image/*"
+                multiple
                 className="hidden"
                 onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) handleUploadImage(file);
+                  const files = e.target.files;
+                  if (files && files.length > 0) void handleUploadImages(files);
+                  e.target.value = "";
                 }}
               />
             </label>
-            {imageUrl && (
-              <div className="mt-2 flex items-center gap-2">
-                <img
-                  src={imageUrl}
-                  alt="Preview"
-                  className="h-12 w-12 rounded-lg border border-zinc-200 object-cover"
-                />
-                <span className="text-[11px] text-emerald-700">Đã tải ảnh lên R2</span>
+            {imageUrls.length > 0 && (
+              <div className="mt-2 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-medium text-emerald-700">
+                    Đã tải {imageUrls.length} ảnh lên R2
+                  </span>
+                  {imageUrls.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setImageUrls([])}
+                      className="text-rose-600 hover:underline"
+                    >
+                      Xóa tất cả
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {imageUrls.map((url, idx) => (
+                    <div
+                      key={`${url}-${idx}`}
+                      className="group relative h-12 w-12 overflow-hidden rounded-lg border border-zinc-200 bg-zinc-50"
+                      title={
+                        !name.trim()
+                          ? `Set ${nextAutoSetNumber + idx}`
+                          : `${name.trim()}${imageUrls.length > 1 ? ` ${idx + 1}` : ""}`
+                      }
+                    >
+                      <img
+                        src={url}
+                        alt={`Preview ${idx + 1}`}
+                        className="h-full w-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setImageUrls((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="absolute top-0.5 right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-zinc-900/75 text-white hover:bg-rose-600"
+                        title="Bỏ ảnh này"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                      {!name.trim() && (
+                        <span className="absolute right-0 bottom-0 left-0 bg-black/60 text-center text-[9px] font-semibold text-white">
+                          #{nextAutoSetNumber + idx}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </div>
@@ -385,7 +480,13 @@ export function WardrobeClient() {
               ) : (
                 <Sparkles className="h-3.5 w-3.5" />
               )}
-              <span>{saving ? "Đang lưu..." : "Lưu tủ đồ"}</span>
+              <span>
+                {saving
+                  ? "Đang lưu..."
+                  : imageUrls.length > 1
+                    ? `Lưu ${imageUrls.length} set`
+                    : "Lưu tủ đồ"}
+              </span>
             </button>
           </div>
         </div>

@@ -112,6 +112,20 @@ export async function GET() {
   }
 }
 
+function computeNextSetNumber(existingNames: Array<string | null | undefined>): number {
+  let maxNum = 0;
+  for (const raw of existingNames) {
+    const m = (raw || "").match(/^\s*Set\s*(\d+)\b/i);
+    if (m) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n > maxNum) {
+        maxNum = n;
+      }
+    }
+  }
+  return maxNum + 1;
+}
+
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as {
@@ -121,49 +135,89 @@ export async function POST(request: Request) {
       styleTags?: string[];
       englishVisualLock?: string;
       imageUrl?: string | null;
+      imageUrls?: string[];
       affiliateUrl?: string | null;
       priceNote?: string | null;
       autoAnalyzeVision?: boolean;
     };
 
-    const name = body.name?.trim();
-    if (!name) {
+    const rawName = body.name?.trim() || "";
+    const normalizedUrls: string[] = Array.isArray(body.imageUrls)
+      ? body.imageUrls
+          .map((u) => (typeof u === "string" ? u.trim() : ""))
+          .filter(Boolean)
+          .slice(0, 25)
+      : body.imageUrl?.trim()
+        ? [body.imageUrl.trim()]
+        : [];
+
+    if (!rawName && normalizedUrls.length === 0) {
       return NextResponse.json(
-        { error: "Vui lòng nhập tên món đồ." },
+        { error: "Vui lòng nhập tên món đồ hoặc tải lên ít nhất 1 ảnh." },
         { status: 400 }
       );
     }
 
     const slot = sanitizeSlot(body.slot);
     const platform = detectMarketplacePlatform(body.affiliateUrl);
-    // Instant 0-token save: deep Vision analysis & collage splitting are triggered
-    // explicitly via POST /api/wardrobe/analyze-sets ("AI tách / khóa set").
-    const englishVisualLock = body.englishVisualLock?.trim() || name;
-
     const colorTags = Array.isArray(body.colorTags)
       ? body.colorTags.map((t) => t.trim()).filter(Boolean).slice(0, 8)
       : [];
     const styleTags = Array.isArray(body.styleTags)
       ? body.styleTags.map((t) => t.trim()).filter(Boolean).slice(0, 8)
       : [];
+    const customLock = body.englishVisualLock?.trim() || "";
+    const affiliateUrl = body.affiliateUrl?.trim() || null;
+    const priceNote = body.priceNote?.trim() || null;
 
     const db = getDb();
-    const [created] = await db
-      .insert(kocWardrobe)
-      .values({
+    let nextSetNum = 1;
+    if (!rawName) {
+      const existing = await db.select({ name: kocWardrobe.name }).from(kocWardrobe);
+      nextSetNum = computeNextSetNumber(existing.map((r) => r.name));
+    }
+
+    // Build 1..N rows (batch when multiple images are uploaded)
+    const targetUrls: Array<string | null> =
+      normalizedUrls.length > 0 ? normalizedUrls : [null];
+    const trailingNumMatch =
+      rawName && targetUrls.length > 1 ? rawName.match(/^(.*?)(\d+)$/) : null;
+
+    const rowsToInsert = targetUrls.map((imgUrl, idx) => {
+      let itemName: string;
+      if (!rawName) {
+        itemName = `Set ${nextSetNum + idx}`;
+      } else if (targetUrls.length === 1) {
+        itemName = rawName;
+      } else if (trailingNumMatch) {
+        const prefix = trailingNumMatch[1];
+        const startNum = Number(trailingNumMatch[2]);
+        itemName = `${prefix}${startNum + idx}`;
+      } else {
+        itemName = `${rawName} ${idx + 1}`;
+      }
+      return {
         slot,
-        name,
+        name: itemName,
         colorTags,
         styleTags,
-        englishVisualLock,
-        imageUrl: body.imageUrl?.trim() || null,
-        affiliateUrl: body.affiliateUrl?.trim() || null,
-        priceNote: body.priceNote?.trim() || null,
+        englishVisualLock: customLock || itemName,
+        imageUrl: imgUrl,
+        affiliateUrl,
+        priceNote,
         platform,
-      })
+      };
+    });
+
+    const createdItems = await db
+      .insert(kocWardrobe)
+      .values(rowsToInsert)
       .returning();
 
-    return NextResponse.json({ item: created }, { status: 201 });
+    return NextResponse.json(
+      { item: createdItems[0], items: createdItems },
+      { status: 201 }
+    );
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Thêm món vào Tủ đồ thất bại.";
