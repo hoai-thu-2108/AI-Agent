@@ -83,26 +83,26 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
       {
         beatType: "axis_hold",
         startSec: 0.0,
-        endSec: 1.7,
-        labelVi: "Đứng trục giữa X=50% trực diện, thần thái lạnh/trung tính chuẩn Paper-Doll",
+        endSec: 1.5,
+        labelVi: "Đứng trục giữa X=50% trực diện, đánh hông nhẹ hoặc nhấc nhẹ 1 chân mở dáng chuẩn Paper-Doll",
         enDirective:
-          "0.0-1.7s: Stand front-facing centered on the locked floor axis (X=50%) with calm, cool neutral editorial expression (relaxed closed lips, steady direct lens gaze — ZERO exaggerated grin or off-axis turn).",
+          "0.0-1.5s: Start front-facing centered on the locked floor axis (X=50%) with calm, cool neutral editorial expression (relaxed closed lips, steady direct lens gaze — ZERO exaggerated grin or off-axis turn) and an effortless micro weight-shift or subtle 1-foot step-in on axis.",
       },
       {
         beatType: "micro_pose",
-        startSec: 1.7,
+        startSec: 1.5,
         endSec: 3.5,
-        labelVi: "Chuyển trọng tâm nhẹ + micro-pose tay/váy/túi gọn ngay trên trục giữa",
+        labelVi: "Micro-pose đa dạng trên trục (vuốt tóc, bước nhẹ 1 nhịp, đánh hông, nghiêng đầu ±5°, chạm túi/váy/cổ áo)",
         enDirective:
-          "1.7-3.5s: Subtle controlled weight shift and clean micro-pose staying strictly on the centered X=50% axis (e.g., light hip-pop, slight shoulder angle, gentle hand adjust on bag/hem/hair) while maintaining poised cool-neutral editorial expression (ZERO 180° turns, ZERO open-tooth laugh, ZERO eyes closed).",
+          "1.5-3.5s: Perform ONE distinct, varied on-axis fashion micro-pose per Look staying centered on X=50% — rotate naturally across Looks from the authentic ref-39 bank: (a) light hair sweep / tucking a strand behind the ear, (b) subtle single-step weight shift forward/back on the spot with gentle hip-pop, (c) ±5° head tilt with slight shoulder angle, (d) graceful hand touch on real visible bag strap, collar, knit sleeve, or flared skirt hem — NEVER invent handheld props like phones; maintain poised cool-neutral editorial expression (ZERO 180° turns, ZERO open-tooth laugh, ZERO eyes closed).",
       },
       {
         beatType: "axis_reset",
         startSec: 3.5,
         endSec: 4.0,
-        labelVi: "0.5s đệm giữ mượt về trục X=50% để cắt sạch ở ~3.5s",
+        labelVi: "Look 1..N-1 giữ đỉnh pose mượt xuyên nhịp cắt (không thu tay về phí giây); chỉ Look cuối mới hạ tay chốt dáng kết",
         enDirective:
-          "3.5-4.0s: 0.5s smooth settle back onto the exact centered X=50% front-facing axis (identical camera distance and floor line) for crisp paper-doll match-cut at ~3.5s.",
+          "3.5-4.0s: For Look 1 through Look N-1, HOLD and carry the peak micro-pose smoothly through the beat cut on X=50% (DO NOT waste the final second dropping the hand back down or resetting to a stiff neutral stance before the cut). ONLY on the final Look (Look N), gently relax the hand and settle cleanly onto a poised closing stance.",
       },
     ],
     minLooks: 2,
@@ -115,11 +115,15 @@ export const LOOKBOOK_BLUEPRINTS: Record<LookbookTemplateId, LookbookBlueprintSp
 - Framing: full_body_centered (100% locked static tripod, head-to-toe front-facing centered X=50%, occupying ~80–82% of vertical 9:16 frame height indoor with ~10–12% headroom and ~7–8% floor margin, or ~70% outdoor/custom uploaded background with ~22–23% headroom and ~7–8% ground margin in template_clone mode).
 - Camera Axis: static_tripod_locked (ZERO pan, ZERO zoom, identical camera distance & floor horizon across EVERY Look so outfits match-cut 1:1 on the exact same body silhouette).
 - Expression Lock (Template Clone 1:1): Cool, calm, neutral minimalist fashion-editorial expression with relaxed closed lips and steady gaze into the lens (STRICTLY ZERO open-tooth smile, ZERO exaggerated grin, ZERO winking, ZERO pouting, ZERO closed eyes, ZERO bashful/surprised acting).
-- Pose Lock: Keep KOC strictly front-facing on the centered X=50% axis across every Look with only subtle hand/weight micro-adjustments (STRICTLY ZERO 180° spins, ZERO stepping off-center, ZERO back-turned over-the-shoulder poses).
+- Pose Variety Bank (rotate so consecutive Looks NEVER repeat the same micro-pose, while staying centered on X=50% — ZERO 180° spins, ZERO stepping off-axis, ZERO back-turned poses, ZERO invented phones/props):
+  * Light hair sweep / tucking a strand behind the ear with soft wrist.
+  * Subtle 1-step forward/back weight shift on the spot with relaxed knee & gentle hip-pop.
+  * Delicate ±5° head tilt + angled shoulder silhouette to highlight off-shoulder/collar/neckline.
+  * Graceful fingertips touching ONLY real visible outfit details (bag strap, knit sleeve, ribbed collar, cardigan hem, pleated skirt drape).
 - Required 3-beat choreography (4s clip, trimmed to ~3.4-3.5s):
-  1) 0.0-1.7s [axis_hold]: Front-facing centered X=50% poised stance with calm neutral editorial gaze and subtle hand placement.
-  2) 1.7-3.5s [micro_pose]: Subtle on-axis weight shift & clean garment/bag/hair micro-pose while keeping cool neutral expression.
-  3) 3.5-4.0s [axis_reset]: Smooth 0.5s settle back onto exact centered X=50% stance for crisp match-cut at ~3.5s.`,
+  1) 0.0-1.5s [axis_hold]: Front-facing centered X=50% poised stance with calm neutral editorial gaze and natural weight-shift opening.
+  2) 1.5-3.5s [micro_pose]: Distinct on-axis ref-39 micro-pose from the bank above (hair sweep, micro-step + hip-pop, ±5° head tilt, or real bag/garment touch) with cool neutral expression.
+  3) 3.5-4.0s [axis_reset]: CRITICAL CUT PACING — For Look 1..N-1, hold & flow smoothly on the peak pose right into the beat cut (STRICTLY DO NOT drop/lower the hand back to neutral or write "thu tay về / thả tay về" on intermediate Looks — that wastes cuttable frames!). ONLY on the final Look (Look N), gently lower the hand into a clean closing stance.`,
     postProdSummaryVi:
       "Hard cut bắt beat, Clean Seoul + Glow nhẹ, Typography tối giản đỉnh khung, Loudness -14 LUFS & Loop Ending",
   },
