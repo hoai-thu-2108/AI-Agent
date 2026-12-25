@@ -647,7 +647,7 @@ export function buildLookbookFlowImagePrompt(
       ? `- Character DNA (structure/proportions only; selected makeup and hairstyle below override any bare-face or default hair wording in DNA): ${characterDna}`
       : null,
     `- Makeup (${makeupMeta?.name}${faceRef.isMakeupRef ? ", matching image 1" : ""}): ${softenGlassSkinDirective(makeupMeta?.englishDirective)}`,
-    `- Hairstyle (${hairMeta?.name}): ${hairMeta?.englishDirective} Keep hair sleek and lying naturally close to the crown with low natural crown volume (no puffy or bulky hair on top).`,
+    `- Hairstyle (${hairMeta?.name}): ${(hairMeta?.englishDirective || "").trim().replace(/\.+$/, "")}. Keep hair sleek and lying naturally close to the crown with low natural crown volume (no puffy or bulky hair on top).`,
     `- Nails: ${nailDirective}`,
   ]
     .filter((l) => l !== null)
@@ -953,8 +953,16 @@ export function buildLookbookFlowImagePrompt(
       outfitContextText,
       isNonFullBodyFraming,
     });
+    const rawFashionExpr =
+      scene.actingPlan?.initialExpression || scene.expressionAndGaze || "";
+    const frontSafeFashionExpr =
+      /\b(?:over\s+(?:her|the)\s+shoulder|glanc(?:e|es|ing)\s+back|look(?:s|ing)?\s+back\s+over)\b/i.test(
+        rawFashionExpr
+      )
+        ? "warm natural soft closed-lip smile looking directly into the lens with bright relaxed eyes"
+        : rawFashionExpr;
     const singleExpr = extractSingleMomentExpressionForStill(
-      scene.actingPlan?.initialExpression || scene.expressionAndGaze
+      frontSafeFashionExpr
     );
 
     return [

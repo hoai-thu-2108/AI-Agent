@@ -2482,8 +2482,12 @@ export function StudioClient({ productId }: { productId: number }) {
     }
   }
 
-  function handleSendToExtensionSidePanel(mode: "images" | "video" = "video") {
+  function handleSendToExtensionSidePanel(
+    mode: "images" | "video" = "video",
+    options?: { assetOverride?: VideoAsset | null; silent?: boolean }
+  ) {
     if (!activeBrief || !data?.product) return;
+    const targetAsset = options?.assetOverride ?? activeAsset;
     const lookbookCfg = resolveLookbookConfig(data.product);
     const isLookbook = Boolean(lookbookCfg?.isLookbook);
     const look1SceneForExt = isLookbook
@@ -2491,9 +2495,11 @@ export function StudioClient({ productId }: { productId: number }) {
         activeBrief.scenes[0]
       : null;
     const roomAnchorUrlForExt = look1SceneForExt
-      ? activeAsset?.sceneAssets.find(
+      ? targetAsset?.sceneAssets.find(
           (x) => x.sceneNumber === look1SceneForExt.sceneNumber
-        )?.angleImageUrl || null
+        )?.angleImageUrl ||
+        targetAsset?.masterTryOnImageUrl ||
+        null
       : null;
     const stylingList = data.product.stylingItems ?? [];
     const flowVideoMode =
@@ -2531,12 +2537,12 @@ export function StudioClient({ productId }: { productId: number }) {
         : null,
       kocFullBodyImageUrl: data.koc?.fullBodyImageUrl || null,
       roomAnchorUrl: roomAnchorUrlForExt,
-      masterTryOnImageUrl: activeAsset?.masterTryOnImageUrl || null,
+      masterTryOnImageUrl: targetAsset?.masterTryOnImageUrl || null,
       backgroundImageUrl: activeBrief.backgroundImageUrl || null,
       backgroundLabel: activeBrief.backgroundLabel || null,
       syncedAt: Date.now(),
       scenes: activeBrief.scenes.map((sc) => {
-        const sa = activeAsset?.sceneAssets.find(
+        const sa = targetAsset?.sceneAssets.find(
           (x) => x.sceneNumber === sc.sceneNumber
         );
         const assignedItemForExt = isLookbook
@@ -2626,7 +2632,7 @@ export function StudioClient({ productId }: { productId: number }) {
           veoVideoPrompt: resolvedVeoPrompt,
           angleImageUrl:
             sa?.angleImageUrl ||
-            (mode === "video" ? activeAsset?.masterTryOnImageUrl || null : null),
+            (mode === "video" ? targetAsset?.masterTryOnImageUrl || null : null),
         };
       }),
     };
@@ -2639,13 +2645,17 @@ export function StudioClient({ productId }: { productId: number }) {
         { type: "XU_STUDIO_SYNC_CAMPAIGN", payload },
         window.location.origin
       );
-      showToast(
-        mode === "images"
-          ? `Đã gửi bộ Prompt Ảnh 4-ref & Ảnh Set SC-01..0${activeBrief.scenes.length} sang Extension Side Panel (Chế độ Tạo Ảnh)!`
-          : `Đã gửi bộ Prompt Video Veo 3 & Keyframe SC-01..0${activeBrief.scenes.length} sang Extension Side Panel (Chế độ Tạo Video)!`
-      );
+      if (!options?.silent) {
+        showToast(
+          mode === "images"
+            ? `Đã gửi bộ Prompt Ảnh 4-ref & Ảnh Set SC-01..0${activeBrief.scenes.length} sang Extension Side Panel (Chế độ Tạo Ảnh)!`
+            : `Đã gửi bộ Prompt Video Veo 3 & Keyframe SC-01..0${activeBrief.scenes.length} sang Extension Side Panel (Chế độ Tạo Video)!`
+        );
+      }
     } catch {
-      setError("Không thể đồng bộ sang Extension.");
+      if (!options?.silent) {
+        setError("Không thể đồng bộ sang Extension.");
+      }
     }
   }
 
@@ -2676,6 +2686,11 @@ export function StudioClient({ productId }: { productId: number }) {
         throw new Error(json.error || "Tạo góc quay thất bại.");
       }
       upsertAssetInState(json.videoAsset);
+      // Auto-sync Side Panel so Look 2..N immediately receive Look 1 Room Anchor prompts
+      handleSendToExtensionSidePanel("images", {
+        assetOverride: json.videoAsset,
+        silent: true,
+      });
       // Reset stale QA report for this scene when a new image is uploaded or regenerated
       setAngleQaReports((prev) => {
         if (!(sceneNumber in prev)) return prev;
