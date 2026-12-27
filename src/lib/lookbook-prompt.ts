@@ -130,6 +130,32 @@ export function softenGlassSkinDirective(directive?: string | null): string {
     );
 }
 
+const FACE_OR_HAIR_DNA_SENTENCE_RE =
+  /\b(?:oval\s+face|face\s+structure|cheekbones?|jawline|almond[- ]shaped\s+eyes?|double\s+eyelids?|eyebrows?|nose\s+bridge|rounded\s+tip|full\s+lips?|skin\s+undertone|skin\s+texture|her\s+hair\s+is|see[- ]through\s+bangs?|wispy\s+bangs?|grazing\s+her\s+eyebrows?)\b/i;
+
+const BODY_DNA_SENTENCE_RE =
+  /\b(?:\d{3}\s*cm|\d{2,3}\s*kg|build|silhouette|shoulders?|collarbones?|bust|waist|hips?|legs?|thigh|kneecap|calf|posture)\b/i;
+
+/**
+ * Strips facial-feature and hair sentences from Character DNA so text descriptions
+ * never override the actual KOC face reference (image 1), while preserving body/build cues.
+ */
+export function extractBodyOnlyFromCharacterDna(
+  dna?: string | null
+): string | null {
+  const raw = (dna ?? "").trim();
+  if (!raw) return null;
+  const sentences = raw
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const bodySentences = sentences.filter(
+    (s) => BODY_DNA_SENTENCE_RE.test(s) && !FACE_OR_HAIR_DNA_SENTENCE_RE.test(s)
+  );
+  if (bodySentences.length === 0) return null;
+  return bodySentences.join(" ");
+}
+
 const BENIGN_ACCEPTABLE_QA_RE =
   /\b(within\s+acceptable|acceptable\s+(?:range|tolerance|variation)|natural\s+(?:fabric\s+)?(?:drape|curvature|folds?)|sọc\s+cong\s+nhẹ\s+tự\s+nhiên|trong\s+ngưỡng\s+chấp\s+nhận|không\s+cần\s+sửa|no\s+(?:fix|action|correction)\s+(?:needed|required))\b/i;
 
@@ -623,7 +649,7 @@ export function buildLookbookFlowImagePrompt(
     ? [
         `Create one photorealistic vertical 9:16 fashion photograph of ${resolvedName} for an outfit-haul intro scene. Use only the ${hasPoseRefImage ? "four" : "three"} images attached to this message, in the order listed below. Show one person in a single scene, with no text, watermarks, collage, or alternate views.`,
         ``,
-        `1. Use image 1 for ${resolvedName}'s facial identity${faceRef.isMakeupRef ? ` and the "${faceRef.label}" makeup look described below` : " and apply the selected makeup described below"}.`,
+        `1. Use image 1 as the exact reference for ${resolvedName}'s face, natural skin tone${faceRef.isMakeupRef ? `, and light "${faceRef.label}" makeup` : " (apply the selected makeup described below)"}.`,
         `2. Use image 2 for her natural build and body proportions (${heightCm}cm, ${weightKg}kg).`,
         image3RoleLine,
         ...(image5PoseRoleLine ? [image5PoseRoleLine] : []),
@@ -631,7 +657,7 @@ export function buildLookbookFlowImagePrompt(
     : [
         `Create one photorealistic vertical 9:16 fashion photograph of ${resolvedName} wearing the outfit in image 4. Use only the ${hasPoseRefImage ? "five" : "four"} images attached to this message, in the order listed below. Show one person in a single scene, with no text, watermarks, collage, split frames, or alternate views.`,
         ``,
-        `1. Use image 1 for ${resolvedName}'s facial identity${faceRef.isMakeupRef ? ` and the "${faceRef.label}" makeup look described below` : " and apply the selected makeup described below"}.`,
+        `1. Use image 1 as the exact reference for ${resolvedName}'s face, natural skin tone${faceRef.isMakeupRef ? `, and light "${faceRef.label}" makeup` : " (apply the selected makeup described below)"}.`,
         `2. Use image 2 for her natural build and body proportions (${heightCm}cm, ${weightKg}kg).`,
         image3RoleLine,
         image4RoleLine,
@@ -649,13 +675,18 @@ export function buildLookbookFlowImagePrompt(
       })
     : null;
 
+  const bodyOnlyCharacterDna = extractBodyOnlyFromCharacterDna(characterDna);
+  const makeupLine = faceRef.isMakeupRef
+    ? `- Makeup (${makeupMeta?.name}, matching image 1): Keep the exact light, subtle "${makeupMeta?.name}" makeup already seen in image 1. Do not intensify, redraw, or add extra makeup.`
+    : `- Makeup (${makeupMeta?.name}): ${softenGlassSkinDirective(makeupMeta?.englishDirective)}`;
+
   const identityAndPresetsBlock = [
     `IDENTITY, SKIN, MAKEUP, HAIR & NAILS:`,
-    `- Face & Skin: Keep ${resolvedName}'s facial identity from image 1 (natural almond eyes, eyelid fold, nose bridge, lip fullness, soft natural jawline — no doll/Douyin eyes or artificial V-line) with authentic fair-rosy Vietnamese skin tone, unretouched candid iPhone photo texture with subtle natural sensor grain, fine pores, and authentic soft ${isOutdoorCustom ? "outdoor" : "indoor"} daylight shadows around her eyes, collarbone, arms, hands, and knees (zero beauty-app airbrushing or porcelain whitewash).`,
-    characterDna
-      ? `- Character DNA (structure/proportions only; selected makeup and hairstyle below override any bare-face or default hair wording in DNA): ${characterDna}`
+    `- Face & Skin: Keep ${resolvedName}'s exact face and natural Vietnamese skin tone from image 1 without beautifying, smoothing, or altering her facial features. Her face must share the exact same soft ${isOutdoorCustom ? "outdoor" : "indoor room"} lighting, exposure, color temperature, and natural ${isNonFullBodyFraming ? "camera" : "full-body distance"} softness as her neck, arms, and the ${isOutdoorCustom ? "scene" : "room"} in image 3 — never brighter, smoother, or sharper than the rest of the photo.`,
+    bodyOnlyCharacterDna
+      ? `- Character Body DNA (build & proportions only; facial identity comes strictly from image 1): ${bodyOnlyCharacterDna}`
       : null,
-    `- Makeup (${makeupMeta?.name}${faceRef.isMakeupRef ? ", matching image 1" : ""}): ${softenGlassSkinDirective(makeupMeta?.englishDirective)}`,
+    makeupLine,
     `- Hairstyle (${hairMeta?.name}): ${(hairMeta?.englishDirective || "").trim().replace(/\.+$/, "")}. Match the natural hair density and soft, natural volume from image 1 and image 2 — neither overly puffy or bulky at the crown or sides nor flattened against the head.`,
     `- Nails: ${nailDirective}`,
   ]
