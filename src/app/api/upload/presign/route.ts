@@ -8,6 +8,7 @@ const ALLOWED_FOLDERS = new Set<MediaFolder>([
   "angles",
   "videos",
   "final",
+  "poses",
 ]);
 
 export async function POST(request: Request) {

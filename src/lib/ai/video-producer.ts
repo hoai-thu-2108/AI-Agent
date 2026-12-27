@@ -36,12 +36,14 @@ import {
   softenGlassSkinDirective,
   stripWardrobePositionTag,
 } from "@/lib/lookbook-prompt";
+import { applyPoseAndAngleToPrompt } from "@/lib/pose-controls";
 import type {
   ImageMotionReadinessCheck,
   ImageMotionReadinessReport,
   ImageReadinessStatus,
   ProductAnalysis,
   ProductCategory,
+  ScenePoseControl,
   StylingAccessoryItem,
   TryOnQaCriteriaDetails,
   TryOnQaReport,
@@ -475,12 +477,13 @@ export async function generateMasterTryOnImage(params: {
   hairPreset?: { id: string; name: string; englishDirective: string } | null;
   previousQaIssues?: string[];
   regenerationNotes?: string;
+  masterPoseConfig?: ScenePoseControl | null;
 }): Promise<string> {
   const scenarioMeta = getScenarioMeta(params.scenario);
   const stylingItems = params.stylingItems ?? [];
 
   const extraUrls = (params.kocExtraImageUrls ?? []).slice(0, 1);
-  const [kocBody, kocFace, extraImgs, productImages, stylingRefs, bgImage] =
+  const [kocBody, kocFace, extraImgs, productImages, stylingRefs, bgImage, poseRefImg] =
     await Promise.all([
       fetchMediaAsBase64(params.kocFullBodyUrl),
       fetchMediaAsBase64(params.kocFaceUrl),
@@ -491,6 +494,9 @@ export async function generateMasterTryOnImage(params: {
       fetchStylingReferenceImages(stylingItems, 3),
       params.backgroundImageUrl
         ? fetchMediaAsBase64(params.backgroundImageUrl)
+        : Promise.resolve(null),
+      params.masterPoseConfig?.poseRefImageUrl
+        ? fetchMediaAsBase64(params.masterPoseConfig.poseRefImageUrl).catch(() => null)
         : Promise.resolve(null),
     ]);
 
@@ -531,12 +537,13 @@ export async function generateMasterTryOnImage(params: {
         .join("; ")}) — MUST match each item's exact color, texture, and shape 100%.`
       : "";
 
-  const prompt = `STRICT FASHION VIRTUAL TRY-ON TASK (9:16 vertical portrait, photorealistic editorial photography).
+  const prompt = applyPoseAndAngleToPrompt(
+    `STRICT FASHION VIRTUAL TRY-ON TASK (9:16 vertical portrait, photorealistic editorial photography).
 
 INPUT IMAGES:
 - Image 1: Fixed KOC full-body reference (KEEP exact person, body proportions, pose naturalness).
 - Image 2: Fixed KOC face reference (KEEP exact facial features, eyes, nose, lips, skin tone, hair).
-${extraImgs.length > 0 ? "- Next image: Additional KOC angle reference for facial & hair consistency.\n" : ""}- Product image(s): The REAL hero fashion product to dress the KOC in.${stylingInputDesc}${bgImage ? `\n- FINAL IMAGE: LOCKED BACKGROUND REFERENCE PHOTO (${params.backgroundLabel || "KOC Room / Location"}).` : ""}
+${extraImgs.length > 0 ? "- Next image: Additional KOC angle reference for facial & hair consistency.\n" : ""}- Product image(s): The REAL hero fashion product to dress the KOC in.${stylingInputDesc}${bgImage ? `\n- LOCKED BACKGROUND REFERENCE PHOTO (${params.backgroundLabel || "KOC Room / Location"}).` : ""}${poseRefImg ? "\n- FINAL IMAGE: POSE REFERENCE ONLY (copy posture & camera angle ONLY; keep KOC Xu identity & outfit)." : ""}
 
 NON-NEGOTIABLE RULES:
 1. LOCK KOC IDENTITY 100%: The person in the output MUST be the exact same KOC from the KOC reference images. Character DNA: ${params.characterDna}. Do NOT alter her/his facial bone structure, eye shape, nose bridge, lip shape, jawline, ethnicity, or body proportions.${params.makeupPreset || params.hairPreset
@@ -558,7 +565,9 @@ ${settingRuleNum}. CONSISTENT SETTING & LIGHTING (${params.backgroundLabel || sc
       : scenarioMeta.englishEnvironmentLock
     }
    Vertical 9:16 framing, sharp focus on garment texture and patterns, full-body shot from head to toe.
-   ${getTryOnPromptCraftSkill(params.productCategory || "clothing")}${feedbackBlock}`;
+   ${getTryOnPromptCraftSkill(params.productCategory || "clothing")}${feedbackBlock}`,
+    params.masterPoseConfig
+  );
 
   // 1) Primary: Cloudflare Workers AI FLUX.2 (flux-2-klein-9b default; flux-2-dev on QA repair)
   let cloudflareError: string | null = null;
@@ -599,6 +608,13 @@ ${settingRuleNum}. CONSISTENT SETTING & LIGHTING (${params.backgroundLabel || sc
         data: stylingRefs[0].media.data,
         mimeType: stylingRefs[0].media.mimeType,
         role: `Paired styling accessory reference (${stylingRefs[0].item.name})`,
+      });
+    }
+    if (poseRefImg) {
+      cfRefs.push({
+        data: poseRefImg.data,
+        mimeType: poseRefImg.mimeType,
+        role: "POSE REFERENCE ONLY — replicate ONLY body posture & camera angle; ignore mannequin/depth/model identity & clothes",
       });
     }
 
@@ -1089,7 +1105,7 @@ export async function generateSceneAngleImage(params: {
   const stylingItems = params.stylingItems ?? [];
 
   const extraUrls = (params.kocExtraImageUrls ?? []).slice(0, 2);
-  const [masterTryOn, kocFace, extraImgs, productImg, bgImage] =
+  const [masterTryOn, kocFace, extraImgs, productImg, bgImage, scenePoseRefImg] =
     await Promise.all([
       fetchMediaAsBase64(params.masterTryOnUrl),
       fetchMediaAsBase64(params.kocFaceUrl),
@@ -1097,6 +1113,9 @@ export async function generateSceneAngleImage(params: {
       params.overrideProductImage ?? fetchMediaAsBase64(params.productImageUrl),
       params.backgroundImageUrl
         ? fetchMediaAsBase64(params.backgroundImageUrl)
+        : Promise.resolve(null),
+      params.scene.poseRefImageUrl
+        ? fetchMediaAsBase64(params.scene.poseRefImageUrl).catch(() => null)
         : Promise.resolve(null),
     ]);
 
@@ -1213,6 +1232,10 @@ STRICT IDENTITY & GARMENT LOCKS:
 - Hero Product Lock: ${params.productAnalysis.englishProductLockPrompt}${focusStr}${stylingLockStr}
 - Never simplify, blur, or hallucinate any pattern or seam. Photorealistic 9:16 vertical shot.`;
 
+  const finalPrompt = applyPoseAndAngleToPrompt(prompt, params.scene, {
+    isUpperBody: isUpperBodyOnlyFraming(params.scene.shotType),
+  });
+
   // 1) Primary: Cloudflare Workers AI FLUX.2 (flux-2-klein-9b default; flux-2-dev on QA repair)
   let cloudflareError: string | null = null;
   if (isCloudflareImageConfigured()) {
@@ -1280,9 +1303,17 @@ STRICT IDENTITY & GARMENT LOCKS:
             : []),
       ];
 
+    if (scenePoseRefImg) {
+      cfRefs.push({
+        data: scenePoseRefImg.data,
+        mimeType: scenePoseRefImg.mimeType,
+        role: "POSE REFERENCE ONLY — replicate ONLY body posture & camera angle; ignore mannequin/depth/model identity & clothes",
+      });
+    }
+
     try {
       const cfResult = await generateCloudflareFluxImage({
-        prompt,
+        prompt: finalPrompt,
         referenceImages: cfRefs,
         width: 768,
         height: 1344,

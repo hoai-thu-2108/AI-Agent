@@ -37,7 +37,7 @@
 
 ## 3. System Architecture Map
 
-### Database (`src/db/schema.ts` — 7 Tables)
+### Database (`src/db/schema.ts` — 8 Tables)
 1. `koc_profiles`: Fixed KOC profile (Full-body, Face lock, Side angles up to 2, 1–4 fixed `home_backgrounds`, `makeup_presets`, `default_nail_preset_id` — Phương án A, `character_dna`, `voice_style`, default Edge TTS voice/rate).
 2. `products`: Uploaded products (`category`: `"clothing" | "dress" | "footwear"`, `image_urls`, `spec_image_urls`, `styling_items` with optional `isCollage`/`cropBox`/`cropApproved`, `analysis` JSON including `lookbookConfig` for Lookbook campaigns, `spec_approved`).
 3. `video_briefs`: Structured 8-part video briefs (`format`, `scenario`, `background_image_url`, `background_label`, `makeup_preset_id`, `hair_preset_id`, `delivery_mode`, `asmr_preset`, `bgm_track_url`, `audio_beat_map`, `voiceover_script`, `status`: `draft | approved`, `scenes[]` — linh hoạt 1–6 cảnh with per-scene `hairPresetId`/`makeupPresetId`/`nailPresetId` & structured Lookbook blueprint fields).
@@ -45,6 +45,7 @@
 5. `social_posts`: TikTok (hook, caption, hashtags, CTA) & Facebook (post, first comment for affiliate link).
 6. `bgm_tracks`: Personal Trending BGM Library on Cloudflare R2 (`title`, `audio_url`, `mood_tag`, `bpm`, `beat_map_json`), managed via `/api/bgm` (includes Lookbook Ref tracks `#34`–`#36` / `ref-39..41`).
 7. `koc_wardrobe`: Fixed KOC Wardrobe & Lookbook Sets (`slot`: `"full_set" | "inner_top" | "bottom" | "shoes" | "bag" | "accessory" | "other"`, `name`, `color_tags`, `style_tags`, `english_visual_lock`, `is_collage`, `crop_box` `0–1000`, `crop_approved`, `image_url`, `affiliate_url`, `price_note`, `platform`), managed via `/wardrobe`, `/api/wardrobe`, and `/api/wardrobe/analyze-sets` (AI Vision full-set lock & 2–6 Look collage splitter with EXIF-normalized `cropBox`, migrated via `drizzle/0001_lookbook_local.sql`).
+8. `koc_poses`: Curated KOC Pose Reference Library (`category`: `"standing" | "walking" | "sitting" | "leaning_twist" | "upper_body"`, `camera_angle`: 5 editorial angles, `asset_type`: `"mannequin" | "depth" | "photo"`, `outfit_tags`, `note_en`, `image_url` compressed ≤1024px on R2), managed via `/poses`, `/api/poses`, and optional Vision auto-tag `/api/poses/auto-tag` (migrated via `drizzle/0002_koc_poses.sql`; paired with opt-in `video_assets.master_pose_config` & per-scene `poseRefImageUrl`/`cameraAngle`/`photoPosePresetId` in `src/lib/pose-controls.ts` + `PoseControlBar.tsx`).
 
 ### AI Agents & Automation Suite (`src/lib/ai/`) — On-Demand Only (Never Background Loops)
 - **Product Ingest Agent** (`/api/products/ingest-url` + `/api/upload/from-url`): Strictly reads directly from the pasted URL (never outside search; stops with `login/verify` toast if blocked), pulls image URLs directly into R2, and supports `Ctrl+V` clipboard image paste.
@@ -81,6 +82,7 @@
 - `/` — Lavender-Indigo Dashboard (`DashboardClient.tsx`) with R2 storage bar (suggests R2 cleanup ≥ 7.5 GB), Campaign Autopilot + standard creation, **Create Lookbook Video** builder (3 templates × 4 hooks), URL ingest, and Chrome/Edge extension **v2.0.0 ("Xu Flow Sidekick")** (`browser-extension/`: reads Shopee/TikTok/FB listings + `specImages`, plus 0-token **Chrome Side Panel** for copying prompts, downloading keyframes & tracking `SC-01..06` progress on Flow/Whisk/Gemini).
 - `/koc` — Fixed KOC AI Setup (`KocSetupClient.tsx`) with 3 equal `aspect-[3/4]` columns + 1–4 fixed room backgrounds.
 - `/wardrobe` — Fixed KOC Wardrobe (`WardrobeClient.tsx`) with `full_set` support & AI multi-set collage splitter (`/api/wardrobe/analyze-sets`).
+- `/poses` — Curated KOC Pose Reference Library (`PosesClient.tsx`) with global `Ctrl+V` paste, batch upload (auto-compressed ≤1024px on R2), 0-token tagging + optional AI auto-tag (`/api/poses/auto-tag`), integrated into Step 3 Lookbook & Legacy Review via `PoseControlBar.tsx` and synced to `Xu Flow Sidekick` extension.
 - `/studio/[id]` — 5-Stage Studio (`StudioClient.tsx` + dedicated `LookbookStudioPanels.tsx` & `LookbookCropModal.tsx`) with strict `isLookbookCampaign(product)` UI isolation (Lookbook Steps 01–03 render dedicated Sets List, Config + `>98` Fidelity Panel & Look 1 Room Anchor Image Studio; Legacy Review 5-stage UI stays 100% untouched) & 3 Approval Gates (`specApproved` -> `brief.status === "approved"` -> `imagesApproved`).
 - `/library` — Publishing Library (`LibraryClient.tsx`) with **R2 Cleanup Advisor** (`/api/storage/cleanup` — deletes raw scene MP4s & evicted try-on history while preserving `finalMp4Url`, product/angle images & captions).
 - `/login` — PIN lock screen.

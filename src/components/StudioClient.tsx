@@ -45,6 +45,8 @@ import {
   buildLookbookFlowImagePrompt,
   findAssignedWardrobeItemForScene,
 } from "@/lib/lookbook-prompt";
+import { applyPoseAndAngleToPrompt } from "@/lib/pose-controls";
+import { PoseControlBar } from "@/components/PoseControlBar";
 import { checkWardrobeCropReady } from "@/lib/wardrobe-crop";
 import {
   LookbookStep1SetsPanel,
@@ -2596,7 +2598,11 @@ export function StudioClient({ productId }: { productId: number }) {
                   roomAnchorUrl: roomAnchorUrlForExt,
                   qaReport: angleQaReports[sc.sceneNumber] ?? sa?.qaReport ?? null,
                 })
-              : sc.imagePrompt
+              : applyPoseAndAngleToPrompt(sc.imagePrompt, sc, {
+                  isUpperBody: /close[- ]?up|medium|cận|nửa/i.test(
+                    sc.shotType || ""
+                  ),
+                })
             : null;
 
         const resolvedVeoPrompt =
@@ -2628,6 +2634,8 @@ export function StudioClient({ productId }: { productId: number }) {
               : null,
           outfitIsCollage: outfitCropCheck.isCollage,
           outfitCropApproved: outfitCropCheck.ready,
+          poseRefImageUrl: sc.poseRefImageUrl || null,
+          poseRefAssetType: sc.poseRefAssetType || null,
           imagePrompt: resolvedImagePrompt,
           veoVideoPrompt: resolvedVeoPrompt,
           angleImageUrl:
@@ -2656,6 +2664,124 @@ export function StudioClient({ productId }: { productId: number }) {
       if (!options?.silent) {
         setError("Không thể đồng bộ sang Extension.");
       }
+    }
+  }
+
+  async function handleSaveMasterPoseConfig(nextPose: {
+    poseRefImageUrl?: string | null;
+    poseRefId?: number | null;
+    poseRefAssetType?: "mannequin" | "depth" | "photo" | null;
+    cameraAngle?:
+      | "default"
+      | "front"
+      | "three_quarter"
+      | "low_angle"
+      | "high_angle"
+      | "side"
+      | null;
+    photoPosePresetId?: string | null;
+  }) {
+    if (!activeBrief) return;
+    try {
+      const res = await fetch("/api/producer/tryon", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          briefId: activeBrief.id,
+          action: "save_master_pose",
+          masterPoseConfig: nextPose,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        videoAsset?: VideoAsset;
+        error?: string;
+      };
+      if (!res.ok || !json.videoAsset) {
+        throw new Error(json.error || "Lưu Dáng Pose Master Try-on thất bại.");
+      }
+      const savedAsset = json.videoAsset;
+      setData((prev) => {
+        if (!prev) return prev;
+        const exists = prev.videoAssets.some((a) => a.id === savedAsset.id);
+        return {
+          ...prev,
+          videoAssets: exists
+            ? prev.videoAssets.map((a) => (a.id === savedAsset.id ? savedAsset : a))
+            : [...prev.videoAssets, savedAsset],
+        };
+      });
+      showToast("Đã cập nhật Dáng Pose & Góc máy Master Try-on (0 token)!");
+    } catch (e) {
+      showToast(
+        e instanceof Error ? e.message : "Lưu Dáng Pose Master Try-on thất bại."
+      );
+    }
+  }
+
+  async function handleUpdateScenePose(
+    sceneNumber: number,
+    nextPose: {
+      poseRefImageUrl?: string | null;
+      poseRefId?: number | null;
+      poseRefAssetType?: "mannequin" | "depth" | "photo" | null;
+      cameraAngle?:
+        | "default"
+        | "front"
+        | "three_quarter"
+        | "low_angle"
+        | "high_angle"
+        | "side"
+        | null;
+      photoPosePresetId?: string | null;
+    }
+  ) {
+    if (!activeBrief || !data?.product) return;
+    const targetScene = activeBrief.scenes.find(
+      (sc) => sc.sceneNumber === sceneNumber
+    );
+    if (!targetScene) return;
+    try {
+      const res = await fetch(`/api/products/${data.product.id}/brief`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          briefId: activeBrief.id,
+          scenePatch: {
+            sceneNumber,
+            patch: {
+              poseRefImageUrl: nextPose.poseRefImageUrl ?? null,
+              poseRefId: nextPose.poseRefId ?? null,
+              poseRefAssetType: nextPose.poseRefAssetType ?? null,
+              cameraAngle: nextPose.cameraAngle ?? null,
+              photoPosePresetId: nextPose.photoPosePresetId ?? null,
+            },
+            expectedSceneFingerprint: computeSceneFingerprint(targetScene),
+          },
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        brief?: VideoBrief;
+        error?: string;
+      };
+      if (!res.ok || !json.brief) {
+        throw new Error(json.error || "Lưu Dáng Pose cho cảnh thất bại.");
+      }
+      const savedBrief = json.brief;
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              briefs: prev.briefs.map((b) =>
+                b.id === savedBrief.id ? savedBrief : b
+              ),
+            }
+          : prev
+      );
+      showToast(`Đã cập nhật Dáng Pose & Góc máy SC-0${sceneNumber} (0 token)!`);
+    } catch (e) {
+      showToast(
+        e instanceof Error ? e.message : "Lưu Dáng Pose cho cảnh thất bại."
+      );
     }
   }
 
@@ -6273,8 +6399,13 @@ export function StudioClient({ productId }: { productId: number }) {
                             `${refIdx++}. Locked Background Photo: ${activeBrief.backgroundLabel || "Custom Background"}`
                           );
                         }
+                        if (activeAsset?.masterPoseConfig?.poseRefImageUrl) {
+                          refChecklist.push(
+                            `${refIdx++}. POSE REFERENCE ONLY — Replicate ONLY body posture & camera angle; keep KOC Xu identity & outfit 100%.`
+                          );
+                        }
 
-                        const prompt = [
+                        const rawMasterPrompt = [
                           `Ultra-high-resolution 4K candid vertical 9:16 fashion editorial photograph of the exact 21-year-old Vietnamese woman from the attached reference images (100% identical facial identity, eyes, nose, lips, and face shape).`,
                           ``,
                           `=== GOOGLE FLOW ATTACHED REFERENCE CHECKLIST ===`,
@@ -6313,7 +6444,7 @@ export function StudioClient({ productId }: { productId: number }) {
                             : null,
                           ``,
                           `=== CHIC NATURAL POSE & EXPRESSION (ZERO STIFF AI LOOK) ===`,
-                          `Effortless candid fashion pose with genuine personality—relaxed contrapposto weight shift, one hand casually touching collar/pocket or holding her bag, natural subtle head tilt with warm confident eyes looking toward camera. STRICTLY AVOID stiff passport front standing or repetitive robotic smiles.`,
+                          `POSE & STANCE: Effortless candid fashion pose with genuine personality—relaxed contrapposto weight shift, one hand casually touching collar/pocket or holding her bag, natural subtle head tilt with warm confident eyes looking toward camera. STRICTLY AVOID stiff passport front standing or repetitive robotic smiles.`,
                           ``,
                           `=== SETTING, LIGHTING & 4K CAMERA QUALITY ===`,
                           scenarioLock,
@@ -6321,6 +6452,11 @@ export function StudioClient({ productId }: { productId: number }) {
                         ]
                           .filter((line) => line !== null)
                           .join("\n");
+                        const prompt = applyPoseAndAngleToPrompt(
+                          rawMasterPrompt,
+                          activeAsset?.masterPoseConfig,
+                          { refNumber: refChecklist.length }
+                        );
                         await copyToClipboard(prompt);
                         showToast(
                           `Đã copy Prompt Master Try-on 4K chuẩn chuyên gia + Checklist ${refChecklist.length} ảnh ref sang Google Flow!`
@@ -6397,9 +6533,34 @@ export function StudioClient({ productId }: { productId: number }) {
                     ...(activeBrief.backgroundImageUrl
                       ? [`Ảnh nền "${activeBrief.backgroundLabel || "phòng cố định"}"`]
                       : []),
+                    ...(activeAsset?.masterPoseConfig?.poseRefImageUrl
+                      ? ["Ảnh Pose Ref (tư thế & góc máy)"]
+                      : []),
                   ];
                   return (
                     <div className="space-y-2.5">
+                      <PoseControlBar
+                        label="Dáng Pose & Góc máy cho Master Try-on (0 token)"
+                        value={{
+                          poseRefImageUrl:
+                            activeAsset?.masterPoseConfig?.poseRefImageUrl ??
+                            null,
+                          poseRefId:
+                            activeAsset?.masterPoseConfig?.poseRefId ?? null,
+                          poseRefAssetType:
+                            activeAsset?.masterPoseConfig?.poseRefAssetType ??
+                            null,
+                          cameraAngle:
+                            activeAsset?.masterPoseConfig?.cameraAngle ?? null,
+                          photoPosePresetId:
+                            activeAsset?.masterPoseConfig?.photoPosePresetId ??
+                            null,
+                        }}
+                        outfitText={`${product.name} ${product.analysis?.englishProductLockPrompt || ""} ${(product.stylingItems ?? []).map((s) => s.name).join(" ")}`.trim()}
+                        onChange={(nextPose) => {
+                          void handleSaveMasterPoseConfig(nextPose);
+                        }}
+                      />
                       <p className="rounded-xl border border-violet-400/20 bg-violet-500/[0.07] px-3.5 py-2 text-[11px] leading-relaxed text-purple-100/80">
                         <span className="font-semibold text-violet-200">
                           Hướng dẫn tạo thủ công (Gemini / Flow):
@@ -6951,6 +7112,27 @@ export function StudioClient({ productId }: { productId: number }) {
                           )}
                         </div>
 
+                        {/* 0-Token Pose Ref + 5 Camera Angles + Shuffle for this scene */}
+                        <PoseControlBar
+                          compact
+                          value={{
+                            poseRefImageUrl: scene.poseRefImageUrl ?? null,
+                            poseRefId: scene.poseRefId ?? null,
+                            poseRefAssetType: scene.poseRefAssetType ?? null,
+                            cameraAngle: scene.cameraAngle ?? null,
+                            photoPosePresetId: scene.photoPosePresetId ?? null,
+                          }}
+                          outfitText={`${product.name} ${product.analysis?.englishProductLockPrompt || ""} ${(product.stylingItems ?? []).map((s) => s.name).join(" ")}`.trim()}
+                          isLipSync={scene.speakingMode === "veo_lip_sync"}
+                          isDance={scene.motionMode === "tiktok_dance"}
+                          onChange={(nextPose) => {
+                            void handleUpdateScenePose(
+                              scene.sceneNumber,
+                              nextPose
+                            );
+                          }}
+                        />
+
                         <div className="flex gap-2">
                           <button
                             type="button"
@@ -6986,39 +7168,47 @@ export function StudioClient({ productId }: { productId: number }) {
                                   (s) =>
                                     `- ${s.name}: ${s.englishVisualLock || s.name}`
                                 );
-                              const anglePrompt = [
-                                `Using the attached Master Try-on photo AND the attached original KOC Face Lock portrait (for 100% facial identity fidelity across difficult angles) as exact references, generate a NEW 9:16 vertical camera angle & pose keyframe for Scene ${scene.sceneNumber} (${scene.title}):`,
-                                ``,
-                                `=== MANDATORY POSE & FRAMING CHANGE (CRITICAL) ===`,
-                                `- DO NOT repeat the exact standing pose, framing, or camera distance of the Master Try-on photo. Clearly change KOC's pose, body angle, camera framing, and facial expression to match this scene:`,
-                                `- Shot Type / Framing: ${scene.shotType}`,
-                                `- Camera Movement Context: ${scene.cameraMovement}`,
-                                `- Action & Pose: ${scene.actionDescription}`,
-                                scene.expressionAndGaze
-                                  ? `- Expression & Eye Gaze: ${scene.expressionAndGaze}`
-                                  : null,
-                                scene.microActions?.length
-                                  ? `- Micro-actions: ${scene.microActions.join("; ")}`
-                                  : null,
-                                ``,
-                                `=== SCENE DIRECTION ===`,
-                                scene.imagePrompt,
-                                ``,
-                                `=== BACKGROUND LOCK (CRITICAL) ===`,
-                                activeBrief.backgroundImageUrl
-                                  ? `- Preserve 100% IDENTICAL walls, flooring, furniture, architectural layout, decor, and directional daylight from the attached Master Try-on AND the Locked Background photo ("${activeBrief.backgroundLabel || "Locked background"}"). ZERO room redesign or lighting shift.`
-                                  : `- Preserve 100% IDENTICAL walls, flooring, furniture/props, background architecture, and directional daylight from the attached Master Try-on photo (${getScenarioMeta(activeBrief.scenario).englishEnvironmentLock}). ZERO background drift or lighting shift.`,
-                                ``,
-                                `=== STRICT IDENTITY & MAIN PRODUCT LOCK ===`,
-                                `- Keep 100% identical KOC face, hair, slender body proportions (${koc?.heightCm || 167}cm / ${koc?.weightKg || 48}kg), and exact main product details (${product.analysis?.englishProductLockPrompt || product.name}${product.selectedColor ? `, colorway: ${product.selectedColor}` : ""}).`,
-                                stylingLockLines.length > 0
-                                  ? `\n=== PAIRED STYLING LOCK (100% MATCH — ZERO COLOR SWAP) ===\n${stylingLockLines.join("\n")}`
-                                  : null,
-                                ``,
-                                `Photorealistic 9:16 vertical 4K fashion photograph, natural fabric creases, real skin texture, ZERO text or watermark.`,
-                              ]
-                                .filter((line) => line !== null)
-                                .join("\n");
+                              const anglePrompt = applyPoseAndAngleToPrompt(
+                                [
+                                  `Using the attached Master Try-on photo AND the attached original KOC Face Lock portrait (for 100% facial identity fidelity across difficult angles)${scene.poseRefImageUrl ? " AND the attached Pose Reference image (for posture & camera angle ONLY)" : ""} as exact references, generate a NEW 9:16 vertical camera angle & pose keyframe for Scene ${scene.sceneNumber} (${scene.title}):`,
+                                  ``,
+                                  `=== MANDATORY POSE & FRAMING CHANGE (CRITICAL) ===`,
+                                  `- DO NOT repeat the exact standing pose, framing, or camera distance of the Master Try-on photo. Clearly change KOC's pose, body angle, camera framing, and facial expression to match this scene:`,
+                                  `- Shot Type / Framing: ${scene.shotType}`,
+                                  `- Camera Movement Context: ${scene.cameraMovement}`,
+                                  `- Action & Pose: ${scene.actionDescription}`,
+                                  scene.expressionAndGaze
+                                    ? `- Expression & Eye Gaze: ${scene.expressionAndGaze}`
+                                    : null,
+                                  scene.microActions?.length
+                                    ? `- Micro-actions: ${scene.microActions.join("; ")}`
+                                    : null,
+                                  ``,
+                                  `=== SCENE DIRECTION ===`,
+                                  scene.imagePrompt,
+                                  ``,
+                                  `=== BACKGROUND LOCK (CRITICAL) ===`,
+                                  activeBrief.backgroundImageUrl
+                                    ? `- Preserve 100% IDENTICAL walls, flooring, furniture, architectural layout, decor, and directional daylight from the attached Master Try-on AND the Locked Background photo ("${activeBrief.backgroundLabel || "Locked background"}"). ZERO room redesign or lighting shift.`
+                                    : `- Preserve 100% IDENTICAL walls, flooring, furniture/props, background architecture, and directional daylight from the attached Master Try-on photo (${getScenarioMeta(activeBrief.scenario).englishEnvironmentLock}). ZERO background drift or lighting shift.`,
+                                  ``,
+                                  `=== STRICT IDENTITY & MAIN PRODUCT LOCK ===`,
+                                  `- Keep 100% identical KOC face, hair, slender body proportions (${koc?.heightCm || 167}cm / ${koc?.weightKg || 48}kg), and exact main product details (${product.analysis?.englishProductLockPrompt || product.name}${product.selectedColor ? `, colorway: ${product.selectedColor}` : ""}).`,
+                                  stylingLockLines.length > 0
+                                    ? `\n=== PAIRED STYLING LOCK (100% MATCH — ZERO COLOR SWAP) ===\n${stylingLockLines.join("\n")}`
+                                    : null,
+                                  ``,
+                                  `Photorealistic 9:16 vertical 4K fashion photograph, natural fabric creases, real skin texture, ZERO text or watermark.`,
+                                ]
+                                  .filter((line) => line !== null)
+                                  .join("\n"),
+                                scene,
+                                {
+                                  isUpperBody: /close[- ]?up|medium|cận|nửa/i.test(
+                                    scene.shotType || ""
+                                  ),
+                                }
+                              );
                               await copyToClipboard(anglePrompt);
                               showToast(
                                 `Đã copy Prompt góc quay Cảnh ${scene.sceneNumber} (đổi tư thế + khóa nền 100%) sang Google Flow!`

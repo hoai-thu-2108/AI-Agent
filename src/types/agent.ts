@@ -670,8 +670,47 @@ export interface VideoBriefScene {
   actingPlan?: SceneActingPlan | null;
   /** Distinguish AI-generated vs manually edited scene text so system never silently overwrites manual copy */
   promptSource?: "ai" | "user_edited";
+  /** Optional Pose Ref image + Camera Angle + 0-token Pose Preset overrides (Step 3 opt-in) */
+  poseRefImageUrl?: string | null;
+  poseRefId?: number | null;
+  poseRefAssetType?: PoseAssetType | null;
+  cameraAngle?: PoseCameraAngle | null;
+  photoPosePresetId?: string | null;
   imagePrompt: string; // English prompt for generating this scene's angle image from Master Try-on
   veoVideoPrompt: string; // English prompt for Veo 3 Image-to-Video (locked KOC + garment fidelity)
+}
+
+export type PoseCategory =
+  | "standing"
+  | "walking"
+  | "sitting"
+  | "leaning_twist"
+  | "upper_body";
+
+export type PoseCameraAngle =
+  | "default"
+  | "front"
+  | "three_quarter"
+  | "low_angle"
+  | "high_angle"
+  | "side";
+
+export type PoseAssetType = "mannequin" | "depth" | "photo";
+
+export type PoseOutfitTag =
+  | "skirt_dress"
+  | "pants_shorts"
+  | "bag"
+  | "outdoor"
+  | "casual"
+  | "office";
+
+export interface ScenePoseControl {
+  poseRefImageUrl?: string | null;
+  poseRefId?: number | null;
+  poseRefAssetType?: PoseAssetType | null;
+  cameraAngle?: PoseCameraAngle | null;
+  photoPosePresetId?: string | null;
 }
 
 export interface QaCriterionDetail {

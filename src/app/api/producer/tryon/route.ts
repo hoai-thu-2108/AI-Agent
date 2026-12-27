@@ -24,6 +24,7 @@ import {
   KOC_HAIR_PRESETS,
   filterCleanMakeupPresets,
   resolveKocFaceRef,
+  type ScenePoseControl,
 } from "@/types/agent";
 
 export const maxDuration = 60;
@@ -33,10 +34,17 @@ export async function POST(request: Request) {
   try {
     const body = (await request.json()) as {
       briefId?: number;
-      action?: "generate" | "manual" | "qa" | "select_history" | "approve_images";
+      action?:
+        | "generate"
+        | "manual"
+        | "qa"
+        | "select_history"
+        | "approve_images"
+        | "save_master_pose";
       imageUrl?: string;
       approved?: boolean;
       regenerationNotes?: string;
+      masterPoseConfig?: ScenePoseControl | null;
     };
     isQaAction = body.action === "qa";
 
@@ -75,6 +83,33 @@ export async function POST(request: Request) {
       .from(videoAssets)
       .where(eq(videoAssets.briefId, brief.id))
       .limit(1);
+
+    if (body.action === "save_master_pose") {
+      const nextPose = body.masterPoseConfig ?? null;
+      if (existingAsset) {
+        const [updated] = await db
+          .update(videoAssets)
+          .set({
+            masterPoseConfig: nextPose,
+            updatedAt: new Date(),
+          })
+          .where(eq(videoAssets.id, existingAsset.id))
+          .returning();
+        return NextResponse.json({ videoAsset: updated });
+      }
+      const [created] = await db
+        .insert(videoAssets)
+        .values({
+          briefId: brief.id,
+          masterPoseConfig: nextPose,
+          sceneAssets: brief.scenes.map((s) => ({
+            sceneNumber: s.sceneNumber,
+            status: "idle" as const,
+          })),
+        })
+        .returning();
+      return NextResponse.json({ videoAsset: created });
+    }
 
     if (body.action === "approve_images") {
       const hasAnySceneImage = Boolean(
@@ -253,6 +288,7 @@ export async function POST(request: Request) {
         hairPreset: resolvedHair,
         previousQaIssues: existingAsset?.qaReport?.issues,
         regenerationNotes: body.regenerationNotes,
+        masterPoseConfig: existingAsset?.masterPoseConfig ?? null,
       });
     }
 

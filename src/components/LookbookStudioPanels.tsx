@@ -33,6 +33,7 @@ import {
 } from "@/lib/wardrobe-crop";
 import { LookbookCropModal } from "./LookbookCropModal";
 import { ImageMotionReadinessBadge } from "./HumanRealismPanel";
+import { PoseControlBar } from "./PoseControlBar";
 import {
   ACTIVE_TIKTOK_TREND_PRESETS,
   TIKTOK_TREND_PRESETS,
@@ -924,7 +925,22 @@ interface LookbookStep3ImagesPanelProps {
   onUpdateStylingItems: (items: StylingAccessoryItem[]) => Promise<void>;
   onUpdateScenePresets: (
     sceneNumber: number,
-    patch: { hairPresetId?: string | null; makeupPresetId?: string | null }
+    patch: {
+      hairPresetId?: string | null;
+      makeupPresetId?: string | null;
+      poseRefImageUrl?: string | null;
+      poseRefId?: number | null;
+      poseRefAssetType?: "mannequin" | "depth" | "photo" | null;
+      cameraAngle?:
+        | "default"
+        | "front"
+        | "three_quarter"
+        | "low_angle"
+        | "high_angle"
+        | "side"
+        | null;
+      photoPosePresetId?: string | null;
+    }
   ) => Promise<void>;
   onApproveImages: (approved: boolean) => Promise<void>;
   visionProgressText?: string | null;
@@ -1243,7 +1259,9 @@ export function LookbookStep3ImagesPanel({
 
     await onCopyText(
       promptText,
-      `Đã copy Prompt tạo ảnh SC-0${scene.sceneNumber} (Checklist 4 ảnh + khóa đúng 1 Look)!`
+      scene.poseRefImageUrl
+        ? `Đã copy Prompt tạo ảnh SC-0${scene.sceneNumber} (Checklist 5 ảnh kèm Pose Ref + khóa đúng 1 Look)!`
+        : `Đã copy Prompt tạo ảnh SC-0${scene.sceneNumber} (Checklist 4 ảnh + khóa đúng 1 Look)!`
     );
   }
 
@@ -1744,6 +1762,57 @@ export function LookbookStep3ImagesPanel({
                   ))}
                 </select>
               </div>
+
+              {/* 0-Token Pose Ref + 5 Camera Angles + Shuffle */}
+              <PoseControlBar
+                compact
+                value={{
+                  poseRefImageUrl: scene.poseRefImageUrl ?? null,
+                  poseRefId: scene.poseRefId ?? null,
+                  poseRefAssetType: scene.poseRefAssetType ?? null,
+                  cameraAngle: scene.cameraAngle ?? null,
+                  photoPosePresetId: scene.photoPosePresetId ?? null,
+                }}
+                outfitText={`${assignedItem?.name || ""} ${assignedItem?.englishVisualLock || ""}`.trim()}
+                isOutdoor={isOutdoorCustomBg}
+                isLipSync={scene.speakingMode === "veo_lip_sync"}
+                isDance={Boolean(
+                  !isIntro &&
+                    !isPhotoMode &&
+                    scene.trendPresetId &&
+                    !isDeprecatedTrendPresetId(scene.trendPresetId)
+                )}
+                onChange={async (nextPose) => {
+                  setSavingPresetScene(scene.sceneNumber);
+                  try {
+                    await onUpdateScenePresets(scene.sceneNumber, {
+                      poseRefImageUrl: nextPose.poseRefImageUrl ?? null,
+                      poseRefId: nextPose.poseRefId ?? null,
+                      poseRefAssetType: nextPose.poseRefAssetType ?? null,
+                      cameraAngle: nextPose.cameraAngle ?? null,
+                      photoPosePresetId: nextPose.photoPosePresetId ?? null,
+                    });
+                  } finally {
+                    setSavingPresetScene(null);
+                  }
+                }}
+              />
+
+              {scene.poseRefImageUrl && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onDownloadUrl(
+                      scene.poseRefImageUrl!,
+                      `05-SC0${scene.sceneNumber}-pose-ref.jpg`
+                    )
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-violet-300 bg-violet-50 px-2.5 py-1.5 text-[11px] font-semibold text-violet-800 hover:bg-violet-100"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>Tải ảnh Pose Ref (Ref #{isIntro ? 4 : 5})</span>
+                </button>
+              )}
 
               {/* Fail-closed Crop Warning if Collage item not approved */}
               {!isIntro && assignedItem && !cropCheck.ready && (

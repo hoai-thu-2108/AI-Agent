@@ -54,6 +54,11 @@ export const ALLOWED_SCENE_PATCH_KEYS = [
   "onScreenText",
   "shotType",
   "durationSec",
+  "poseRefImageUrl",
+  "poseRefId",
+  "poseRefAssetType",
+  "cameraAngle",
+  "photoPosePresetId",
 ] as const;
 
 export type AllowedScenePatchKey = (typeof ALLOWED_SCENE_PATCH_KEYS)[number];

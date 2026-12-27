@@ -10,6 +10,7 @@ const ALLOWED_FOLDERS = new Set([
   "angles",
   "videos",
   "final",
+  "poses",
 ]);
 
 export async function POST(request: Request) {
@@ -18,7 +19,7 @@ export async function POST(request: Request) {
     const file = formData.get("file");
     const folderRaw = String(formData.get("folder") || "products");
     const folder = ALLOWED_FOLDERS.has(folderRaw)
-      ? (folderRaw as "koc" | "products" | "tryon" | "angles" | "videos" | "final")
+      ? (folderRaw as "koc" | "products" | "tryon" | "angles" | "videos" | "final" | "poses")
       : "products";
 
     if (!(file instanceof File)) {

@@ -15,9 +15,14 @@ import type {
   DeliveryMode,
   KocMakeupPreset,
   MarketplacePlatform,
+  PoseAssetType,
+  PoseCameraAngle,
+  PoseCategory,
+  PoseOutfitTag,
   ProductAnalysis,
   ProductCategory,
   SceneAsset,
+  ScenePoseControl,
   StylingAccessoryItem,
   TryOnQaReport,
   VideoBriefScene,
@@ -128,6 +133,7 @@ export const videoAssets = pgTable("video_assets", {
     .unique()
     .references(() => videoBriefs.id, { onDelete: "cascade" }),
   masterTryOnImageUrl: text("master_try_on_image_url"),
+  masterPoseConfig: jsonb("master_pose_config").$type<ScenePoseControl | null>(),
   tryOnHistory: jsonb("try_on_history")
     .$type<TryOnHistoryItem[]>()
     .notNull()
@@ -186,6 +192,31 @@ export const kocWardrobe = pgTable("koc_wardrobe", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
+export const kocPoses = pgTable("koc_poses", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  category: text("category")
+    .$type<PoseCategory>()
+    .notNull()
+    .default("standing"),
+  cameraAngle: text("camera_angle")
+    .$type<Exclude<PoseCameraAngle, "default">>()
+    .notNull()
+    .default("front"),
+  assetType: text("asset_type")
+    .$type<PoseAssetType>()
+    .notNull()
+    .default("mannequin"),
+  outfitTags: jsonb("outfit_tags")
+    .$type<PoseOutfitTag[]>()
+    .notNull()
+    .default([]),
+  noteEn: text("note_en"),
+  imageUrl: text("image_url").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
 export type KocProfile = typeof kocProfiles.$inferSelect;
 export type Product = typeof products.$inferSelect;
 export type VideoBrief = typeof videoBriefs.$inferSelect;
@@ -193,3 +224,4 @@ export type VideoAsset = typeof videoAssets.$inferSelect;
 export type SocialPost = typeof socialPosts.$inferSelect;
 export type BgmTrack = typeof bgmTracks.$inferSelect;
 export type KocWardrobeItem = typeof kocWardrobe.$inferSelect;
+export type KocPoseItem = typeof kocPoses.$inferSelect;

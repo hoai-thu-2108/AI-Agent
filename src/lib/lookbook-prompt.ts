@@ -18,6 +18,7 @@ import {
   isLookbookPhotoMode,
 } from "@/lib/lookbook-blueprints";
 import { assignPhotoDirectionForLook } from "@/lib/ai/skills/lookbook-photo-poses.skill";
+import { applyPoseAndAngleToPrompt } from "@/lib/pose-controls";
 import {
   DEFAULT_MAKEUP_PRESETS,
   KOC_HAIR_PRESETS,
@@ -612,21 +613,29 @@ export function buildLookbookFlowImagePrompt(
       ? `4. Use image 4 only for this look's garments and the accessories visible in image 4 (footwear is supplemented below since shoes are not visible in image 4). Ignore the reference model's face, hair, skin tone, physique, pose, and image 4's lighting or color filter, and do not carry over any outfit from image 3 or earlier looks.`
       : `4. Use image 4 only for this look's garments and the accessories visible in image 4. Ignore the reference model's face, hair, skin tone, physique, pose, and image 4's lighting or color filter, and do not carry over any outfit from image 3 or earlier looks.`;
 
+  const hasPoseRefImage = Boolean(scene.poseRefImageUrl?.trim());
+  const poseRefNumber = isIntro ? 4 : 5;
+  const image5PoseRoleLine = hasPoseRefImage
+    ? `${poseRefNumber}. Use image ${poseRefNumber} ONLY as the Pose & Camera-Angle Reference (ignore its mannequin surface, depth shading, or any model's face, hair, body build, outfit, or background — strictly keep ${resolvedName}'s face from image 1, 167cm/48kg proportions from image 2, environment from image 3, and outfit from image 4).`
+    : null;
+
   const openingLines = isIntro
     ? [
-        `Create one photorealistic vertical 9:16 fashion photograph of ${resolvedName} for an outfit-haul intro scene. Use only the three images attached to this message, in the order listed below. Show one person in a single scene, with no text, watermarks, collage, or alternate views.`,
+        `Create one photorealistic vertical 9:16 fashion photograph of ${resolvedName} for an outfit-haul intro scene. Use only the ${hasPoseRefImage ? "four" : "three"} images attached to this message, in the order listed below. Show one person in a single scene, with no text, watermarks, collage, or alternate views.`,
         ``,
         `1. Use image 1 for ${resolvedName}'s facial identity${faceRef.isMakeupRef ? ` and the "${faceRef.label}" makeup look described below` : " and apply the selected makeup described below"}.`,
         `2. Use image 2 for her natural build and body proportions (${heightCm}cm, ${weightKg}kg).`,
         image3RoleLine,
+        ...(image5PoseRoleLine ? [image5PoseRoleLine] : []),
       ]
     : [
-        `Create one photorealistic vertical 9:16 fashion photograph of ${resolvedName} wearing the outfit in image 4. Use only the four images attached to this message, in the order listed below. Show one person in a single scene, with no text, watermarks, collage, split frames, or alternate views.`,
+        `Create one photorealistic vertical 9:16 fashion photograph of ${resolvedName} wearing the outfit in image 4. Use only the ${hasPoseRefImage ? "five" : "four"} images attached to this message, in the order listed below. Show one person in a single scene, with no text, watermarks, collage, split frames, or alternate views.`,
         ``,
         `1. Use image 1 for ${resolvedName}'s facial identity${faceRef.isMakeupRef ? ` and the "${faceRef.label}" makeup look described below` : " and apply the selected makeup described below"}.`,
         `2. Use image 2 for her natural build and body proportions (${heightCm}cm, ${weightKg}kg).`,
         image3RoleLine,
         image4RoleLine,
+        ...(image5PoseRoleLine ? [image5PoseRoleLine] : []),
       ];
 
   const introBlock = isIntro
@@ -760,7 +769,7 @@ export function buildLookbookFlowImagePrompt(
       }),
     ].join("\n");
 
-    return [
+    const assembledPhotoPrompt = [
       ...openingLines,
       ``,
       identityAndPresetsBlock,
@@ -776,6 +785,11 @@ export function buildLookbookFlowImagePrompt(
     ]
       .filter((l) => l !== null)
       .join("\n");
+
+    return applyPoseAndAngleToPrompt(assembledPhotoPrompt, scene, {
+      refNumber: poseRefNumber,
+      isUpperBody: isNonFullBodyFraming,
+    });
   }
 
   // Video Lookbook (Fashion Showcase, Template Clone, Active Dance, or Intro)
@@ -972,7 +986,7 @@ export function buildLookbookFlowImagePrompt(
     ].join("\n");
   })();
 
-  return [
+  const assembledVideoPrompt = [
     ...openingLines,
     ``,
     identityAndPresetsBlock,
@@ -988,6 +1002,11 @@ export function buildLookbookFlowImagePrompt(
   ]
     .filter((l) => l !== null)
     .join("\n");
+
+  return applyPoseAndAngleToPrompt(assembledVideoPrompt, scene, {
+    refNumber: poseRefNumber,
+    isUpperBody: isNonFullBodyFraming,
+  });
 }
 
 export const REF40_USER_MANUAL_MARKER = "User Manual Direction (Preserved):";

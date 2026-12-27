@@ -463,12 +463,29 @@ async function render(allowAutoPull = true) {
       );
       if (sc.imagePrompt) {
         const btnImgPrompt = document.createElement("button");
-        btnImgPrompt.textContent = "Copy Prompt Ảnh (4 ref)";
+        btnImgPrompt.textContent = sc.poseRefImageUrl
+          ? "Copy Prompt Ảnh (5 ref + Pose)"
+          : "Copy Prompt Ảnh (4 ref)";
         btnImgPrompt.disabled = cropBlocked;
         btnImgPrompt.addEventListener("click", () =>
           copyText(sc.imagePrompt, `Prompt Ảnh SC-0${sc.sceneNumber}`)
         );
         actions.appendChild(btnImgPrompt);
+      }
+
+      if (sc.poseRefImageUrl) {
+        const btnPoseDl = document.createElement("button");
+        btnPoseDl.className = "secondary";
+        btnPoseDl.textContent = sc.isIntro
+          ? "4. Tải Pose Ref"
+          : "5. Tải Pose Ref";
+        btnPoseDl.addEventListener("click", () =>
+          downloadImage(
+            sc.poseRefImageUrl,
+            `05-SC0${sc.sceneNumber}-pose-ref.jpg`
+          )
+        );
+        actions.appendChild(btnPoseDl);
       }
 
       if (!sc.isIntro && sc.outfitImageUrl) {

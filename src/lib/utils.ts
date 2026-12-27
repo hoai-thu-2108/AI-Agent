@@ -13,7 +13,7 @@ export function cn(...inputs: ClassValue[]) {
  */
 async function compressImageFileIfNeeded(
   file: File,
-  folder: "koc" | "products" | "tryon" | "angles" | "videos" | "final"
+  folder: "koc" | "products" | "tryon" | "angles" | "videos" | "final" | "poses"
 ): Promise<File> {
   if (
     typeof window === "undefined" ||
@@ -25,9 +25,14 @@ async function compressImageFileIfNeeded(
   }
 
   const isHighResRender = folder === "angles" || folder === "tryon";
-  const MAX_DIM = isHighResRender ? 2160 : 1600;
-  const QUALITY = isHighResRender ? 0.93 : 0.88;
-  const MIN_COMPRESS_BYTES = isHighResRender ? 700 * 1024 : 350 * 1024;
+  const isPoseRef = folder === "poses";
+  const MAX_DIM = isHighResRender ? 2160 : isPoseRef ? 1024 : 1600;
+  const QUALITY = isHighResRender ? 0.93 : isPoseRef ? 0.82 : 0.88;
+  const MIN_COMPRESS_BYTES = isHighResRender
+    ? 700 * 1024
+    : isPoseRef
+      ? 120 * 1024
+      : 350 * 1024;
 
   try {
     const objectUrl = URL.createObjectURL(file);
@@ -81,7 +86,7 @@ async function compressImageFileIfNeeded(
 
 export async function uploadFileToServer(
   rawFile: File,
-  folder: "koc" | "products" | "tryon" | "angles" | "videos" | "final"
+  folder: "koc" | "products" | "tryon" | "angles" | "videos" | "final" | "poses"
 ): Promise<string> {
   const file = await compressImageFileIfNeeded(rawFile, folder);
   const contentType = file.type || "application/octet-stream";

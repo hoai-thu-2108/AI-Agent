@@ -37,7 +37,8 @@ export type MediaFolder =
   | "tryon"
   | "angles"
   | "videos"
-  | "final";
+  | "final"
+  | "poses";
 
 interface R2Config {
   accountId: string;
