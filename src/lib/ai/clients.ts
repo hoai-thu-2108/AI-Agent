@@ -216,28 +216,60 @@ function resolveCandidateModels(params: {
   return raw;
 }
 
+function isRpdAttemptReason(reason?: string): boolean {
+  if (!reason) return false;
+  return (
+    reason.includes("rpd_locked") ||
+    reason.includes("quota_rpd") ||
+    reason.includes("rpd_limit") ||
+    reason.includes("quota_limit_zero")
+  );
+}
+
+function isTimeoutAttemptReason(reason?: string): boolean {
+  if (!reason) return false;
+  const lower = reason.toLowerCase();
+  return lower === "timeout" || lower.includes("timeout");
+}
+
 function buildExhaustionError(params: {
   lastError: unknown;
   tier: GeminiTaskTier;
   strictQuality: boolean;
   attempts: GeminiAttemptTrace[];
 }): Error {
-  const anyRpdLocked = params.attempts.some(
-    (a) =>
-      a.reason?.includes("rpd_locked") ||
-      a.reason?.includes("quota_rpd") ||
-      a.reason?.includes("rpd_limit")
+  const anyRpdLocked = params.attempts.some((a) => isRpdAttemptReason(a.reason));
+  const anyTimeout = params.attempts.some((a) => isTimeoutAttemptReason(a.reason));
+  const geminiAttempts = params.attempts.filter(
+    (a) => a.provider === "gemini" && a.reason !== "same_project_already_failed"
   );
+  const allGeminiRpdExhausted =
+    geminiAttempts.length > 0 &&
+    geminiAttempts.every((a) => isRpdAttemptReason(a.reason));
+
   if (params.tier === "deep" && params.strictQuality) {
     const resetIso = new Date(getNextPacificMidnightMs()).toLocaleTimeString("vi-VN", {
       hour: "2-digit",
       minute: "2-digit",
       timeZone: "Asia/Ho_Chi_Minh",
     });
+    if (allGeminiRpdExhausted && !anyTimeout) {
+      return new Error(
+        `Các model Deep (Gemini 4 Hydrogen → 3.8/3.6/3 Flash) đã hết quota Free Tier trong ngày (reset lúc 00:00 Pacific Time ≈ ${resetIso} giờ VN). Hệ thống đang bật Strict Quality nên không tự hạ xuống Flash Lite.`
+      );
+    }
+    if (anyRpdLocked && anyTimeout) {
+      return new Error(
+        `Một số key/model Deep đã hết quota ngày, các key/model dự phòng còn lại bị quá thời gian phản hồi (timeout). Vui lòng thử lại sau ít giây — hệ thống vẫn giữ Strict Quality và không tự hạ xuống Flash Lite.`
+      );
+    }
+    if (anyTimeout) {
+      return new Error(
+        `Các model Deep (Strict Quality) bị quá thời gian phản hồi (timeout) trong ngân sách 54s. Vui lòng thử lại sau ít giây.`
+      );
+    }
     return new Error(
-      anyRpdLocked
-        ? `Các model Deep (Gemini 4 Hydrogen → 3.8/3.6/3 Flash) đã hết quota Free Tier trong ngày (reset lúc 00:00 Pacific Time ≈ ${resetIso} giờ VN). Hệ thống đang bật Strict Quality nên không tự hạ xuống Flash Lite.`
-        : `Các model Deep (Strict Quality) đều đang quá tải hoặc chạm giới hạn tạm thời. Vui lòng thử lại sau ít phút (hệ thống không tự hạ xuống Flash Lite để bảo toàn chất lượng).`
+      `Các model Deep (Strict Quality) đều đang quá tải hoặc chạm giới hạn tạm thời. Vui lòng thử lại sau ít phút (hệ thống không tự hạ xuống Flash Lite để bảo toàn chất lượng).`
     );
   }
   if (params.lastError instanceof Error) {

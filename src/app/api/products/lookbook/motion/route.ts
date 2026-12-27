@@ -294,7 +294,7 @@ Return STRICT VALID JSON ONLY (NO markdown fences, NO extra text) with exact \`s
       {
         label: `Agent03B-LookbookMotion(${targetScenes.map((s) => s.sceneNumber).join(",")})`,
         agentId: "lookbook_storyboard",
-        perModelTimeoutMs: 16_000,
+        perModelTimeoutMs: 24_000,
         totalBudgetMs: 54_000,
         modalities: ["text"],
         cloudflareFallback: (cfModelId, signal) =>

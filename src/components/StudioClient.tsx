@@ -4006,8 +4006,8 @@ export function StudioClient({ productId }: { productId: number }) {
                   let latestBrief: VideoBrief = activeBrief;
                   let failedBatch = false;
                   const batches: number[][] = [];
-                  for (let i = 0; i < pendingNums.length; i += 4) {
-                    batches.push(pendingNums.slice(i, i + 4));
+                  for (let i = 0; i < pendingNums.length; i += 2) {
+                    batches.push(pendingNums.slice(i, i + 2));
                   }
                   for (let bIdx = 0; bIdx < batches.length; bIdx++) {
                     setRegeneratingLookbookStage(
@@ -4161,8 +4161,8 @@ export function StudioClient({ productId }: { productId: number }) {
                     ? []
                     : (latestBrief.scenes ?? []).map((s) => s.sceneNumber);
                   const batches: number[][] = [];
-                  for (let i = 0; i < sceneNums.length; i += 4) {
-                    batches.push(sceneNums.slice(i, i + 4));
+                  for (let i = 0; i < sceneNums.length; i += 2) {
+                    batches.push(sceneNums.slice(i, i + 2));
                   }
                   for (let bIdx = 0; bIdx < batches.length; bIdx++) {
                     setRegeneratingLookbookStage(
