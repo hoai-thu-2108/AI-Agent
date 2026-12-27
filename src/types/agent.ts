@@ -1,6 +1,6 @@
 import type { CreativeStyleId, VideoScenario } from "@/lib/concept-library";
 
-export type ProductCategory = "clothing" | "dress" | "footwear";
+export type ProductCategory = "clothing" | "dress" | "footwear" | "home_decor";
 
 export type MarketplacePlatform = "tiktok_shop" | "shopee" | "other";
 
@@ -532,6 +532,76 @@ export interface LookbookCampaignConfig {
   wardrobeItemIds: number[];
 }
 
+export type DecorSubNiche =
+  | "flower_vase"
+  | "tet_table_tray"
+  | "wall_room_makeover"
+  | "kitchen_desk_cafe";
+
+export type DecorFlowerStyleMode =
+  | "auto_from_vase"
+  | "transfer_from_ref"
+  | "tet_altar_pair";
+
+export type DecorRoomStyleId =
+  | "neoclassic_sage"
+  | "modern_cream_marble"
+  | "indochine_walnut"
+  | "sunlit_sheer_curtain"
+  | "tet_altar_vn"
+  | "home_cafe_wood"
+  | "custom_room";
+
+export type DecorActorMode =
+  | "faceless_hands"
+  | "couple_back_view"
+  | "single_back_view";
+
+export type DecorVideoEngine = "veo_2x8s" | "grok_15s";
+
+export interface DecorQaReport {
+  overallScore: number; // 0-100
+  passed: boolean;
+  productLockScore: number; // 0-100
+  tripodLockScore: number; // 0-100
+  realismMouthScore: number; // 0-100
+  textSafetyScore: number; // 0-100
+  issues: string[];
+  verdict: string;
+  fixPrompt?: string | null;
+  checkedAt: string;
+}
+
+export interface DecorKeyframeSlot {
+  /** 1-indexed timeline order: Grok 15s = [1: Empty Vase, 2: Final], Veo 2x8s = [1: Empty Surface, 2: Mid/Empty Vase, 3: Final] */
+  slotNumber: 1 | 2 | 3;
+  role: "before" | "mid" | "after";
+  labelVi: string;
+  /** Prompt to generate or reverse-edit this slot in Gemini / Whisk / Flow */
+  promptVi: string;
+  promptEn: string;
+  imageUrl?: string | null;
+}
+
+export interface DecorCampaignConfig {
+  isDecor: true;
+  subNiche: DecorSubNiche;
+  /** Flower arrangement image-creation mode (only used when subNiche === "flower_vase") */
+  flowerStyleMode?: DecorFlowerStyleMode;
+  /** Optional 2nd reference photo showing desired flower arrangement shape (for transfer_from_ref) */
+  flowerRefImageUrl?: string | null;
+  roomStyleId: DecorRoomStyleId;
+  customRoomImageUrl?: string | null;
+  actorMode: DecorActorMode;
+  videoEngine: DecorVideoEngine;
+  /** Optional user note describing desired flowers/decor items (e.g. "Cành đào đông đỏ 60cm + lá bạch đàn") */
+  decorThemeNote?: string | null;
+  /** 2 slots for grok_15s or 3 slots for veo_2x8s; auto-mapped to SC-01/SC-02 in sceneAssets */
+  keyframeSlots?: DecorKeyframeSlot[];
+  /** Latest Decor Vision QA report */
+  decorQaReport?: DecorQaReport | null;
+}
+
 export interface ProductAnalysis {
   summary: string;
   garmentType: string;
@@ -557,6 +627,8 @@ export interface ProductAnalysis {
   englishProductLockPrompt: string; // Concise English visual spec used to lock garment fidelity
   /** Dedicated Lookbook campaign metadata (absent on standard single-product Review campaigns) */
   lookbookConfig?: LookbookCampaignConfig | null;
+  /** Dedicated Faceless Decor & Flower Arrangement campaign metadata */
+  decorConfig?: DecorCampaignConfig | null;
 }
 
 export type VeoInputMode = "first_frame" | "ingredients";
@@ -861,6 +933,8 @@ export interface SceneMotionQaReport {
 export interface SceneAsset {
   sceneNumber: number;
   angleImageUrl?: string | null;
+  /** Optional End Frame URL for Start->End video generation (used by Decor & Cắm Hoa Studio) */
+  endImageUrl?: string | null;
   veoOperationName?: string | null;
   status: SceneVideoStatus;
   videoUrl?: string | null;

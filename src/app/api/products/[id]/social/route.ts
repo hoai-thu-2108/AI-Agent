@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { kocProfiles, products, socialPosts, videoBriefs } from "@/db/schema";
 import { generateSocialContent } from "@/lib/ai/social-writer";
+import { isDecorCampaign } from "@/lib/decor-blueprints";
 import { isLookbookPhotoMode } from "@/lib/lookbook-blueprints";
 
 export const maxDuration = 60;
@@ -56,6 +57,7 @@ export async function POST(
       cta: brief?.cta || "Bấm giỏ hàng góc trái màn hình nhé!",
       conceptSummary: brief?.conceptSummary || product.analysis.summary,
       isPhotoCarousel: isLookbookPhotoMode(product),
+      isDecor: isDecorCampaign(product),
     });
 
     const [created] = await db

@@ -227,7 +227,8 @@ async function render(allowAutoPull = true) {
 
   const mode = campaign.mode === "images" ? "images" : "video";
   const isImageMode = mode === "images";
-  const isIngredientsVideo = !isImageMode && campaign.flowVideoMode === "ingredients";
+  const isDecor = campaign.campaignType === "decor";
+  const isIngredientsVideo = !isImageMode && !isDecor && campaign.flowVideoMode === "ingredients";
 
   const doneKey = `${DONE_KEY_PREFIX}${campaign.briefId}:${mode}`;
   const doneStore = await chrome.storage.local.get(doneKey);
@@ -240,12 +241,22 @@ async function render(allowAutoPull = true) {
   // Campaign Header Card (escaped HTML for safe rendering)
   const headerCard = document.createElement("div");
   headerCard.className = "card";
+  const pillText = isDecor
+    ? isImageMode
+      ? "🌸 DECOR · TẠO ẢNH KEYFRAME"
+      : campaign.decorVideoEngine === "grok_15s"
+        ? "🎬 DECOR · GROK 15S (START + END)"
+        : "🎬 DECOR · VEO 3.1 (START + END)"
+    : isImageMode
+      ? "📸 BƯỚC 3 · CHẾ ĐỘ TẠO ẢNH 4-REF"
+      : "🎬 BƯỚC 4 · CHẾ ĐỘ TẠO VIDEO VEO 3";
+
   headerCard.innerHTML = `
     <div class="mode-pill ${mode}">
-      ${isImageMode ? "📸 BƯỚC 3 · CHẾ ĐỘ TẠO ẢNH 4-REF" : "🎬 BƯỚC 4 · CHẾ ĐỘ TẠO VIDEO VEO 3"}
+      ${pillText}
     </div>
-    <div style="font-weight:700;color:#fff;font-size:13px">${escapeHtml(campaign.productName || "Chiến dịch Xu Studio")}</div>
-    <div class="sub" style="margin-top:2px">Brief #${escapeHtml(campaign.briefId)} · Tiến độ ${isImageMode ? "tạo ảnh" : "tạo video"}: <strong>${doneCount}/${campaign.scenes.length}</strong> cảnh xong</div>
+    <div style="font-weight:700;color:#fff;font-size:13px">${escapeHtml(campaign.productName || "Chiến dịch Studio")}</div>
+    <div class="sub" style="margin-top:2px">Brief #${escapeHtml(campaign.briefId)} · Tiến độ ${isImageMode ? "tạo ảnh" : "tạo video"}: <strong>${doneCount}/${campaign.scenes.length}</strong> ${isDecor && isImageMode ? "ảnh" : "cảnh"} xong</div>
     ${
       isIngredientsVideo
         ? `<div class="notice"><strong>Template ref-40 · Ingredients to Video:</strong> Trên Google Flow chọn chế độ <strong>Ingredients to Video</strong> và nạp 2 ảnh bắt buộc (1. Ảnh Look chính diện từng thẻ + 2. Face KOC gốc bên dưới) + tuỳ chọn 3. Phòng trống.</div>`
@@ -256,7 +267,26 @@ async function render(allowAutoPull = true) {
 
   const globalAssetsRow = headerCard.querySelector("#global-assets");
 
-  if (isImageMode) {
+  if (isDecor && isImageMode) {
+    if (campaign.productImageUrl) {
+      const btn = document.createElement("button");
+      btn.className = "emerald";
+      btn.textContent = "1. Tải ảnh Bình / SP gốc";
+      btn.addEventListener("click", () =>
+        downloadImage(campaign.productImageUrl, "01-decor-product-ref.jpg")
+      );
+      globalAssetsRow.appendChild(btn);
+    }
+    if (campaign.flowerRefImageUrl) {
+      const btn = document.createElement("button");
+      btn.className = "amber";
+      btn.textContent = "2. Tải ảnh Dáng hoa mẫu";
+      btn.addEventListener("click", () =>
+        downloadImage(campaign.flowerRefImageUrl, "02-flower-style-ref.jpg")
+      );
+      globalAssetsRow.appendChild(btn);
+    }
+  } else if (isImageMode) {
     if (campaign.kocFaceImageUrl) {
       const btn = document.createElement("button");
       btn.className = "secondary";
@@ -392,7 +422,11 @@ async function render(allowAutoPull = true) {
     const meta = document.createElement("div");
     meta.className = "sub";
     meta.style.marginTop = "3px";
-    if (isImageMode) {
+    if (isDecor) {
+      meta.innerHTML = isImageMode
+        ? `<span class="badge">Slot ${escapeHtml(sc.sceneNumber)}</span>`
+        : `<span class="badge">${escapeHtml(sc.durationSec || 8)}s</span> <span class="badge">Start → End Frame</span>`;
+    } else if (isImageMode) {
       const badges = [];
       if (sc.isLook1) badges.push(`<span class="badge">Room Anchor · Tạo trước</span>`);
       if (sc.isIntro) badges.push(`<span class="badge">Intro · Mặt mộc</span>`);
@@ -455,7 +489,61 @@ async function render(allowAutoPull = true) {
     const actions = document.createElement("div");
     actions.className = "btn-row";
 
-    if (isImageMode) {
+    if (isDecor && isImageMode) {
+      if (sc.imagePromptVi) {
+        const btnVi = document.createElement("button");
+        btnVi.textContent = "Copy Prompt VN (Gemini)";
+        btnVi.addEventListener("click", () =>
+          copyText(sc.imagePromptVi, `Prompt VN Ảnh ${sc.sceneNumber}`)
+        );
+        actions.appendChild(btnVi);
+      }
+      if (sc.imagePrompt) {
+        const btnEn = document.createElement("button");
+        btnEn.className = "secondary";
+        btnEn.textContent = "Copy Prompt EN";
+        btnEn.addEventListener("click", () =>
+          copyText(sc.imagePrompt, `Prompt EN Ảnh ${sc.sceneNumber}`)
+        );
+        actions.appendChild(btnEn);
+      }
+      if (sc.angleImageUrl) {
+        const btnDl = document.createElement("button");
+        btnDl.className = "emerald";
+        btnDl.textContent = `Tải Ảnh ${sc.sceneNumber}`;
+        btnDl.addEventListener("click", () =>
+          downloadImage(sc.angleImageUrl, `decor-slot-${sc.sceneNumber}.jpg`)
+        );
+        actions.appendChild(btnDl);
+      }
+    } else if (isDecor && !isImageMode) {
+      if (sc.veoVideoPrompt) {
+        const btnPrompt = document.createElement("button");
+        btnPrompt.textContent = `Copy Prompt (${sc.veoVideoPrompt.length} ký tự)`;
+        btnPrompt.addEventListener("click", () =>
+          copyText(sc.veoVideoPrompt, `Decor Prompt SC-0${sc.sceneNumber}`)
+        );
+        actions.appendChild(btnPrompt);
+      }
+      if (sc.angleImageUrl) {
+        const btnStart = document.createElement("button");
+        btnStart.className = "emerald";
+        btnStart.textContent = "1. Tải Start Frame";
+        btnStart.addEventListener("click", () =>
+          downloadImage(sc.angleImageUrl, `SC-0${sc.sceneNumber}-start.jpg`)
+        );
+        actions.appendChild(btnStart);
+      }
+      if (sc.endImageUrl) {
+        const btnEnd = document.createElement("button");
+        btnEnd.className = "amber";
+        btnEnd.textContent = "2. Tải End Frame";
+        btnEnd.addEventListener("click", () =>
+          downloadImage(sc.endImageUrl, `SC-0${sc.sceneNumber}-end.jpg`)
+        );
+        actions.appendChild(btnEnd);
+      }
+    } else if (isImageMode) {
       const cropBlocked = Boolean(
         !sc.isIntro &&
           sc.outfitIsCollage &&

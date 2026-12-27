@@ -18,6 +18,7 @@ import {
   isDanceScene,
   isDeprecatedTrendPresetId,
 } from "@/lib/ai/skills/tiktok-dance-trends.skill";
+import { isDecorCampaign } from "@/lib/decor-blueprints";
 import { deleteMediaUrl } from "@/lib/storage";
 import {
   DEFAULT_MAKEUP_PRESETS,
@@ -71,9 +72,17 @@ export async function POST(request: Request) {
 
     const [koc] = await db.select().from(kocProfiles).limit(1);
 
-    if (!product || !product.analysis || !koc) {
+    if (!product || !product.analysis) {
       return NextResponse.json(
-        { error: "Thiếu thông tin sản phẩm, phân tích hoặc hồ sơ KOC cố định." },
+        { error: "Thiếu thông tin sản phẩm hoặc dữ liệu phân tích." },
+        { status: 400 }
+      );
+    }
+
+    const isDecor = isDecorCampaign(product);
+    if (!koc && !(isDecor && body.action === "approve_images")) {
+      return NextResponse.json(
+        { error: "Thiếu hồ sơ KOC cố định." },
         { status: 400 }
       );
     }
@@ -130,6 +139,13 @@ export async function POST(request: Request) {
         .where(eq(videoAssets.id, existingAsset.id))
         .returning();
       return NextResponse.json({ videoAsset: updated });
+    }
+
+    if (!koc) {
+      return NextResponse.json(
+        { error: "Thiếu hồ sơ KOC cố định." },
+        { status: 400 }
+      );
     }
 
     if (body.action === "select_history") {

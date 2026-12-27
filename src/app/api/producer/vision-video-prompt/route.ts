@@ -13,6 +13,16 @@ import {
 import { updateVideoBriefAtomic } from "@/lib/db/optimistic-jsonb";
 import { fetchMediaAsBase64 } from "@/lib/storage";
 import { LOOKBOOK_BLUEPRINTS, isLookbookCampaign } from "@/lib/lookbook-blueprints";
+import {
+  computeDecorVideoInputFingerprint,
+  isDecorCampaign,
+  resolveDecorConfig,
+} from "@/lib/decor-blueprints";
+import {
+  GROK_MAX_PROMPT_CHARS,
+  buildDecorVideoDirectorSystemPrompt,
+  clampGrokPromptLength,
+} from "@/lib/ai/skills/decor-reverse-keyframe.skill";
 import { stripWardrobePositionTag } from "@/lib/lookbook-prompt";
 import {
   ASMR_FOLEY_PROMPTS,
@@ -106,9 +116,9 @@ export async function POST(request: Request) {
       db.select().from(videoAssets).where(eq(videoAssets.briefId, briefId)).limit(1),
     ]);
 
-    if (!brief || !koc) {
+    if (!brief) {
       return NextResponse.json(
-        { error: "Không tìm thấy Video Brief hoặc hồ sơ KOC." },
+        { error: "Không tìm thấy Video Brief." },
         { status: 404 }
       );
     }
@@ -136,6 +146,177 @@ export async function POST(request: Request) {
       );
     }
     const scene = brief.scenes[sceneIndex];
+
+    // ── Early Dedicated Branch: Faceless Decor & Flower Arrangement Studio ──
+    // Independent of KOC profile; reads BOTH Start Frame + End Frame into Gemini Vision.
+    if (isDecorCampaign(product)) {
+      const decorCfg = resolveDecorConfig(product.analysis);
+      const decorSa = (asset?.sceneAssets ?? []).find(
+        (x) => x.sceneNumber === sceneNumber
+      );
+      const slots = decorCfg.keyframeSlots ?? [];
+      const fallbackStart =
+        decorCfg.videoEngine === "grok_15s"
+          ? slots.find((s) => s.slotNumber === 1)?.imageUrl
+          : slots.find((s) => s.slotNumber === sceneNumber)?.imageUrl;
+      const fallbackEnd =
+        decorCfg.videoEngine === "grok_15s"
+          ? slots.find((s) => s.slotNumber === 2)?.imageUrl
+          : slots.find((s) => s.slotNumber === sceneNumber + 1)?.imageUrl;
+
+      const startImageUrl = decorSa?.angleImageUrl || fallbackStart || null;
+      const endImageUrl = decorSa?.endImageUrl || fallbackEnd || null;
+
+      if (!startImageUrl || !endImageUrl) {
+        return NextResponse.json(
+          {
+            error: `Cảnh SC-0${sceneNumber} cần đủ cả 2 ảnh Start Frame và End Frame ở Bước 3 trước khi Agent 04v viết Prompt Video.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const inputFingerprint = computeDecorVideoInputFingerprint({
+        startImageUrl,
+        endImageUrl,
+        videoEngine: decorCfg.videoEngine,
+        actorMode: decorCfg.actorMode,
+        subNiche: decorCfg.subNiche,
+        voiceoverLine: scene.voice || brief.voiceoverScript,
+      });
+
+      if (
+        !body.forceRegenerate &&
+        scene.veoPromptSource === "vision_from_image" &&
+        scene.veoPromptInputFingerprint === inputFingerprint &&
+        (scene.veoVideoPrompt || "").trim().length > 40
+      ) {
+        return NextResponse.json({
+          brief,
+          scene,
+          cached: true,
+          charCount: scene.veoVideoPrompt.length,
+          truncated: false,
+        });
+      }
+
+      const [startMedia, endMedia] = await Promise.all([
+        fetchMediaAsBase64(startImageUrl),
+        fetchMediaAsBase64(endImageUrl),
+      ]);
+
+      const systemPrompt = buildDecorVideoDirectorSystemPrompt({
+        subNiche: decorCfg.subNiche,
+        actorMode: decorCfg.actorMode,
+        videoEngine: decorCfg.videoEngine,
+        sceneNumber,
+        productName: product.name,
+        englishProductLock: product.analysis.englishProductLockPrompt,
+        voiceoverLine: scene.voice || brief.voiceoverScript,
+      });
+
+      const userInstruction = `Analyze BOTH attached photos carefully:
+- IMAGE 1 (Start Frame): Exact opening state.
+- IMAGE 2 (End Frame): Exact final state.
+
+Return ONLY valid JSON:
+{
+  "observedStartFrameVi": "Tóm tắt ngắn 1 câu tiếng Việt về sự khác biệt chính từ Ảnh 1 sang Ảnh 2 (số cành/món đồ cần đặt).",
+  "veoVideoPrompt": "The complete ready-to-paste ${decorCfg.videoEngine === "grok_15s" ? "Grok 15s (STRICTLY <= 1,950 characters total!)" : "Veo 3.1 8s"} video prompt."
+}`;
+
+      const generated = await runWithKeyAndModelFallback(
+        "creative",
+        AI_MODELS.standard,
+        async (ai, modelId, signal) => {
+          const response = await ai.models.generateContent({
+            model: modelId,
+            contents: [
+              {
+                role: "user",
+                parts: [
+                  { text: `${systemPrompt}\n\n${userInstruction}` },
+                  { text: "IMAGE 1 (Start Frame / First Frame):" },
+                  {
+                    inlineData: {
+                      mimeType: startMedia.mimeType,
+                      data: startMedia.data,
+                    },
+                  },
+                  { text: "IMAGE 2 (End Frame / Final Frame):" },
+                  {
+                    inlineData: {
+                      mimeType: endMedia.mimeType,
+                      data: endMedia.data,
+                    },
+                  },
+                ],
+              },
+            ],
+            config: {
+              responseMimeType: "application/json",
+              maxOutputTokens: getRecommendedMaxOutputTokens("standard"),
+              thinkingConfig: buildGenAiThinkingConfig(modelId, "standard"),
+              abortSignal: signal,
+            },
+          });
+          return parseStructuredJson(response.text || "", VisionVideoPromptSchema);
+        },
+        {
+          label: `Agent04v-Decor-${decorCfg.videoEngine}-SC0${sceneNumber}`,
+          agentId: "creative_director",
+          perModelTimeoutMs: 16_000,
+          totalBudgetMs: 42_000,
+          modalities: ["text", "image"],
+          imageCount: 2,
+        }
+      );
+
+      let finalPrompt = generated.veoVideoPrompt.trim();
+      let truncated = false;
+      if (decorCfg.videoEngine === "grok_15s") {
+        const clamped = clampGrokPromptLength(finalPrompt, GROK_MAX_PROMPT_CHARS);
+        finalPrompt = clamped.text;
+        truncated = clamped.truncated;
+      }
+
+      const atomic = await updateVideoBriefAtomic({
+        briefId,
+        productId: brief.productId,
+        computeNext: (latestBrief) => {
+          const nextScenes = (latestBrief.scenes ?? []).map((s) =>
+            s.sceneNumber === sceneNumber
+              ? {
+                  ...s,
+                  veoVideoPrompt: finalPrompt,
+                  veoPromptSource: "vision_from_image" as const,
+                  veoPromptInputFingerprint: inputFingerprint,
+                }
+              : s
+          );
+          return {
+            setValues: { scenes: nextScenes },
+            result: nextScenes.find((s) => s.sceneNumber === sceneNumber) ?? null,
+          };
+        },
+      });
+
+      return NextResponse.json({
+        brief: atomic.brief,
+        scene: atomic.result,
+        observedStartFrameVi: generated.observedStartFrameVi || "",
+        cached: false,
+        charCount: finalPrompt.length,
+        truncated,
+      });
+    }
+
+    if (!koc) {
+      return NextResponse.json(
+        { error: "Không tìm thấy hồ sơ KOC." },
+        { status: 404 }
+      );
+    }
 
     const isLookbook = isLookbookCampaign(product);
     const lookbookCfg = product.analysis.lookbookConfig ?? null;

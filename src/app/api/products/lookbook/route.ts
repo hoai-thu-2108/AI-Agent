@@ -1329,7 +1329,7 @@ export async function PATCH(request: Request) {
         ? assignCampaignChoreographyPlan({
             templateId: mergedTemplateId,
             deliveryMode: "visual_music_only",
-            category: product.category || "dress",
+            category: product.category === "home_decor" ? "dress" : product.category || "dress",
             isOutdoor: patchBackgroundType === "outdoor_custom",
             isIntroArmBundle: introStyle === "arm_bundle",
             actingMode,
@@ -1385,7 +1385,7 @@ ${buildLookbookEnvironmentPromptBlock({
   outdoorCameraMode: patchOutdoorCameraMode,
   resolvedBgLabel,
   setCount: stylingSets.length,
-  category: product.category || "dress",
+  category: product.category === "home_decor" ? "dress" : product.category || "dress",
 })}
 - Sets (${stylingSets.length}):
 ${setsManifest}

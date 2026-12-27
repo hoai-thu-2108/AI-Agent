@@ -14,6 +14,7 @@ import {
   sanitizeAllowedScenePatch,
   updateVideoBriefAtomic,
 } from "@/lib/db/optimistic-jsonb";
+import { isDecorCampaign } from "@/lib/decor-blueprints";
 import { deleteMediaUrl } from "@/lib/storage";
 import {
   VIDEO_SCENARIOS,
@@ -540,9 +541,34 @@ export async function PATCH(
           const saMap = new Map(
             (latestAsset?.sceneAssets ?? []).map((sa) => [sa.sceneNumber, sa])
           );
-          const isLookbook = approvalProduct
-            ? isLookbookCampaign(approvalProduct)
+          const isDecor = approvalProduct
+            ? isDecorCampaign(approvalProduct)
             : false;
+
+          if (isDecor) {
+            const decorMissing: number[] = [];
+            for (const sc of candidateScenes) {
+              const sa = saMap.get(sc.sceneNumber);
+              if (sa?.angleImageUrl) continue;
+              if ((sc.imagePrompt || "").trim().length < 20) {
+                decorMissing.push(sc.sceneNumber);
+              }
+            }
+            if (decorMissing.length > 0) {
+              return {
+                skip: true,
+                result: {
+                  kind: "incomplete_prompts",
+                  missingSceneNumbers: decorMissing,
+                  staleSceneNumbers: [],
+                  messageVi: `Không thể duyệt Brief Decor: thiếu Prompt Ảnh ở ${decorMissing.map((n) => `SC-0${n}`).join(", ")}.`,
+                },
+              };
+            }
+          } else {
+            const isLookbook = approvalProduct
+              ? isLookbookCampaign(approvalProduct)
+              : false;
           const lbCfg = approvalProduct?.analysis?.lookbookConfig ?? null;
           const stylingItems = approvalProduct?.stylingItems ?? [];
           const rawMakeups = filterCleanMakeupPresets(approvalKoc?.makeupPresets);
@@ -668,7 +694,7 @@ export async function PATCH(
             }
           }
 
-          if (missingSceneNumbers.length > 0 || staleSceneNumbers.length > 0) {
+          if (!isDecor && (missingSceneNumbers.length > 0 || staleSceneNumbers.length > 0)) {
             const parts: string[] = [];
             if (missingSceneNumbers.length > 0) {
               parts.push(
@@ -689,6 +715,7 @@ export async function PATCH(
                 messageVi: `Không thể duyệt Brief: ${parts.join("; ")}. Hãy biên soạn lại Image Prompt cho các cảnh trên trước khi duyệt.`,
               },
             };
+          }
           }
         }
         return {

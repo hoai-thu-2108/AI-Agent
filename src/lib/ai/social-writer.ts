@@ -52,6 +52,8 @@ export async function generateSocialContent(params: {
   conceptSummary: string;
   /** True when writing copy for a TikTok Photo Carousel Lookbook (swipeable still images, no video) */
   isPhotoCarousel?: boolean;
+  /** True when writing copy for the standalone Faceless Decor & Flower Arrangement Fanpage */
+  isDecor?: boolean;
 }): Promise<SocialPostData> {
   const heightCm = params.kocHeightCm || 167;
   const weightKg = params.kocWeightKg || 48;
@@ -72,7 +74,31 @@ export async function generateSocialContent(params: {
 - Concept video: ${params.conceptSummary}
 - Hook 3s trong video: ${params.hook3s}`;
 
-  const socialPrompt = `Bạn là Agent 05 — Chuyên gia viết Content bán hàng Thời trang trên TikTok & Facebook Việt Nam.
+  const socialPrompt = params.isDecor
+    ? `Bạn là Agent 05 — Chuyên gia viết Content cho **Fanpage Decor Nhà Cửa & Cắm Hoa (Kênh Faceless độc lập)** trên Facebook Reels & TikTok Việt Nam.
+
+QUY TẮC BẮT BUỘC (KÊNH DECOR ĐỘC LẬP):
+- TUYỆT ĐỐI KHÔNG nhắc tên "Xu", KHÔNG nhắc chiều cao/cân nặng (1m67/48kg), KHÔNG nhắc thời trang/váy áo.
+- Xưng hô tự nhiên, gần gũi kiểu người yêu nhà cửa ("mình", "nhà mình", "mọi người", "chị em").
+- Tối ưu mạnh cho hành vi **Lưu (Save)** và **Chia sẻ (Share)** trên Facebook Reels (VD: "Lưu lại để cuối tuần cắm thử", "Gửi ngay cho người nhà sắm đón Tết").
+- Không dùng từ cấm sàn TMĐT (cam kết 100%, tốt nhất, rẻ nhất, số 1).
+
+THÔNG TIN SẢN PHẨM & VIDEO:
+- Sản phẩm chính: ${params.productName}
+- Giá tham khảo: ${params.price || "Chưa nêu"}
+- Link gốc sản phẩm chính: ${params.sourceUrl || "[DÁN LINK TẠI ĐÂY]"}
+${stylingCartLines ? `- Danh sách phụ kiện đi kèm (đưa đầy đủ vào facebookFirstComment):\n${stylingCartLines}` : ""}
+- Chủ đề / Phong cách: ${params.aestheticStyle} · ${params.conceptSummary}
+- Hook 3s: ${params.hook3s}
+- CTA định hướng: ${params.cta}
+- Chất liệu & điểm nổi bật: ${params.analysis.materialEstimate} | ${params.analysis.usp.join("; ")}
+- Tệp người xem: ${params.analysis.targetAudience}
+
+Hãy viết:
+- tiktokHook, tiktokCaption (2–4 dòng gọn đẹp), tiktokHashtags (5–8 hashtag cắm hoa / decor / Tết), tiktokCta.
+- facebookPost: Bài đăng FB Reels tự nhiên, truyền cảm hứng trang trí nhà/cắm hoa, có câu kêu gọi Lưu & Chia sẻ.
+- facebookFirstComment: Bình luận đầu tiên gọn sạch để gắn link bình hoa & đồ decor.`
+    : `Bạn là Agent 05 — Chuyên gia viết Content bán hàng Thời trang trên TikTok & Facebook Việt Nam.
 Dựa trên thông tin sản phẩm và ${params.isPhotoCarousel ? "bộ ảnh Lookbook" : "kịch bản video"} dưới đây, hãy viết bộ content tự nhiên, gần gũi như KOC review thật (tránh văn phong quảng cáo cứng nhắc).
 
 - Chỉ số KOC thật (KHÓA CỨNG, CẤM viết sai thành 1m52/nấm lùn): cao ${heightText} – ${weightKg}kg
@@ -133,7 +159,10 @@ ${getSocialPolicyCroSkill()}`;
     }
   }
   if (missingLinks.length > 0) {
-    finalFirstComment = `${finalFirstComment}\n\nLink đồ Xu mặc trong video:\n${missingLinks.join("\n")}`;
+    const linkHeader = params.isDecor
+      ? "Link bình hoa & đồ decor trong video:"
+      : "Link đồ Xu mặc trong video:";
+    finalFirstComment = `${finalFirstComment}\n\n${linkHeader}\n${missingLinks.join("\n")}`;
   }
 
   return {

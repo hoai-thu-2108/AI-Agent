@@ -14,6 +14,7 @@ import {
   UserCheck,
   AlertTriangle,
   Film,
+  Flower2,
   CheckCircle2,
   X,
   HardDrive,
@@ -55,6 +56,7 @@ import {
   pickTemplateMatchedBgm,
   rankTemplatesForSetCount,
 } from "@/lib/lookbook-blueprints";
+import { DecorBuilderModal } from "@/components/DecorBuilderModal";
 import type { StorageUsageReport } from "@/lib/storage";
 
 function formatBytes(bytes: number): string {
@@ -89,6 +91,7 @@ export function DashboardClient() {
   // Create form state
   const [showForm, setShowForm] = useState(false);
   const [showLookbookForm, setShowLookbookForm] = useState(false);
+  const [showDecorModal, setShowDecorModal] = useState(false);
   const [wardrobeItems, setWardrobeItems] = useState<
     Array<
       KocWardrobeItem & {
@@ -1078,6 +1081,14 @@ export function DashboardClient() {
                     <span>Tạo Video Lookbook</span>
                   </>
                 )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowDecorModal(true)}
+                className="inline-flex items-center gap-2 rounded-full border border-emerald-300 bg-emerald-50 px-5 py-2.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100"
+              >
+                <Flower2 className="h-3.5 w-3.5" />
+                <span>Cắm Hoa / Decor</span>
               </button>
               <Link
                 href="/koc"
@@ -2465,11 +2476,13 @@ export function DashboardClient() {
                   />
                 )}
                 <span className="absolute top-2.5 left-2.5 rounded-full bg-zinc-900/80 px-2.5 py-0.5 text-[11px] font-medium text-white">
-                  {p.category === "dress"
-                    ? "Váy / Đầm"
-                    : p.category === "footwear"
-                      ? "Giày dép"
-                      : "Quần áo"}
+                  {p.category === "home_decor"
+                    ? "Decor / Cắm hoa"
+                    : p.category === "dress"
+                      ? "Váy / Đầm"
+                      : p.category === "footwear"
+                        ? "Giày dép"
+                        : "Quần áo"}
                 </span>
                 {p.price && (
                   <span className="absolute right-2.5 bottom-2.5 rounded-lg bg-white/95 px-2.5 py-1 text-xs font-bold text-zinc-900 shadow-xs">
@@ -2539,6 +2552,11 @@ export function DashboardClient() {
           ))}
         </div>
       )}
+
+      <DecorBuilderModal
+        open={showDecorModal}
+        onClose={() => setShowDecorModal(false)}
+      />
     </div>
   );
 }

@@ -53,6 +53,13 @@ import {
   LookbookStep2ConfigPanel,
   LookbookStep3ImagesPanel,
 } from "@/components/LookbookStudioPanels";
+import { isDecorCampaign, resolveDecorConfig } from "@/lib/decor-blueprints";
+import {
+  DecorStep1ProductPanel,
+  DecorStep2ConfigPanel,
+  DecorStep3KeyframesPanel,
+  DecorStep4VideoPanel,
+} from "@/components/DecorStudioPanels";
 import { DanceMotionPlanPanel } from "@/components/DanceMotionPlanPanel";
 import {
   HumanRealismStep2Panel,
@@ -2492,6 +2499,75 @@ export function StudioClient({ productId }: { productId: number }) {
     const targetAsset = options?.assetOverride ?? activeAsset;
     const lookbookCfg = resolveLookbookConfig(data.product);
     const isLookbook = Boolean(lookbookCfg?.isLookbook);
+
+    // ── Dedicated Faceless Decor Sidekick Payload (localStorage sync, 0 KOC refs) ──
+    if (isDecorCampaign(data.product)) {
+      const decorCfg = resolveDecorConfig(data.product.analysis);
+      const slots = decorCfg.keyframeSlots ?? [];
+      const decorPayload = {
+        mode,
+        campaignType: "decor",
+        decorVideoEngine: decorCfg.videoEngine,
+        decorSubNiche: decorCfg.subNiche,
+        isLookbook: false,
+        flowVideoMode: "frames",
+        productId: data.product.id,
+        productName: data.product.name,
+        briefId: activeBrief.id,
+        productImageUrl: data.product.imageUrls?.[0] || null,
+        flowerRefImageUrl: decorCfg.flowerRefImageUrl || null,
+        syncedAt: Date.now(),
+        scenes:
+          mode === "images"
+            ? slots.map((slot) => ({
+                sceneNumber: slot.slotNumber,
+                title: slot.labelVi,
+                durationSec: decorCfg.videoEngine === "grok_15s" ? 15 : 8,
+                imagePrompt: slot.promptEn,
+                imagePromptVi: slot.promptVi,
+                angleImageUrl: slot.imageUrl || null,
+                endImageUrl: null,
+                veoVideoPrompt: null,
+              }))
+            : activeBrief.scenes.map((sc) => {
+                const sa = targetAsset?.sceneAssets.find(
+                  (x) => x.sceneNumber === sc.sceneNumber
+                );
+                return {
+                  sceneNumber: sc.sceneNumber,
+                  title: sc.title,
+                  durationSec: sc.durationSec,
+                  imagePrompt: null,
+                  veoVideoPrompt: sc.veoVideoPrompt || null,
+                  angleImageUrl: sa?.angleImageUrl || null,
+                  endImageUrl: sa?.endImageUrl || null,
+                };
+              }),
+      };
+      try {
+        localStorage.setItem(
+          "xu-studio:sidekick-campaign",
+          JSON.stringify(decorPayload)
+        );
+        window.postMessage(
+          { type: "XU_STUDIO_SYNC_CAMPAIGN", payload: decorPayload },
+          window.location.origin
+        );
+        if (!options?.silent) {
+          showToast(
+            mode === "images"
+              ? `Đã gửi ${slots.length} Prompt Ảnh Decor sang Extension Side Panel!`
+              : `Đã gửi cặp ảnh Start+End & Prompt Video (${decorCfg.videoEngine === "grok_15s" ? "Grok 15s" : "Veo 2×8s"}) sang Extension!`
+          );
+        }
+      } catch {
+        if (!options?.silent) {
+          setError("Không thể đồng bộ sang Extension.");
+        }
+      }
+      return;
+    }
+
     const look1SceneForExt = isLookbook
       ? activeBrief.scenes.find((s) => s.sceneRole !== "intro_bundle") ??
         activeBrief.scenes[0]
@@ -3250,7 +3326,36 @@ export function StudioClient({ productId }: { productId: number }) {
         />
       )}
 
-      {activeTab === "analyst" && !isLookbookCampaign(product) && (
+      {activeTab === "analyst" && isDecorCampaign(product) && (
+        <DecorStep1ProductPanel
+          product={product}
+          onUpdated={(updated) => {
+            setData((prev) => {
+              if (!prev) return prev;
+              const nextProduct = (updated.product as Product | undefined) ?? prev.product;
+              const nextBriefs = updated.brief
+                ? prev.briefs.map((b) =>
+                    b.id === updated.brief!.id ? (updated.brief as VideoBrief) : b
+                  )
+                : prev.briefs;
+              const nextAssets = updated.asset
+                ? prev.videoAssets.map((a) =>
+                    a.id === updated.asset!.id ? (updated.asset as VideoAsset) : a
+                  )
+                : prev.videoAssets;
+              return {
+                ...prev,
+                product: nextProduct,
+                briefs: nextBriefs,
+                videoAssets: nextAssets,
+              };
+            });
+          }}
+          onNextStep={() => setActiveTab("director")}
+        />
+      )}
+
+      {activeTab === "analyst" && !isLookbookCampaign(product) && !isDecorCampaign(product) && (
         <div className="grid gap-6 lg:grid-cols-3">
           <div className="space-y-4">
             <div className="studio-card p-4">
@@ -3978,7 +4083,100 @@ export function StudioClient({ productId }: { productId: number }) {
       )}
 
       {/* ================= STAGE 02: CREATIVE STUDIO (AGENT 03) ================= */}
-      {activeTab === "director" && (
+      {activeTab === "director" && isDecorCampaign(product) && activeBrief && (
+        <DecorStep2ConfigPanel
+          product={product}
+          brief={activeBrief}
+          onUpdated={(updated) => {
+            setData((prev) => {
+              if (!prev) return prev;
+              const nextProduct = (updated.product as Product | undefined) ?? prev.product;
+              const nextBriefs = updated.brief
+                ? prev.briefs.map((b) =>
+                    b.id === updated.brief!.id ? (updated.brief as VideoBrief) : b
+                  )
+                : prev.briefs;
+              const nextAssets = updated.asset
+                ? prev.videoAssets.map((a) =>
+                    a.id === updated.asset!.id ? (updated.asset as VideoAsset) : a
+                  )
+                : prev.videoAssets;
+              return {
+                ...prev,
+                product: nextProduct,
+                briefs: nextBriefs,
+                videoAssets: nextAssets,
+              };
+            });
+          }}
+          onApproveBrief={async () => {
+            if (activeBrief.status === "approved") {
+              setActiveTab("images");
+              return;
+            }
+            setSavingBrief(true);
+            try {
+              const res = await fetch(`/api/products/${product.id}/brief`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  briefId: activeBrief.id,
+                  status: "approved",
+                }),
+              });
+              const json = await res.json();
+              if (!res.ok) {
+                throw new Error(json.error || "Duyệt Brief Decor thất bại.");
+              }
+              if (json.brief) {
+                setData((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        briefs: prev.briefs.map((b) =>
+                          b.id === json.brief.id ? (json.brief as VideoBrief) : b
+                        ),
+                      }
+                    : prev
+                );
+              }
+              showToast("Đã duyệt kịch bản Decor! Đang tạo sẵn Caption FB ở Bước 5...");
+              setActiveTab("images");
+              // Auto-generate Fanpage Decor Social Copy in background if missing
+              if ((data?.socialPosts?.length ?? 0) === 0) {
+                void fetch(`/api/products/${product.id}/social`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ briefId: activeBrief.id }),
+                })
+                  .then((r) => r.json())
+                  .then((soc) => {
+                    if (soc?.socialPost) {
+                      setData((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              socialPosts: [soc.socialPost, ...prev.socialPosts],
+                            }
+                          : prev
+                      );
+                    }
+                  })
+                  .catch(() => {});
+              }
+            } catch (err) {
+              setError(
+                err instanceof Error ? err.message : "Duyệt Brief Decor thất bại."
+              );
+            } finally {
+              setSavingBrief(false);
+            }
+          }}
+          approvingBrief={savingBrief}
+        />
+      )}
+
+      {activeTab === "director" && !isDecorCampaign(product) && (
         <div className="space-y-6">
           {/* Sub-Tabs for Stage 02 */}
           <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-purple-200/70 bg-white/90 p-1.5 shadow-xs">
@@ -6081,6 +6279,40 @@ export function StudioClient({ productId }: { productId: number }) {
             <div className="studio-card border-dashed p-12 text-center text-sm text-stone-500">
               Hãy tạo Video Brief ở <strong>02 · Creative Studio</strong> trước khi vào Image Studio.
             </div>
+          ) : isDecorCampaign(product) ? (
+            <DecorStep3KeyframesPanel
+              product={product}
+              brief={activeBrief}
+              asset={activeAsset ?? null}
+              onUpdated={(updated) => {
+                setData((prev) => {
+                  if (!prev) return prev;
+                  const nextProduct = (updated.product as Product | undefined) ?? prev.product;
+                  const nextBriefs = updated.brief
+                    ? prev.briefs.map((b) =>
+                        b.id === updated.brief!.id ? (updated.brief as VideoBrief) : b
+                      )
+                    : prev.briefs;
+                  const nextAssets = updated.asset
+                    ? prev.videoAssets.map((a) =>
+                        a.id === updated.asset!.id ? (updated.asset as VideoAsset) : a
+                      )
+                    : prev.videoAssets;
+                  return {
+                    ...prev,
+                    product: nextProduct,
+                    briefs: nextBriefs,
+                    videoAssets: nextAssets,
+                  };
+                });
+              }}
+              onApproveImages={async () => {
+                await handleMasterTryOn("approve_images", true);
+                setActiveTab("video");
+              }}
+              approvingImages={tryOnLoading}
+              onSyncExtension={(m) => handleSendToExtensionSidePanel(m)}
+            />
           ) : isLookbookCampaign(product) && resolveLookbookConfig(product) ? (
             <LookbookStep3ImagesPanel
               product={product}
@@ -7410,7 +7642,41 @@ export function StudioClient({ productId }: { productId: number }) {
       )}
 
       {/* ================= STAGE 04: VIDEO STUDIO (VEO 3 + VOICEOVER + FFMPEG 1080P) ================= */}
-      {activeTab === "video" && (
+      {activeTab === "video" && isDecorCampaign(product) && activeBrief && (
+        <DecorStep4VideoPanel
+          product={product}
+          brief={activeBrief}
+          asset={activeAsset ?? null}
+          onBriefUpdated={(nextBrief) => {
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    briefs: prev.briefs.map((b) =>
+                      b.id === nextBrief.id ? (nextBrief as VideoBrief) : b
+                    ),
+                  }
+                : prev
+            );
+          }}
+          onAssetUpdated={(nextAsset) => {
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    videoAssets: prev.videoAssets.map((a) =>
+                      a.id === nextAsset.id ? (nextAsset as VideoAsset) : a
+                    ),
+                  }
+                : prev
+            );
+          }}
+          onSyncExtension={(m) => handleSendToExtensionSidePanel(m)}
+          onNextStep={() => setActiveTab("social")}
+        />
+      )}
+
+      {activeTab === "video" && !isDecorCampaign(product) && (
         <div className="space-y-6">
           {!activeBrief ? (
             <div className="studio-card border-dashed p-12 text-center text-sm text-stone-500">
