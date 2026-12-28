@@ -15,6 +15,44 @@ import type {
 export const GROK_MAX_PROMPT_CHARS = 2100;
 
 /**
+ * Dedicated Faceless Decor Voice DNA Lock (100% independent of KOC Xu).
+ * Guarantees the exact same warm, sweet Vietnamese female narrator voice across Scene 1 and Scene 2 on Veo 3.1.
+ */
+export const DECOR_VOICE_DNA_LOCK =
+  "Same consistent off-screen Vietnamese female narrator (22-25yo, warm, sweet, gentle, clear Northern Vietnamese accent, soft intimate home-decor storytelling tone, relaxed natural cadence, identical vocal timbre and pitch across both scenes, clean close-mic studio clarity, zero background music).";
+
+/**
+ * Cleanly splits a combined Vietnamese voiceover script into Scene 1 (first half) and Scene 2 (second half)
+ * at a natural sentence/punctuation boundary so SC-01 and SC-02 never repeat the same lines.
+ */
+export function splitDecorVoiceoverForTwoScenes(
+  fullScript: string,
+  sceneNumber: number
+): string {
+  const cleaned = fullScript.replace(/\s+/g, " ").trim();
+  if (!cleaned) return "";
+
+  const sentences = cleaned
+    .split(/(?<=[.!?…])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (sentences.length >= 2) {
+    const mid = Math.ceil(sentences.length / 2);
+    return sceneNumber === 1
+      ? sentences.slice(0, mid).join(" ")
+      : sentences.slice(mid).join(" ");
+  }
+
+  const words = cleaned.split(/\s+/);
+  if (words.length <= 12) return cleaned;
+  const half = Math.ceil(words.length / 2);
+  return sceneNumber === 1
+    ? words.slice(0, half).join(" ")
+    : words.slice(half).join(" ");
+}
+
+/**
  * Builds deterministic, ready-to-copy Vietnamese + English keyframe prompts for
  * Mid-Anchor (flower_vase) or Reverse (3->2->1) workflows.
  * Incorporates proven techniques from real Vietnamese viral DIY flower/decor workflows:
@@ -293,8 +331,12 @@ STRICT RULES:
 2. FACELESS ACTOR LOCK: ${actorMeta.englishActorLock}
 3. PHYSICS & OBJECT PERMANENCE: Continuous Sequential Placement, Realistic Natural Physics, Smooth Speed Ramping. Every placed item remains stationary in its exact spot. ZERO morphing, ZERO teleporting, ZERO self-growing objects, ZERO hallucinated text.
 ${timelineRule}
-5. AUDIO: Soft natural ambient room tone + subtle realistic foley (gentle ceramic placement, crisp stem/leaf rustle, soft cloth/decor touch). Zero background music, zero spoken dialogue (voiceover will be added separately via Edge TTS in CapCut).
-6. OUTPUT: Concise, production-ready English prompt (200–280 words).`;
+5. AUDIO & OFF-SCREEN VIETNAMESE VOICEOVER (CONSISTENT WARM SWEET FEMALE VOICE ACROSS BOTH SCENES):
+   - Include this exact voice anchor verbatim in the prompt so Scene 1 and Scene 2 share the identical narrator voice:
+     [DECOR VOICE DNA LOCK]: ${DECOR_VOICE_DNA_LOCK}
+   - Off-screen Vietnamese Voiceover (spoken smoothly from 0.3s to 7.4s, pure Vietnamese with full diacritics, ZERO abbreviations or English tokens): "${(params.voiceoverLine || "").trim() || (params.sceneNumber === 1 ? "Góc nhà đang trống mà đặt chiếc bình xinh này lên rồi cắm vài cành tạo dáng là nhìn sáng bừng luôn." : "Cắm thêm vài cành điểm nhấn và xếp lá che kín miệng bình là xong ngay một góc cực sang, link bình mình để dưới bình luận nhé.")}"
+   - Mix gently over soft natural ambient room tone + subtle realistic foley (gentle ceramic placement, crisp stem/leaf rustle, soft cloth/decor touch). Strictly ZERO background music so the sweet Vietnamese voice stays crystal clear.
+6. OUTPUT: Concise, production-ready English prompt (210–290 words) with the exact [DECOR VOICE DNA LOCK] and verbatim Vietnamese voiceover line embedded inside.`;
 }
 
 /**

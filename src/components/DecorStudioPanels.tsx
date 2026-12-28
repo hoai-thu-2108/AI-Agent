@@ -632,8 +632,8 @@ export function DecorStep2ConfigPanel(props: {
           <label className="text-xs font-semibold text-slate-300">
             Lời thoại Voiceover tiếng Việt (
             {videoEngine === "grok_15s"
-              ? "Khuyên dùng 60–65 từ cho Grok 15s"
-              : "40–50 từ cho 2 cảnh Veo 16s · Tải MP3 Edge TTS ở Bước 4"}
+              ? "Khuyên dùng 60–65 từ · Nhúng thẳng vào prompt Grok 15s"
+              : "40–50 từ · Tự chia đều & nhúng trực tiếp vào prompt Veo 3.1 (giọng nữ ấm áp đồng nhất 2 cảnh)"}
             )
           </label>
           <span className="text-[11px] text-emerald-300">
@@ -1236,8 +1236,8 @@ export function DecorStep4VideoPanel(props: {
                 <div className="mb-1 flex items-center justify-between text-[11px]">
                   <span className="font-semibold text-slate-300">
                     {isGrok
-                      ? "Prompt Grok 15s (Tối ưu ≤ 2.100 ký tự chống lỗi Caption too long)"
-                      : "Prompt Google Flow / Veo 3.1 (First + Last Frame · 8s)"}
+                      ? "Prompt Grok 15s (Tối ưu ≤ 2.100 ký tự · Đã nhúng sẵn lời thoại tiếng Việt)"
+                      : "Prompt Google Flow / Veo 3.1 (First + Last Frame · 8s · Đã nhúng sẵn Voiceover nữ ấm áp đồng nhất)"}
                   </span>
                   {isGrok && (
                     <span

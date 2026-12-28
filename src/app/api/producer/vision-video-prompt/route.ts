@@ -19,9 +19,11 @@ import {
   resolveDecorConfig,
 } from "@/lib/decor-blueprints";
 import {
+  DECOR_VOICE_DNA_LOCK,
   GROK_MAX_PROMPT_CHARS,
   buildDecorVideoDirectorSystemPrompt,
   clampGrokPromptLength,
+  splitDecorVoiceoverForTwoScenes,
 } from "@/lib/ai/skills/decor-reverse-keyframe.skill";
 import { stripWardrobePositionTag } from "@/lib/lookbook-prompt";
 import {
@@ -176,13 +178,19 @@ export async function POST(request: Request) {
         );
       }
 
+      const effectiveVoiceover =
+        decorCfg.videoEngine === "veo_2x8s"
+          ? (scene.voice || "").trim() ||
+            splitDecorVoiceoverForTwoScenes(brief.voiceoverScript || "", sceneNumber)
+          : (scene.voice || brief.voiceoverScript || "").trim();
+
       const inputFingerprint = computeDecorVideoInputFingerprint({
         startImageUrl,
         endImageUrl,
         videoEngine: decorCfg.videoEngine,
         actorMode: decorCfg.actorMode,
         subNiche: decorCfg.subNiche,
-        voiceoverLine: scene.voice || brief.voiceoverScript,
+        voiceoverLine: effectiveVoiceover,
       });
 
       if (
@@ -212,7 +220,7 @@ export async function POST(request: Request) {
         sceneNumber,
         productName: product.name,
         englishProductLock: product.analysis.englishProductLockPrompt,
-        voiceoverLine: scene.voice || brief.voiceoverScript,
+        voiceoverLine: effectiveVoiceover,
       });
 
       const userInstruction = `Analyze BOTH attached photos carefully:
@@ -278,6 +286,18 @@ Return ONLY valid JSON:
         const clamped = clampGrokPromptLength(finalPrompt, GROK_MAX_PROMPT_CHARS);
         finalPrompt = clamped.text;
         truncated = clamped.truncated;
+      } else {
+        // Deterministic guarantee for Veo 3.1 2x8s: always embed consistent Decor Voice DNA Lock & verbatim Vietnamese narration
+        const lowerPrompt = finalPrompt.toLowerCase();
+        if (!lowerPrompt.includes("[decor voice dna lock]")) {
+          finalPrompt = `${finalPrompt}\n\n[DECOR VOICE DNA LOCK]: ${DECOR_VOICE_DNA_LOCK}`;
+        }
+        if (
+          effectiveVoiceover &&
+          !finalPrompt.toLowerCase().includes(effectiveVoiceover.toLowerCase())
+        ) {
+          finalPrompt = `${finalPrompt}\nOff-screen Vietnamese Voiceover: "${effectiveVoiceover}"`;
+        }
       }
 
       const atomic = await updateVideoBriefAtomic({

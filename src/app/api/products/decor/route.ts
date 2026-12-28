@@ -18,7 +18,10 @@ import {
   mapDecorSlotsToSceneAssets,
   resolveDecorConfig,
 } from "@/lib/decor-blueprints";
-import { buildDecorKeyframeSlots } from "@/lib/ai/skills/decor-reverse-keyframe.skill";
+import {
+  buildDecorKeyframeSlots,
+  splitDecorVoiceoverForTwoScenes,
+} from "@/lib/ai/skills/decor-reverse-keyframe.skill";
 import { fetchMediaAsBase64 } from "@/lib/storage";
 import type {
   DecorActorMode,
@@ -599,21 +602,39 @@ export async function PATCH(request: Request) {
         currentCfg.subNiche !== nextCfg.subNiche ||
         (updatedBrief.scenes?.length ?? 0) !== targetSceneCount;
 
+      const effectiveScript =
+        body.voiceoverScript !== undefined
+          ? body.voiceoverScript
+          : updatedBrief.voiceoverScript ?? "";
+
       const nextScenes = needRebuildScenes
         ? buildDecorScenesFromSlots({
             videoEngine: nextCfg.videoEngine,
             subNiche: nextCfg.subNiche,
             slots: nextSlots,
-            fallbackVoiceover:
-              body.voiceoverScript ?? updatedBrief.voiceoverScript ?? undefined,
+            sceneVoiceovers:
+              nextCfg.videoEngine === "veo_2x8s" && effectiveScript.trim()
+                ? [
+                    splitDecorVoiceoverForTwoScenes(effectiveScript, 1),
+                    splitDecorVoiceoverForTwoScenes(effectiveScript, 2),
+                  ]
+                : undefined,
+            fallbackVoiceover: effectiveScript || undefined,
           })
         : (updatedBrief.scenes ?? []).map((sc, idx) => {
             const refSlot =
               nextCfg.videoEngine === "grok_15s"
                 ? nextSlots.find((s) => s.slotNumber === 2)
                 : nextSlots.find((s) => s.slotNumber === idx + 2);
+            const nextVoice =
+              body.voiceoverScript !== undefined
+                ? nextCfg.videoEngine === "veo_2x8s"
+                  ? splitDecorVoiceoverForTwoScenes(effectiveScript, sc.sceneNumber)
+                  : effectiveScript.trim()
+                : sc.voice;
             return {
               ...sc,
+              voice: nextVoice,
               imagePrompt: refSlot?.promptEn || sc.imagePrompt,
             };
           });
