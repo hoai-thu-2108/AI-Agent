@@ -104,20 +104,20 @@ function buildDecorScenesFromSlots(params: {
     {
       sceneNumber: 1,
       title: isFlower
-        ? "Cảnh 1 · Đặt bình lên bàn (Ảnh 1 → Ảnh 2)"
+        ? "Cảnh 1 · Đặt bình (1.8s) + Cắm 50% khung hoa (Ảnh 1 → Ảnh 2)"
         : "Cảnh 1 · Bắt đầu bày/treo món chính (Ảnh 1 → Ảnh 2)",
       durationSec: 8,
       shotType: "Static Tripod 9:16 Straight-On",
       cameraMovement: "Static locked tripod (zero zoom/pan/shake)",
       onScreenText: "",
       actionDescription: isFlower
-        ? "Bắt đầu từ mặt bàn trống (Ảnh 1), đôi tay đặt chiếc bình trống (Ảnh 2) vào đúng trung tâm bàn và rút tay gọn gàng."
+        ? "0–1.8s: Đôi tay đặt nhanh chiếc bình trống lên bàn (Ảnh 1). 1.8–8s: Cắm liên tục 50% cành khung chính định hình dáng hoa (Ảnh 2)."
         : "Bắt đầu từ không gian trống (Ảnh 1), đặt/treo sản phẩm chính cố định (Ảnh 2).",
       voice:
         params.sceneVoiceovers?.[0] ||
-        "Góc nhà đang trống trơn mà chỉ cần thêm đúng món này là nhìn khác hẳn luôn.",
+        "Góc nhà đang trống trơn mà chỉ cần đặt chiếc bình này lên, cắm vài cành khung chính là nhìn khác hẳn luôn.",
       speakingMode: "silent_broll",
-      imagePrompt: slot2?.promptEn || slot1?.promptEn || "Photorealistic 9:16 mid-anchor decor",
+      imagePrompt: slot2?.promptEn || slot1?.promptEn || "Photorealistic 9:16 mid-frame decor",
       veoVideoPrompt: "",
       veoPromptSource: "draft",
       transitionHint: "hard_cut",
@@ -125,15 +125,15 @@ function buildDecorScenesFromSlots(params: {
     {
       sceneNumber: 2,
       title: isFlower
-        ? "Cảnh 2 · Cắm từng cành hoa hoàn thiện (Ảnh 2 → Ảnh 3)"
-        : "Cảnh 2 · Hoàn thiện phụ kiện & lộ thành phẩm (Ảnh 2 → Ảnh 3)",
+        ? "Cảnh 2 · Cắm hoàn thiện 100% + Zoom nghệ thuật (Ảnh 2 → Ảnh 3)"
+        : "Cảnh 2 · Hoàn thiện 100% + Zoom nghệ thuật (Ảnh 2 → Ảnh 3)",
       durationSec: 8,
-      shotType: "Static Tripod 9:16 Straight-On",
-      cameraMovement: "Static locked tripod (zero zoom/pan/shake)",
+      shotType: "Static Tripod -> Silky Editorial Push-In (6.5-8s)",
+      cameraMovement: "Locked tripod 0-6.5s, silky slow push-in + subtle 5-8deg orbital reveal 6.5-8s",
       onScreenText: "",
       actionDescription: isFlower
-        ? "Từ bình trống (Ảnh 2), đôi tay cắm từng cành hoa tuần tự, chỉnh nhẹ rồi rút sạch tay khỏi khung hình để lộ thành phẩm (Ảnh 3)."
-        : "Từ bố cục đang bày dở (Ảnh 2), thêm các chi tiết hoàn thiện rồi bước gọn khỏi khung hình để lộ thành phẩm (Ảnh 3).",
+        ? "0–5.8s: Cắm nốt hoa phụ & lá chân che kín miệng bình (Ảnh 3). 5.8–6.5s: Rút tay gọn. 6.5–8s: Camera zoom tiến chậm + lia nghiêng nhẹ nghệ thuật."
+        : "0–5.8s: Thêm các phụ kiện hoàn thiện (Ảnh 3). 5.8–6.5s: Rút khỏi khung. 6.5–8s: Camera zoom tiến chậm + lia nghiêng nhẹ nghệ thuật.",
       voice:
         params.sceneVoiceovers?.[1] ||
         "Cắm lần lượt từng cành cao thấp xen kẽ, che kín miệng bình là xong ngay một góc cực sang. Link bình mình để dưới bình luận nhé!",

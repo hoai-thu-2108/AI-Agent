@@ -682,22 +682,17 @@ export function DecorStep3KeyframesPanel(props: {
 }) {
   const cfg = resolveDecorConfig(props.product.analysis);
   const slots = cfg.keyframeSlots ?? [];
-  const isMidAnchorFlower =
-    cfg.subNiche === "flower_vase" && cfg.videoEngine === "veo_2x8s";
 
   // Display in recommended creation order so user never gets confused
+  // - Grok 15s (flower): 1 (Empty Vase) -> 2 (Final)
+  // - Grok 15s (other): 2 (Final) -> 1 (Empty)
+  // - Veo 2x8s (all niches, Option 2 Reverse): 3 (Final 100%) -> 2 (Mid 50%) -> 1 (Empty)
   const orderedSlots: DecorKeyframeSlot[] =
     cfg.videoEngine === "grok_15s"
       ? cfg.subNiche === "flower_vase"
         ? [...slots].sort((a, b) => a.slotNumber - b.slotNumber) // 1 -> 2
         : [...slots].sort((a, b) => b.slotNumber - a.slotNumber) // 2 -> 1
-      : isMidAnchorFlower
-        ? [
-            slots.find((s) => s.slotNumber === 2),
-            slots.find((s) => s.slotNumber === 3),
-            slots.find((s) => s.slotNumber === 1),
-          ].filter((s): s is DecorKeyframeSlot => Boolean(s))
-        : [...slots].sort((a, b) => b.slotNumber - a.slotNumber); // Reverse 3 -> 2 -> 1
+      : [...slots].sort((a, b) => b.slotNumber - a.slotNumber); // Reverse 3 -> 2 -> 1
 
   const [uploadingSlot, setUploadingSlot] = useState<number | null>(null);
   const [runningQa, setRunningQa] = useState(false);
@@ -769,10 +764,10 @@ export function DecorStep3KeyframesPanel(props: {
             )
           </h3>
           <p className="text-xs text-slate-300">
-            {isMidAnchorFlower
-              ? "Chiến lược Mid-Anchor: Tạo Ảnh 2 (Bình trống) trước → tạo Ảnh 3 (Cắm xong) & xóa ngược ra Ảnh 1 (Bàn trống)."
-              : cfg.videoEngine === "grok_15s" && cfg.subNiche === "flower_vase"
-                ? "Chuẩn Grok 15s: Chỉ cần đúng 2 ảnh — Ảnh 1 (Bình trống) và Ảnh 2 (Thành phẩm cắm kín miệng bình)."
+            {cfg.videoEngine === "grok_15s" && cfg.subNiche === "flower_vase"
+              ? "Chuẩn Grok 15s: Chỉ cần đúng 2 ảnh — Ảnh 1 (Bình trống) và Ảnh 2 (Thành phẩm cắm kín miệng bình)."
+              : cfg.subNiche === "flower_vase"
+                ? "Reverse 3→2→1 (Cách 2): Tạo Ảnh 3 (Thành phẩm 100%) trước → xóa bớt ra Ảnh 2 (Cắm 50% khung hoa) → xóa sạch ra Ảnh 1 (Bàn trống). Cảnh 1 đặt bình 1.8s rồi cắm ngay!"
                 : "Chiến lược Reverse 3→2→1: Tạo Ảnh Thành phẩm trước → dùng prompt xóa ngược để giữ góc máy tripod 100%."}
           </p>
         </div>

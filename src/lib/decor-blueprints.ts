@@ -29,7 +29,7 @@ export const DECOR_SUB_NICHES: Record<DecorSubNiche, DecorSubNicheMeta> = {
     shortLabelVi: "Cắm hoa",
     subtitleVi:
       "Đào đông, tuyết mai, lay ơn, hoa ly Tết hoặc hoa bàn trà quanh năm — khóa chuẩn dáng bình thật.",
-    keyframeStrategy: "mid_anchor",
+    keyframeStrategy: "reverse_3_2_1",
     defaultActorMode: "faceless_hands",
     defaultRoomStyleId: "neoclassic_sage",
     defaultThemePlaceholderVi:
@@ -172,11 +172,11 @@ export interface DecorActorModeMeta {
 export const DECOR_ACTOR_MODES: DecorActorModeMeta[] = [
   {
     id: "faceless_hands",
-    labelVi: "Faceless · Đôi tay nữ VN (Khuyên dùng)",
+    labelVi: "Faceless · Tay nữ 21t nail ngọc trai (Khuyên dùng)",
     descriptionVi:
-      "Chỉ thấy đôi bàn tay nữ Việt Nam thon gọn, móng ngắn sạch, không trang sức, không lộ mặt/cơ thể.",
+      "Đôi bàn tay cô gái 21 tuổi trắng trẻo, ngón thon thả, nail ngọc trai tráng gương độ dài vừa phải, không lộ mặt/cơ thể.",
     englishActorLock:
-      "Only a pair of adult Vietnamese female hands with natural fair skin, slender fingers, clean short bare nails, and zero jewelry appear from off-frame. Face and body are NEVER shown.",
+      "Only a pair of slender, fair-skinned 21-year-old Vietnamese young woman's hands with delicate fingers and medium-length pearl-glazed chrome (tráng gương ngọc trai) manicured nails appear from off-frame, with zero rings or distracting bracelets. Face and body are NEVER shown.",
   },
   {
     id: "couple_back_view",
