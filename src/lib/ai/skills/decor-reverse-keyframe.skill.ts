@@ -370,10 +370,8 @@ STRICT RULES:
 - 1.9–7.4s: The woman's hand briskly and repeatedly enters from the right carrying one reference main stem at a time and physically inserts each stem into the vase mouth one by one until matching Image 2 (every new stem is visibly held and placed by her hand).
 - 7.4–8.0s: Her hands withdraw completely off-frame. The final frame must match Image 2 with no visible hands.`
       : params.sceneNumber === 2
-        ? `- 0.0–5.0s: Starting immediately at 0.0s from Image 1, the woman's hand briskly and repeatedly enters from the right carrying one remaining ${isFlower ? "reference stem with its naturally attached foliage" : "missing reference decor piece"} at a time and physically inserts each one into the vase until matching Image 2 (every new stem is visibly held and placed by her hand).
-- 5.0–5.8s: Her hands gently adjust at most 1–2 ${isFlower ? "stems" : "items"} with direct hand contact (do NOT write "hands enter" here since her hands are already active from 0.0s).
-- 5.8–6.5s: Her hands withdraw completely off-frame.
-- 6.5–8.0s: Static beauty hold matching Image 2 (no hands).`
+        ? `- 0.0–6.8s: Starting immediately at 0.0s from Image 1, the woman's hands briskly and naturally bring in the remaining ${isFlower ? "full multi-branched reference stems with their naturally attached foliage" : "missing reference decor pieces"} one at a time and physically insert each one until the full volume matches Image 2 (every new stem is visibly carried in and placed by hand).
+- 6.8–8.0s: Briefly adjust at most 1–2 ${isFlower ? "stems" : "items"} with direct hand contact (~0.5s), then smoothly withdraw hands completely off-frame so the final frame matches Image 2 cleanly with no visible hands.`
         : `- 0.0–2.2s: Hands place the main anchor item firmly in position matching Image 2.
 - 2.2–7.4s: Hands briskly carry in and place each remaining reference item one by one to match Image 2.
 - 7.4–8.0s: Hands withdraw completely off-frame. The final frame must match Image 2 with no visible hands.`;

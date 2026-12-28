@@ -155,15 +155,15 @@ function buildDecorScenesFromSlots(params: {
     {
       sceneNumber: 2,
       title: isFlower
-        ? "Cảnh 2 · Cắm hoàn thiện 100% + Giữ tĩnh thành phẩm (Ảnh 2 → Ảnh 3)"
-        : "Cảnh 2 · Hoàn thiện 100% + Giữ tĩnh thành phẩm (Ảnh 2 → Ảnh 3)",
+        ? "Cảnh 2 · Cắm hoàn thiện 100% (Ảnh 2 → Ảnh 3)"
+        : "Cảnh 2 · Hoàn thiện 100% (Ảnh 2 → Ảnh 3)",
       durationSec: 8,
       shotType: "Static Tripod 9:16 Straight-On",
       cameraMovement: "Static locked tripod (no camera movement)",
       onScreenText: "",
       actionDescription: isFlower
-        ? "0–5.0s: Giữ nguyên cành đã có, cắm nốt cành còn thiếu khớp Ảnh 3. 5.0–5.8s: Chỉnh nhẹ 1–2 cành. 5.8–6.5s: Rút sạch tay. 6.5–8s: Giữ tĩnh thành phẩm."
-        : "0–5.0s: Thêm các phụ kiện còn thiếu khớp Ảnh 3. 5.0–5.8s: Chỉnh nhẹ 1–2 chi tiết. 5.8–6.5s: Rút sạch tay. 6.5–8s: Giữ tĩnh thành phẩm.",
+        ? "0–6.8s: Tay trực tiếp cắm nốt các cành lớn còn thiếu cho đầy trọn bình khớp Ảnh 3. 6.8–8.0s: Chỉnh nhẹ 1–2 cành (~0.5s) rồi rút sạch tay khớp Ảnh 3."
+        : "0–6.8s: Thêm các phụ kiện còn thiếu khớp Ảnh 3. 6.8–8.0s: Chỉnh nhẹ 1–2 chi tiết (~0.5s) rồi rút sạch tay khớp Ảnh 3.",
       voice:
         params.sceneVoiceovers?.[1] ||
         `Thêm vài cành là hoàn thiện rồi, link ${shortNoun} mình để dưới bình luận nhé!`,
