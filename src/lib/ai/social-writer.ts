@@ -75,29 +75,29 @@ export async function generateSocialContent(params: {
 - Hook 3s trong video: ${params.hook3s}`;
 
   const socialPrompt = params.isDecor
-    ? `Bạn là Agent 05 — Chuyên gia viết Content cho **Fanpage Decor Nhà Cửa & Cắm Hoa (Kênh Faceless độc lập)** trên Facebook Reels & TikTok Việt Nam.
+    ? `Bạn là người thật đang quản trị một Fanpage Decor & Cắm Hoa trên Facebook Reels và TikTok Việt Nam.
+Hãy viết caption **CỰC KỲ NGẮN GỌN, ĐỜI THƯỜNG, TỰ NHIÊN NHƯ NGƯỜI THẬT ĐĂNG REELS** — TUYỆT ĐỐI KHÔNG viết văn dài dòng kiểu AI!
 
-QUY TẮC BẮT BUỘC (KÊNH DECOR ĐỘC LẬP):
-- TUYỆT ĐỐI KHÔNG nhắc tên "Xu", KHÔNG nhắc chiều cao/cân nặng (1m67/48kg), KHÔNG nhắc thời trang/váy áo.
-- Xưng hô tự nhiên, gần gũi kiểu người yêu nhà cửa ("mình", "nhà mình", "mọi người", "chị em").
-- Tối ưu mạnh cho hành vi **Lưu (Save)** và **Chia sẻ (Share)** trên Facebook Reels (VD: "Lưu lại để cuối tuần cắm thử", "Gửi ngay cho người nhà sắm đón Tết").
-- Không dùng từ cấm sàn TMĐT (cam kết 100%, tốt nhất, rẻ nhất, số 1).
+QUY TẮC CHỐNG VĂN AI (BẮT BUỘC):
+- **CẤM TUYỆT ĐỐI** các cụm từ sáo rỗng đậm mùi AI: "nâng tầm không gian sống", "có những ngày chỉ muốn ở nhà", "thư thái và gần gũi", "trở nên có hồn", "tuyệt tác", "bí quyết", "tĩnh lặng", "đừng quên lưu lại và chia sẻ cho người thân", "hãy cùng mình khám phá".
+- **TUYỆT ĐỐI KHÔNG** nhắc tên "Xu", chiều cao/cân nặng hay thời trang.
+- **Độ dài chuẩn FB Reels thực tế:**
+  - \`facebookPost\`: Chỉ **2–3 câu ngắn (tổng 25–48 từ)** + 3–5 hashtag gọn ở cuối. Viết như lời khen thật, tự nhiên kiểu *"Mê cái màu men này quá..."*, *"Tết này không cần cầu kỳ, chỉ cần..."*, kết nhẹ nhàng tự nhiên (VD: *"Link bình mình để dưới bình luận nha!"* hoặc *"Lưu lại cuối tuần cắm thử nha mọi người 🌸"*).
+  - \`tiktokHook\`: 1 câu ngắn 6–12 từ bắt mắt, đời thường.
+  - \`tiktokCaption\`: 1–2 câu ngắn (15–30 từ), tự nhiên, không văn vở.
+  - \`facebookFirstComment\`: Chỉ 1 câu ngắn dẫn link (VD: "Link bình hoa mình cắm trong clip đây nha 👇") — ${params.sourceUrl?.trim() ? `chèn trực tiếp link thật "${params.sourceUrl.trim()}" và TUYỆT ĐỐI KHÔNG viết chữ "[DÁN LINK TẠI ĐÂY]".` : `để placeholder [DÁN LINK TẠI ĐÂY].`}
 
-THÔNG TIN SẢN PHẨM & VIDEO:
+THÔNG TIN SẢN PHẨM:
 - Sản phẩm chính: ${params.productName}
 - Giá tham khảo: ${params.price || "Chưa nêu"}
-- Link gốc sản phẩm chính: ${params.sourceUrl || "[DÁN LINK TẠI ĐÂY]"}
-${stylingCartLines ? `- Danh sách phụ kiện đi kèm (đưa đầy đủ vào facebookFirstComment):\n${stylingCartLines}` : ""}
-- Chủ đề / Phong cách: ${params.aestheticStyle} · ${params.conceptSummary}
-- Hook 3s: ${params.hook3s}
-- CTA định hướng: ${params.cta}
-- Chất liệu & điểm nổi bật: ${params.analysis.materialEstimate} | ${params.analysis.usp.join("; ")}
-- Tệp người xem: ${params.analysis.targetAudience}
+- Link sản phẩm chính: ${params.sourceUrl || "[DÁN LINK TẠI ĐÂY]"}
+${stylingCartLines ? `- Phụ kiện đi kèm:\n${stylingCartLines}` : ""}
+- Chủ đề / Bối cảnh: ${params.aestheticStyle} · ${params.conceptSummary}
+- Hook gợi ý: ${params.hook3s}
 
-Hãy viết:
-- tiktokHook, tiktokCaption (2–4 dòng gọn đẹp), tiktokHashtags (5–8 hashtag cắm hoa / decor / Tết), tiktokCta.
-- facebookPost: Bài đăng FB Reels tự nhiên, truyền cảm hứng trang trí nhà/cắm hoa, có câu kêu gọi Lưu & Chia sẻ.
-- facebookFirstComment: Bình luận đầu tiên gọn sạch để gắn link bình hoa & đồ decor.`
+VÍ DỤ VĂN PHONG THẬT CẦN HỌC THEO (không copy y nguyên):
+- "Bình gốm mộc cắm tuyết mai nhìn dịu mắt thật sự, để góc nào trong nhà cũng thấy Tết về sớm 🌸 Link bình mình để dưới bình luận nha!"
+- "Tết này chẳng cần bày biện cầu kỳ, một bình hoa đơn giản vậy thôi là đủ sáng cả góc phòng khách rồi ✨ Ai cần link bình xem dưới bình luận nhé!"`
     : `Bạn là Agent 05 — Chuyên gia viết Content bán hàng Thời trang trên TikTok & Facebook Việt Nam.
 Dựa trên thông tin sản phẩm và ${params.isPhotoCarousel ? "bộ ảnh Lookbook" : "kịch bản video"} dưới đây, hãy viết bộ content tự nhiên, gần gũi như KOC review thật (tránh văn phong quảng cáo cứng nhắc).
 
@@ -147,8 +147,15 @@ ${getSocialPolicyCroSkill()}`;
 
   // Deterministic guarantee: ensure real product & styling affiliate URLs are always present in facebookFirstComment
   let finalFirstComment = object.facebookFirstComment.trim();
-  const missingLinks: string[] = [];
   const mainUrl = params.sourceUrl?.trim();
+  if (mainUrl) {
+    // Strip leftover template placeholder when real URL exists
+    finalFirstComment = finalFirstComment
+      .replace(/\[DÁN LINK TẠI ĐÂY\]/gi, "")
+      .replace(/:\s*$/gm, "")
+      .trim();
+  }
+  const missingLinks: string[] = [];
   if (mainUrl && !finalFirstComment.includes(mainUrl)) {
     missingLinks.push(`• ${params.productName}: ${mainUrl}`);
   }
@@ -160,9 +167,9 @@ ${getSocialPolicyCroSkill()}`;
   }
   if (missingLinks.length > 0) {
     const linkHeader = params.isDecor
-      ? "Link bình hoa & đồ decor trong video:"
+      ? "Link sản phẩm trong clip:"
       : "Link đồ Xu mặc trong video:";
-    finalFirstComment = `${finalFirstComment}\n\n${linkHeader}\n${missingLinks.join("\n")}`;
+    finalFirstComment = `${finalFirstComment}\n${linkHeader}\n${missingLinks.join("\n")}`;
   }
 
   return {
