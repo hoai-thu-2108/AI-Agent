@@ -53,8 +53,8 @@ export function buildDecorSharedLockBlock(params: {
     : `Decor: Reference items, colors and materials only. No invented props.`;
 
   const permanenceLine = isFlower
-    ? `Permanence: Preserve existing and inserted stems; no duplication, disappearance, teleportation or movement without hand contact.`
-    : `Permanence: Preserve existing and placed items; no duplication, disappearance, teleportation or movement without hand contact.`;
+    ? `Permanence: Every new stem must be visibly carried in and placed by her hand; preserve existing and inserted stems with no self-appearing, duplication, disappearance, teleportation or movement without hand contact.`
+    : `Permanence: Every new item must be visibly carried in and placed by hand; preserve existing and placed items with no self-appearing, duplication, disappearance, teleportation or movement without hand contact.`;
 
   const handsLine =
     params.actorMode === "faceless_hands"
@@ -367,23 +367,25 @@ STRICT RULES:
     params.sceneNumber === 1 && isFlower
       ? `- 0.0–1.3s: Two hands support both sides of the empty reference vase with real weight, lower it firmly upright at center, release once stable.
 - 1.3–1.9s: Empty hands withdraw fully off-frame, leaving the empty vase alone.
-- 1.9–7.4s: Smooth light time-lapse inserting reference main stems sequentially until matching Image 2.
-- 7.4–8.0s: Hands withdraw completely off-frame. The final frame must match Image 2 with no visible hands.`
+- 1.9–7.4s: The woman's hand briskly and repeatedly enters from the right carrying one reference main stem at a time and physically inserts each stem into the vase mouth one by one until matching Image 2 (every new stem is visibly held and placed by her hand).
+- 7.4–8.0s: Her hands withdraw completely off-frame. The final frame must match Image 2 with no visible hands.`
       : params.sceneNumber === 2
-        ? `- 0.0–5.0s: From Image 1, smooth light time-lapse inserting only the remaining ${isFlower ? "reference stems with their naturally attached foliage" : "missing reference decor pieces"} until matching Image 2.
-- 5.0–5.8s: Gentle micro-adjustment on at most 1–2 ${isFlower ? "stems" : "items"} with direct hand contact.
-- 5.8–6.5s: Hands withdraw off-frame.
+        ? `- 0.0–5.0s: Starting immediately at 0.0s from Image 1, the woman's hand briskly and repeatedly enters from the right carrying one remaining ${isFlower ? "reference stem with its naturally attached foliage" : "missing reference decor piece"} at a time and physically inserts each one into the vase until matching Image 2 (every new stem is visibly held and placed by her hand).
+- 5.0–5.8s: Her hands gently adjust at most 1–2 ${isFlower ? "stems" : "items"} with direct hand contact (do NOT write "hands enter" here since her hands are already active from 0.0s).
+- 5.8–6.5s: Her hands withdraw completely off-frame.
 - 6.5–8.0s: Static beauty hold matching Image 2 (no hands).`
         : `- 0.0–2.2s: Hands place the main anchor item firmly in position matching Image 2.
-- 2.2–7.4s: Smooth light time-lapse adding remaining reference items sequentially to match Image 2.
+- 2.2–7.4s: Hands briskly carry in and place each remaining reference item one by one to match Image 2.
 - 7.4–8.0s: Hands withdraw completely off-frame. The final frame must match Image 2 with no visible hands.`;
 
   return `Write ONLY the concise **8-second Scene Action Timeline** transitioning from IMAGE 1 (0.0s) to IMAGE 2 (8.0s).
 
-STRICTLY DO NOT repeat Camera Lock, Product Lock, Hand Anatomy/Grip, Floral Identity, Object Permanence, Voiceover, or Audio — our system appends [SHARED CONTINUITY LOCK] automatically right below your timeline.
-Do NOT add decorative adjectives or re-describe the room/vase style.
+CRITICAL RULES FOR THIS TIMELINE:
+- STRICTLY NEVER use the word "time-lapse" or passive voice ("branches being inserted") — always use active voice with "her hand / the woman's hand" visibly carrying and inserting EVERY single stem/item.
+- For Scene 2, hands MUST be actively carrying and inserting stems right from 0.0s (NEVER write "5.0s: hands enter").
+- STRICTLY DO NOT repeat Camera Lock, Product Lock, Hand Anatomy/Grip, Floral Identity, Object Permanence, Voiceover, or Audio — our system appends [SHARED CONTINUITY LOCK] automatically right below your timeline.
 
-Target **250–350 characters (~45–60 words)** strictly following these timestamps and describing only the physical transition from Image 1 to Image 2:
+Target **280–380 characters (~50–65 words)** strictly following these timestamps:
 ${timelineRule}`;
 }
 
