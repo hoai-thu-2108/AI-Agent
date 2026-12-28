@@ -19,18 +19,18 @@ export const GROK_MAX_PROMPT_CHARS = 2100;
  * Guarantees the exact same warm, sweet Vietnamese female narrator voice across Scene 1 and Scene 2 on Veo 3.1.
  */
 export const DECOR_VOICE_DNA_LOCK =
-  "Warm, sweet 22-25yo Northern Vietnamese female off-screen narrator (gentle intimate home-decor tone, identical timbre & cadence across both scenes, clean studio voice, zero music).";
+  "Same warm Northern Vietnamese female voice (22–25), natural decor-review tone, consistent timbre and cadence.";
 
 /**
- * Concise, non-redundant Hand Anatomy, 2-Hand Ceiling & Off-Frame Fetch Lock for Veo 3.1 / Grok.
+ * Concise, non-redundant Hand Grip & Off-Frame Fetch Lock for Veo 3.1 / Grok.
  */
 export const DECOR_HAND_ANATOMY_LOCK =
-  "Max 2 hands total (1 left + 1 right of one person, NEVER 3 hands), 5 slim fingers per hand, natural wrists entering/exiting consistently from the same side edge; hold ONE main stem per reach (natural attached sub-twigs allowed, NEVER multiple separate loose stems or floating stems); empty hands MUST exit fully off-frame before re-entering with the next stem (NEVER spawn stems in mid-air).";
+  "Enter/exit from right. One main stem per reach; attached sub-branches allowed. Firm physical grip, full empty-hand withdrawal between insertions.";
 
 /**
  * Deterministically builds the identical Shared Continuity Lock block appended in code
  * to BOTH SC-01 and SC-02 (never rewritten or paraphrased by Agent 04v).
- * Generic across all vases, flowers, and decor sub-niches.
+ * Generic across all vases, flowers, and decor sub-niches (~660-720 chars + voiceover).
  */
 export function buildDecorSharedLockBlock(params: {
   subNiche: DecorSubNiche;
@@ -43,35 +43,38 @@ export function buildDecorSharedLockBlock(params: {
     DECOR_ACTOR_MODES.find((a) => a.id === params.actorMode) ??
     DECOR_ACTOR_MODES[0];
   const isFlower = params.subNiche === "flower_vase";
-  const productLock = (params.englishProductLock || params.productName).trim();
 
-  const identityLock = isFlower
-    ? `Floral Identity: use ONLY the exact flower species, foliage, colors, and branch structure visible in the reference images (NEVER invent or mix in other flowers/leaves).`
-    : `Decor Identity: use ONLY the exact decor pieces, colors, and materials visible in the reference images (NEVER invent extra items).`;
+  const productLine = isFlower
+    ? `Product: Preserve exact reference vase proportions, color, glaze, texture and rim; stationary after placement.`
+    : `Product: Preserve exact reference product proportions, color, material, texture and details; stationary after placement.`;
 
-  const permanenceLock = isFlower
-    ? `Object Permanence: every placed stem stays locked in position, size, and structure (never spawns, duplicates, disappears, or shifts without direct hand contact).`
-    : `Object Permanence: every placed item stays locked in position, scale, and structure (never spawns, duplicates, disappears, or shifts without direct hand contact).`;
+  const identityLine = isFlower
+    ? `Floral: Reference flowers, foliage and branch structure only. No invented materials.`
+    : `Decor: Reference items, colors and materials only. No invented props.`;
 
-  const handsBlock =
+  const permanenceLine = isFlower
+    ? `Permanence: Preserve existing and inserted stems; no duplication, disappearance, teleportation or movement without hand contact.`
+    : `Permanence: Preserve existing and placed items; no duplication, disappearance, teleportation or movement without hand contact.`;
+
+  const handsLine =
     params.actorMode === "faceless_hands"
-      ? `Hands & Grip: ${actorMeta.englishActorLock}. ${DECOR_HAND_ANATOMY_LOCK}`
+      ? `Hands: ${actorMeta.englishActorLock}. ${isFlower ? DECOR_HAND_ANATOMY_LOCK : "Enter/exit from right. One item per reach, firm physical grip, full empty-hand withdrawal between placements."}`
       : `Actor: ${actorMeta.englishActorLock}.`;
 
   const voiceLine = (params.voiceoverLine || "").trim();
   const voiceBlock = voiceLine
-    ? `[DECOR VOICE DNA LOCK]: ${DECOR_VOICE_DNA_LOCK}\nVietnamese Voiceover (0.3s–7.2s): "${voiceLine}"`
-    : `[DECOR VOICE DNA LOCK]: ${DECOR_VOICE_DNA_LOCK}`;
+    ? `Voice: ${DECOR_VOICE_DNA_LOCK}\nVietnamese Voiceover (0.3s–7.2s): "${voiceLine}"`
+    : `Voice: ${DECOR_VOICE_DNA_LOCK}`;
 
   return [
     `[SHARED CONTINUITY LOCK]`,
-    `Camera & Scene: Locked static 9:16 4K tripod — preserve exact perspective, focal length, lighting, white balance, and background across both scenes (zero zoom/pan/drift).`,
-    `Product Lock: ${productLock} — 100% locked real-world size, proportions, colorway, glaze/texture, rim, and table position (zero deformation).`,
-    identityLock,
-    permanenceLock,
-    handsBlock,
+    `Camera: Static 9:16 4K tripod; preserve reference framing, perspective, lighting and background. No camera movement.`,
+    productLine,
+    identityLine,
+    permanenceLine,
+    handsLine,
     voiceBlock,
-    `Audio: Subtle realistic foley (${isFlower ? "ceramic contact, gentle stem/leaf rustle" : "soft placement foley"}), zero background music.`,
+    `Audio: Synchronized subtle ${isFlower ? "ceramic and stem rustling" : "placement foley"}, no music.`,
   ].join("\n");
 }
 
@@ -157,11 +160,11 @@ export function buildDecorKeyframeSlots(params: {
         const themeViPart = userThemeNote ? ` (${userThemeNote})` : "";
         const themeEnPart = userThemeNote ? ` (${userThemeNote})` : "";
         return {
-          vi: `Dựa trên ảnh bình "${params.productName}" tham chiếu, thiết kế bình hoa Tết nghệ thuật${themeViPart} giữ nguyên 100% hình dáng, kích thước, chất liệu, màu sắc bình gốc (cắm kín miệng bình, không lộ xốp).
+          vi: `Dựa trên ảnh bình "${params.productName}" tham chiếu, thiết kế bình hoa Tết nghệ thuật${themeViPart} giữ nguyên 100% hình dáng, kích thước, chất liệu, màu sắc bình gốc (cắm tự nhiên gọn gàng vào miệng bình, không lộ xốp).
 • NHÂN BẢN ĐỐI XỨNG: đặt 2 bình hoa giống hệt nhau cân đối 2 bên bàn thờ gia tiên ngày Tết Việt Nam.
 • BỐI CẢNH: bàn thờ gỗ sang trọng kèm mâm ngũ quả, bát hương, đỉnh đồng, ánh sáng tự nhiên kết hợp ánh vàng ấm áp, trang nghiêm nhưng không che khuất 2 bình hoa.
 • Ảnh dọc 9:16, 4K siêu chân thực, góc máy chính diện trung-rộng (~1.3–1.6m) bao quát cân đối bàn thờ. Không người, không chữ, không watermark.`,
-          en: `Using the uploaded vase (${productLock}), design a balanced festive Vietnamese Tet floral arrangement${themeEnPart} keeping 100% of the original vase real-world size, shape, glaze, and pattern with base foliage neatly concealing the rim. DUPLICATE SYMMETRICALLY: place two identical finished flower vases symmetrically on the left and right sides of a dignified Vietnamese Lunar New Year ancestral altar with a five-fruit tray, bronze incense burner, and warm ambient golden light mixed with soft natural daylight. Keep both vases unobstructed as the main focal point. Vertical 9:16, 4K photorealistic straight-on medium-wide tripod shot (~1.3–1.6m distance), zero people, zero text, zero watermark.`,
+          en: `Using the uploaded vase (${productLock}), design a balanced festive Vietnamese Tet floral arrangement${themeEnPart} keeping 100% of the original vase proportions, shape, glaze, and pattern with stems seated naturally inside the rim (zero exposed foam). DUPLICATE SYMMETRICALLY: place two identical finished flower vases symmetrically on the left and right sides of a dignified Vietnamese Lunar New Year ancestral altar with a five-fruit tray, bronze incense burner, and warm ambient golden light mixed with soft natural daylight. Keep both vases unobstructed as the main focal point. Vertical 9:16, 4K photorealistic straight-on medium-wide tripod shot (~1.3–1.6m distance), zero people, zero text, zero watermark.`,
         };
       }
 
@@ -358,33 +361,30 @@ STRICT RULES:
   }
 
   // Veo 3.1 Fast (2 scenes x 8s, First + Last Frame)
-  // Agent 04v outputs ONLY the concise scene-specific 8s action timeline.
+  // Agent 04v outputs ONLY the concise scene-specific 8s action timeline (~250-350 chars).
   // Code deterministically appends buildDecorSharedLockBlock() so SC-01 and SC-02 share 100% identical locks.
   const timelineRule =
     params.sceneNumber === 1 && isFlower
-      ? `- 0.0–1.3s: Both hands enter from one consistent side edge supporting both sides of the EMPTY vase with realistic weight, lower it firmly upright onto the exact center spot matching Image 2, and release only once stable.
-- 1.3–1.9s: Both empty hands withdraw completely off-frame to that same side edge, leaving the empty vase standing alone (~0.3s beat).
-- 1.9–6.6s: Smooth light time-lapse — hands re-enter from the same side edge sequentially inserting one main stem at a time (exact species/colors visible in Image 2, each stem remaining fixed after release) until matching Image 2.
-- 6.6–7.2s: Both hands withdraw completely off-frame to the same side edge.
-- 7.2–8.0s: Crisp static unobstructed hold matching Image 2 (zero hands in final frame).`
+      ? `- 0.0–1.3s: Two hands support both sides of the empty reference vase with real weight, lower it firmly upright at center, release once stable.
+- 1.3–1.9s: Empty hands withdraw fully off-frame, leaving the empty vase alone.
+- 1.9–7.4s: Smooth light time-lapse inserting reference main stems sequentially until matching Image 2.
+- 7.4–8.0s: Hands withdraw completely off-frame. The final frame must match Image 2 with no visible hands.`
       : params.sceneNumber === 2
-        ? `- 0.0–5.0s: Starting strictly from Image 1, preserve ALL existing ${isFlower ? "stems/foliage" : "items"} untouched; smooth light time-lapse as hands enter from the same side edge inserting ONLY the remaining missing ${isFlower ? "main stems/foliage" : "decor pieces"} one at a time until matching Image 2.
-- 5.0–5.8s: Gently adjust at most 1–2 ${isFlower ? "stems/blossoms" : "items"} with direct hand contact (using ONLY existing elements visible in Image 2 — zero invented leaves or props).
-- 5.8–6.5s: Both hands withdraw completely off-frame to the same side edge.
-- 6.5–8.0s: Crisp static unobstructed beauty hold matching Image 2 (zero hands in final frame).`
-        : `- 0.0–2.2s: Both hands enter from one consistent side edge placing the main anchor item firmly in position matching Image 2 with realistic weight.
-- 2.2–6.6s: Smooth light time-lapse sequentially adding remaining visible items one at a time from the same side edge matching Image 2.
-- 6.6–7.2s: Hands withdraw completely off-frame.
-- 7.2–8.0s: Crisp static unobstructed hold matching Image 2 (zero hands in final frame).`;
+        ? `- 0.0–5.0s: From Image 1, smooth light time-lapse inserting only the remaining ${isFlower ? "reference stems with their naturally attached foliage" : "missing reference decor pieces"} until matching Image 2.
+- 5.0–5.8s: Gentle micro-adjustment on at most 1–2 ${isFlower ? "stems" : "items"} with direct hand contact.
+- 5.8–6.5s: Hands withdraw off-frame.
+- 6.5–8.0s: Static beauty hold matching Image 2 (no hands).`
+        : `- 0.0–2.2s: Hands place the main anchor item firmly in position matching Image 2.
+- 2.2–7.4s: Smooth light time-lapse adding remaining reference items sequentially to match Image 2.
+- 7.4–8.0s: Hands withdraw completely off-frame. The final frame must match Image 2 with no visible hands.`;
 
-  return `You are writing ONLY the **8-second Scene Action Timeline** for a Google Flow / Veo 3.1 (First+Last Frame) video transitioning strictly from IMAGE 1 (0.0s Start Frame) to IMAGE 2 (8.0s End Frame).
+  return `Write ONLY the concise **8-second Scene Action Timeline** transitioning from IMAGE 1 (0.0s) to IMAGE 2 (8.0s).
 
-IMPORTANT: Do NOT write Camera Lock, Product Lock, Hand Anatomy Lock, Floral Identity Lock, Object Permanence Lock, or Voiceover/Audio — our system appends the exact shared lock block automatically after your timeline so SC-01 and SC-02 stay 100% identical!
+STRICTLY DO NOT repeat Camera Lock, Product Lock, Hand Anatomy/Grip, Floral Identity, Object Permanence, Voiceover, or Audio — our system appends [SHARED CONTINUITY LOCK] automatically right below your timeline.
+Do NOT add decorative adjectives or re-describe the room/vase style.
 
-Write ONLY a crisp, concrete 50–85 word English timeline (~320–480 characters) grounded strictly in what changes between IMAGE 1 and IMAGE 2:
-${timelineRule}
-
-Be specific about the actual visual elements transitioning from Image 1 to Image 2 (without inventing any flowers, leaves, or props not visible in Image 2).`;
+Target **250–350 characters (~45–60 words)** strictly following these timestamps and describing only the physical transition from Image 1 to Image 2:
+${timelineRule}`;
 }
 
 /**

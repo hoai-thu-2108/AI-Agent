@@ -174,9 +174,9 @@ export const DECOR_ACTOR_MODES: DecorActorModeMeta[] = [
     id: "faceless_hands",
     labelVi: "Faceless · Tay thiếu nữ mảnh mai nail ngọc trai (Khuyên dùng)",
     descriptionVi:
-      "Đôi bàn tay thiếu nữ 20 tuổi da sáng tự nhiên có kết cấu thật, ngón thon dài, cổ tay mảnh mai, nail ngọc trai tráng gương độ dài vừa phải.",
+      "Đôi bàn tay thiếu nữ da sáng tự nhiên có kết cấu thật, ngón thon dài, nail ngọc trai độ dài vừa phải, không lộ mặt/cơ thể.",
     englishActorLock:
-      "Dainty, slender 20yo Vietnamese female hands with natural fair skin texture (subtle knuckles & fine skin detail, NEVER plastic/wax sheen), delicate narrow wrists, neat medium sheer pearl-glazed nails, zero jewelry, face/body never shown",
+      "Up to two slender, anatomically correct hands of the same woman, natural fair skin texture, medium pearl nails, no jewelry or visible body",
   },
   {
     id: "couple_back_view",

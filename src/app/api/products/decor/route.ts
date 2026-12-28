@@ -134,18 +134,18 @@ function buildDecorScenesFromSlots(params: {
     {
       sceneNumber: 1,
       title: isFlower
-        ? "Cảnh 1 · Đặt bình (1.8s) + Cắm 50% khung hoa (Ảnh 1 → Ảnh 2)"
+        ? "Cảnh 1 · Đặt bình (1.3s) + Cắm 50% khung hoa (Ảnh 1 → Ảnh 2)"
         : "Cảnh 1 · Bắt đầu bày/treo món chính (Ảnh 1 → Ảnh 2)",
       durationSec: 8,
       shotType: "Static Tripod 9:16 Straight-On",
-      cameraMovement: "Static locked tripod (zero zoom/pan/shake)",
+      cameraMovement: "Static locked tripod (no camera movement)",
       onScreenText: "",
       actionDescription: isFlower
-        ? "0–1.8s: Đôi tay đặt nhanh chiếc bình trống lên bàn (Ảnh 1). 1.8–8s: Cắm liên tục 50% cành khung chính định hình dáng hoa (Ảnh 2)."
-        : "Bắt đầu từ không gian trống (Ảnh 1), đặt/treo sản phẩm chính cố định (Ảnh 2).",
+        ? "0–1.3s: 2 tay đặt bình trống đứng vững giữa bàn. 1.3–1.9s: Rút tay rỗng. 1.9–7.4s: Cắm 50% cành chính. 7.4–8.0s: Rút sạch tay khớp Ảnh 2."
+        : "0–2.2s: Đặt sản phẩm chính cố định. 2.2–7.4s: Thêm phụ kiện khớp Ảnh 2. 7.4–8.0s: Rút sạch tay.",
       voice:
         params.sceneVoiceovers?.[0] ||
-        "Góc nhà đang trống trơn mà chỉ cần đặt chiếc bình này lên, cắm vài cành khung chính là nhìn khác hẳn luôn.",
+        `Góc bàn đang trống mà đặt ${shortNoun} này lên cắm vài cành là sáng bừng ngay.`,
       speakingMode: "silent_broll",
       imagePrompt: slot2?.promptEn || slot1?.promptEn || "Photorealistic 9:16 mid-frame decor",
       veoVideoPrompt: "",
@@ -155,18 +155,18 @@ function buildDecorScenesFromSlots(params: {
     {
       sceneNumber: 2,
       title: isFlower
-        ? "Cảnh 2 · Cắm hoàn thiện 100% + Zoom nghệ thuật (Ảnh 2 → Ảnh 3)"
-        : "Cảnh 2 · Hoàn thiện 100% + Zoom nghệ thuật (Ảnh 2 → Ảnh 3)",
+        ? "Cảnh 2 · Cắm hoàn thiện 100% + Giữ tĩnh thành phẩm (Ảnh 2 → Ảnh 3)"
+        : "Cảnh 2 · Hoàn thiện 100% + Giữ tĩnh thành phẩm (Ảnh 2 → Ảnh 3)",
       durationSec: 8,
-      shotType: "Static Tripod -> Silky Editorial Push-In (6.5-8s)",
-      cameraMovement: "Locked tripod 0-6.5s, silky slow push-in + subtle 5-8deg orbital reveal 6.5-8s",
+      shotType: "Static Tripod 9:16 Straight-On",
+      cameraMovement: "Static locked tripod (no camera movement)",
       onScreenText: "",
       actionDescription: isFlower
-        ? "0–5.8s: Cắm nốt hoa phụ & lá chân che kín miệng bình (Ảnh 3). 5.8–6.5s: Rút tay gọn. 6.5–8s: Camera zoom tiến chậm + lia nghiêng nhẹ nghệ thuật."
-        : "0–5.8s: Thêm các phụ kiện hoàn thiện (Ảnh 3). 5.8–6.5s: Rút khỏi khung. 6.5–8s: Camera zoom tiến chậm + lia nghiêng nhẹ nghệ thuật.",
+        ? "0–5.0s: Giữ nguyên cành đã có, cắm nốt cành còn thiếu khớp Ảnh 3. 5.0–5.8s: Chỉnh nhẹ 1–2 cành. 5.8–6.5s: Rút sạch tay. 6.5–8s: Giữ tĩnh thành phẩm."
+        : "0–5.0s: Thêm các phụ kiện còn thiếu khớp Ảnh 3. 5.0–5.8s: Chỉnh nhẹ 1–2 chi tiết. 5.8–6.5s: Rút sạch tay. 6.5–8s: Giữ tĩnh thành phẩm.",
       voice:
         params.sceneVoiceovers?.[1] ||
-        `Cắm lần lượt từng cành cao thấp xen kẽ, che kín miệng bình là xong ngay một góc cực sang. Link ${shortNoun} mình để dưới bình luận nhé!`,
+        `Thêm vài cành là hoàn thiện rồi, link ${shortNoun} mình để dưới bình luận nhé!`,
       speakingMode: "silent_broll",
       imagePrompt: slot3?.promptEn || slot2?.promptEn || "Photorealistic 9:16 finished decor",
       veoVideoPrompt: "",
@@ -288,14 +288,14 @@ Trả về JSON hợp lệ theo schema:
       cta: `Lưu lại để áp dụng dịp Tết này, link ${shortNoun} mình để ở bình luận đầu tiên nhé!`,
       voiceoverScript: isGrok
         ? `Góc phòng khách đang trống mà chỉ cần đặt chiếc ${params.productName} này lên rồi cắm lần lượt từng cành hoa cao thấp xen kẽ là không gian bừng sáng ngay lập tức. Mọi người nhớ xếp lá chân hoa sát vành để che kín miệng bình nhìn cực tự nhiên và sang như khách sạn luôn. Lưu lại ngay để thử dịp Tết này, link ${shortNoun} mình để ở bình luận đầu tiên nhé!`
-        : `Góc bàn đang trống mà đặt ${shortNoun} này lên cắm vài cành là sáng bừng ngay. Cắm thêm vài cành cho tròn dáng là xong, link ${shortNoun} mình để dưới bình luận nhé!`,
+        : `Góc bàn đang trống mà đặt ${shortNoun} này lên cắm vài cành là sáng bừng ngay. Thêm vài cành là hoàn thiện rồi, link ${shortNoun} mình để dưới bình luận nhé!`,
       sceneVoiceovers: isGrok
         ? [
             `Góc phòng khách đang trống mà chỉ cần đặt chiếc ${params.productName} này lên rồi cắm lần lượt từng cành hoa cao thấp xen kẽ là không gian bừng sáng ngay lập tức. Mọi người nhớ xếp lá chân hoa sát vành để che kín miệng bình nhìn cực tự nhiên và sang như khách sạn luôn. Lưu lại ngay để thử dịp Tết này, link ${shortNoun} mình để ở bình luận đầu tiên nhé!`,
           ]
         : [
             `Góc bàn đang trống mà đặt ${shortNoun} này lên cắm vài cành là sáng bừng ngay.`,
-            `Cắm thêm vài cành cho tròn dáng là xong, link ${shortNoun} mình để dưới bình luận nhé!`,
+            `Thêm vài cành là hoàn thiện rồi, link ${shortNoun} mình để dưới bình luận nhé!`,
           ],
     };
   }
