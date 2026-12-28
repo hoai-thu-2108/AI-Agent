@@ -25,7 +25,7 @@ export const DECOR_VOICE_DNA_LOCK =
  * Concise, non-redundant Hand Grip & Off-Frame Fetch Lock for Veo 3.1 / Grok.
  */
 export const DECOR_HAND_ANATOMY_LOCK =
-  "Enter/exit from right. One main stem per reach; attached sub-branches allowed. Firm physical grip, full empty-hand withdrawal between insertions.";
+  "Enter/exit from right. One full main stem per reach (for dense multi-branched flowers, each main stem naturally fans out into 3–5 attached sub-branches gripped firmly at its single base so 4–5 insertions fill the full volume without sudden popping). Full empty-hand withdrawal between insertions.";
 
 /**
  * Deterministically builds the identical Shared Continuity Lock block appended in code
@@ -382,6 +382,7 @@ STRICT RULES:
 
 CRITICAL RULES FOR THIS TIMELINE:
 - STRICTLY NEVER use the word "time-lapse" or passive voice ("branches being inserted") — always use active voice with "her hand / the woman's hand" visibly carrying and inserting EVERY single stem/item.
+- ADAPTIVE BRANCH FULLNESS: Match each carried stem's size to the visual density jump from Image 1 to Image 2. For dense, fine multi-branched flowers, explicitly describe her hand carrying **full, lush multi-branched main stems (each branching into 3–5 naturally attached sub-twigs, gripped firmly at the joined base)** across 4–5 brisk insertions so the vase fills completely by hand with ZERO sudden popping.
 - For Scene 2, hands MUST be actively carrying and inserting stems right from 0.0s (NEVER write "5.0s: hands enter").
 - STRICTLY DO NOT repeat Camera Lock, Product Lock, Hand Anatomy/Grip, Floral Identity, Object Permanence, Voiceover, or Audio — our system appends [SHARED CONTINUITY LOCK] automatically right below your timeline.
 
