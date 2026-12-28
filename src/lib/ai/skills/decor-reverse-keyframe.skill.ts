@@ -258,10 +258,10 @@ Giữ nguyên 100% góc máy tripod chính diện, ánh sáng, mặt bàn, hậu
       {
         slotNumber: 2,
         role: "mid",
-        labelVi: "Ảnh 2 · Bình cắm 50% khung hoa (Xóa bớt từ Ảnh 3)",
-        promptVi: `Đính kèm Ảnh 3 (Thành phẩm) vào Gemini/Whisk và gõ lệnh xóa bớt 50%:
-"Giữ nguyên 100% góc máy tripod, ánh sáng, mặt bàn và chiếc bình gốc (giữ đúng tuyệt đối kích thước, màu sắc, sắc men và đặc điểm của bình). Chỉ giữ lại khoảng 45–50% các cành hoa khung chính định hình chiều cao và độ xòe, xóa toàn bộ hoa phụ, cành điểm nhấn và lớp lá đệm xung quanh để trông như đang cắm dở giữa chừng."`,
-        promptEn: `Using the attached Finished Photo (Slot 3), preserve 100% of the exact tripod camera angle, lighting, tabletop, and the EXACT original vase (identical real-world size, scale, colorway, glaze, and surface details). Keep only ~45-50% of the main structural flower stems establishing height and width, cleanly removing secondary filler blooms, accent stems, and outer foliage to depict an authentic mid-arrangement progress state.`,
+        labelVi: "Ảnh 2 · Dựng khung lá & 1–3 cành chủ đạo (Xóa bớt từ Ảnh 3)",
+        promptVi: `Đính kèm Ảnh 3 (Thành phẩm) vào Gemini/Whisk và gõ lệnh xóa bớt theo đúng trình tự cắm hoa thật:
+"Giữ nguyên 100% góc máy tripod, ánh sáng, mặt bàn và chiếc bình gốc (giữ đúng tuyệt đối kích thước, màu sắc, sắc men và đặc điểm của bình). Chỉ giữ lại BỘ KHUNG ĐỊNH HÌNH ngoài cùng: giữ các cành lá xanh dài nhất tạo khung chiều cao & độ xòe trái-phải (nếu ảnh có lá xanh) cùng 1–3 cành hoa chủ đạo cao/lớn nhất giữ nguyên đúng vị trí như Ảnh 3. Xóa hết các cành hoa chính còn lại ở lõi giữa/mặt trước, xóa toàn bộ hoa phụ và các nhánh lá đệm nhỏ xung quanh để trông như mới dựng xong bộ khung."`,
+        promptEn: `Using the attached Finished Photo (Slot 3), preserve 100% of the exact tripod camera angle, lighting, tabletop, and the EXACT original vase (identical proportions, colorway, glaze, and surface details). Keep ONLY the outer structural framing skeleton in its exact Image 3 positions: retain the longest outer/tallest green framing foliage (if present in Image 3) plus 1–3 tallest/largest focal flower stems establishing height and left-right width. Cleanly remove the remaining inner/front focal blooms, all secondary filler flowers, and surrounding small accent leaves to depict an authentic skeleton-framing stage.`,
         imageUrl: existingImageBySlot.get(2) ?? null,
       },
       {
@@ -345,13 +345,13 @@ STRICT RULES:
    }
    - Apply Continuous Sequential Placement, Object Permanence (every placed item stays anchored until the end), Realistic Time-lapse with Smooth Speed Ramping (faster when reaching for next item, gentler when positioning).
    - ZERO teleporting, ZERO self-growing petals/objects, ZERO morphing, ZERO duplicate items.
-4. EXACT 15-SECOND TIMELINE:
-   - 0–2s: Immediate hook starting cleanly from Image 1, hands/people immediately place the first anchor piece.
-   - 2–5s: Establish main structural frame (height, width, silhouette matching Image 2).
-   - 5–9s: Place primary focal ${isFlower ? "blossoms/stems" : "decor elements"} into exact Image 2 positions.
-   - 9–12s: Fill supporting ${isFlower ? "foliage, secondary stems, and rim-covering base leaves" : "secondary accents and balance details"} matching Image 2.
-   - 12–13s: Final micro-adjustment, then hands/people withdraw cleanly out of frame.
-   - 13–15s: Artistic cinematic beauty reveal with zero hands/people — transition smoothly from static tripod into a silky slow editorial push-in / subtle 5–8° gentle orbital arc letting soft daylight shimmer across the vase glaze and petals while preserving 100% exact vase scale and geometry matching Image 2.
+4. EXACT 15-SECOND TIMELINE (REAL FLORIST ORDER):
+   - 0–2s: Immediate hook starting cleanly from Image 1; hands immediately place the first framing ${isFlower ? "tall green framing leaf (if present in Image 2) or tallest structural branch" : "anchor piece"}.
+   - 2–5s: Establish the outer structural skeleton (if Image 2 has green framing foliage, place the outer/tallest green leaves FIRST, then insert 1–3 tallest focal flower stems establishing height & width).
+   - 5–9s: Place the remaining primary focal ${isFlower ? "blossoms into the center and front" : "decor elements"} matching Image 2 positions.
+   - 9–12s: Add secondary ${isFlower ? "filler blooms and surrounding accent foliage" : "accent details"} visible in Image 2 (never invent extra leaves/flowers).
+   - 12–13s: Brief micro-adjustment on 1–2 stems, then hands/people withdraw cleanly out of frame.
+   - 13–15s: Clean unobstructed beauty hold matching Image 2 with zero hands/people in frame.
 5. VIETNAMESE VOICEOVER (EMBEDDED):
    - Include a natural, warm Vietnamese voiceover (60–65 words, with proper diacritics) matching the exact product & actions in Image 2${params.voiceoverLine ? `. Suggested voiceover to refine/use: "${params.voiceoverLine}"` : ""}.
 6. HARD LENGTH CAP FOR GROK (ANTI "Caption too long" ERROR):
@@ -367,10 +367,10 @@ STRICT RULES:
     params.sceneNumber === 1 && isFlower
       ? `- 0.0–1.3s: Two hands support both sides of the empty reference vase with real weight, lower it firmly upright at center, release once stable.
 - 1.3–1.9s: Empty hands withdraw fully off-frame, leaving the empty vase alone.
-- 1.9–7.4s: The woman's hand briskly and repeatedly enters from the right carrying one reference main stem at a time and physically inserts each stem into the vase mouth one by one until matching Image 2 (every new stem is visibly held and placed by her hand).
+- 1.9–7.4s (REAL FLORIST FRAMING ORDER — adapt strictly to what is visible in Image 2): If Image 2 includes green framing leaves, the woman's hands FIRST insert those tall/outer green framing leaves one by one to build the height and left-right silhouette, THEN insert the 1–3 tall/main focal flower stems shown in Image 2 (if Image 2 has pure blossom branches with no separate leaves, insert the tallest/widest outer framing branches first) until matching the mid-stage framing skeleton in Image 2 — NEVER describe it as "full" or "finished".
 - 7.4–8.0s: Her hands withdraw completely off-frame. The final frame must match Image 2 with no visible hands.`
       : params.sceneNumber === 2
-        ? `- 0.0–6.8s: Starting immediately at 0.0s from Image 1, the woman's hands briskly and naturally bring in the remaining ${isFlower ? "full multi-branched reference stems with their naturally attached foliage" : "missing reference decor pieces"} one at a time and physically insert each one until the full volume matches Image 2 (every new stem is visibly carried in and placed by hand).
+        ? `- 0.0–6.8s (REAL FLORIST COMPLETION ORDER): Starting immediately at 0.0s from Image 1 (keeping the existing framing foliage and main stems untouched), the woman's hands briskly bring in and insert FIRST the remaining ${isFlower ? "primary focal flower stems into the center/front, THEN any secondary filler blooms and surrounding accent leaves visible in Image 2" : "missing reference decor pieces"} one main stem/piece at a time until the full arrangement matches Image 2 (every new stem is visibly carried in and placed by hand).
 - 6.8–8.0s: Briefly adjust at most 1–2 ${isFlower ? "stems" : "items"} with direct hand contact (~0.5s), then smoothly withdraw hands completely off-frame so the final frame matches Image 2 cleanly with no visible hands.`
         : `- 0.0–2.2s: Hands place the main anchor item firmly in position matching Image 2.
 - 2.2–7.4s: Hands briskly carry in and place each remaining reference item one by one to match Image 2.
