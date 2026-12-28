@@ -16,11 +16,12 @@ import {
   DECOR_VIDEO_ENGINES,
   isDecorCampaign,
   mapDecorSlotsToSceneAssets,
+  normalizeDecorVideoEngine,
   resolveDecorConfig,
 } from "@/lib/decor-blueprints";
 import {
   buildDecorKeyframeSlots,
-  splitDecorVoiceoverForTwoScenes,
+  splitDecorVoiceoverForScenes,
 } from "@/lib/ai/skills/decor-reverse-keyframe.skill";
 import { fetchMediaAsBase64 } from "@/lib/storage";
 import type {
@@ -97,31 +98,123 @@ function buildDecorScenesFromSlots(params: {
     params.productName || "",
     params.subNiche
   );
-  if (params.videoEngine === "grok_15s") {
+  const engine = normalizeDecorVideoEngine(params.videoEngine);
+  if (engine === "gemini_10s") {
     const slot1 = params.slots.find((s) => s.slotNumber === 1);
     const slot2 = params.slots.find((s) => s.slotNumber === 2);
     return [
       {
         sceneNumber: 1,
         title: isFlower
-          ? "Cắm hoa từng cành (Bình trống → Thành phẩm)"
-          : "Biến hóa không gian Before → After (15s)",
-        durationSec: 15,
+          ? "Cắm hoa đơn giản 10s (Bình trống → Thành phẩm)"
+          : "Biến hóa không gian Before → After (10s)",
+        durationSec: 10,
         shotType: "Static Tripod 9:16 Straight-On",
-      cameraMovement: "Static locked tripod (zero zoom/pan/shake)",
-      onScreenText: "",
+        cameraMovement: "Static locked tripod (no camera movement)",
+        onScreenText: "",
         actionDescription: isFlower
-          ? "Đôi tay nữ VN cắm từng cành hoa tuần tự từ bình trống (Ảnh 1) thành thành phẩm hoàn chỉnh (Ảnh 2), 2 giây cuối rút tay khỏi khung hình."
-          : "Sắp đặt từng món decor từ không gian trống (Ảnh 1) đến thành phẩm hoàn chỉnh (Ảnh 2), 2 giây cuối rút khỏi khung hình.",
+          ? "Đôi tay cắm lần lượt từng cành hoa từ bình trống (Ảnh 1) thành thành phẩm (Ảnh 2) trong 10 giây."
+          : "Sắp đặt từng món decor từ không gian trống (Ảnh 1) đến thành phẩm (Ảnh 2) trong 10 giây.",
         voice:
           params.sceneVoiceovers?.[0] ||
           params.fallbackVoiceover ||
-          "Chỉ cần một chiếc bình xinh và vài phút cắm khéo là góc phòng khách đã bừng sáng đón Tết ngay. Lưu lại để thử dịp Tết này nhé!",
+          `Chỉ cần chiếc ${shortNoun} này cắm vài cành đơn giản là góc phòng sáng bừng ngay. Link ${shortNoun} mình để dưới bình luận nhé!`,
         speakingMode: "silent_broll",
         imagePrompt: slot2?.promptEn || slot1?.promptEn || "Photorealistic 9:16 decor setup",
         veoVideoPrompt: "",
         veoPromptSource: "draft",
         transitionHint: "one_take",
+      },
+    ];
+  }
+
+  if (engine === "veo_4_storyboard") {
+    const getSlotPrompt = (n: number) =>
+      params.slots.find((s) => s.slotNumber === n)?.promptEn || "Photorealistic 9:16 decor step";
+    return [
+      {
+        sceneNumber: 1,
+        title: isFlower
+          ? "Cảnh 1 · Đặt xốp vào miệng bình (Ảnh 1 → Ảnh 2)"
+          : "Cảnh 1 · Đặt món chính trung tâm (Ảnh 1 → Ảnh 2)",
+        durationSec: 3,
+        shotType: "Static Tripod 9:16 Straight-On",
+        cameraMovement: "Static locked tripod (no camera movement)",
+        onScreenText: "",
+        actionDescription: isFlower
+          ? "Hai tay đặt & ấn chắc cục xốp xanh vào miệng bình (3s), rút sạch tay khớp Ảnh 2."
+          : "Đặt món decor chính cố định ở trung tâm (3s), rút sạch tay khớp Ảnh 2.",
+        voice:
+          params.sceneVoiceovers?.[0] ||
+          `Đầu tiên đặt gọn xốp vào miệng ${shortNoun} nhé.`,
+        speakingMode: "silent_broll",
+        imagePrompt: getSlotPrompt(2),
+        veoVideoPrompt: "",
+        veoPromptSource: "draft",
+        transitionHint: "hard_cut",
+      },
+      {
+        sceneNumber: 2,
+        title: isFlower
+          ? "Cảnh 2 · Cắm khung lá xanh định hình (Ảnh 2 → Ảnh 3)"
+          : "Cảnh 2 · Thêm phụ kiện khung 50% (Ảnh 2 → Ảnh 3)",
+        durationSec: 5,
+        shotType: "Static Tripod 9:16 Straight-On",
+        cameraMovement: "Static locked tripod (no camera movement)",
+        onScreenText: "",
+        actionDescription: isFlower
+          ? "Cắm lần lượt các lá xanh định hình ngoài cùng tạo dáng chóp quạt (5s), rút sạch tay khớp Ảnh 3."
+          : "Thêm các phụ kiện khung lớn 50% (5s), rút sạch tay khớp Ảnh 3.",
+        voice:
+          params.sceneVoiceovers?.[1] ||
+          "Cắm khung lá xanh ngoài cùng trước để chốt dáng bình thật cân đối.",
+        speakingMode: "silent_broll",
+        imagePrompt: getSlotPrompt(3),
+        veoVideoPrompt: "",
+        veoPromptSource: "draft",
+        transitionHint: "hard_cut",
+      },
+      {
+        sceneNumber: 3,
+        title: isFlower
+          ? "Cảnh 3 · Cắm hoa chính theo tầng (Ảnh 3 → Ảnh 4)"
+          : "Cảnh 3 · Hoàn thiện 80% chi tiết chính (Ảnh 3 → Ảnh 4)",
+        durationSec: 6,
+        shotType: "Static Tripod 9:16 Straight-On",
+        cameraMovement: "Static locked tripod (no camera movement)",
+        onScreenText: "",
+        actionDescription: isFlower
+          ? "Giữ nguyên khung lá, cắm lần lượt từng bông hoa chính theo tầng từ trên xuống (6s), rút sạch tay khớp Ảnh 4."
+          : "Thêm các món phụ kiện chính còn lại (6s), rút sạch tay khớp Ảnh 4.",
+        voice:
+          params.sceneVoiceovers?.[2] ||
+          "Tiếp theo cắm đều các cành hoa chính theo tầng từ trên xuống cho nổi bật.",
+        speakingMode: "silent_broll",
+        imagePrompt: getSlotPrompt(4),
+        veoVideoPrompt: "",
+        veoPromptSource: "draft",
+        transitionHint: "hard_cut",
+      },
+      {
+        sceneNumber: 4,
+        title: isFlower
+          ? "Cảnh 4 · Điểm lá chân che xốp & Hoàn thiện (Ảnh 4 → Ảnh 5)"
+          : "Cảnh 4 · Điểm nhấn cuối & Thành phẩm (Ảnh 4 → Ảnh 5)",
+        durationSec: 4,
+        shotType: "Static Tripod 9:16 Straight-On",
+        cameraMovement: "Static locked tripod (no camera movement)",
+        onScreenText: "",
+        actionDescription: isFlower
+          ? "Cắm lá chân che xốp & hoa phụ xung quanh, chỉnh nhẹ rồi rút sạch tay khớp Ảnh 5 (4s)."
+          : "Thêm chi tiết điểm nhấn cuối cùng, rút sạch tay khớp Ảnh 5 (4s).",
+        voice:
+          params.sceneVoiceovers?.[3] ||
+          `Điểm thêm lá chân là xong, link ${shortNoun} ở dưới bình luận nhé!`,
+        speakingMode: "silent_broll",
+        imagePrompt: getSlotPrompt(5),
+        veoVideoPrompt: "",
+        veoPromptSource: "draft",
+        transitionHint: "hard_cut",
       },
     ];
   }
@@ -189,7 +282,9 @@ async function analyzeDecorProductAndStoryboard(params: {
   const roomMeta =
     DECOR_ROOM_STYLES.find((r) => r.id === params.roomStyleId) ??
     DECOR_ROOM_STYLES[0];
-  const isGrok = params.videoEngine === "grok_15s";
+  const engine = normalizeDecorVideoEngine(params.videoEngine);
+  const isGemini10 = engine === "gemini_10s";
+  const isStoryboard4 = engine === "veo_4_storyboard";
 
   const shortNoun = inferShortProductNounVi(params.productName, params.subNiche);
 
@@ -202,10 +297,16 @@ Phân tích sản phẩm decor:
 - Nhóm: ${nicheMeta.titleVi}
 - Bối cảnh: ${roomMeta.labelVi}
 - Chủ đề hoa / đồ phối: ${params.decorThemeNote || nicheMeta.defaultThemePlaceholderVi}
-- Định dạng video: ${isGrok ? "Grok 1 clip 15 giây (lời thoại ~60-65 từ tiếng Việt)" : "Veo 3.1 2 cảnh × 8 giây (2 câu thoại ngắn gọn, MỖI CÂU 16-20 từ tiếng Việt, tối đa 22 từ để đọc ấm áp không bị vội hay cắt ngang)"}
+- Định dạng video: ${
+    isGemini10
+      ? "Gemini 1 clip 10 giây (lời thoại gọn 30-36 từ tiếng Việt)"
+      : isStoryboard4
+        ? "Veo 3.1 Storyboard 4 cảnh (3s · 5s · 6s · 4s = 18s, 4 câu thoại siêu gọn theo từng bước: 8-10 từ · 12-15 từ · 14-18 từ · 11-14 từ)"
+        : "Veo 3.1 2 cảnh × 8 giây (2 câu thoại ngắn gọn, MỖI CÂU 16-20 từ tiếng Việt, tối đa 22 từ để đọc ấm áp không bị vội hay cắt ngang)"
+  }
 
 QUY TẮC BẮT BUỘC CHO LỜI THOẠI & CTA:
-- Mỗi câu thoại Veo 8s PHẢI gọn trong 16–20 từ (tối đa 22 từ), tự nhiên nhẹ nhàng kiểu review decor, kết thúc trọn câu trước giây 7.2.
+- Lời thoại ngắn gọn, tự nhiên nhẹ nhàng kiểu review decor, kết thúc trọn câu trước khi hết clip.
 - Câu kết thúc lời thoại & CTA BẮT BUỘC gọi đúng tên sản phẩm cụ thể ("link ${shortNoun} mình để dưới bình luận nhé!"), TUYỆT ĐỐI KHÔNG dùng chữ chung chung "link đồ" và KHÔNG nói "giỏ hàng góc trái" (vì đăng Facebook Reels gắn link ở bình luận đầu tiên).
 
 Trả về JSON hợp lệ theo schema:
@@ -218,8 +319,14 @@ Trả về JSON hợp lệ theo schema:
   "hasSmallVietnameseTextRisk": false,
   "hook3s": "Câu hook ngắn 8-14 chữ đánh vào thẩm mỹ hoặc chi phí để giữ người xem FB Reels",
   "cta": "Câu kêu gọi Lưu (Save) & xem link ${shortNoun} ở bình luận đầu tiên",
-  "voiceoverScript": "Toàn bộ lời thoại tiếng Việt tự nhiên, ấm áp (${isGrok ? "60-65 từ vừa khít 15 giây" : "34-40 từ chia đều 2 cảnh"})",
-  "sceneVoiceovers": ${isGrok ? '["Toàn bộ lời thoại 60-65 từ cho clip 15s"]' : '["Lời thoại cảnh 1 (16-20 từ, tối đa 22 từ)", "Lời thoại cảnh 2 (16-20 từ, tối đa 22 từ, kết bằng link ' + shortNoun + ' mình để dưới bình luận nhé!)"]'}
+  "voiceoverScript": "Toàn bộ lời thoại tiếng Việt tự nhiên, ấm áp (${isGemini10 ? "30-36 từ vừa khít 10 giây" : isStoryboard4 ? "45-55 từ chia 4 bước gọn" : "34-40 từ chia đều 2 cảnh"})",
+  "sceneVoiceovers": ${
+    isGemini10
+      ? `["Toàn bộ lời thoại 30-36 từ cho clip 10s, kết bằng link ${shortNoun} mình để dưới bình luận nhé!"]`
+      : isStoryboard4
+        ? `["Cảnh 1 (8-10 từ: đặt xốp)", "Cảnh 2 (12-15 từ: cắm khung lá xanh)", "Cảnh 3 (14-18 từ: cắm hoa chính theo tầng)", "Cảnh 4 (11-14 từ, kết bằng link ${shortNoun} ở dưới bình luận nhé!)"]`
+        : `["Lời thoại cảnh 1 (16-20 từ, tối đa 22 từ)", "Lời thoại cảnh 2 (16-20 từ, tối đa 22 từ, kết bằng link ${shortNoun} mình để dưới bình luận nhé!)"]`
+  }
 }`;
 
   const parts: Array<
@@ -286,17 +393,26 @@ Trả về JSON hợp lệ theo schema:
       hasSmallVietnameseTextRisk: false,
       hook3s: `Biến góc phòng trống thành điểm nhấn cực sang chỉ với ${params.productName}`,
       cta: `Lưu lại để áp dụng dịp Tết này, link ${shortNoun} mình để ở bình luận đầu tiên nhé!`,
-      voiceoverScript: isGrok
-        ? `Góc phòng khách đang trống mà chỉ cần đặt chiếc ${params.productName} này lên rồi cắm lần lượt từng cành hoa cao thấp xen kẽ là không gian bừng sáng ngay lập tức. Mọi người nhớ xếp lá chân hoa sát vành để che kín miệng bình nhìn cực tự nhiên và sang như khách sạn luôn. Lưu lại ngay để thử dịp Tết này, link ${shortNoun} mình để ở bình luận đầu tiên nhé!`
-        : `Góc bàn đang trống mà đặt ${shortNoun} này lên cắm vài cành là sáng bừng ngay. Thêm vài cành là hoàn thiện rồi, link ${shortNoun} mình để dưới bình luận nhé!`,
-      sceneVoiceovers: isGrok
+      voiceoverScript: isGemini10
+        ? `Chỉ cần chiếc ${shortNoun} này cắm vài cành hoa đơn giản là góc phòng sáng bừng ngay. Lưu lại thử nhé, link ${shortNoun} mình để dưới bình luận nha!`
+        : isStoryboard4
+          ? `Đầu tiên đặt gọn xốp vào miệng ${shortNoun}. Cắm khung lá xanh ngoài cùng trước để chốt dáng. Tiếp theo cắm đều hoa chính theo tầng từ trên xuống. Điểm thêm lá chân là xong, link ${shortNoun} ở dưới bình luận nhé!`
+          : `Góc bàn đang trống mà đặt ${shortNoun} này lên cắm vài cành là sáng bừng ngay. Thêm vài cành là hoàn thiện rồi, link ${shortNoun} mình để dưới bình luận nhé!`,
+      sceneVoiceovers: isGemini10
         ? [
-            `Góc phòng khách đang trống mà chỉ cần đặt chiếc ${params.productName} này lên rồi cắm lần lượt từng cành hoa cao thấp xen kẽ là không gian bừng sáng ngay lập tức. Mọi người nhớ xếp lá chân hoa sát vành để che kín miệng bình nhìn cực tự nhiên và sang như khách sạn luôn. Lưu lại ngay để thử dịp Tết này, link ${shortNoun} mình để ở bình luận đầu tiên nhé!`,
+            `Chỉ cần chiếc ${shortNoun} này cắm vài cành hoa đơn giản là góc phòng sáng bừng ngay. Lưu lại thử nhé, link ${shortNoun} mình để dưới bình luận nha!`,
           ]
-        : [
-            `Góc bàn đang trống mà đặt ${shortNoun} này lên cắm vài cành là sáng bừng ngay.`,
-            `Thêm vài cành là hoàn thiện rồi, link ${shortNoun} mình để dưới bình luận nhé!`,
-          ],
+        : isStoryboard4
+          ? [
+              `Đầu tiên đặt gọn xốp vào miệng ${shortNoun} nhé.`,
+              "Cắm khung lá xanh ngoài cùng trước để chốt dáng thật cân đối.",
+              "Tiếp theo cắm đều các cành hoa chính theo tầng từ trên xuống cho nổi bật.",
+              `Điểm thêm lá chân là xong, link ${shortNoun} ở dưới bình luận nhé!`,
+            ]
+          : [
+              `Góc bàn đang trống mà đặt ${shortNoun} này lên cắm vài cành là sáng bừng ngay.`,
+              `Thêm vài cành là hoàn thiện rồi, link ${shortNoun} mình để dưới bình luận nhé!`,
+            ],
     };
   }
 }
@@ -342,10 +458,7 @@ export async function POST(request: Request) {
         : nicheMeta.defaultRoomStyleId);
     const actorMode: DecorActorMode =
       body.actorMode || nicheMeta.defaultActorMode;
-    const videoEngine: DecorVideoEngine =
-      body.videoEngine && body.videoEngine in DECOR_VIDEO_ENGINES
-        ? body.videoEngine
-        : "grok_15s";
+    const videoEngine = normalizeDecorVideoEngine(body.videoEngine || "veo_2x8s");
     const imageUrls = Array.isArray(body.imageUrls)
       ? body.imageUrls.filter((u): u is string => typeof u === "string" && u.trim().length > 0)
       : [];
@@ -455,7 +568,7 @@ export async function POST(request: Request) {
         deliveryMode: "voiceover_broll",
         asmrPreset: "none",
         status: "draft",
-        totalDurationSec: videoEngine === "grok_15s" ? 15 : 16,
+        totalDurationSec: scenes.reduce((sum, s) => sum + (s.durationSec || 8), 0),
         scenes,
       })
       .returning();
@@ -505,10 +618,12 @@ export async function PATCH(request: Request) {
       stylingItems?: StylingAccessoryItem[];
       englishProductLockPrompt?: string;
       decorConfig?: Partial<DecorCampaignConfig>;
-      /** Optional direct slot image update: { slotNumber: 1|2|3, imageUrl: string | null } */
-      slotImageUpdate?: { slotNumber: 1 | 2 | 3; imageUrl: string | null };
+      /** Optional direct slot image update: { slotNumber: 1|2|3|4|5, imageUrl: string | null } */
+      slotImageUpdate?: { slotNumber: 1 | 2 | 3 | 4 | 5; imageUrl: string | null };
       /** Optional direct scene rendered MP4 video upload update */
       sceneVideoUpdate?: { sceneNumber: number; videoUrl: string | null };
+      /** Optional per-scene clip duration update (3s–15s) */
+      sceneDurationUpdate?: { sceneNumber: number; durationSec: number };
       /** When true, regenerates keyframe slot prompts from latest config (keeping uploaded images) */
       rebuildSlotPrompts?: boolean;
       /** Optional updates to brief text fields */
@@ -542,6 +657,9 @@ export async function PATCH(request: Request) {
     const nextCfg: DecorCampaignConfig = {
       ...currentCfg,
       ...(body.decorConfig ?? {}),
+      videoEngine: normalizeDecorVideoEngine(
+        body.decorConfig?.videoEngine ?? currentCfg.videoEngine
+      ),
       isDecor: true,
     };
 
@@ -570,7 +688,9 @@ export async function PATCH(request: Request) {
       nextCfg.decorQaReport = null;
     }
 
-    const engineChanged = currentCfg.videoEngine !== nextCfg.videoEngine;
+    const normalizedNextEngine = normalizeDecorVideoEngine(nextCfg.videoEngine);
+    const engineChanged =
+      normalizeDecorVideoEngine(currentCfg.videoEngine) !== normalizedNextEngine;
     const configChanged =
       engineChanged ||
       currentCfg.subNiche !== nextCfg.subNiche ||
@@ -578,7 +698,7 @@ export async function PATCH(request: Request) {
       currentCfg.roomStyleId !== nextCfg.roomStyleId ||
       currentCfg.decorThemeNote !== nextCfg.decorThemeNote ||
       body.rebuildSlotPrompts === true ||
-      nextSlots.length !== DECOR_VIDEO_ENGINES[nextCfg.videoEngine].slotCount;
+      nextSlots.length !== DECOR_VIDEO_ENGINES[normalizedNextEngine].slotCount;
 
     if (configChanged) {
       nextSlots = buildDecorKeyframeSlots({
@@ -633,7 +753,7 @@ export async function PATCH(request: Request) {
     let updatedAsset = null;
 
     if (updatedBrief) {
-      const targetSceneCount = DECOR_VIDEO_ENGINES[nextCfg.videoEngine].sceneCount;
+      const targetSceneCount = DECOR_VIDEO_ENGINES[normalizedNextEngine].sceneCount;
       const needRebuildScenes =
         engineChanged ||
         currentCfg.subNiche !== nextCfg.subNiche ||
@@ -644,30 +764,37 @@ export async function PATCH(request: Request) {
           ? body.voiceoverScript
           : updatedBrief.voiceoverScript ?? "";
 
-      const nextScenes = needRebuildScenes
+      let nextScenes = needRebuildScenes
         ? buildDecorScenesFromSlots({
-            videoEngine: nextCfg.videoEngine,
+            videoEngine: normalizedNextEngine,
             subNiche: nextCfg.subNiche,
             productName: nextName,
             slots: nextSlots,
             sceneVoiceovers:
-              nextCfg.videoEngine === "veo_2x8s" && effectiveScript.trim()
-                ? [
-                    splitDecorVoiceoverForTwoScenes(effectiveScript, 1),
-                    splitDecorVoiceoverForTwoScenes(effectiveScript, 2),
-                  ]
+              targetSceneCount > 1 && effectiveScript.trim()
+                ? Array.from({ length: targetSceneCount }, (_, i) =>
+                    splitDecorVoiceoverForScenes(
+                      effectiveScript,
+                      i + 1,
+                      targetSceneCount
+                    )
+                  )
                 : undefined,
             fallbackVoiceover: effectiveScript || undefined,
           })
         : (updatedBrief.scenes ?? []).map((sc, idx) => {
             const refSlot =
-              nextCfg.videoEngine === "grok_15s"
+              normalizedNextEngine === "gemini_10s"
                 ? nextSlots.find((s) => s.slotNumber === 2)
                 : nextSlots.find((s) => s.slotNumber === idx + 2);
             const nextVoice =
               body.voiceoverScript !== undefined
-                ? nextCfg.videoEngine === "veo_2x8s"
-                  ? splitDecorVoiceoverForTwoScenes(effectiveScript, sc.sceneNumber)
+                ? targetSceneCount > 1
+                  ? splitDecorVoiceoverForScenes(
+                      effectiveScript,
+                      sc.sceneNumber,
+                      targetSceneCount
+                    )
                   : effectiveScript.trim()
                 : sc.voice;
             return {
@@ -677,6 +804,18 @@ export async function PATCH(request: Request) {
             };
           });
 
+      if (body.sceneDurationUpdate) {
+        const clampedDur = Math.max(
+          3,
+          Math.min(15, Math.round(body.sceneDurationUpdate.durationSec))
+        );
+        nextScenes = nextScenes.map((sc) =>
+          sc.sceneNumber === body.sceneDurationUpdate!.sceneNumber
+            ? { ...sc, durationSec: clampedDur }
+            : sc
+        );
+      }
+
       const roomMeta =
         DECOR_ROOM_STYLES.find((r) => r.id === nextCfg.roomStyleId) ??
         DECOR_ROOM_STYLES[0];
@@ -685,11 +824,14 @@ export async function PATCH(request: Request) {
         .update(videoBriefs)
         .set({
           sceneCount: nextScenes.length,
-          totalDurationSec: nextCfg.videoEngine === "grok_15s" ? 15 : 16,
+          totalDurationSec: nextScenes.reduce(
+            (sum, s) => sum + (s.durationSec || 8),
+            0
+          ),
           backgroundLabel: roomMeta.labelVi,
           backgroundImageUrl: nextCfg.customRoomImageUrl || null,
           aestheticStyle: roomMeta.labelVi,
-          conceptSummary: `${DECOR_SUB_NICHES[nextCfg.subNiche].titleVi} · ${DECOR_VIDEO_ENGINES[nextCfg.videoEngine].shortLabelVi}`,
+          conceptSummary: `${DECOR_SUB_NICHES[nextCfg.subNiche].titleVi} · ${DECOR_VIDEO_ENGINES[normalizedNextEngine].shortLabelVi}`,
           hook3s: body.hook3s !== undefined ? body.hook3s : updatedBrief.hook3s,
           cta: body.cta !== undefined ? body.cta : updatedBrief.cta,
           voiceoverScript:

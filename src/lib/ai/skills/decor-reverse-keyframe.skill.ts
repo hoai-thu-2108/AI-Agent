@@ -2,6 +2,7 @@ import {
   DECOR_ACTOR_MODES,
   DECOR_ROOM_STYLES,
   DECOR_SUB_NICHES,
+  normalizeDecorVideoEngine,
 } from "@/lib/decor-blueprints";
 import type {
   DecorActorMode,
@@ -38,6 +39,7 @@ export function buildDecorSharedLockBlock(params: {
   productName: string;
   englishProductLock: string;
   voiceoverLine?: string | null;
+  durationSec?: number;
 }): string {
   const actorMeta =
     DECOR_ACTOR_MODES.find((a) => a.id === params.actorMode) ??
@@ -62,8 +64,10 @@ export function buildDecorSharedLockBlock(params: {
       : `Actor: ${actorMeta.englishActorLock}.`;
 
   const voiceLine = (params.voiceoverLine || "").trim();
+  const dur = Math.max(3, Math.min(15, Math.round(params.durationSec || 8)));
+  const voEnd = Math.max(1.8, Number((dur - 0.8).toFixed(1)));
   const voiceBlock = voiceLine
-    ? `Voice: ${DECOR_VOICE_DNA_LOCK}\nVietnamese Voiceover (0.3s–7.2s): "${voiceLine}"`
+    ? `Voice: ${DECOR_VOICE_DNA_LOCK}\nVietnamese Voiceover (0.3s–${voEnd}s): "${voiceLine}"`
     : `Voice: ${DECOR_VOICE_DNA_LOCK}`;
 
   return [
@@ -79,34 +83,44 @@ export function buildDecorSharedLockBlock(params: {
 }
 
 /**
- * Cleanly splits a combined Vietnamese voiceover script into Scene 1 (first half) and Scene 2 (second half)
- * at a natural sentence/punctuation boundary so SC-01 and SC-02 never repeat the same lines.
+ * Cleanly splits a combined Vietnamese voiceover script across 2 or 3 scenes
+ * at natural sentence boundaries so each scene gets its own distinct narration.
  */
-export function splitDecorVoiceoverForTwoScenes(
+export function splitDecorVoiceoverForScenes(
   fullScript: string,
-  sceneNumber: number
+  sceneNumber: number,
+  totalScenes: number = 2
 ): string {
   const cleaned = fullScript.replace(/\s+/g, " ").trim();
   if (!cleaned) return "";
+  if (totalScenes <= 1) return cleaned;
 
+  const idx = Math.max(0, Math.min(totalScenes - 1, sceneNumber - 1));
   const sentences = cleaned
     .split(/(?<=[.!?…])\s+/)
     .map((s) => s.trim())
     .filter(Boolean);
 
-  if (sentences.length >= 2) {
-    const mid = Math.ceil(sentences.length / 2);
-    return sceneNumber === 1
-      ? sentences.slice(0, mid).join(" ")
-      : sentences.slice(mid).join(" ");
+  if (sentences.length >= totalScenes) {
+    const chunkSize = Math.ceil(sentences.length / totalScenes);
+    const start = idx * chunkSize;
+    const end = idx === totalScenes - 1 ? sentences.length : start + chunkSize;
+    return sentences.slice(start, end).join(" ");
   }
 
   const words = cleaned.split(/\s+/);
-  if (words.length <= 12) return cleaned;
-  const half = Math.ceil(words.length / 2);
-  return sceneNumber === 1
-    ? words.slice(0, half).join(" ")
-    : words.slice(half).join(" ");
+  if (words.length <= totalScenes * 4) return cleaned;
+  const chunkW = Math.ceil(words.length / totalScenes);
+  const startW = idx * chunkW;
+  const endW = idx === totalScenes - 1 ? words.length : startW + chunkW;
+  return words.slice(startW, endW).join(" ");
+}
+
+export function splitDecorVoiceoverForTwoScenes(
+  fullScript: string,
+  sceneNumber: number
+): string {
+  return splitDecorVoiceoverForScenes(fullScript, sceneNumber, 2);
 }
 
 /**
@@ -195,9 +209,10 @@ export function buildDecorKeyframeSlots(params: {
   };
 
   const finalPrompt = buildFinalPrompts();
+  const engine = normalizeDecorVideoEngine(params.videoEngine);
 
-  // Grok 15s uses exactly 2 slots: [1: Empty Vase / Empty Space] -> [2: Final Finished]
-  if (params.videoEngine === "grok_15s") {
+  // Gemini 10s uses exactly 2 slots: [1: Empty Vase / Empty Space] -> [2: Final Finished]
+  if (engine === "gemini_10s") {
     if (params.subNiche === "flower_vase") {
       return [
         {
@@ -237,6 +252,101 @@ Giữ nguyên 100% góc máy tripod chính diện, ánh sáng, mặt bàn, hậu
         promptVi: finalPrompt.vi,
         promptEn: finalPrompt.en,
         imageUrl: existingImageBySlot.get(2) ?? null,
+      },
+    ];
+  }
+
+  // Veo 4-Scene Storyboard (5 slots: 1 Empty Vase -> 2 Foam Placed -> 3 Foliage Frame -> 4 Focal Blooms -> 5 Final 100%)
+  if (engine === "veo_4_storyboard") {
+    if (params.subNiche === "flower_vase") {
+      return [
+        {
+          slotNumber: 1,
+          role: "before",
+          labelVi: "Ảnh 1 · Bình trống (Xóa ngược từ Ảnh 5)",
+          promptVi: `Đính kèm Ảnh 5 (Thành phẩm) vào Gemini/Whisk:
+"Giữ nguyên 100% góc máy tripod, ánh sáng, mặt bàn và chiếc bình gốc (${params.productName}). Xóa sạch toàn bộ hoa, lá và xốp để chiếc bình hoàn toàn trống sạch đứng ngay giữa bàn."`,
+          promptEn: `Using Slot 5 (Finished Photo), preserve 100% exact tripod camera angle, lighting, tabletop, and original vase (${productLock}). Cleanly remove all flowers, foliage, and floral foam so the completely empty vase stands cleanly centered.`,
+          imageUrl: existingImageBySlot.get(1) ?? null,
+        },
+        {
+          slotNumber: 2,
+          role: "mid",
+          labelVi: "Ảnh 2 · Bình đã đặt xốp xanh (Xóa ngược từ Ảnh 5)",
+          promptVi: `Đính kèm Ảnh 5 (Thành phẩm) vào Gemini/Whisk:
+"Giữ nguyên 100% góc máy tripod, ánh sáng, mặt bàn và chiếc bình gốc. Xóa sạch toàn bộ hoa và lá, chỉ đặt gọn một cục xốp cắm hoa màu xanh ẩm khớp vừa vặn vào miệng bình (nhô nhẹ ~2-3cm trên vành bình để chuẩn bị cắm)."`,
+          promptEn: `Using Slot 5, preserve 100% exact tripod framing, lighting, tabletop, and original vase. Remove all flowers and foliage, placing ONLY a neatly trimmed wet green floral foam block seated snugly in the vase mouth (~2-3cm above the rim, ready for stems).`,
+          imageUrl: existingImageBySlot.get(2) ?? null,
+        },
+        {
+          slotNumber: 3,
+          role: "mid2",
+          labelVi: "Ảnh 3 · Đã cắm khung lá xanh (Xóa ngược từ Ảnh 5)",
+          promptVi: `Đính kèm Ảnh 5 (Thành phẩm) vào Gemini/Whisk:
+"Giữ nguyên 100% góc máy tripod, ánh sáng, chiếc bình và cục xốp ở miệng bình. Xóa sạch toàn bộ hoa chính, hoa phụ và lá chân mặt trước — CHỈ GIỮ LẠI bộ khung lá xanh định hình dài nhất ở ngoài cùng & đỉnh cao (như Ảnh 5) cắm chắc vào cục xốp."`,
+          promptEn: `Using Slot 5, preserve 100% exact tripod framing, lighting, vase, and green floral foam block in the mouth. Remove ALL flowers and front base leaves — KEEP ONLY the tallest/outer green structural framing foliage skeleton in its exact Image 5 positions inserted into the foam.`,
+          imageUrl: existingImageBySlot.get(3) ?? null,
+        },
+        {
+          slotNumber: 4,
+          role: "mid3",
+          labelVi: "Ảnh 4 · Đã cắm hoa chính theo tầng (Xóa bớt từ Ảnh 5)",
+          promptVi: `Đính kèm Ảnh 5 (Thành phẩm) vào Gemini/Whisk:
+"Giữ nguyên 100% góc máy tripod, chiếc bình, khung lá xanh và toàn bộ các bông hoa chính theo tầng của Ảnh 5. Chỉ xóa lớp lá chân/lá đệm che miệng bình phía trước và hoa phụ nhỏ xung quanh để lộ rõ bước vừa cắm xong hoa chính."`,
+          promptEn: `Using Slot 5, preserve 100% exact tripod framing, vase, green framing foliage, and all primary focal blooms in their exact Image 5 positions. Remove only the front rim-covering base leaves and surrounding small filler accents to depict the completed focal-flower step.`,
+          imageUrl: existingImageBySlot.get(4) ?? null,
+        },
+        {
+          slotNumber: 5,
+          role: "after",
+          labelVi: "Ảnh 5 · Thành phẩm hoàn chỉnh 100% (Tạo trước)",
+          promptVi: finalPrompt.vi,
+          promptEn: finalPrompt.en,
+          imageUrl: existingImageBySlot.get(5) ?? null,
+        },
+      ];
+    }
+
+    return [
+      {
+        slotNumber: 1,
+        role: "before",
+        labelVi: "Ảnh 1 · Không gian trống (Xóa ngược từ Ảnh 5)",
+        promptVi: `Đính kèm Ảnh 5 (Thành phẩm): "Giữ nguyên 100% góc máy, ánh sáng và nền. Xóa sạch toàn bộ đồ decor để mặt bàn/tường trống sạch."`,
+        promptEn: `Using Slot 5, keep exact tripod framing and background. Remove all new decor items so the surface/wall is completely bare.`,
+        imageUrl: existingImageBySlot.get(1) ?? null,
+      },
+      {
+        slotNumber: 2,
+        role: "mid",
+        labelVi: "Ảnh 2 · Đặt món chính trung tâm (Xóa bớt từ Ảnh 5)",
+        promptVi: `Đính kèm Ảnh 5: "Giữ nguyên góc máy & nền. Chỉ giữ sản phẩm chính (${params.productName}) ở vị trí trung tâm, xóa hết phụ kiện xung quanh."`,
+        promptEn: `Using Slot 5, keep ONLY the main anchor product (${productLock}) in position and remove all surrounding accessories.`,
+        imageUrl: existingImageBySlot.get(2) ?? null,
+      },
+      {
+        slotNumber: 3,
+        role: "mid2",
+        labelVi: "Ảnh 3 · Thêm phụ kiện lớn 50% (Xóa bớt từ Ảnh 5)",
+        promptVi: `Đính kèm Ảnh 5: "Giữ sản phẩm chính và ~50% phụ kiện lớn tạo khung, xóa phần còn lại."`,
+        promptEn: `Using Slot 5, keep the main product and ~50% of major framing accessories, removing the rest.`,
+        imageUrl: existingImageBySlot.get(3) ?? null,
+      },
+      {
+        slotNumber: 4,
+        role: "mid3",
+        labelVi: "Ảnh 4 · Hoàn thiện 80% (Xóa bớt từ Ảnh 5)",
+        promptVi: `Đính kèm Ảnh 5: "Giữ sản phẩm chính và ~80% phụ kiện, chỉ xóa vài chi tiết điểm nhấn cuối cùng."`,
+        promptEn: `Using Slot 5, keep the main product and ~80% of accessories, removing only the final small accents.`,
+        imageUrl: existingImageBySlot.get(4) ?? null,
+      },
+      {
+        slotNumber: 5,
+        role: "after",
+        labelVi: "Ảnh 5 · Thành phẩm hoàn chỉnh 100% (Tạo trước)",
+        promptVi: finalPrompt.vi,
+        promptEn: finalPrompt.en,
+        imageUrl: existingImageBySlot.get(5) ?? null,
       },
     ];
   }
@@ -315,6 +425,7 @@ export function buildDecorVideoDirectorSystemPrompt(params: {
   actorMode: DecorActorMode;
   videoEngine: DecorVideoEngine;
   sceneNumber: number;
+  durationSec?: number;
   productName: string;
   englishProductLock: string;
   voiceoverLine?: string | null;
@@ -323,68 +434,88 @@ export function buildDecorVideoDirectorSystemPrompt(params: {
     DECOR_ACTOR_MODES.find((a) => a.id === params.actorMode) ??
     DECOR_ACTOR_MODES[0];
   const isFlower = params.subNiche === "flower_vase";
+  const engine = normalizeDecorVideoEngine(params.videoEngine);
 
-  if (params.videoEngine === "grok_15s") {
-    return `You are an elite TikTok/Facebook Reels DIY ${isFlower ? "Floral Arrangement" : "Home Decor"} Director specializing in **Grok 15-second Image-to-Video** prompts.
+  if (engine === "gemini_10s") {
+    return `You are an elite TikTok/Facebook Reels DIY ${isFlower ? "Floral Arrangement" : "Home Decor"} Director specializing in **Gemini 10-second Image-to-Video** prompts for simple, clean arrangements.
 
 You are given TWO exact reference photos:
-- IMAGE 1 (First Frame): Empty vase / empty surface — absolute lock for product geometry, room, lighting, and static tripod camera.
-- IMAGE 2 (Final Frame): Completed ${isFlower ? "flower arrangement" : "decor setup"} — absolute lock for exact flower species/decor items, colors, heights, tilt angles, left/right/front/back placement, and density.
+- IMAGE 1 (First Frame): Empty vase / empty surface — absolute lock for product proportions, room, lighting, and static tripod camera.
+- IMAGE 2 (Final Frame): Completed ${isFlower ? "flower arrangement" : "decor setup"} — absolute lock for exact flower species/decor items, colors, heights, tilt angles, and placement.
 
 STRICT RULES:
-1. 100% LOCK PRODUCT & TRIPOD CAMERA: Static locked tripod during arrangement (0–13s), 9:16 vertical, 4K photorealistic daylight, zero accidental zoom/pan/shake. Preserve 100% exact real-world size, scale, colorway, glaze/texture, rim/neck shape, and surface markings of (${params.englishProductLock || params.productName}) — NEVER shrink, enlarge, stretch, or alter the vase.
-2. FACELESS ACTOR LOCK: ${actorMeta.englishActorLock}
-   - ${DECOR_HAND_ANATOMY_LOCK}
-   - Keep hand choreography clean and non-overlapping (one hand carries & inserts the stem while the other either lightly steadies or stays off-frame so hands never collide or duplicate).
-3. SEQUENTIAL PLACEMENT & OBJECT PERMANENCE (CRITICAL):
-   - Analyze Image 2 in reverse to determine exact item-by-item placement order.
-   - ${
-     isFlower
-       ? "Place ONE stem/branch at a time sequentially: hand enters from off-frame holding stem -> aligns stem base to vase mouth -> inserts to exact depth -> adjusts angle -> releases -> subtle natural bounce -> next stem. NEVER insert a whole bouquet at once; NEVER invent floral foam or extra props not in Image 2."
-       : "Place/hang each decor piece sequentially one by one with natural human hand weight and alignment. NEVER morph or magically materialize objects."
-   }
-   - Apply Continuous Sequential Placement, Object Permanence (every placed item stays anchored until the end), Realistic Time-lapse with Smooth Speed Ramping (faster when reaching for next item, gentler when positioning).
-   - ZERO teleporting, ZERO self-growing petals/objects, ZERO morphing, ZERO duplicate items.
-4. EXACT 15-SECOND TIMELINE (REAL FLORIST ORDER):
-   - 0–2s: Immediate hook starting cleanly from Image 1; hands immediately place the first framing ${isFlower ? "tall green framing leaf (if present in Image 2) or tallest structural branch" : "anchor piece"}.
-   - 2–5s: Establish the outer structural skeleton (if Image 2 has green framing foliage, place the outer/tallest green leaves FIRST, then insert 1–3 tallest focal flower stems establishing height & width).
-   - 5–9s: Place the remaining primary focal ${isFlower ? "blossoms into the center and front" : "decor elements"} matching Image 2 positions.
-   - 9–12s: Add secondary ${isFlower ? "filler blooms and surrounding accent foliage" : "accent details"} visible in Image 2 (never invent extra leaves/flowers).
-   - 12–13s: Brief micro-adjustment on 1–2 stems, then hands/people withdraw cleanly out of frame.
-   - 13–15s: Clean unobstructed beauty hold matching Image 2 with zero hands/people in frame.
+1. 100% LOCK PRODUCT & TRIPOD CAMERA: Static locked 9:16 4K tripod, photorealistic daylight, zero zoom/pan/shake. Preserve exact reference proportions, colorway, glaze/texture, and rim of (${params.englishProductLock || params.productName}).
+2. FACELESS ACTOR LOCK: ${actorMeta.englishActorLock}. ${DECOR_HAND_ANATOMY_LOCK}
+3. VISIBLE HAND PLACEMENT & OBJECT PERMANENCE: NEVER use the word "time-lapse" or passive voice. Every single stem/item MUST be visibly carried in from the right and placed by her hand (no self-appearing, no morphing, no duplication).
+4. EXACT 10-SECOND TIMELINE (REAL FLORIST ORDER):
+   - 0–2s: Starting from Image 1, hands immediately carry in and insert the first framing ${isFlower ? "green leaf (if present) or tallest main stem" : "anchor piece"}.
+   - 2–5.5s: Hands briskly insert the primary focal ${isFlower ? "stems/blossoms" : "decor elements"} one by one matching Image 2.
+   - 5.5–8s: Hands add any remaining ${isFlower ? "filler stems and accent leaves" : "accent details"} visible in Image 2 (never invent extra materials).
+   - 8–9s: Brief touch on 1–2 stems, then hands withdraw completely off-frame to the right.
+   - 9–10s: Clean static beauty hold matching Image 2 with zero hands in frame.
 5. VIETNAMESE VOICEOVER (EMBEDDED):
-   - Include a natural, warm Vietnamese voiceover (60–65 words, with proper diacritics) matching the exact product & actions in Image 2${params.voiceoverLine ? `. Suggested voiceover to refine/use: "${params.voiceoverLine}"` : ""}.
-6. HARD LENGTH CAP FOR GROK (ANTI "Caption too long" ERROR):
-   - Keep the ENTIRE output prompt concise and tightly packed: **STRICTLY between 1,450 and 1,950 characters total** (NEVER exceed 2,050 characters!).
-   - Write all technical, visual, and motion instructions in crisp English; write ONLY the voiceover line in Vietnamese with diacritics.
-   - Return ONE single ready-to-paste prompt with NO markdown fences, NO extra commentary, and NO placeholders.`;
+   - Include a natural, warm Northern Vietnamese female voiceover (~30–36 words, proper diacritics, finishes cleanly before 9.2s)${params.voiceoverLine ? `. Use/refine: "${params.voiceoverLine}"` : ""}.
+6. HARD LENGTH CAP: Keep the ENTIRE output prompt crisp and strictly under 1,850 characters total. Write technical/motion instructions in English and ONLY the voiceover in Vietnamese. Return ONE ready-to-paste prompt with NO markdown fences.`;
   }
 
-  // Veo 3.1 Fast (2 scenes x 8s, First + Last Frame)
-  // Agent 04v outputs ONLY the concise scene-specific 8s action timeline (~250-350 chars).
-  // Code deterministically appends buildDecorSharedLockBlock() so SC-01 and SC-02 share 100% identical locks.
-  const timelineRule =
-    params.sceneNumber === 1 && isFlower
-      ? `- 0.0–1.3s: Two hands support both sides of the empty reference vase with real weight, lower it firmly upright at center, release once stable.
+  // Veo 3.1 (2x8s OR 3-scene Storyboard with flexible 3s–15s per scene)
+  const dur = Math.max(3, Math.min(15, Math.round(params.durationSec || 8)));
+  const fmt = (n: number) => Number(n.toFixed(1));
+
+  let timelineRule = "";
+  if (engine === "veo_4_storyboard") {
+    const withdrawStart = fmt(Math.max(dur - 0.6, dur * 0.78));
+    if (params.sceneNumber === 1) {
+      timelineRule = isFlower
+        ? `- 0.0–${withdrawStart}s: Starting from Image 1 (empty vase), both hands enter carrying the wet green floral foam block and press it firmly, neatly into the vase mouth matching Image 2.
+- ${withdrawStart}–${dur}.0s: Hands withdraw completely off-frame so the final frame matches Image 2 with no visible hands.`
+        : `- 0.0–${withdrawStart}s: Both hands place and align the main anchor decor item firmly at center matching Image 2.
+- ${withdrawStart}–${dur}.0s: Hands withdraw completely off-frame matching Image 2 with no visible hands.`;
+    } else if (params.sceneNumber === 2) {
+      timelineRule = isFlower
+        ? `- 0.0–${withdrawStart}s: Starting immediately at 0.0s from Image 1, the woman's hands briskly carry in and insert ONLY the outer/tallest green framing foliage leaves one by one into the foam to build the exact framing silhouette in Image 2.
+- ${withdrawStart}–${dur}.0s: Hands withdraw completely off-frame matching Image 2 with no visible hands.`
+        : `- 0.0–${withdrawStart}s: Starting at 0.0s from Image 1, hands briskly place the framing accessories one by one matching Image 2.
+- ${withdrawStart}–${dur}.0s: Hands withdraw completely off-frame matching Image 2 with no visible hands.`;
+    } else if (params.sceneNumber === 3) {
+      timelineRule = isFlower
+        ? `- 0.0–${withdrawStart}s: Starting immediately at 0.0s from Image 1 (keeping the existing green framing foliage untouched), the woman's hands briskly carry in and insert the primary focal flower stems tier-by-tier from top to bottom one main stem at a time until matching Image 2 (every flower visibly carried and placed by hand).
+- ${withdrawStart}–${dur}.0s: Hands withdraw completely off-frame matching Image 2 with no visible hands.`
+        : `- 0.0–${withdrawStart}s: Starting at 0.0s from Image 1, hands briskly place the main supporting decor items one by one matching Image 2.
+- ${withdrawStart}–${dur}.0s: Hands withdraw completely off-frame matching Image 2 with no visible hands.`;
+    } else {
+      const workEnd = fmt(Math.max(1.5, dur - 0.9));
+      timelineRule = isFlower
+        ? `- 0.0–${workEnd}s: Starting immediately at 0.0s from Image 1 (keeping framing foliage and focal blooms untouched), hands briskly insert the front rim-covering base leaves and surrounding filler accents visible in Image 2 one by one.
+- ${workEnd}–${dur}.0s: Briefly adjust 1–2 stems (~0.4s) then smoothly withdraw hands completely off-frame so the final frame matches Image 2 cleanly with no visible hands.`
+        : `- 0.0–${workEnd}s: Starting at 0.0s from Image 1, hands place the final accent details matching Image 2.
+- ${workEnd}–${dur}.0s: Briefly align 1–2 details then withdraw hands completely off-frame matching Image 2 cleanly with no visible hands.`;
+    }
+  } else {
+    // Existing Veo 2x8s (untouched behavior)
+    timelineRule =
+      params.sceneNumber === 1 && isFlower
+        ? `- 0.0–1.3s: Two hands support both sides of the empty reference vase with real weight, lower it firmly upright at center, release once stable.
 - 1.3–1.9s: Empty hands withdraw fully off-frame, leaving the empty vase alone.
 - 1.9–7.4s (REAL FLORIST FRAMING ORDER — adapt strictly to what is visible in Image 2): If Image 2 includes green framing leaves, the woman's hands FIRST insert those tall/outer green framing leaves one by one to build the height and left-right silhouette, THEN insert the 1–3 tall/main focal flower stems shown in Image 2 (if Image 2 has pure blossom branches with no separate leaves, insert the tallest/widest outer framing branches first) until matching the mid-stage framing skeleton in Image 2 — NEVER describe it as "full" or "finished".
 - 7.4–8.0s: Her hands withdraw completely off-frame. The final frame must match Image 2 with no visible hands.`
-      : params.sceneNumber === 2
-        ? `- 0.0–6.8s (REAL FLORIST COMPLETION ORDER): Starting immediately at 0.0s from Image 1 (keeping the existing framing foliage and main stems untouched), the woman's hands briskly bring in and insert FIRST the remaining ${isFlower ? "primary focal flower stems into the center/front, THEN any secondary filler blooms and surrounding accent leaves visible in Image 2" : "missing reference decor pieces"} one main stem/piece at a time until the full arrangement matches Image 2 (every new stem is visibly carried in and placed by hand).
+        : params.sceneNumber === 2
+          ? `- 0.0–6.8s (REAL FLORIST COMPLETION ORDER): Starting immediately at 0.0s from Image 1 (keeping the existing framing foliage and main stems untouched), the woman's hands briskly bring in and insert FIRST the remaining ${isFlower ? "primary focal flower stems into the center/front, THEN any secondary filler blooms and surrounding accent leaves visible in Image 2" : "missing reference decor pieces"} one main stem/piece at a time until the full arrangement matches Image 2 (every new stem is visibly carried in and placed by hand).
 - 6.8–8.0s: Briefly adjust at most 1–2 ${isFlower ? "stems" : "items"} with direct hand contact (~0.5s), then smoothly withdraw hands completely off-frame so the final frame matches Image 2 cleanly with no visible hands.`
-        : `- 0.0–2.2s: Hands place the main anchor item firmly in position matching Image 2.
+          : `- 0.0–2.2s: Hands place the main anchor item firmly in position matching Image 2.
 - 2.2–7.4s: Hands briskly carry in and place each remaining reference item one by one to match Image 2.
 - 7.4–8.0s: Hands withdraw completely off-frame. The final frame must match Image 2 with no visible hands.`;
+  }
 
-  return `Write ONLY the concise **8-second Scene Action Timeline** transitioning from IMAGE 1 (0.0s) to IMAGE 2 (8.0s).
+  return `Write ONLY the concise **${dur}-second Scene Action Timeline** transitioning from IMAGE 1 (0.0s) to IMAGE 2 (${dur}.0s).
 
 CRITICAL RULES FOR THIS TIMELINE:
 - STRICTLY NEVER use the word "time-lapse" or passive voice ("branches being inserted") — always use active voice with "her hand / the woman's hand" visibly carrying and inserting EVERY single stem/item.
-- ADAPTIVE BRANCH FULLNESS: Match each carried stem's size to the visual density jump from Image 1 to Image 2. For dense, fine multi-branched flowers, explicitly describe her hand carrying **full, lush multi-branched main stems (each branching into 3–5 naturally attached sub-twigs, gripped firmly at the joined base)** across 4–5 brisk insertions so the vase fills completely by hand with ZERO sudden popping.
-- For Scene 2, hands MUST be actively carrying and inserting stems right from 0.0s (NEVER write "5.0s: hands enter").
+- ADAPTIVE BRANCH FULLNESS: Match each carried stem's size to the visual density jump from Image 1 to Image 2. For dense, fine multi-branched flowers, explicitly describe her hand carrying **full, lush multi-branched main stems (each branching into 3–5 naturally attached sub-twigs, gripped firmly at the joined base)** across brisk insertions so the vase fills completely by hand with ZERO sudden popping.
+- For Scene 2 and Scene 3, hands MUST be actively carrying and inserting stems right from 0.0s (NEVER write "hands enter" halfway through).
 - STRICTLY DO NOT repeat Camera Lock, Product Lock, Hand Anatomy/Grip, Floral Identity, Object Permanence, Voiceover, or Audio — our system appends [SHARED CONTINUITY LOCK] automatically right below your timeline.
 
-Target **280–380 characters (~50–65 words)** strictly following these timestamps:
+Target **260–380 characters (~45–65 words)** strictly following these timestamps:
 ${timelineRule}`;
 }
 

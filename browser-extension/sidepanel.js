@@ -244,9 +244,11 @@ async function render(allowAutoPull = true) {
   const pillText = isDecor
     ? isImageMode
       ? "🌸 DECOR · TẠO ẢNH KEYFRAME"
-      : campaign.decorVideoEngine === "grok_15s"
-        ? "🎬 DECOR · GROK 15S (START + END)"
-        : "🎬 DECOR · VEO 3.1 (START + END)"
+      : campaign.decorVideoEngine === "gemini_10s" || campaign.decorVideoEngine === "grok_15s"
+        ? "🎬 DECOR · GEMINI 10S (START + END)"
+        : campaign.decorVideoEngine === "veo_4_storyboard"
+          ? "🎬 DECOR · VEO 4 CẢNH STORYBOARD"
+          : "🎬 DECOR · VEO 3.1 (START + END)"
     : isImageMode
       ? "📸 BƯỚC 3 · CHẾ ĐỘ TẠO ẢNH 4-REF"
       : "🎬 BƯỚC 4 · CHẾ ĐỘ TẠO VIDEO VEO 3";

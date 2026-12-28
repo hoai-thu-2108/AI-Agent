@@ -25,6 +25,8 @@ import {
   DECOR_SUB_NICHES,
   DECOR_SUB_NICHE_LIST,
   DECOR_VIDEO_ENGINES,
+  DECOR_VIDEO_ENGINE_LIST,
+  normalizeDecorVideoEngine,
   resolveDecorConfig,
 } from "@/lib/decor-blueprints";
 import { GROK_MAX_PROMPT_CHARS } from "@/lib/ai/skills/decor-reverse-keyframe.skill";
@@ -415,7 +417,9 @@ export function DecorStep2ConfigPanel(props: {
   );
   const [roomStyleId, setRoomStyleId] = useState<DecorRoomStyleId>(cfg.roomStyleId);
   const [actorMode, setActorMode] = useState<DecorActorMode>(cfg.actorMode);
-  const [videoEngine, setVideoEngine] = useState<DecorVideoEngine>(cfg.videoEngine);
+  const [videoEngine, setVideoEngine] = useState<DecorVideoEngine>(
+    normalizeDecorVideoEngine(cfg.videoEngine)
+  );
   const [decorThemeNote, setDecorThemeNote] = useState(cfg.decorThemeNote || "");
   const [hook3s, setHook3s] = useState(props.brief.hook3s || "");
   const [cta, setCta] = useState(props.brief.cta || "");
@@ -468,7 +472,8 @@ export function DecorStep2ConfigPanel(props: {
             Bước 2 · Cấu hình Kịch bản, Engine &amp; Lời thoại
           </h3>
           <p className="text-xs text-slate-300">
-            Chế độ Faceless độc lập · {DECOR_VIDEO_ENGINES[videoEngine].labelVi}
+            Chế độ Faceless độc lập ·{" "}
+            {DECOR_VIDEO_ENGINES[normalizeDecorVideoEngine(videoEngine)].labelVi}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -535,13 +540,13 @@ export function DecorStep2ConfigPanel(props: {
             Engine Video
           </label>
           <select
-            value={videoEngine}
+            value={normalizeDecorVideoEngine(videoEngine)}
             onChange={(e) => setVideoEngine(e.target.value as DecorVideoEngine)}
             className="w-full rounded-xl border border-white/15 bg-[#1d1836] px-3 py-2 text-xs text-white"
           >
-            {(["grok_15s", "veo_2x8s"] as DecorVideoEngine[]).map((eng) => (
-              <option key={eng} value={eng}>
-                {DECOR_VIDEO_ENGINES[eng].labelVi}
+            {DECOR_VIDEO_ENGINE_LIST.map((meta) => (
+              <option key={meta.id} value={meta.id}>
+                {meta.labelVi}
               </option>
             ))}
           </select>
@@ -631,9 +636,11 @@ export function DecorStep2ConfigPanel(props: {
         <div className="mb-1 flex items-center justify-between">
           <label className="text-xs font-semibold text-slate-300">
             Lời thoại Voiceover tiếng Việt (
-            {videoEngine === "grok_15s"
-              ? "Khuyên dùng 60–65 từ · Nhúng thẳng vào prompt Grok 15s"
-              : "40–50 từ · Tự chia đều & nhúng trực tiếp vào prompt Veo 3.1 (giọng nữ ấm áp đồng nhất 2 cảnh)"}
+            {normalizeDecorVideoEngine(videoEngine) === "gemini_10s"
+              ? "Khuyên dùng 30–36 từ · Nhúng thẳng vào prompt Gemini 10s"
+              : normalizeDecorVideoEngine(videoEngine) === "veo_4_storyboard"
+                ? "45–55 từ · Tự chia đều vào 4 cảnh Storyboard (3s · 5s · 6s · 4s)"
+                : "34–40 từ · Tự chia đều & nhúng trực tiếp vào prompt Veo 3.1 (giọng nữ ấm áp đồng nhất 2 cảnh)"}
             )
           </label>
           <span className="text-[11px] text-emerald-300">
@@ -681,18 +688,19 @@ export function DecorStep3KeyframesPanel(props: {
   onSyncExtension: (mode: "images" | "video") => void;
 }) {
   const cfg = resolveDecorConfig(props.product.analysis);
+  const engine = normalizeDecorVideoEngine(cfg.videoEngine);
   const slots = cfg.keyframeSlots ?? [];
 
   // Display in recommended creation order so user never gets confused
-  // - Grok 15s (flower): 1 (Empty Vase) -> 2 (Final)
-  // - Grok 15s (other): 2 (Final) -> 1 (Empty)
-  // - Veo 2x8s (all niches, Option 2 Reverse): 3 (Final 100%) -> 2 (Mid 50%) -> 1 (Empty)
+  // - Gemini 10s (flower): 1 (Empty Vase) -> 2 (Final)
+  // - Gemini 10s (other): 2 (Final) -> 1 (Empty)
+  // - Veo 2x8s & Veo 4-Scene Storyboard: Reverse (Final -> ... -> 1)
   const orderedSlots: DecorKeyframeSlot[] =
-    cfg.videoEngine === "grok_15s"
+    engine === "gemini_10s"
       ? cfg.subNiche === "flower_vase"
         ? [...slots].sort((a, b) => a.slotNumber - b.slotNumber) // 1 -> 2
         : [...slots].sort((a, b) => b.slotNumber - a.slotNumber) // 2 -> 1
-      : [...slots].sort((a, b) => b.slotNumber - a.slotNumber); // Reverse 3 -> 2 -> 1
+      : [...slots].sort((a, b) => b.slotNumber - a.slotNumber); // Reverse 5->4->3->2->1 or 3->2->1
 
   const [uploadingSlot, setUploadingSlot] = useState<number | null>(null);
   const [runningQa, setRunningQa] = useState(false);
@@ -705,7 +713,10 @@ export function DecorStep3KeyframesPanel(props: {
   const uploadedCount = slots.filter((s) => Boolean(s.imageUrl)).length;
   const allUploaded = slots.length > 0 && uploadedCount === slots.length;
 
-  const handleUploadSlot = async (slotNumber: 1 | 2 | 3, file: File) => {
+  const handleUploadSlot = async (
+    slotNumber: 1 | 2 | 3 | 4 | 5,
+    file: File
+  ) => {
     setUploadingSlot(slotNumber);
     setStatusMsg(null);
     try {
@@ -758,17 +769,21 @@ export function DecorStep3KeyframesPanel(props: {
         <div>
           <h3 className="text-base font-bold">
             Bước 3 · Bộ ảnh Keyframe ({slots.length} ảnh ·{" "}
-            {cfg.videoEngine === "grok_15s"
+            {engine === "gemini_10s"
               ? "Tự map SC-01: Ảnh 1 → Ảnh 2"
-              : "Tự map SC-01: 1→2 & SC-02: 2→3"}
+              : engine === "veo_4_storyboard"
+                ? "Tự map 4 cảnh: 1→2 · 2→3 · 3→4 · 4→5"
+                : "Tự map SC-01: 1→2 & SC-02: 2→3"}
             )
           </h3>
           <p className="text-xs text-slate-300">
-            {cfg.videoEngine === "grok_15s" && cfg.subNiche === "flower_vase"
-              ? "Chuẩn Grok 15s: Chỉ cần đúng 2 ảnh — Ảnh 1 (Bình trống) và Ảnh 2 (Thành phẩm cắm kín miệng bình)."
-              : cfg.subNiche === "flower_vase"
-                ? "Reverse 3→2→1 (Cách 2): Tạo Ảnh 3 (Thành phẩm 100%) trước → xóa bớt ra Ảnh 2 (Cắm 50% khung hoa) → xóa sạch ra Ảnh 1 (Bàn trống). Cảnh 1 đặt bình 1.8s rồi cắm ngay!"
-                : "Chiến lược Reverse 3→2→1: Tạo Ảnh Thành phẩm trước → dùng prompt xóa ngược để giữ góc máy tripod 100%."}
+            {engine === "gemini_10s" && cfg.subNiche === "flower_vase"
+              ? "Chuẩn Gemini 10s (hoa đơn giản): Chỉ cần đúng 2 ảnh — Ảnh 1 (Bình trống) và Ảnh 2 (Thành phẩm)."
+              : engine === "veo_4_storyboard"
+                ? "Storyboard 4 bước (Reverse 5→4→3→2→1): Tạo Ảnh 5 (Thành phẩm) trước → xóa ngược từng lớp (Hoa chính → Khung lá → Xốp → Bình trống) để giữ góc máy tripod 100%."
+                : cfg.subNiche === "flower_vase"
+                  ? "Reverse 3→2→1: Tạo Ảnh 3 (Thành phẩm 100%) trước → xóa bớt ra Ảnh 2 (Khung lá & 1–3 cành chủ đạo) → xóa sạch ra Ảnh 1 (Bàn trống)."
+                  : "Chiến lược Reverse 3→2→1: Tạo Ảnh Thành phẩm trước → dùng prompt xóa ngược để giữ góc máy tripod 100%."}
           </p>
         </div>
 
@@ -982,8 +997,10 @@ export function DecorStep4VideoPanel(props: {
   onNextStep: () => void;
 }) {
   const cfg = resolveDecorConfig(props.product.analysis);
-  const isGrok = cfg.videoEngine === "grok_15s";
+  const engine = normalizeDecorVideoEngine(cfg.videoEngine);
+  const isGemini10 = engine === "gemini_10s";
   const [generatingScene, setGeneratingScene] = useState<number | null>(null);
+  const [updatingDurScene, setUpdatingDurScene] = useState<number | null>(null);
   const [uploadingVideoScene, setUploadingVideoScene] = useState<number | null>(
     null
   );
@@ -1024,6 +1041,32 @@ export function DecorStep4VideoPanel(props: {
       setError(err instanceof Error ? err.message : "Lỗi Agent 04v.");
     } finally {
       setGeneratingScene(null);
+    }
+  };
+
+  const handleUpdateSceneDuration = async (
+    sceneNumber: number,
+    durationSec: number
+  ) => {
+    setUpdatingDurScene(sceneNumber);
+    setError(null);
+    try {
+      const res = await fetch("/api/products/decor", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          productId: props.product.id,
+          briefId: props.brief.id,
+          sceneDurationUpdate: { sceneNumber, durationSec },
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Cập nhật thời lượng cảnh thất bại.");
+      if (data.brief) props.onBriefUpdated(data.brief);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi đổi thời lượng.");
+    } finally {
+      setUpdatingDurScene(null);
     }
   };
 
@@ -1093,7 +1136,7 @@ export function DecorStep4VideoPanel(props: {
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
         <div>
           <h3 className="text-base font-bold">
-            Bước 4 · Prompt Video ({isGrok ? "Grok 1×15s" : "Google Flow / Veo 3.1 · 2×8s"}) &amp; Edge TTS rời
+            Bước 4 · Prompt Video ({DECOR_VIDEO_ENGINES[engine].shortLabelVi}) &amp; Edge TTS rời
           </h3>
           <p className="text-xs text-slate-300">
             Agent 04v nhìn trực tiếp cặp ảnh Start + End để viết thao tác cắm từng cành &amp; Object Permanence · Ghép nhanh trên CapCut.
@@ -1129,7 +1172,7 @@ export function DecorStep4VideoPanel(props: {
           const sa = saMap.get(sc.sceneNumber);
           const promptText = sc.veoVideoPrompt || "";
           const charCount = promptText.length;
-          const overGrokCap = isGrok && charCount > GROK_MAX_PROMPT_CHARS;
+          const overGrokCap = isGemini10 && charCount > GROK_MAX_PROMPT_CHARS;
 
           return (
             <div
@@ -1138,9 +1181,31 @@ export function DecorStep4VideoPanel(props: {
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <span className="rounded-full bg-violet-500/20 px-2.5 py-0.5 text-[11px] font-bold text-violet-200">
-                    {isGrok ? "GROK-15S" : `SC-0${sc.sceneNumber}`} · {sc.durationSec}s
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-full bg-violet-500/20 px-2.5 py-0.5 text-[11px] font-bold text-violet-200">
+                      {isGemini10 ? "GEMINI-10S" : `SC-0${sc.sceneNumber}`} · {sc.durationSec}s
+                    </span>
+                    {!isGemini10 && (
+                      <select
+                        value={sc.durationSec}
+                        disabled={updatingDurScene === sc.sceneNumber}
+                        onChange={(e) =>
+                          void handleUpdateSceneDuration(
+                            sc.sceneNumber,
+                            Number(e.target.value)
+                          )
+                        }
+                        title="Chọn thời lượng cảnh trên Veo 3 (3s–12s)"
+                        className="rounded-lg border border-white/15 bg-[#1d1836] px-2 py-0.5 text-[11px] font-semibold text-emerald-200 focus:border-emerald-400 focus:outline-none"
+                      >
+                        {[3, 4, 5, 6, 7, 8, 10, 12].map((sec) => (
+                          <option key={sec} value={sec}>
+                            {sec} giây
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
                   <h4 className="mt-1 text-sm font-bold text-white">{sc.title}</h4>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -1262,11 +1327,11 @@ export function DecorStep4VideoPanel(props: {
               <div>
                 <div className="mb-1 flex items-center justify-between text-[11px]">
                   <span className="font-semibold text-slate-300">
-                    {isGrok
-                      ? "Prompt Grok 15s (Tối ưu ≤ 2.100 ký tự · Đã nhúng sẵn lời thoại tiếng Việt)"
-                      : "Prompt Google Flow / Veo 3.1 (First + Last Frame · 8s · Đã nhúng sẵn Voiceover nữ ấm áp đồng nhất)"}
+                    {isGemini10
+                      ? "Prompt Gemini 10s (Tối ưu ≤ 1.850 ký tự · Đã nhúng sẵn lời thoại tiếng Việt)"
+                      : `Prompt Google Flow / Veo 3.1 (First + Last Frame · ${sc.durationSec}s · Voiceover nữ ấm áp đồng nhất)`}
                   </span>
-                  {isGrok && (
+                  {isGemini10 && (
                     <span
                       className={`font-bold ${
                         overGrokCap ? "text-rose-400" : "text-emerald-300"
@@ -1277,7 +1342,7 @@ export function DecorStep4VideoPanel(props: {
                   )}
                 </div>
                 <textarea
-                  rows={isGrok ? 8 : 6}
+                  rows={isGemini10 ? 8 : 6}
                   readOnly
                   value={
                     promptText ||
@@ -1291,7 +1356,7 @@ export function DecorStep4VideoPanel(props: {
               <div className="rounded-xl border border-white/10 bg-white/5 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-xs font-semibold text-slate-200">
-                    Video thành phẩm {isGrok ? "GROK-15S" : `SC-0${sc.sceneNumber}`}{" "}
+                    Video thành phẩm {isGemini10 ? "GEMINI-10S" : `SC-0${sc.sceneNumber}`}{" "}
                     {sa?.videoUrl ? (
                       <span className="ml-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
                         Đã tải lên

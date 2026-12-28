@@ -196,38 +196,71 @@ export const DECOR_ACTOR_MODES: DecorActorModeMeta[] = [
   },
 ];
 
+export type ActiveDecorVideoEngine = Exclude<DecorVideoEngine, "grok_15s">;
+
 export interface DecorVideoEngineMeta {
-  id: DecorVideoEngine;
+  id: ActiveDecorVideoEngine;
   labelVi: string;
   shortLabelVi: string;
-  slotCount: 2 | 3;
-  sceneCount: 1 | 2;
-  clipDurationSec: 8 | 15;
+  slotCount: 2 | 3 | 5;
+  sceneCount: 1 | 2 | 4;
+  clipDurationSec: 8 | 10;
+  defaultSceneDurations: number[];
   descriptionVi: string;
 }
 
-export const DECOR_VIDEO_ENGINES: Record<DecorVideoEngine, DecorVideoEngineMeta> = {
-  grok_15s: {
-    id: "grok_15s",
-    labelVi: "Grok Video · 1 clip liền 15s (2 ảnh)",
-    shortLabelVi: "Grok 1×15s",
+export const DECOR_VIDEO_ENGINES: Record<
+  ActiveDecorVideoEngine,
+  DecorVideoEngineMeta
+> = {
+  gemini_10s: {
+    id: "gemini_10s",
+    labelVi: "Gemini · 1 clip 10s (2 ảnh · Hoa đơn giản)",
+    shortLabelVi: "Gemini 1×10s",
     slotCount: 2,
     sceneCount: 1,
-    clipDurationSec: 15,
+    clipDurationSec: 10,
+    defaultSceneDurations: [10],
     descriptionVi:
-      "Chuẩn công thức Ngô Hằng: chỉ cần 2 ảnh (Bình trống → Thành phẩm), xuất 1 prompt duy nhất ≤2.100 ký tự kèm lời thoại 60–65 từ.",
+      "Hợp bình hoa đơn giản ít cành (5–8 cành, 0 credit Flow): chỉ cần 2 ảnh (Bình trống → Thành phẩm), 1 prompt 10s kèm lời thoại ~30–36 từ.",
   },
   veo_2x8s: {
     id: "veo_2x8s",
-    labelVi: "Google Flow / Veo 3.1 · 2 cảnh × 8s (3 ảnh)",
+    labelVi: "Veo 3.1 · 2 cảnh × 8s (3 ảnh)",
     shortLabelVi: "Veo 2×8s",
     slotCount: 3,
     sceneCount: 2,
     clipDurationSec: 8,
+    defaultSceneDurations: [8, 8],
     descriptionVi:
-      "Tạo 3 ảnh (Trống → Bình rỗng/Đang bày → Thành phẩm), tự ghép thành 2 cảnh First+Last Frame (1→2 và 2→3) rồi xuất CapCut.",
+      "3 ảnh (Bàn trống → Khung lá & 1–3 cành chính → Thành phẩm), tự ghép 2 cảnh First+Last Frame (1→2 và 2→3).",
+  },
+  veo_4_storyboard: {
+    id: "veo_4_storyboard",
+    labelVi: "Veo 3.1 · 4 cảnh Storyboard nghệ nhân (5 ảnh · 3s–5s–6s–4s)",
+    shortLabelVi: "Veo 4 cảnh Storyboard",
+    slotCount: 5,
+    sceneCount: 4,
+    clipDurationSec: 8,
+    defaultSceneDurations: [3, 5, 6, 4],
+    descriptionVi:
+      "Chuẩn tutorial 4 bước (Đặt xốp 3s → Khung lá 5s → Hoa chính 6s → Che xốp & hoàn thiện 4s = 18s), tùy chỉnh giây từng cảnh 3–12s.",
   },
 };
+
+export const DECOR_VIDEO_ENGINE_LIST: DecorVideoEngineMeta[] = [
+  DECOR_VIDEO_ENGINES.gemini_10s,
+  DECOR_VIDEO_ENGINES.veo_2x8s,
+  DECOR_VIDEO_ENGINES.veo_4_storyboard,
+];
+
+export function normalizeDecorVideoEngine(
+  engine?: DecorVideoEngine | null
+): ActiveDecorVideoEngine {
+  if (engine === "veo_2x8s") return "veo_2x8s";
+  if (engine === "veo_4_storyboard") return "veo_4_storyboard";
+  return "gemini_10s";
+}
 
 export function isDecorCampaign(
   product?: { category?: string | null; analysis?: ProductAnalysis | null } | null
@@ -256,7 +289,7 @@ export function resolveDecorConfig(
     roomStyleId: cfg?.roomStyleId || meta.defaultRoomStyleId,
     customRoomImageUrl: cfg?.customRoomImageUrl || null,
     actorMode: cfg?.actorMode || meta.defaultActorMode,
-    videoEngine: cfg?.videoEngine || "grok_15s",
+    videoEngine: normalizeDecorVideoEngine(cfg?.videoEngine),
     decorThemeNote: cfg?.decorThemeNote || null,
     keyframeSlots: Array.isArray(cfg?.keyframeSlots) ? cfg.keyframeSlots : [],
     decorQaReport: cfg?.decorQaReport || null,
@@ -264,30 +297,30 @@ export function resolveDecorConfig(
 }
 
 /**
- * Deterministically maps 2 or 3 keyframe slots onto SceneAsset[] so the user NEVER uploads Slot 2 twice:
- * - grok_15s (2 slots): SC-01 uses Slot 1 (Start) -> Slot 2 (End)
- * - veo_2x8s (3 slots): SC-01 uses Slot 1 -> Slot 2, SC-02 uses Slot 2 -> Slot 3
+ * Deterministically maps 2, 3, or 4 keyframe slots onto SceneAsset[] so the user NEVER uploads shared frames twice:
+ * - gemini_10s (2 slots): SC-01 (1 -> 2)
+ * - veo_2x8s (3 slots): SC-01 (1 -> 2), SC-02 (2 -> 3)
+ * - veo_3_storyboard (4 slots): SC-01 (1 -> 2), SC-02 (2 -> 3), SC-03 (3 -> 4)
  */
 export function mapDecorSlotsToSceneAssets(params: {
   videoEngine: DecorVideoEngine;
   slots: DecorKeyframeSlot[];
   existingSceneAssets?: SceneAsset[];
 }): SceneAsset[] {
-  const slot1 = params.slots.find((s) => s.slotNumber === 1)?.imageUrl || null;
-  const slot2 = params.slots.find((s) => s.slotNumber === 2)?.imageUrl || null;
-  const slot3 = params.slots.find((s) => s.slotNumber === 3)?.imageUrl || null;
+  const engine = normalizeDecorVideoEngine(params.videoEngine);
+  const getImg = (n: number) =>
+    params.slots.find((s) => s.slotNumber === n)?.imageUrl || null;
 
   const existingMap = new Map(
     (params.existingSceneAssets ?? []).map((sa) => [sa.sceneNumber, sa])
   );
 
-  const pairs: Array<{ sceneNumber: number; start: string | null; end: string | null }> =
-    params.videoEngine === "grok_15s"
-      ? [{ sceneNumber: 1, start: slot1, end: slot2 }]
-      : [
-          { sceneNumber: 1, start: slot1, end: slot2 },
-          { sceneNumber: 2, start: slot2, end: slot3 },
-        ];
+  const sceneCount = DECOR_VIDEO_ENGINES[engine].sceneCount;
+  const pairs = Array.from({ length: sceneCount }, (_, idx) => ({
+    sceneNumber: idx + 1,
+    start: getImg(idx + 1),
+    end: getImg(idx + 2),
+  }));
 
   return pairs.map((pair) => {
     const prev = existingMap.get(pair.sceneNumber);

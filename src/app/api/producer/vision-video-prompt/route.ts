@@ -16,6 +16,7 @@ import { LOOKBOOK_BLUEPRINTS, isLookbookCampaign } from "@/lib/lookbook-blueprin
 import {
   computeDecorVideoInputFingerprint,
   isDecorCampaign,
+  normalizeDecorVideoEngine,
   resolveDecorConfig,
 } from "@/lib/decor-blueprints";
 import {
@@ -24,7 +25,7 @@ import {
   buildDecorSharedLockBlock,
   buildDecorVideoDirectorSystemPrompt,
   clampGrokPromptLength,
-  splitDecorVoiceoverForTwoScenes,
+  splitDecorVoiceoverForScenes,
 } from "@/lib/ai/skills/decor-reverse-keyframe.skill";
 import { stripWardrobePositionTag } from "@/lib/lookbook-prompt";
 import {
@@ -154,16 +155,22 @@ export async function POST(request: Request) {
     // Independent of KOC profile; reads BOTH Start Frame + End Frame into Gemini Vision.
     if (isDecorCampaign(product)) {
       const decorCfg = resolveDecorConfig(product.analysis);
+      const engine = normalizeDecorVideoEngine(decorCfg.videoEngine);
+      const totalScenes = (brief.scenes ?? []).length || 1;
+      const sceneDurationSec = Math.max(
+        3,
+        Math.min(15, Math.round(scene.durationSec || (engine === "gemini_10s" ? 10 : 8)))
+      );
       const decorSa = (asset?.sceneAssets ?? []).find(
         (x) => x.sceneNumber === sceneNumber
       );
       const slots = decorCfg.keyframeSlots ?? [];
       const fallbackStart =
-        decorCfg.videoEngine === "grok_15s"
+        engine === "gemini_10s"
           ? slots.find((s) => s.slotNumber === 1)?.imageUrl
           : slots.find((s) => s.slotNumber === sceneNumber)?.imageUrl;
       const fallbackEnd =
-        decorCfg.videoEngine === "grok_15s"
+        engine === "gemini_10s"
           ? slots.find((s) => s.slotNumber === 2)?.imageUrl
           : slots.find((s) => s.slotNumber === sceneNumber + 1)?.imageUrl;
 
@@ -180,18 +187,22 @@ export async function POST(request: Request) {
       }
 
       const effectiveVoiceover =
-        decorCfg.videoEngine === "veo_2x8s"
+        engine !== "gemini_10s"
           ? (scene.voice || "").trim() ||
-            splitDecorVoiceoverForTwoScenes(brief.voiceoverScript || "", sceneNumber)
+            splitDecorVoiceoverForScenes(
+              brief.voiceoverScript || "",
+              sceneNumber,
+              totalScenes
+            )
           : (scene.voice || brief.voiceoverScript || "").trim();
 
       const inputFingerprint = computeDecorVideoInputFingerprint({
         startImageUrl,
         endImageUrl,
-        videoEngine: decorCfg.videoEngine,
+        videoEngine: engine,
         actorMode: decorCfg.actorMode,
         subNiche: decorCfg.subNiche,
-        voiceoverLine: effectiveVoiceover,
+        voiceoverLine: `${sceneDurationSec}s|${effectiveVoiceover}`,
       });
 
       if (
@@ -217,8 +228,9 @@ export async function POST(request: Request) {
       const systemPrompt = buildDecorVideoDirectorSystemPrompt({
         subNiche: decorCfg.subNiche,
         actorMode: decorCfg.actorMode,
-        videoEngine: decorCfg.videoEngine,
+        videoEngine: engine,
         sceneNumber,
+        durationSec: sceneDurationSec,
         productName: product.name,
         englishProductLock: product.analysis.englishProductLockPrompt,
         voiceoverLine: effectiveVoiceover,
@@ -231,7 +243,7 @@ export async function POST(request: Request) {
 Return ONLY valid JSON:
 {
   "observedStartFrameVi": "Tóm tắt ngắn 1 câu tiếng Việt về sự khác biệt chính từ Ảnh 1 sang Ảnh 2 (số cành/món đồ cần đặt).",
-  "veoVideoPrompt": "The complete ready-to-paste ${decorCfg.videoEngine === "grok_15s" ? "Grok 15s (STRICTLY <= 1,950 characters total!)" : "Veo 3.1 8s"} video prompt."
+  "veoVideoPrompt": "The complete ready-to-paste ${engine === "gemini_10s" ? "Gemini 10s (STRICTLY <= 1,850 characters total!)" : `Veo 3.1 ${sceneDurationSec}s`} video prompt."
 }`;
 
       const generated = await runWithKeyAndModelFallback(
@@ -283,12 +295,12 @@ Return ONLY valid JSON:
 
       let finalPrompt = generated.veoVideoPrompt.trim();
       let truncated = false;
-      if (decorCfg.videoEngine === "grok_15s") {
+      if (engine === "gemini_10s") {
         const lowerInit = finalPrompt.toLowerCase();
         if (
           decorCfg.actorMode === "faceless_hands" &&
-          !lowerInit.includes("never 3 hands") &&
-          !lowerInit.includes("max 2 hands")
+          !lowerInit.includes("enter/exit") &&
+          !lowerInit.includes("one full main stem")
         ) {
           finalPrompt = `${finalPrompt}\n${DECOR_HAND_ANATOMY_LOCK}`;
         }
@@ -296,19 +308,20 @@ Return ONLY valid JSON:
         finalPrompt = clamped.text;
         truncated = clamped.truncated;
       } else {
-        // Code-assembled Shared Continuity Lock for Veo 3.1 (100% identical across SC-01 & SC-02, zero LLM drift/duplication)
+        // Code-assembled Shared Continuity Lock for Veo 3.1 (100% identical across all scenes, zero LLM drift/duplication)
         const sharedLock = buildDecorSharedLockBlock({
           subNiche: decorCfg.subNiche,
           actorMode: decorCfg.actorMode,
           productName: product.name,
           englishProductLock: product.analysis.englishProductLockPrompt,
           voiceoverLine: effectiveVoiceover,
+          durationSec: sceneDurationSec,
         });
         const cleanTimeline = finalPrompt
           .replace(/\[SHARED CONTINUITY LOCK\][\s\S]*$/i, "")
           .replace(/\[DECOR VOICE DNA LOCK\][\s\S]*$/i, "")
           .trim();
-        finalPrompt = `[SCENE ${sceneNumber} ACTION (8s · Start Image 1 -> End Image 2)]\n${cleanTimeline}\n\n${sharedLock}`;
+        finalPrompt = `[SCENE ${sceneNumber} ACTION (${sceneDurationSec}s · Start Image 1 -> End Image 2)]\n${cleanTimeline}\n\n${sharedLock}`;
       }
 
       const atomic = await updateVideoBriefAtomic({

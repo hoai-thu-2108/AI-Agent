@@ -19,6 +19,7 @@ import {
   DECOR_SUB_NICHES,
   DECOR_SUB_NICHE_LIST,
   DECOR_VIDEO_ENGINES,
+  DECOR_VIDEO_ENGINE_LIST,
 } from "@/lib/decor-blueprints";
 import { uploadFileToServer } from "@/lib/utils";
 import {
@@ -44,7 +45,7 @@ export function DecorBuilderModal({ open, onClose }: DecorBuilderModalProps) {
   const [roomStyleId, setRoomStyleId] =
     useState<DecorRoomStyleId>("neoclassic_sage");
   const [actorMode, setActorMode] = useState<DecorActorMode>("faceless_hands");
-  const [videoEngine, setVideoEngine] = useState<DecorVideoEngine>("grok_15s");
+  const [videoEngine, setVideoEngine] = useState<DecorVideoEngine>("veo_2x8s");
 
   const [sourceUrl, setSourceUrl] = useState("");
   const [name, setName] = useState("");
@@ -221,7 +222,7 @@ export function DecorBuilderModal({ open, onClose }: DecorBuilderModalProps) {
               </h2>
             </div>
             <p className="mt-1 text-xs text-slate-300">
-              Kênh độc lập 100% không dính nhận diện Xu · Hỗ trợ Grok 15s (2 ảnh) &amp; Veo 3.1 2×8s (3 ảnh) · Tải Edge TTS MP3 ghép CapCut.
+              Kênh độc lập 100% không dính Xu · Hỗ trợ Gemini 1×10s (2 ảnh), Veo 2×8s (3 ảnh) &amp; Veo 4 cảnh Storyboard (5 ảnh · 3s–5s–6s–4s).
             </p>
           </div>
           <button
@@ -425,24 +426,21 @@ export function DecorBuilderModal({ open, onClose }: DecorBuilderModalProps) {
                 Engine xuất Video
               </label>
               <div className="space-y-1.5">
-                {(["grok_15s", "veo_2x8s"] as DecorVideoEngine[]).map((eng) => {
-                  const meta = DECOR_VIDEO_ENGINES[eng];
-                  return (
-                    <button
-                      key={eng}
-                      type="button"
-                      onClick={() => setVideoEngine(eng)}
-                      className={`w-full rounded-xl border p-2 text-left transition ${
-                        videoEngine === eng
-                          ? "border-emerald-400 bg-emerald-500/15"
-                          : "border-white/10 bg-white/5 hover:border-white/25"
-                      }`}
-                    >
-                      <div className="text-xs font-bold text-white">{meta.labelVi}</div>
-                      <div className="text-[10px] text-slate-300">{meta.descriptionVi}</div>
-                    </button>
-                  );
-                })}
+                {DECOR_VIDEO_ENGINE_LIST.map((meta) => (
+                  <button
+                    key={meta.id}
+                    type="button"
+                    onClick={() => setVideoEngine(meta.id)}
+                    className={`w-full rounded-xl border p-2 text-left transition ${
+                      videoEngine === meta.id
+                        ? "border-emerald-400 bg-emerald-500/15"
+                        : "border-white/10 bg-white/5 hover:border-white/25"
+                    }`}
+                  >
+                    <div className="text-xs font-bold text-white">{meta.labelVi}</div>
+                    <div className="text-[10px] text-slate-300">{meta.descriptionVi}</div>
+                  </button>
+                ))}
               </div>
             </div>
 

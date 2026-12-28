@@ -557,7 +557,11 @@ export type DecorActorMode =
   | "couple_back_view"
   | "single_back_view";
 
-export type DecorVideoEngine = "veo_2x8s" | "grok_15s";
+export type DecorVideoEngine =
+  | "gemini_10s"
+  | "veo_2x8s"
+  | "veo_4_storyboard"
+  | "grok_15s";
 
 export interface DecorQaReport {
   overallScore: number; // 0-100
@@ -573,9 +577,9 @@ export interface DecorQaReport {
 }
 
 export interface DecorKeyframeSlot {
-  /** 1-indexed timeline order: Grok 15s = [1: Empty Vase, 2: Final], Veo 2x8s = [1: Empty Surface, 2: Mid/Empty Vase, 3: Final] */
-  slotNumber: 1 | 2 | 3;
-  role: "before" | "mid" | "after";
+  /** 1-indexed timeline order: Gemini 10s = [1..2], Veo 2x8s = [1..3], Veo 4-scene Storyboard = [1..5] */
+  slotNumber: 1 | 2 | 3 | 4 | 5;
+  role: "before" | "mid" | "mid2" | "mid3" | "after";
   labelVi: string;
   /** Prompt to generate or reverse-edit this slot in Gemini / Whisk / Flow */
   promptVi: string;
