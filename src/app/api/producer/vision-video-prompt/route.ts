@@ -20,8 +20,8 @@ import {
 } from "@/lib/decor-blueprints";
 import {
   DECOR_HAND_ANATOMY_LOCK,
-  DECOR_VOICE_DNA_LOCK,
   GROK_MAX_PROMPT_CHARS,
+  buildDecorSharedLockBlock,
   buildDecorVideoDirectorSystemPrompt,
   clampGrokPromptLength,
   splitDecorVoiceoverForTwoScenes,
@@ -283,37 +283,32 @@ Return ONLY valid JSON:
 
       let finalPrompt = generated.veoVideoPrompt.trim();
       let truncated = false;
-      const lowerInit = finalPrompt.toLowerCase();
-      if (
-        decorCfg.actorMode === "faceless_hands" &&
-        !lowerInit.includes("never 3 hands") &&
-        !lowerInit.includes("max 2 hands") &&
-        !lowerInit.includes("maximum two hands")
-      ) {
-        finalPrompt = `${finalPrompt}\n${DECOR_HAND_ANATOMY_LOCK}`;
-      }
       if (decorCfg.videoEngine === "grok_15s") {
+        const lowerInit = finalPrompt.toLowerCase();
+        if (
+          decorCfg.actorMode === "faceless_hands" &&
+          !lowerInit.includes("never 3 hands") &&
+          !lowerInit.includes("max 2 hands")
+        ) {
+          finalPrompt = `${finalPrompt}\n${DECOR_HAND_ANATOMY_LOCK}`;
+        }
         const clamped = clampGrokPromptLength(finalPrompt, GROK_MAX_PROMPT_CHARS);
         finalPrompt = clamped.text;
         truncated = clamped.truncated;
       } else {
-        // Deterministic guarantee for Veo 3.1 2x8s without duplicating already-present voice lines
-        const lowerPrompt = finalPrompt.toLowerCase();
-        if (!lowerPrompt.includes("voice dna lock")) {
-          finalPrompt = `${finalPrompt}\n[DECOR VOICE DNA LOCK]: ${DECOR_VOICE_DNA_LOCK}`;
-        }
-        const voiceSnippet = effectiveVoiceover
-          .replace(/[.!?…]+$/g, "")
-          .trim()
-          .slice(0, 32)
-          .toLowerCase();
-        if (
-          effectiveVoiceover &&
-          voiceSnippet &&
-          !finalPrompt.toLowerCase().includes(voiceSnippet)
-        ) {
-          finalPrompt = `${finalPrompt}\nOff-screen Vietnamese Voiceover: "${effectiveVoiceover}"`;
-        }
+        // Code-assembled Shared Continuity Lock for Veo 3.1 (100% identical across SC-01 & SC-02, zero LLM drift/duplication)
+        const sharedLock = buildDecorSharedLockBlock({
+          subNiche: decorCfg.subNiche,
+          actorMode: decorCfg.actorMode,
+          productName: product.name,
+          englishProductLock: product.analysis.englishProductLockPrompt,
+          voiceoverLine: effectiveVoiceover,
+        });
+        const cleanTimeline = finalPrompt
+          .replace(/\[SHARED CONTINUITY LOCK\][\s\S]*$/i, "")
+          .replace(/\[DECOR VOICE DNA LOCK\][\s\S]*$/i, "")
+          .trim();
+        finalPrompt = `[SCENE ${sceneNumber} ACTION (8s · Start Image 1 -> End Image 2)]\n${cleanTimeline}\n\n${sharedLock}`;
       }
 
       const atomic = await updateVideoBriefAtomic({

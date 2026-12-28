@@ -202,10 +202,11 @@ Phân tích sản phẩm decor:
 - Nhóm: ${nicheMeta.titleVi}
 - Bối cảnh: ${roomMeta.labelVi}
 - Chủ đề hoa / đồ phối: ${params.decorThemeNote || nicheMeta.defaultThemePlaceholderVi}
-- Định dạng video: ${isGrok ? "Grok 1 clip 15 giây (lời thoại ~60-65 từ tiếng Việt)" : "Veo 3.1 2 cảnh × 8 giây (2 câu thoại, mỗi câu 20-24 từ tiếng Việt)"}
+- Định dạng video: ${isGrok ? "Grok 1 clip 15 giây (lời thoại ~60-65 từ tiếng Việt)" : "Veo 3.1 2 cảnh × 8 giây (2 câu thoại ngắn gọn, MỖI CÂU 16-20 từ tiếng Việt, tối đa 22 từ để đọc ấm áp không bị vội hay cắt ngang)"}
 
 QUY TẮC BẮT BUỘC CHO LỜI THOẠI & CTA:
-- Câu kết thúc lời thoại & CTA BẮT BUỘC gọi đúng tên sản phẩm cụ thể ("link ${shortNoun} mình để ở dưới bình luận nhé!"), TUYỆT ĐỐI KHÔNG dùng chữ chung chung "link đồ" và KHÔNG nói "giỏ hàng góc trái" (vì đăng Facebook Reels gắn link ở bình luận đầu tiên).
+- Mỗi câu thoại Veo 8s PHẢI gọn trong 16–20 từ (tối đa 22 từ), tự nhiên nhẹ nhàng kiểu review decor, kết thúc trọn câu trước giây 7.2.
+- Câu kết thúc lời thoại & CTA BẮT BUỘC gọi đúng tên sản phẩm cụ thể ("link ${shortNoun} mình để dưới bình luận nhé!"), TUYỆT ĐỐI KHÔNG dùng chữ chung chung "link đồ" và KHÔNG nói "giỏ hàng góc trái" (vì đăng Facebook Reels gắn link ở bình luận đầu tiên).
 
 Trả về JSON hợp lệ theo schema:
 {
@@ -217,8 +218,8 @@ Trả về JSON hợp lệ theo schema:
   "hasSmallVietnameseTextRisk": false,
   "hook3s": "Câu hook ngắn 8-14 chữ đánh vào thẩm mỹ hoặc chi phí để giữ người xem FB Reels",
   "cta": "Câu kêu gọi Lưu (Save) & xem link ${shortNoun} ở bình luận đầu tiên",
-  "voiceoverScript": "Toàn bộ lời thoại tiếng Việt tự nhiên, ấm áp (${isGrok ? "60-65 từ vừa khít 15 giây" : "42-48 từ chia 2 cảnh"})",
-  "sceneVoiceovers": ${isGrok ? '["Toàn bộ lời thoại 60-65 từ cho clip 15s"]' : '["Lời thoại cảnh 1 (20-24 từ)", "Lời thoại cảnh 2 (20-24 từ, kết bằng link ' + shortNoun + ' mình để dưới bình luận nhé!)"]'}
+  "voiceoverScript": "Toàn bộ lời thoại tiếng Việt tự nhiên, ấm áp (${isGrok ? "60-65 từ vừa khít 15 giây" : "34-40 từ chia đều 2 cảnh"})",
+  "sceneVoiceovers": ${isGrok ? '["Toàn bộ lời thoại 60-65 từ cho clip 15s"]' : '["Lời thoại cảnh 1 (16-20 từ, tối đa 22 từ)", "Lời thoại cảnh 2 (16-20 từ, tối đa 22 từ, kết bằng link ' + shortNoun + ' mình để dưới bình luận nhé!)"]'}
 }`;
 
   const parts: Array<
@@ -287,14 +288,14 @@ Trả về JSON hợp lệ theo schema:
       cta: `Lưu lại để áp dụng dịp Tết này, link ${shortNoun} mình để ở bình luận đầu tiên nhé!`,
       voiceoverScript: isGrok
         ? `Góc phòng khách đang trống mà chỉ cần đặt chiếc ${params.productName} này lên rồi cắm lần lượt từng cành hoa cao thấp xen kẽ là không gian bừng sáng ngay lập tức. Mọi người nhớ xếp lá chân hoa sát vành để che kín miệng bình nhìn cực tự nhiên và sang như khách sạn luôn. Lưu lại ngay để thử dịp Tết này, link ${shortNoun} mình để ở bình luận đầu tiên nhé!`
-        : `Góc nhà đang trống trơn mà chỉ cần thêm chiếc ${params.productName} này là nhìn khác hẳn luôn. Cắm thêm vài cành hoa cao thấp xen kẽ che kín miệng bình là có ngay góc đón Tết cực sang, link ${shortNoun} mình để dưới bình luận nhé!`,
+        : `Góc bàn đang trống mà đặt ${shortNoun} này lên cắm vài cành là sáng bừng ngay. Cắm thêm vài cành cho tròn dáng là xong, link ${shortNoun} mình để dưới bình luận nhé!`,
       sceneVoiceovers: isGrok
         ? [
             `Góc phòng khách đang trống mà chỉ cần đặt chiếc ${params.productName} này lên rồi cắm lần lượt từng cành hoa cao thấp xen kẽ là không gian bừng sáng ngay lập tức. Mọi người nhớ xếp lá chân hoa sát vành để che kín miệng bình nhìn cực tự nhiên và sang như khách sạn luôn. Lưu lại ngay để thử dịp Tết này, link ${shortNoun} mình để ở bình luận đầu tiên nhé!`,
           ]
         : [
-            `Góc nhà đang trống trơn mà chỉ cần thêm chiếc ${params.productName} này là nhìn khác hẳn luôn.`,
-            `Cắm thêm vài cành hoa cao thấp xen kẽ che kín miệng bình là có ngay góc đón Tết cực sang, link ${shortNoun} mình để dưới bình luận nhé!`,
+            `Góc bàn đang trống mà đặt ${shortNoun} này lên cắm vài cành là sáng bừng ngay.`,
+            `Cắm thêm vài cành cho tròn dáng là xong, link ${shortNoun} mình để dưới bình luận nhé!`,
           ],
     };
   }

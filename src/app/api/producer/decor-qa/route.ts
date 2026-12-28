@@ -81,7 +81,7 @@ Sản phẩm gốc cần khóa: "${product.name}" (${product.analysis.englishPro
 Hãy đối chiếu ảnh sản phẩm gốc (nếu có) với chuỗi ảnh Keyframe theo thứ tự thời gian đã đính kèm, chấm điểm 0–100 cho đúng 4 tiêu chí:
 1. productLockScore: Hình dáng, kích thước, màu sắc, chất liệu miệng/thân sản phẩm có khớp ảnh gốc không?
 2. tripodLockScore: Các ảnh trong chuỗi (Ảnh 1 → Ảnh 2 → Ảnh 3) có giữ CỐ ĐỊNH 100% góc máy tripod, vị trí mặt bàn/tường và ánh sáng không? (Nếu bị zoom/lệch góc máy phải trừ nặng!)
-3. realismMouthScore: ${isFlower ? "Cắm hoa có tự nhiên, lá chân hoa có che kín lòng miệng bình không (không lộ xốp, không hở lòng bình xấu)?" : "Bố cục decor có chân thực, bóng đổ tiếp xúc tự nhiên, không bị lơ lửng giả AI không?"}
+3. realismMouthScore: ${isFlower ? "Gốc cành có cắm gọn tự nhiên vào trong miệng bình không (không lộ xốp cắm hoa, không cảm giác cắt dán giả, không tự bịa thêm lá che miệng bình một cách gượng gạo)?" : "Bố cục decor có chân thực, bóng đổ tiếp xúc tự nhiên, không bị lơ lửng giả AI không?"}
 4. textSafetyScore: Có bị dính chữ tiếng Việt nhỏ méo mó, logo, watermark hay giao diện Shopee sót lại không? (Sạch hoàn toàn = 95–100).
 
 overallScore >= 82 và không có lỗi lệch góc máy nghiêm trọng thì passed = true.

@@ -25,7 +25,55 @@ export const DECOR_VOICE_DNA_LOCK =
  * Concise, non-redundant Hand Anatomy, 2-Hand Ceiling & Off-Frame Fetch Lock for Veo 3.1 / Grok.
  */
 export const DECOR_HAND_ANATOMY_LOCK =
-  "Hands & Grip lock: max 2 dainty feminine hands total (1 left + 1 right of one person, NEVER 3 hands), accurate 5 slim fingers & soft natural wrists; STRICT SINGLE-STEM GRIP — hold ONLY ONE single stem per reach, pinched firmly between thumb and fingers with real physical contact (NEVER hold 2-3 stems at once, NEVER floating/detached stems); empty hands MUST exit completely off-frame before re-entering with the next single stem (NEVER spawn stems in mid-air).";
+  "Max 2 hands total (1 left + 1 right of one person, NEVER 3 hands), 5 slim fingers per hand, natural wrists entering/exiting consistently from the same side edge; hold ONE main stem per reach (natural attached sub-twigs allowed, NEVER multiple separate loose stems or floating stems); empty hands MUST exit fully off-frame before re-entering with the next stem (NEVER spawn stems in mid-air).";
+
+/**
+ * Deterministically builds the identical Shared Continuity Lock block appended in code
+ * to BOTH SC-01 and SC-02 (never rewritten or paraphrased by Agent 04v).
+ * Generic across all vases, flowers, and decor sub-niches.
+ */
+export function buildDecorSharedLockBlock(params: {
+  subNiche: DecorSubNiche;
+  actorMode: DecorActorMode;
+  productName: string;
+  englishProductLock: string;
+  voiceoverLine?: string | null;
+}): string {
+  const actorMeta =
+    DECOR_ACTOR_MODES.find((a) => a.id === params.actorMode) ??
+    DECOR_ACTOR_MODES[0];
+  const isFlower = params.subNiche === "flower_vase";
+  const productLock = (params.englishProductLock || params.productName).trim();
+
+  const identityLock = isFlower
+    ? `Floral Identity: use ONLY the exact flower species, foliage, colors, and branch structure visible in the reference images (NEVER invent or mix in other flowers/leaves).`
+    : `Decor Identity: use ONLY the exact decor pieces, colors, and materials visible in the reference images (NEVER invent extra items).`;
+
+  const permanenceLock = isFlower
+    ? `Object Permanence: every placed stem stays locked in position, size, and structure (never spawns, duplicates, disappears, or shifts without direct hand contact).`
+    : `Object Permanence: every placed item stays locked in position, scale, and structure (never spawns, duplicates, disappears, or shifts without direct hand contact).`;
+
+  const handsBlock =
+    params.actorMode === "faceless_hands"
+      ? `Hands & Grip: ${actorMeta.englishActorLock}. ${DECOR_HAND_ANATOMY_LOCK}`
+      : `Actor: ${actorMeta.englishActorLock}.`;
+
+  const voiceLine = (params.voiceoverLine || "").trim();
+  const voiceBlock = voiceLine
+    ? `[DECOR VOICE DNA LOCK]: ${DECOR_VOICE_DNA_LOCK}\nVietnamese Voiceover (0.3s–7.2s): "${voiceLine}"`
+    : `[DECOR VOICE DNA LOCK]: ${DECOR_VOICE_DNA_LOCK}`;
+
+  return [
+    `[SHARED CONTINUITY LOCK]`,
+    `Camera & Scene: Locked static 9:16 4K tripod — preserve exact perspective, focal length, lighting, white balance, and background across both scenes (zero zoom/pan/drift).`,
+    `Product Lock: ${productLock} — 100% locked real-world size, proportions, colorway, glaze/texture, rim, and table position (zero deformation).`,
+    identityLock,
+    permanenceLock,
+    handsBlock,
+    voiceBlock,
+    `Audio: Subtle realistic foley (${isFlower ? "ceramic contact, gentle stem/leaf rustle" : "soft placement foley"}), zero background music.`,
+  ].join("\n");
+}
 
 /**
  * Cleanly splits a combined Vietnamese voiceover script into Scene 1 (first half) and Scene 2 (second half)
@@ -99,9 +147,9 @@ export function buildDecorKeyframeSlots(params: {
           vi: `Tạo 1 ảnh thành phẩm cắm hoa từ 2 ảnh tham chiếu: giữ nguyên 100% chiếc bình "${params.productName}" ở ảnh bên trái và tái hiện CHÍNH XÁC 100% loại hoa, màu sắc, lá và dáng cắm của ảnh bên phải${extraNoteVi}.
 • KHÓA HOA THEO ẢNH PHẢI: chỉ sử dụng đúng loại hoa & lá có trong ảnh bên phải — TUYỆT ĐỐI KHÔNG tự thêm hay trộn lẫn loại hoa khác không có trong ảnh mẫu.
 • KHÓA BÌNH GỐC 100%: giữ nguyên tuyệt đối kích thước thực tế, tỷ lệ cao/rộng, sắc men, màu sắc, đường vân/họa tiết, miệng bình và cổ bình đúng như ảnh gốc — tuyệt đối không thu nhỏ, phóng to hay biến dạng bình.
-• ƯU TIÊN CAO NHẤT — CHE KÍN LÒNG MIỆNG BÌNH: đặt gốc cụm hoa thấp ngay trong miệng bình, xếp lá chân hoa sát vành phủ kín toàn bộ lòng bình, chỉ lộ viền gốm mảnh phía trước. Không lộ lòng bình bên trong, không lộ xốp/vật liệu cố định.
+• CẮM TỰ NHIÊN TẠI MIỆNG BÌNH: gốc cành cắm gọn trực tiếp vào trong miệng bình một cách tự nhiên, giữ đúng tỷ lệ hở/phủ vành bình theo ảnh mẫu (không lộ xốp cắm hoa, không cảm giác cắt dán giả, không cố bịa thêm lá che miệng bình nếu ảnh mẫu không có).
 • BỐI CẢNH & KHOẢNG CÁCH MÁY: ${room.labelVi}. Ảnh dọc 9:16, 4K chân thực như chụp thật. Máy tripod đặt chính diện ngang tầm bình ở khoảng cách trung-rộng (~1.2–1.5m), để bình hoa & tán hoa chiếm khoảng 55–65% chiều cao khung hình, chừa khoảng thoáng rộng rãi phía trên ngọn hoa và hai bên mặt bàn. Không chữ, không logo, không watermark.`,
-          en: `Create a photorealistic 9:16 4K finished floral arrangement photograph combining two reference images: preserve 100% of the exact vase from Reference Image 1 (${productLock}) and faithfully recreate ONLY the exact flower species, colors, foliage, and arrangement silhouette shown in Reference Image 2${extraNoteEn} — STRICTLY DO NOT invent or mix in any other flower species not present in Reference Image 2. HIGHEST PRIORITY — CONCEAL VASE OPENING: seat flower stems deep inside the rim and tuck base leaves neatly along the rim edge so the interior mouth is completely covered, leaving only a thin clean rim edge visible with zero exposed foam, stem bases, or hollow gaps. ENVIRONMENT & CAMERA DISTANCE: ${room.englishEnvPrompt} Straight-on eye-level medium-wide tripod shot positioned ~1.2–1.5m back so the vase and blossoms occupy ~55–65% of the vertical frame height with generous breathing room above the highest tip and on both sides of the tabletop. Zero text, zero logos, zero UI overlays.`,
+          en: `Create a photorealistic 9:16 4K finished floral arrangement photograph combining two reference images: preserve 100% of the exact vase from Reference Image 1 (${productLock}) and faithfully recreate ONLY the exact flower species, colors, foliage, and arrangement silhouette shown in Reference Image 2${extraNoteEn} — STRICTLY DO NOT invent or mix in any other flower species not present in Reference Image 2. NATURAL STEM SEATING: seat flower stems cleanly and naturally inside the vase opening matching the reference arrangement's exact foliage density (zero exposed floral foam, zero cut-and-paste floating look, do NOT artificially stuff extra leaves over the rim if not present in Reference Image 2). ENVIRONMENT & CAMERA DISTANCE: ${room.englishEnvPrompt} Straight-on eye-level medium-wide tripod shot positioned ~1.2–1.5m back so the vase and blossoms occupy ~55–65% of the vertical frame height with generous breathing room above the highest tip and on both sides of the tabletop. Zero text, zero logos, zero UI overlays.`,
         };
       }
 
@@ -126,9 +174,9 @@ export function buildDecorKeyframeSlots(params: {
         : " (harmoniously select 1-2 refined flower species complementing the vase colorway and silhouette)";
       return {
         vi: `Bạn là chuyên gia cắm hoa và nhiếp ảnh nội thất. Dựa trên ảnh chiếc bình "${params.productName}" đính kèm, hãy tự thiết kế một bình hoa nghệ thuật thật sang trọng${autoThemeVi} hợp với dáng, màu và kích thước bình.
-• KHÓA BÌNH 100%: giữ nguyên tuyệt đối kích thước thực tế, tỷ lệ cao/rộng, hình dáng miệng/cổ/thân bình, màu sắc, sắc men và mọi đặc điểm/họa tiết trên bình gốc (không phóng to, thu nhỏ hay biến đổi bình). Che kín lòng miệng bình tự nhiên bằng lá chân hoa, không lộ xốp.
+• KHÓA BÌNH 100%: giữ nguyên tuyệt đối kích thước thực tế, tỷ lệ cao/rộng, hình dáng miệng/cổ/thân bình, màu sắc, sắc men và mọi đặc điểm/họa tiết trên bình gốc (không phóng to, thu nhỏ hay biến đổi bình). Gốc cành cắm gọn tự nhiên vào trong miệng bình (không lộ xốp, khoe dáng cổ bình thanh thoát tự nhiên).
 • BỐI CẢNH & KHOẢNG CÁCH MÁY: ${room.labelVi}. Ảnh dọc 9:16, 4K siêu nét, ánh sáng ban ngày tự nhiên. Góc máy tripod chính diện đặt lùi khoảng trung-rộng (~1.2–1.5m), để bình & tán hoa chiếm khoảng 55–65% chiều cao khung hình, chừa khoảng thoáng đẹp trên ngọn hoa và hai bên mặt bàn. Không chữ, không logo, không watermark.`,
-        en: `Act as an editorial floral designer and interior photographer. Using the exact vase in the uploaded reference (${productLock}), design an exquisite, balanced modern floral arrangement${autoThemeEn} scaled harmoniously to the vase. LOCK VASE 100%: preserve exact real-world size, silhouette, rim shape, surface texture, and colorway. Tuck base foliage neatly around the rim to conceal the inner opening with zero exposed foam. ENVIRONMENT & CAMERA DISTANCE: ${room.englishEnvPrompt} Vertical 9:16, 4K photorealistic straight-on medium-wide tripod shot positioned ~1.2–1.5m back so the vase and blossoms occupy ~55–65% of frame height with generous breathing room above and around the tabletop. Zero text, zero logos, zero watermark.`,
+        en: `Act as an editorial floral designer and interior photographer. Using the exact vase in the uploaded reference (${productLock}), design an exquisite, balanced modern floral arrangement${autoThemeEn} scaled harmoniously to the vase. LOCK VASE 100%: preserve exact real-world size, silhouette, rim shape, surface texture, and colorway. Seat stems naturally inside the vase opening with zero exposed foam while showcasing the vase's authentic neck and rim silhouette. ENVIRONMENT & CAMERA DISTANCE: ${room.englishEnvPrompt} Vertical 9:16, 4K photorealistic straight-on medium-wide tripod shot positioned ~1.2–1.5m back so the vase and blossoms occupy ~55–65% of frame height with generous breathing room above and around the tabletop. Zero text, zero logos, zero watermark.`,
       };
     }
 
@@ -310,32 +358,33 @@ STRICT RULES:
   }
 
   // Veo 3.1 Fast (2 scenes x 8s, First + Last Frame)
+  // Agent 04v outputs ONLY the concise scene-specific 8s action timeline.
+  // Code deterministically appends buildDecorSharedLockBlock() so SC-01 and SC-02 share 100% identical locks.
   const timelineRule =
     params.sceneNumber === 1 && isFlower
-      ? `- 0.0–1.4s: Hands enter from off-frame carrying the EMPTY vase and set it crisply at center (natural speed, zero flowers inside).
-- 1.4–2.1s: Both empty hands release the vase and withdraw COMPLETELY off-frame, leaving the empty vase alone (~0.3s).
-- 2.1–7.6s: Hands re-enter from off-frame carrying 1 stem at a time (tallest center stem first, then flanking stems), inserting each sequentially with Object Permanence until matching the ~50% frame in Image 2.
-- 7.6–8.0s: Release final stem cleanly for seamless cut to Scene 2.`
+      ? `- 0.0–1.3s: Both hands enter from one consistent side edge supporting both sides of the EMPTY vase with realistic weight, lower it firmly upright onto the exact center spot matching Image 2, and release only once stable.
+- 1.3–1.9s: Both empty hands withdraw completely off-frame to that same side edge, leaving the empty vase standing alone (~0.3s beat).
+- 1.9–6.6s: Smooth light time-lapse — hands re-enter from the same side edge sequentially inserting one main stem at a time (exact species/colors visible in Image 2, each stem remaining fixed after release) until matching Image 2.
+- 6.6–7.2s: Both hands withdraw completely off-frame to the same side edge.
+- 7.2–8.0s: Crisp static unobstructed hold matching Image 2 (zero hands in final frame).`
       : params.sceneNumber === 2
-        ? `- 0.0–3.5s: Starting strictly from Image 1, hands enter from off-frame inserting focal blooms / remaining accent pieces one-by-one matching Image 2.
-- 3.5–5.8s: ${isFlower ? "Tuck base leaves neatly around the vase rim to conceal the opening and gently adjust blossom angles." : "Add final balance details matching Image 2."}
-- 5.8–6.5s: Both hands withdraw cleanly completely off-frame.
-- 6.5–8.0s: Crisp, unobstructed static tripod beauty hold matching Image 2 perfectly (zero hands, zero camera drift).`
-        : `- 0.0–2.5s: Starting from Image 1, hands briskly place the main anchor item in position (crisp natural pace).
-- 2.5–7.5s: Sequentially add supporting elements one-by-one from off-frame matching Image 2.
-- 7.5–8.0s: Clean settle matching Image 2.`;
+        ? `- 0.0–5.0s: Starting strictly from Image 1, preserve ALL existing ${isFlower ? "stems/foliage" : "items"} untouched; smooth light time-lapse as hands enter from the same side edge inserting ONLY the remaining missing ${isFlower ? "main stems/foliage" : "decor pieces"} one at a time until matching Image 2.
+- 5.0–5.8s: Gently adjust at most 1–2 ${isFlower ? "stems/blossoms" : "items"} with direct hand contact (using ONLY existing elements visible in Image 2 — zero invented leaves or props).
+- 5.8–6.5s: Both hands withdraw completely off-frame to the same side edge.
+- 6.5–8.0s: Crisp static unobstructed beauty hold matching Image 2 (zero hands in final frame).`
+        : `- 0.0–2.2s: Both hands enter from one consistent side edge placing the main anchor item firmly in position matching Image 2 with realistic weight.
+- 2.2–6.6s: Smooth light time-lapse sequentially adding remaining visible items one at a time from the same side edge matching Image 2.
+- 6.6–7.2s: Hands withdraw completely off-frame.
+- 7.2–8.0s: Crisp static unobstructed hold matching Image 2 (zero hands in final frame).`;
 
-  return `Write ONE crisp, non-redundant **Google Flow / Veo 3.1 (8s First+Last Frame)** prompt from IMAGE 1 (0.0s Start) to IMAGE 2 (8.0s End).
+  return `You are writing ONLY the **8-second Scene Action Timeline** for a Google Flow / Veo 3.1 (First+Last Frame) video transitioning strictly from IMAGE 1 (0.0s Start Frame) to IMAGE 2 (8.0s End Frame).
 
-RULES (state each rule ONCE — no repetition, target **120–160 words / 750–1,050 characters total**):
-1. CAMERA & PRODUCT LOCK: Locked static 9:16 4K tripod in natural daylight (zero zoom/pan/shake). Preserve 100% exact real-world size, colorway, glaze, and details of (${params.englishProductLock || params.productName}).
-2. HANDS & PHYSICS: ${actorMeta.englishActorLock} ${DECOR_HAND_ANATOMY_LOCK} No morphing or teleporting.
-3. TIMELINE (8s):
+IMPORTANT: Do NOT write Camera Lock, Product Lock, Hand Anatomy Lock, Floral Identity Lock, Object Permanence Lock, or Voiceover/Audio — our system appends the exact shared lock block automatically after your timeline so SC-01 and SC-02 stay 100% identical!
+
+Write ONLY a crisp, concrete 50–85 word English timeline (~320–480 characters) grounded strictly in what changes between IMAGE 1 and IMAGE 2:
 ${timelineRule}
-4. AUDIO & VOICEOVER:
-   - Include verbatim: [DECOR VOICE DNA LOCK]: ${DECOR_VOICE_DNA_LOCK}
-   - Off-screen Vietnamese Voiceover (0.3s–7.4s): "${(params.voiceoverLine || "").trim() || (params.sceneNumber === 1 ? "Góc nhà đang trống mà đặt chiếc bình hoa này lên rồi cắm vài cành tạo dáng là nhìn sáng bừng luôn." : "Cắm thêm vài cành điểm nhấn và xếp lá che kín miệng bình là xong ngay một góc cực sang, link bình hoa mình để dưới bình luận nhé.")}"
-   - Soft realistic foley (gentle ceramic touch, crisp stem/leaf rustle), zero background music.`;
+
+Be specific about the actual visual elements transitioning from Image 1 to Image 2 (without inventing any flowers, leaves, or props not visible in Image 2).`;
 }
 
 /**
