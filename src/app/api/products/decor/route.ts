@@ -62,14 +62,41 @@ function parseJsonObject<S extends z.ZodTypeAny>(rawText: string, schema: S): z.
   return schema.parse(JSON.parse(slice));
 }
 
+function inferShortProductNounVi(
+  productName: string,
+  subNiche: DecorSubNiche
+): string {
+  const lower = productName.toLowerCase();
+  if (lower.includes("lọ hoa")) return "lọ hoa";
+  if (lower.includes("bình gốm")) return "bình hoa gốm";
+  if (lower.includes("bình hoa") || lower.includes("bình ")) return "bình hoa";
+  if (lower.includes("khay mứt")) return "khay mứt";
+  if (lower.includes("ấm trà") || lower.includes("ấm chén")) return "bộ ấm trà";
+  if (lower.includes("tháp")) return "set tháp Tết";
+  if (lower.includes("đèn")) return "đèn decor";
+  if (lower.includes("tranh")) return "tranh treo tường";
+  if (lower.includes("thảm")) return "thảm trải sàn";
+  if (lower.includes("kệ")) return "kệ gỗ";
+  if (lower.includes("ly") || lower.includes("tách")) return "bộ ly tách";
+  if (subNiche === "flower_vase") return "bình hoa";
+  if (subNiche === "tet_table_tray") return "khay mứt";
+  if (subNiche === "wall_room_makeover") return "set decor";
+  return "món decor này";
+}
+
 function buildDecorScenesFromSlots(params: {
   videoEngine: DecorVideoEngine;
   subNiche: DecorSubNiche;
+  productName?: string;
   slots: DecorKeyframeSlot[];
   sceneVoiceovers?: string[];
   fallbackVoiceover?: string;
 }): VideoBriefScene[] {
   const isFlower = params.subNiche === "flower_vase";
+  const shortNoun = inferShortProductNounVi(
+    params.productName || "",
+    params.subNiche
+  );
   if (params.videoEngine === "grok_15s") {
     const slot1 = params.slots.find((s) => s.slotNumber === 1);
     const slot2 = params.slots.find((s) => s.slotNumber === 2);
@@ -139,7 +166,7 @@ function buildDecorScenesFromSlots(params: {
         : "0–5.8s: Thêm các phụ kiện hoàn thiện (Ảnh 3). 5.8–6.5s: Rút khỏi khung. 6.5–8s: Camera zoom tiến chậm + lia nghiêng nhẹ nghệ thuật.",
       voice:
         params.sceneVoiceovers?.[1] ||
-        "Cắm lần lượt từng cành cao thấp xen kẽ, che kín miệng bình là xong ngay một góc cực sang. Link bình mình để dưới bình luận nhé!",
+        `Cắm lần lượt từng cành cao thấp xen kẽ, che kín miệng bình là xong ngay một góc cực sang. Link ${shortNoun} mình để dưới bình luận nhé!`,
       speakingMode: "silent_broll",
       imagePrompt: slot3?.promptEn || slot2?.promptEn || "Photorealistic 9:16 finished decor",
       veoVideoPrompt: "",
@@ -164,15 +191,21 @@ async function analyzeDecorProductAndStoryboard(params: {
     DECOR_ROOM_STYLES[0];
   const isGrok = params.videoEngine === "grok_15s";
 
+  const shortNoun = inferShortProductNounVi(params.productName, params.subNiche);
+
   const promptText = `Bạn là Chuyên gia Nội thất, Cắm hoa & Sáng tạo nội dung Facebook Reels Faceless tại Việt Nam (tuyệt đối KHÔNG nhắc tên KOC thời trang hay Xu).
 
 Phân tích sản phẩm decor:
 - Tên: ${params.productName}
+- Danh từ gọi gọn tự nhiên: ${shortNoun}
 - Giá: ${params.price || "Chưa nêu"}
 - Nhóm: ${nicheMeta.titleVi}
 - Bối cảnh: ${roomMeta.labelVi}
 - Chủ đề hoa / đồ phối: ${params.decorThemeNote || nicheMeta.defaultThemePlaceholderVi}
-- Định dạng video: ${isGrok ? "Grok 1 clip 15 giây (lời thoại ~60-65 từ tiếng Việt)" : "Veo 3.1 2 cảnh × 8 giây (2 câu thoại, mỗi câu 20-25 từ tiếng Việt)"}
+- Định dạng video: ${isGrok ? "Grok 1 clip 15 giây (lời thoại ~60-65 từ tiếng Việt)" : "Veo 3.1 2 cảnh × 8 giây (2 câu thoại, mỗi câu 20-24 từ tiếng Việt)"}
+
+QUY TẮC BẮT BUỘC CHO LỜI THOẠI & CTA:
+- Câu kết thúc lời thoại & CTA BẮT BUỘC gọi đúng tên sản phẩm cụ thể ("link ${shortNoun} mình để ở dưới bình luận nhé!"), TUYỆT ĐỐI KHÔNG dùng chữ chung chung "link đồ" và KHÔNG nói "giỏ hàng góc trái" (vì đăng Facebook Reels gắn link ở bình luận đầu tiên).
 
 Trả về JSON hợp lệ theo schema:
 {
@@ -183,9 +216,9 @@ Trả về JSON hợp lệ theo schema:
   "englishProductLockPrompt": "Concise 25-45 word English visual lock describing exact silhouette, rim, neck, material finish, colorway, and proportions of the product.",
   "hasSmallVietnameseTextRisk": false,
   "hook3s": "Câu hook ngắn 8-14 chữ đánh vào thẩm mỹ hoặc chi phí để giữ người xem FB Reels",
-  "cta": "Câu kêu gọi Lưu (Save) & xem link bình hoa/đồ decor ở bình luận đầu tiên",
-  "voiceoverScript": "Toàn bộ lời thoại tiếng Việt tự nhiên, ấm áp (${isGrok ? "60-65 từ vừa khít 15 giây" : "42-50 từ chia 2 cảnh"})",
-  "sceneVoiceovers": ${isGrok ? '["Toàn bộ lời thoại 60-65 từ cho clip 15s"]' : '["Lời thoại cảnh 1 (20-25 từ)", "Lời thoại cảnh 2 (20-25 từ)"]'}
+  "cta": "Câu kêu gọi Lưu (Save) & xem link ${shortNoun} ở bình luận đầu tiên",
+  "voiceoverScript": "Toàn bộ lời thoại tiếng Việt tự nhiên, ấm áp (${isGrok ? "60-65 từ vừa khít 15 giây" : "42-48 từ chia 2 cảnh"})",
+  "sceneVoiceovers": ${isGrok ? '["Toàn bộ lời thoại 60-65 từ cho clip 15s"]' : '["Lời thoại cảnh 1 (20-24 từ)", "Lời thoại cảnh 2 (20-24 từ, kết bằng link ' + shortNoun + ' mình để dưới bình luận nhé!)"]'}
 }`;
 
   const parts: Array<
@@ -251,17 +284,17 @@ Trả về JSON hợp lệ theo schema:
       englishProductLockPrompt: `Exact ${params.productName} from reference photo preserving true silhouette, material texture, finish, and natural proportions`,
       hasSmallVietnameseTextRisk: false,
       hook3s: `Biến góc phòng trống thành điểm nhấn cực sang chỉ với ${params.productName}`,
-      cta: "Lưu lại để áp dụng dịp Tết này, link bình & đồ decor mình để ở bình luận đầu tiên nhé!",
+      cta: `Lưu lại để áp dụng dịp Tết này, link ${shortNoun} mình để ở bình luận đầu tiên nhé!`,
       voiceoverScript: isGrok
-        ? `Góc phòng khách đang trống mà chỉ cần đặt chiếc ${params.productName} này lên rồi cắm lần lượt từng cành hoa cao thấp xen kẽ là không gian bừng sáng ngay lập tức. Mọi người nhớ xếp lá chân hoa sát vành để che kín miệng bình nhìn cực tự nhiên và sang như khách sạn luôn. Lưu lại ngay để thử dịp Tết này, link bình mình để ở bình luận đầu tiên nhé!`
-        : `Góc nhà đang trống trơn mà chỉ cần thêm chiếc ${params.productName} này là nhìn khác hẳn luôn. Cắm thêm vài cành hoa cao thấp xen kẽ che kín miệng bình là có ngay góc đón Tết cực sang, link đồ mình để dưới bình luận nhé!`,
+        ? `Góc phòng khách đang trống mà chỉ cần đặt chiếc ${params.productName} này lên rồi cắm lần lượt từng cành hoa cao thấp xen kẽ là không gian bừng sáng ngay lập tức. Mọi người nhớ xếp lá chân hoa sát vành để che kín miệng bình nhìn cực tự nhiên và sang như khách sạn luôn. Lưu lại ngay để thử dịp Tết này, link ${shortNoun} mình để ở bình luận đầu tiên nhé!`
+        : `Góc nhà đang trống trơn mà chỉ cần thêm chiếc ${params.productName} này là nhìn khác hẳn luôn. Cắm thêm vài cành hoa cao thấp xen kẽ che kín miệng bình là có ngay góc đón Tết cực sang, link ${shortNoun} mình để dưới bình luận nhé!`,
       sceneVoiceovers: isGrok
         ? [
-            `Góc phòng khách đang trống mà chỉ cần đặt chiếc ${params.productName} này lên rồi cắm lần lượt từng cành hoa cao thấp xen kẽ là không gian bừng sáng ngay lập tức. Mọi người nhớ xếp lá chân hoa sát vành để che kín miệng bình nhìn cực tự nhiên và sang như khách sạn luôn. Lưu lại ngay để thử dịp Tết này, link bình mình để ở bình luận đầu tiên nhé!`,
+            `Góc phòng khách đang trống mà chỉ cần đặt chiếc ${params.productName} này lên rồi cắm lần lượt từng cành hoa cao thấp xen kẽ là không gian bừng sáng ngay lập tức. Mọi người nhớ xếp lá chân hoa sát vành để che kín miệng bình nhìn cực tự nhiên và sang như khách sạn luôn. Lưu lại ngay để thử dịp Tết này, link ${shortNoun} mình để ở bình luận đầu tiên nhé!`,
           ]
         : [
             `Góc nhà đang trống trơn mà chỉ cần thêm chiếc ${params.productName} này là nhìn khác hẳn luôn.`,
-            `Cắm thêm vài cành hoa cao thấp xen kẽ che kín miệng bình là có ngay góc đón Tết cực sang, link đồ mình để dưới bình luận nhé!`,
+            `Cắm thêm vài cành hoa cao thấp xen kẽ che kín miệng bình là có ngay góc đón Tết cực sang, link ${shortNoun} mình để dưới bình luận nhé!`,
           ],
     };
   }
@@ -394,6 +427,7 @@ export async function POST(request: Request) {
     const scenes = buildDecorScenesFromSlots({
       videoEngine,
       subNiche,
+      productName: name,
       slots: keyframeSlots,
       sceneVoiceovers: aiInit.sceneVoiceovers,
       fallbackVoiceover: aiInit.voiceoverScript,
@@ -611,6 +645,7 @@ export async function PATCH(request: Request) {
         ? buildDecorScenesFromSlots({
             videoEngine: nextCfg.videoEngine,
             subNiche: nextCfg.subNiche,
+            productName: nextName,
             slots: nextSlots,
             sceneVoiceovers:
               nextCfg.videoEngine === "veo_2x8s" && effectiveScript.trim()
