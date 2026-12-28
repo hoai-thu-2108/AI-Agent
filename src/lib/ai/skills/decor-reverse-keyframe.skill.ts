@@ -25,7 +25,7 @@ export const DECOR_VOICE_DNA_LOCK =
  * Concise, non-redundant Hand Anatomy, 2-Hand Ceiling & Off-Frame Fetch Lock for Veo 3.1 / Grok.
  */
 export const DECOR_HAND_ANATOMY_LOCK =
-  "Hands lock: max 2 hands total (1 left + 1 right of one person, NEVER 3 hands), accurate 5 fingers & natural wrists; empty hands MUST exit off-frame before re-entering with a new stem (NEVER spawn stems in mid-air).";
+  "Hands & Grip lock: max 2 dainty feminine hands total (1 left + 1 right of one person, NEVER 3 hands), accurate 5 slim fingers & soft natural wrists; STRICT SINGLE-STEM GRIP — hold ONLY ONE single stem per reach, pinched firmly between thumb and fingers with real physical contact (NEVER hold 2-3 stems at once, NEVER floating/detached stems); empty hands MUST exit completely off-frame before re-entering with the next single stem (NEVER spawn stems in mid-air).";
 
 /**
  * Cleanly splits a combined Vietnamese voiceover script into Scene 1 (first half) and Scene 2 (second half)
@@ -80,9 +80,7 @@ export function buildDecorKeyframeSlots(params: {
   const room =
     DECOR_ROOM_STYLES.find((r) => r.id === params.roomStyleId) ??
     DECOR_ROOM_STYLES[0];
-  const themeVi =
-    params.decorThemeNote?.trim() ||
-    DECOR_SUB_NICHES[params.subNiche].defaultThemePlaceholderVi.replace(/^VD:\s*/i, "");
+  const userThemeNote = params.decorThemeNote?.trim() || "";
   const productLock =
     params.englishProductLock?.trim() ||
     `the exact ${params.productName} from the uploaded product photo`;
@@ -95,40 +93,53 @@ export function buildDecorKeyframeSlots(params: {
   const buildFinalPrompts = (): { vi: string; en: string } => {
     if (params.subNiche === "flower_vase") {
       if (params.flowerStyleMode === "transfer_from_ref") {
+        const extraNoteVi = userThemeNote ? ` (${userThemeNote})` : "";
+        const extraNoteEn = userThemeNote ? ` (${userThemeNote})` : "";
         return {
-          vi: `Tạo 1 ảnh thành phẩm cắm hoa từ 2 ảnh tham chiếu: giữ nguyên 100% chiếc bình "${params.productName}" ở ảnh bên trái và tái hiện đúng dáng cắm hoa ở ảnh bên phải (${themeVi}).
+          vi: `Tạo 1 ảnh thành phẩm cắm hoa từ 2 ảnh tham chiếu: giữ nguyên 100% chiếc bình "${params.productName}" ở ảnh bên trái và tái hiện CHÍNH XÁC 100% loại hoa, màu sắc, lá và dáng cắm của ảnh bên phải${extraNoteVi}.
+• KHÓA HOA THEO ẢNH PHẢI: chỉ sử dụng đúng loại hoa & lá có trong ảnh bên phải — TUYỆT ĐỐI KHÔNG tự thêm hay trộn lẫn loại hoa khác không có trong ảnh mẫu.
 • KHÓA BÌNH GỐC 100%: giữ nguyên tuyệt đối kích thước thực tế, tỷ lệ cao/rộng, sắc men, màu sắc, đường vân/họa tiết, miệng bình và cổ bình đúng như ảnh gốc — tuyệt đối không thu nhỏ, phóng to hay biến dạng bình.
 • ƯU TIÊN CAO NHẤT — CHE KÍN LÒNG MIỆNG BÌNH: đặt gốc cụm hoa thấp ngay trong miệng bình, xếp lá chân hoa sát vành phủ kín toàn bộ lòng bình, chỉ lộ viền gốm mảnh phía trước. Không lộ lòng bình bên trong, không lộ xốp/vật liệu cố định.
-• BỐI CẢNH: ${room.labelVi}. Ảnh dọc 9:16, 4K chân thực như chụp thật, máy đặt chính diện ngang tầm miệng bình, lấy trọn đáy bình đến ngọn hoa cao nhất. Không chữ, không logo, không watermark.`,
-          en: `Create a photorealistic 9:16 4K finished floral arrangement photograph combining two reference images: preserve 100% of the exact vase from Reference Image 1 (${productLock}) and faithfully recreate the exact floral arrangement silhouette, branch angles, foliage layering, and colors from Reference Image 2 (${themeVi}). HIGHEST PRIORITY — CONCEAL VASE OPENING: seat flower stems deep inside the rim and tuck base leaves neatly along the rim edge so the interior mouth is completely covered, leaving only a thin clean rim edge visible with zero exposed foam, stem bases, or hollow gaps. ENVIRONMENT: ${room.englishEnvPrompt} Straight-on eye-level tripod framing capturing the entire vase base to the highest blossom tip with breathing room. Zero text, zero logos, zero UI overlays.`,
+• BỐI CẢNH & KHOẢNG CÁCH MÁY: ${room.labelVi}. Ảnh dọc 9:16, 4K chân thực như chụp thật. Máy tripod đặt chính diện ngang tầm bình ở khoảng cách trung-rộng (~1.2–1.5m), để bình hoa & tán hoa chiếm khoảng 55–65% chiều cao khung hình, chừa khoảng thoáng rộng rãi phía trên ngọn hoa và hai bên mặt bàn. Không chữ, không logo, không watermark.`,
+          en: `Create a photorealistic 9:16 4K finished floral arrangement photograph combining two reference images: preserve 100% of the exact vase from Reference Image 1 (${productLock}) and faithfully recreate ONLY the exact flower species, colors, foliage, and arrangement silhouette shown in Reference Image 2${extraNoteEn} — STRICTLY DO NOT invent or mix in any other flower species not present in Reference Image 2. HIGHEST PRIORITY — CONCEAL VASE OPENING: seat flower stems deep inside the rim and tuck base leaves neatly along the rim edge so the interior mouth is completely covered, leaving only a thin clean rim edge visible with zero exposed foam, stem bases, or hollow gaps. ENVIRONMENT & CAMERA DISTANCE: ${room.englishEnvPrompt} Straight-on eye-level medium-wide tripod shot positioned ~1.2–1.5m back so the vase and blossoms occupy ~55–65% of the vertical frame height with generous breathing room above the highest tip and on both sides of the tabletop. Zero text, zero logos, zero UI overlays.`,
         };
       }
 
       if (params.flowerStyleMode === "tet_altar_pair") {
+        const themeViPart = userThemeNote ? ` (${userThemeNote})` : "";
+        const themeEnPart = userThemeNote ? ` (${userThemeNote})` : "";
         return {
-          vi: `Dựa trên ảnh bình "${params.productName}" tham chiếu, thiết kế bình hoa Tết nghệ thuật (${themeVi}) giữ nguyên 100% hình dáng, chất liệu, màu sắc bình gốc (cắm kín miệng bình, không lộ xốp).
+          vi: `Dựa trên ảnh bình "${params.productName}" tham chiếu, thiết kế bình hoa Tết nghệ thuật${themeViPart} giữ nguyên 100% hình dáng, kích thước, chất liệu, màu sắc bình gốc (cắm kín miệng bình, không lộ xốp).
 • NHÂN BẢN ĐỐI XỨNG: đặt 2 bình hoa giống hệt nhau cân đối 2 bên bàn thờ gia tiên ngày Tết Việt Nam.
 • BỐI CẢNH: bàn thờ gỗ sang trọng kèm mâm ngũ quả, bát hương, đỉnh đồng, ánh sáng tự nhiên kết hợp ánh vàng ấm áp, trang nghiêm nhưng không che khuất 2 bình hoa.
-• Ảnh dọc 9:16, 4K siêu chân thực, góc máy chính diện bao quát bàn thờ. Không người, không chữ, không watermark.`,
-          en: `Using the uploaded vase (${productLock}), design a balanced festive Vietnamese Tet floral arrangement (${themeVi}) keeping 100% of the original vase shape, glaze, and pattern with base foliage neatly concealing the rim. DUPLICATE SYMMETRICALLY: place two identical finished flower vases symmetrically on the left and right sides of a dignified Vietnamese Lunar New Year ancestral altar with a five-fruit tray, bronze incense burner, and warm ambient golden light mixed with soft natural daylight. Keep both vases unobstructed as the main focal point. Vertical 9:16, 4K photorealistic straight-on tripod shot, zero people, zero text, zero watermark.`,
+• Ảnh dọc 9:16, 4K siêu chân thực, góc máy chính diện trung-rộng (~1.3–1.6m) bao quát cân đối bàn thờ. Không người, không chữ, không watermark.`,
+          en: `Using the uploaded vase (${productLock}), design a balanced festive Vietnamese Tet floral arrangement${themeEnPart} keeping 100% of the original vase real-world size, shape, glaze, and pattern with base foliage neatly concealing the rim. DUPLICATE SYMMETRICALLY: place two identical finished flower vases symmetrically on the left and right sides of a dignified Vietnamese Lunar New Year ancestral altar with a five-fruit tray, bronze incense burner, and warm ambient golden light mixed with soft natural daylight. Keep both vases unobstructed as the main focal point. Vertical 9:16, 4K photorealistic straight-on medium-wide tripod shot (~1.3–1.6m distance), zero people, zero text, zero watermark.`,
         };
       }
 
       // Default: auto_from_vase
+      const autoThemeVi = userThemeNote
+        ? ` (${userThemeNote})`
+        : " (tự chọn 1–2 loại hoa & lá hài hòa nhất với màu men và dáng bình)";
+      const autoThemeEn = userThemeNote
+        ? ` (${userThemeNote})`
+        : " (harmoniously select 1-2 refined flower species complementing the vase colorway and silhouette)";
       return {
-        vi: `Bạn là chuyên gia cắm hoa và nhiếp ảnh nội thất. Dựa trên ảnh chiếc bình "${params.productName}" đính kèm, hãy tự thiết kế một bình hoa nghệ thuật thật sang trọng (${themeVi}) hợp với dáng, màu và kích thước bình.
+        vi: `Bạn là chuyên gia cắm hoa và nhiếp ảnh nội thất. Dựa trên ảnh chiếc bình "${params.productName}" đính kèm, hãy tự thiết kế một bình hoa nghệ thuật thật sang trọng${autoThemeVi} hợp với dáng, màu và kích thước bình.
 • KHÓA BÌNH 100%: giữ nguyên tuyệt đối kích thước thực tế, tỷ lệ cao/rộng, hình dáng miệng/cổ/thân bình, màu sắc, sắc men và mọi đặc điểm/họa tiết trên bình gốc (không phóng to, thu nhỏ hay biến đổi bình). Che kín lòng miệng bình tự nhiên bằng lá chân hoa, không lộ xốp.
-• BỐI CẢNH: ${room.labelVi}. Ảnh dọc 9:16, 4K siêu nét, ánh sáng ban ngày tự nhiên, góc máy chính diện ngang tầm bình lấy trọn từ đáy bình tới ngọn hoa. Không chữ, không logo, không watermark.`,
-        en: `Act as an editorial floral designer and interior photographer. Using the exact vase in the uploaded reference (${productLock}), design an exquisite, balanced modern floral arrangement (${themeVi}) scaled harmoniously to the vase. LOCK VASE 100%: preserve exact silhouette, rim shape, surface texture, and colorway. Tuck base foliage neatly around the rim to conceal the inner opening with zero exposed foam. ENVIRONMENT: ${room.englishEnvPrompt} Vertical 9:16, 4K photorealistic straight-on tripod framing showing the complete vase base to top blossoms with natural daylight. Zero text, zero logos, zero watermark.`,
+• BỐI CẢNH & KHOẢNG CÁCH MÁY: ${room.labelVi}. Ảnh dọc 9:16, 4K siêu nét, ánh sáng ban ngày tự nhiên. Góc máy tripod chính diện đặt lùi khoảng trung-rộng (~1.2–1.5m), để bình & tán hoa chiếm khoảng 55–65% chiều cao khung hình, chừa khoảng thoáng đẹp trên ngọn hoa và hai bên mặt bàn. Không chữ, không logo, không watermark.`,
+        en: `Act as an editorial floral designer and interior photographer. Using the exact vase in the uploaded reference (${productLock}), design an exquisite, balanced modern floral arrangement${autoThemeEn} scaled harmoniously to the vase. LOCK VASE 100%: preserve exact real-world size, silhouette, rim shape, surface texture, and colorway. Tuck base foliage neatly around the rim to conceal the inner opening with zero exposed foam. ENVIRONMENT & CAMERA DISTANCE: ${room.englishEnvPrompt} Vertical 9:16, 4K photorealistic straight-on medium-wide tripod shot positioned ~1.2–1.5m back so the vase and blossoms occupy ~55–65% of frame height with generous breathing room above and around the tabletop. Zero text, zero logos, zero watermark.`,
       };
     }
 
     // Other 3 decor niches (tet_table_tray, wall_room_makeover, kitchen_desk_cafe)
+    const decorNoteVi = userThemeNote ? ` kết hợp ${userThemeNote}` : "";
+    const decorNoteEn = userThemeNote ? ` styled harmoniously with ${userThemeNote}` : "";
     return {
-      vi: `Tạo ảnh 9:16 thành phẩm decor hoàn chỉnh sử dụng đúng sản phẩm "${params.productName}" từ ảnh tham chiếu kết hợp ${themeVi}.
-• KHÓA SẢN PHẨM 100%: giữ đúng hình dáng, chất liệu, màu sắc, tỷ lệ sản phẩm gốc; tuyệt đối không tự thêm chữ tiếng Việt nhỏ dễ bị méo.
-• BỐI CẢNH: ${room.labelVi}. Bố cục gọn đẹp, ánh sáng ban ngày tự nhiên, góc máy tripod chính diện rõ toàn bộ khu vực decor. 4K chân thực như ảnh chụp thật, không người, không chữ quảng cáo, không watermark.`,
-      en: `Create a photorealistic 9:16 4K interior styling photograph showcasing the exact uploaded product (${productLock}) styled harmoniously with ${themeVi}. LOCK PRODUCT 100%: preserve exact geometry, material finish, colors, and real-world proportions; avoid tiny illegible Vietnamese text or clutter. ENVIRONMENT: ${room.englishEnvPrompt} Straight-on locked tripod composition showing the complete styled scene cleanly with natural daylight and realistic contact shadows. Zero people, zero text overlays, zero logos, zero watermarks.`,
+      vi: `Tạo ảnh 9:16 thành phẩm decor hoàn chỉnh sử dụng đúng sản phẩm "${params.productName}" từ ảnh tham chiếu${decorNoteVi}.
+• KHÓA SẢN PHẨM 100%: giữ đúng kích thước thực tế, hình dáng, chất liệu, màu sắc, tỷ lệ sản phẩm gốc; tuyệt đối không tự thêm chữ tiếng Việt nhỏ dễ bị méo.
+• BỐI CẢNH & KHOẢNG CÁCH MÁY: ${room.labelVi}. Bố cục gọn đẹp, ánh sáng ban ngày tự nhiên, góc máy tripod chính diện trung-rộng (~1.3–1.6m) chừa khoảng thoáng bao quanh khu vực decor. 4K chân thực như ảnh chụp thật, không người, không chữ quảng cáo, không watermark.`,
+      en: `Create a photorealistic 9:16 4K interior styling photograph showcasing the exact uploaded product (${productLock})${decorNoteEn}. LOCK PRODUCT 100%: preserve exact real-world size, geometry, material finish, colors, and proportions; avoid tiny illegible Vietnamese text or clutter. ENVIRONMENT & CAMERA DISTANCE: ${room.englishEnvPrompt} Straight-on locked medium-wide tripod shot (~1.3–1.6m distance) showing the complete styled scene with comfortable breathing room around edges and realistic contact shadows. Zero people, zero text overlays, zero logos, zero watermarks.`,
     };
   };
 

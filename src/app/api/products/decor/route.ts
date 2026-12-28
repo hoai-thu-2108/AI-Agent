@@ -506,6 +506,8 @@ export async function PATCH(request: Request) {
       decorConfig?: Partial<DecorCampaignConfig>;
       /** Optional direct slot image update: { slotNumber: 1|2|3, imageUrl: string | null } */
       slotImageUpdate?: { slotNumber: 1 | 2 | 3; imageUrl: string | null };
+      /** Optional direct scene rendered MP4 video upload update */
+      sceneVideoUpdate?: { sceneNumber: number; videoUrl: string | null };
       /** When true, regenerates keyframe slot prompts from latest config (keeping uploaded images) */
       rebuildSlotPrompts?: boolean;
       /** Optional updates to brief text fields */
@@ -704,11 +706,24 @@ export async function PATCH(request: Request) {
         .where(eq(videoAssets.briefId, updatedBrief.id))
         .limit(1);
 
-      const mappedSceneAssets = mapDecorSlotsToSceneAssets({
+      let mappedSceneAssets = mapDecorSlotsToSceneAssets({
         videoEngine: nextCfg.videoEngine,
         slots: nextSlots,
         existingSceneAssets: existingAsset?.sceneAssets ?? [],
       });
+
+      if (body.sceneVideoUpdate) {
+        const { sceneNumber, videoUrl } = body.sceneVideoUpdate;
+        mappedSceneAssets = mappedSceneAssets.map((sa) =>
+          sa.sceneNumber === sceneNumber
+            ? {
+                ...sa,
+                videoUrl,
+                status: videoUrl ? ("done" as const) : ("image_ready" as const),
+              }
+            : sa
+        );
+      }
 
       const afterSlotUrl =
         nextSlots.find((s) => s.role === "after")?.imageUrl ||

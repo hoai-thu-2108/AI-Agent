@@ -984,6 +984,9 @@ export function DecorStep4VideoPanel(props: {
   const cfg = resolveDecorConfig(props.product.analysis);
   const isGrok = cfg.videoEngine === "grok_15s";
   const [generatingScene, setGeneratingScene] = useState<number | null>(null);
+  const [uploadingVideoScene, setUploadingVideoScene] = useState<number | null>(
+    null
+  );
   const [copiedScene, setCopiedScene] = useState<number | null>(null);
   const [observedMap, setObservedMap] = useState<Record<number, string>>({});
   const [ttsLoading, setTtsLoading] = useState(false);
@@ -1021,6 +1024,30 @@ export function DecorStep4VideoPanel(props: {
       setError(err instanceof Error ? err.message : "Lỗi Agent 04v.");
     } finally {
       setGeneratingScene(null);
+    }
+  };
+
+  const handleUploadSceneVideo = async (sceneNumber: number, file: File) => {
+    setUploadingVideoScene(sceneNumber);
+    setError(null);
+    try {
+      const videoUrl = await uploadFileToServer(file, "videos");
+      const res = await fetch("/api/products/decor", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          productId: props.product.id,
+          briefId: props.brief.id,
+          sceneVideoUpdate: { sceneNumber, videoUrl },
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Lưu video MP4 thất bại.");
+      if (data.asset) props.onAssetUpdated(data.asset);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Upload video MP4 thất bại.");
+    } finally {
+      setUploadingVideoScene(null);
     }
   };
 
@@ -1258,6 +1285,65 @@ export function DecorStep4VideoPanel(props: {
                   }
                   className="w-full rounded-xl border border-white/15 bg-black/40 p-3 font-mono text-xs text-slate-100"
                 />
+              </div>
+
+              {/* Upload rendered MP4 clip for preview & storage */}
+              <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-slate-200">
+                    Video thành phẩm {isGrok ? "GROK-15S" : `SC-0${sc.sceneNumber}`}{" "}
+                    {sa?.videoUrl ? (
+                      <span className="ml-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                        Đã tải lên
+                      </span>
+                    ) : (
+                      <span className="ml-1 text-[11px] font-normal text-slate-400">
+                        (Tải clip MP4 từ Flow/Grok lên đây để lưu &amp; xem lại)
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-500/20 px-3 py-1.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/30">
+                      {uploadingVideoScene === sc.sceneNumber ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="h-3.5 w-3.5" />
+                      )}
+                      {sa?.videoUrl ? "Đổi file MP4" : "Tải lên MP4"}
+                      <input
+                        type="file"
+                        accept="video/mp4,video/quicktime,video/webm"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void handleUploadSceneVideo(sc.sceneNumber, f);
+                          e.currentTarget.value = "";
+                        }}
+                      />
+                    </label>
+                    {sa?.videoUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          triggerDownload(
+                            sa.videoUrl!,
+                            `decor-p${props.product.id}-SC0${sc.sceneNumber}.mp4`
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-white/20"
+                      >
+                        <Download className="h-3 w-3" /> Tải về
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {sa?.videoUrl && (
+                  <video
+                    controls
+                    src={sa.videoUrl}
+                    className="mt-2.5 max-h-72 w-full rounded-xl border border-white/15 bg-black"
+                  />
+                )}
               </div>
             </div>
           );
