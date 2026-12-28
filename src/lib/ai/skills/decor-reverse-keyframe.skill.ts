@@ -19,14 +19,13 @@ export const GROK_MAX_PROMPT_CHARS = 2100;
  * Guarantees the exact same warm, sweet Vietnamese female narrator voice across Scene 1 and Scene 2 on Veo 3.1.
  */
 export const DECOR_VOICE_DNA_LOCK =
-  "Same consistent off-screen Vietnamese female narrator (22-25yo, warm, sweet, gentle, clear Northern Vietnamese accent, soft intimate home-decor storytelling tone, relaxed natural cadence, identical vocal timbre and pitch across both scenes, clean close-mic studio clarity, zero background music).";
+  "Warm, sweet 22-25yo Northern Vietnamese female off-screen narrator (gentle intimate home-decor tone, identical timbre & cadence across both scenes, clean studio voice, zero music).";
 
 /**
- * Strict Hand Anatomy, 2-Hand Ceiling & Off-Frame Fetch Lock for Veo 3.1 / Grok.
- * Prevents 3-hand glitches, deformed fingers/wrists, inverted thumbs, and magic in-frame stem spawning.
+ * Concise, non-redundant Hand Anatomy, 2-Hand Ceiling & Off-Frame Fetch Lock for Veo 3.1 / Grok.
  */
 export const DECOR_HAND_ANATOMY_LOCK =
-  "STRICT HAND ANATOMY & PHYSICS LOCK: Maximum TWO hands total in frame at any moment (strictly 1 left hand + 1 right hand of one single person — NEVER 3 hands, NEVER extra wrists). Anatomically accurate 5 fingers per hand, natural thumb-inward grip orientation, natural wrist angles entering cleanly from lower-side edges (NEVER fused/extra fingers, NEVER backward thumbs, NEVER twisted wrists). STRICT OFF-FRAME FETCH: An empty visible hand NEVER magically spawns or materializes a stem/object in mid-air; it must fully exit the frame edge first before re-entering carrying the next single item.";
+  "Hands lock: max 2 hands total (1 left + 1 right of one person, NEVER 3 hands), accurate 5 fingers & natural wrists; empty hands MUST exit off-frame before re-entering with a new stem (NEVER spawn stems in mid-air).";
 
 /**
  * Cleanly splits a combined Vietnamese voiceover script into Scene 1 (first half) and Scene 2 (second half)
@@ -300,55 +299,32 @@ STRICT RULES:
   }
 
   // Veo 3.1 Fast (2 scenes x 8s, First + Last Frame)
-  const sceneRoleNote =
-    params.sceneNumber === 1
-      ? isFlower
-        ? "SCENE 1 (8s · Bare Table -> Empty Vase Placed -> Empty Hands Withdraw Off-Frame -> Re-enter With Stems -> 50% Main Frame): Starts from Image 1 (bare tabletop) and ends cleanly on Image 2 (vase at center with ~50% primary structural stems). CRITICAL PHYSICAL CONTINUITY RULE: (1) Place the EMPTY vase down (0.0–1.4s), (2) BOTH empty hands MUST release the vase and withdraw COMPLETELY off-frame leaving the empty vase alone for ~0.3s (1.4–2.1s), (3) ONLY THEN re-enter from outside the frame holding the first flower stem (2.1s+). STRICTLY FORBIDDEN: NEVER spawn or materialize a flower stem directly inside a hand that just placed the vase without leaving the frame first!"
-        : "SCENE 1 (8s · Empty Space -> Half-Done Setup): Starts from Image 1 (empty table/wall) and ends cleanly on Image 2 (main anchor product placed/hung accurately in position with fast, crisp pacing; hands must withdraw off-frame to pick up each new item from outside the shot)."
-      : isFlower
-        ? "SCENE 2 (8s · 50% Main Frame -> 100% Completed Arrangement + Cinematic Reveal): Starts from Image 1 (vase with 50% primary frame) and ends cleanly on Image 2 (full 100% finished arrangement). Insert remaining focal blooms, filler stems, and rim-covering base leaves one-by-one (0.0–5.8s), withdraw hands cleanly (5.8–6.5s), then perform a silky editorial beauty camera reveal (6.5–8.0s)."
-        : "SCENE 2 (8s · Half-Done -> Completed Decor + Cinematic Reveal): Starts from Image 1 (half-finished setup) and ends cleanly on Image 2 (fully styled final decor). Add remaining accessories smoothly one-by-one (0.0–5.8s), withdraw cleanly (5.8–6.5s), then perform a silky editorial beauty camera reveal (6.5–8.0s).";
-
   const timelineRule =
     params.sceneNumber === 1 && isFlower
-      ? `4. EXACT 8-SECOND TIMELINE (STRICT OFF-FRAME HAND RESET — ZERO MAGIC SPAWNING):
-   - 0.0–1.4s: Starting strictly from Image 1 (bare tabletop), hands enter from off-frame carrying the completely EMPTY vase and set it swiftly, crisply onto the exact center spot matching Image 2 (natural speed, ZERO slow-motion, ZERO flowers inside).
-   - 1.4–2.1s (MANDATORY EMPTY-HAND WITHDRAWAL): Both empty hands immediately let go of the vase and withdraw COMPLETELY outside the frame edges, leaving the empty vase standing alone on the table for a crisp ~0.3s beat. NEVER materialize a stem inside a hand that is still in frame!
-   - 2.1–4.8s: Hands RE-ENTER from outside the frame holding ONLY the tallest central anchor stem, align its base to the vase mouth, insert it cleanly, release, then reach back off-frame to fetch the next flanking stem one-by-one.
-   - 4.8–7.6s: Repeat the strict physical cycle (reach off-frame -> enter holding 1 stem -> insert -> release -> reach off-frame) with Smooth Speed Ramping until the ~50% primary structural silhouette matches Image 2.
-   - 7.6–8.0s: Hands release the final structural stem cleanly for a seamless cut into Scene 2.`
+      ? `- 0.0–1.4s: Hands enter from off-frame carrying the EMPTY vase and set it crisply at center (natural speed, zero flowers inside).
+- 1.4–2.1s: Both empty hands release the vase and withdraw COMPLETELY off-frame, leaving the empty vase alone (~0.3s).
+- 2.1–7.6s: Hands re-enter from off-frame carrying 1 stem at a time (tallest center stem first, then flanking stems), inserting each sequentially with Object Permanence until matching the ~50% frame in Image 2.
+- 7.6–8.0s: Release final stem cleanly for seamless cut to Scene 2.`
       : params.sceneNumber === 2
-        ? `4. EXACT 8-SECOND TIMELINE (WITH ARTISTIC CINEMATIC REVEAL):
-   - 0.0–3.5s: Starting strictly from Image 1 on a locked static tripod, hands sequentially insert focal blooms / remaining accent pieces one-by-one matching Image 2 positions.
-   - 3.5–5.8s: ${isFlower ? "Tuck rim-covering base leaves and supporting foliage neatly around the vase opening so the inner rim is concealed, gently adjusting blossom angles." : "Add final balance details and align every piece cleanly matching Image 2."}
-   - 5.8–6.5s: Hands/people withdraw cleanly and completely out of frame.
-   - 6.5–8.0s (ARTISTIC BEAUTY REVEAL): Smoothly transition from static tripod into a silky, refined editorial slow push-in (subtle 6–10% macro zoom-in) combined with a gentle 5–8° graceful orbital arc/tilt so natural daylight softly highlights the vase glaze, surface texture, and delicate petals — keeping 100% exact vase scale, shape, and crisp focus with ZERO distortion.`
-        : `4. EXACT 8-SECOND TIMELINE:
-   - 0.0–2.5s: Start strictly from Image 1; hands/people briskly place the main anchor product in position (natural crisp pace, no slow-motion).
-   - 2.5–6.5s: Sequentially add supporting elements matching Image 2 positions with Object Permanence.
-   - 6.5–8.0s: Crisp settle matching Image 2, ready for seamless cut into Scene 2.`;
+        ? `- 0.0–3.5s: Starting strictly from Image 1, hands enter from off-frame inserting focal blooms / remaining accent pieces one-by-one matching Image 2.
+- 3.5–5.8s: ${isFlower ? "Tuck base leaves neatly around the vase rim to conceal the opening and gently adjust blossom angles." : "Add final balance details matching Image 2."}
+- 5.8–6.5s: Both hands withdraw cleanly completely off-frame.
+- 6.5–8.0s: Crisp, unobstructed static tripod beauty hold matching Image 2 perfectly (zero hands, zero camera drift).`
+        : `- 0.0–2.5s: Starting from Image 1, hands briskly place the main anchor item in position (crisp natural pace).
+- 2.5–7.5s: Sequentially add supporting elements one-by-one from off-frame matching Image 2.
+- 7.5–8.0s: Clean settle matching Image 2.`;
 
-  return `You are an elite DIY ${isFlower ? "Floral Arrangement" : "Home Decor"} Director writing a **Google Flow / Veo 3.1 (8-second First+Last Frame)** Image-to-Video prompt.
+  return `Write ONE crisp, non-redundant **Google Flow / Veo 3.1 (8s First+Last Frame)** prompt from IMAGE 1 (0.0s Start) to IMAGE 2 (8.0s End).
 
-You are given TWO exact reference photos:
-- IMAGE 1 (Start Frame): Exact 0.0s state.
-- IMAGE 2 (End Frame): Exact 8.0s target state.
-
-${sceneRoleNote}
-
-STRICT RULES:
-1. 100% LOCK PRODUCT SCALE, COLOR & FEATURES: Preserve 100% exact real-world size, proportions, colorway, glaze/material finish, rim/neck silhouette, and every surface marking of (${params.englishProductLock || params.productName}) throughout all 8 seconds — NEVER resize, warp, recolor, or alter the product. Vertical 9:16, 4K photorealistic daylight. Keep camera strictly static locked tripod during all hand placement${params.sceneNumber === 2 ? " (0.0–6.5s), then perform the subtle silky editorial reveal (6.5–8.0s)" : ""}.
-2. FACELESS ACTOR LOCK: ${actorMeta.englishActorLock}
-   - ${DECOR_HAND_ANATOMY_LOCK}
-   - Keep hand choreography clean and non-overlapping (one hand carries & inserts the stem while the other either lightly steadies or stays off-frame so hands never collide or duplicate).
-3. PHYSICS & OBJECT PERMANENCE: Continuous Sequential Placement, Realistic Natural Physics, Smooth Speed Ramping. Every placed item remains stationary in its exact spot. ZERO morphing, ZERO teleporting, ZERO self-growing objects, ZERO hallucinated text.
+RULES (state each rule ONCE — no repetition, target **120–160 words / 750–1,050 characters total**):
+1. CAMERA & PRODUCT LOCK: Locked static 9:16 4K tripod in natural daylight (zero zoom/pan/shake). Preserve 100% exact real-world size, colorway, glaze, and details of (${params.englishProductLock || params.productName}).
+2. HANDS & PHYSICS: ${actorMeta.englishActorLock} ${DECOR_HAND_ANATOMY_LOCK} No morphing or teleporting.
+3. TIMELINE (8s):
 ${timelineRule}
-5. AUDIO & OFF-SCREEN VIETNAMESE VOICEOVER (CONSISTENT WARM SWEET FEMALE VOICE ACROSS BOTH SCENES):
-   - Include this exact voice anchor verbatim in the prompt so Scene 1 and Scene 2 share the identical narrator voice:
-     [DECOR VOICE DNA LOCK]: ${DECOR_VOICE_DNA_LOCK}
-   - Off-screen Vietnamese Voiceover (spoken smoothly from 0.3s to 7.4s, pure Vietnamese with full diacritics, ZERO abbreviations or English tokens): "${(params.voiceoverLine || "").trim() || (params.sceneNumber === 1 ? "Góc nhà đang trống mà đặt chiếc bình hoa này lên rồi cắm vài cành tạo dáng là nhìn sáng bừng luôn." : "Cắm thêm vài cành điểm nhấn và xếp lá che kín miệng bình là xong ngay một góc cực sang, link bình hoa mình để dưới bình luận nhé.")}"
-   - Mix gently over soft natural ambient room tone + subtle realistic foley (gentle ceramic placement, crisp stem/leaf rustle, soft cloth/decor touch). Strictly ZERO background music so the sweet Vietnamese voice stays crystal clear.
-6. OUTPUT: Concise, production-ready English prompt (210–290 words) with the exact [DECOR VOICE DNA LOCK] and verbatim Vietnamese voiceover line embedded inside.`;
+4. AUDIO & VOICEOVER:
+   - Include verbatim: [DECOR VOICE DNA LOCK]: ${DECOR_VOICE_DNA_LOCK}
+   - Off-screen Vietnamese Voiceover (0.3s–7.4s): "${(params.voiceoverLine || "").trim() || (params.sceneNumber === 1 ? "Góc nhà đang trống mà đặt chiếc bình hoa này lên rồi cắm vài cành tạo dáng là nhìn sáng bừng luôn." : "Cắm thêm vài cành điểm nhấn và xếp lá che kín miệng bình là xong ngay một góc cực sang, link bình hoa mình để dưới bình luận nhé.")}"
+   - Soft realistic foley (gentle ceramic touch, crisp stem/leaf rustle), zero background music.`;
 }
 
 /**

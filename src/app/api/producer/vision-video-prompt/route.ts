@@ -287,23 +287,30 @@ Return ONLY valid JSON:
       if (
         decorCfg.actorMode === "faceless_hands" &&
         !lowerInit.includes("never 3 hands") &&
+        !lowerInit.includes("max 2 hands") &&
         !lowerInit.includes("maximum two hands")
       ) {
-        finalPrompt = `${finalPrompt}\n\n${DECOR_HAND_ANATOMY_LOCK}`;
+        finalPrompt = `${finalPrompt}\n${DECOR_HAND_ANATOMY_LOCK}`;
       }
       if (decorCfg.videoEngine === "grok_15s") {
         const clamped = clampGrokPromptLength(finalPrompt, GROK_MAX_PROMPT_CHARS);
         finalPrompt = clamped.text;
         truncated = clamped.truncated;
       } else {
-        // Deterministic guarantee for Veo 3.1 2x8s: always embed consistent Decor Voice DNA Lock & verbatim Vietnamese narration
+        // Deterministic guarantee for Veo 3.1 2x8s without duplicating already-present voice lines
         const lowerPrompt = finalPrompt.toLowerCase();
-        if (!lowerPrompt.includes("[decor voice dna lock]")) {
-          finalPrompt = `${finalPrompt}\n\n[DECOR VOICE DNA LOCK]: ${DECOR_VOICE_DNA_LOCK}`;
+        if (!lowerPrompt.includes("voice dna lock")) {
+          finalPrompt = `${finalPrompt}\n[DECOR VOICE DNA LOCK]: ${DECOR_VOICE_DNA_LOCK}`;
         }
+        const voiceSnippet = effectiveVoiceover
+          .replace(/[.!?…]+$/g, "")
+          .trim()
+          .slice(0, 32)
+          .toLowerCase();
         if (
           effectiveVoiceover &&
-          !finalPrompt.toLowerCase().includes(effectiveVoiceover.toLowerCase())
+          voiceSnippet &&
+          !finalPrompt.toLowerCase().includes(voiceSnippet)
         ) {
           finalPrompt = `${finalPrompt}\nOff-screen Vietnamese Voiceover: "${effectiveVoiceover}"`;
         }
