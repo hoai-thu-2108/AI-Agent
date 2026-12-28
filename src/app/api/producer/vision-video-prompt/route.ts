@@ -19,6 +19,7 @@ import {
   resolveDecorConfig,
 } from "@/lib/decor-blueprints";
 import {
+  DECOR_HAND_ANATOMY_LOCK,
   DECOR_VOICE_DNA_LOCK,
   GROK_MAX_PROMPT_CHARS,
   buildDecorVideoDirectorSystemPrompt,
@@ -282,6 +283,14 @@ Return ONLY valid JSON:
 
       let finalPrompt = generated.veoVideoPrompt.trim();
       let truncated = false;
+      const lowerInit = finalPrompt.toLowerCase();
+      if (
+        decorCfg.actorMode === "faceless_hands" &&
+        !lowerInit.includes("never 3 hands") &&
+        !lowerInit.includes("maximum two hands")
+      ) {
+        finalPrompt = `${finalPrompt}\n\n${DECOR_HAND_ANATOMY_LOCK}`;
+      }
       if (decorCfg.videoEngine === "grok_15s") {
         const clamped = clampGrokPromptLength(finalPrompt, GROK_MAX_PROMPT_CHARS);
         finalPrompt = clamped.text;

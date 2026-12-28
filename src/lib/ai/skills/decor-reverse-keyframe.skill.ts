@@ -22,6 +22,13 @@ export const DECOR_VOICE_DNA_LOCK =
   "Same consistent off-screen Vietnamese female narrator (22-25yo, warm, sweet, gentle, clear Northern Vietnamese accent, soft intimate home-decor storytelling tone, relaxed natural cadence, identical vocal timbre and pitch across both scenes, clean close-mic studio clarity, zero background music).";
 
 /**
+ * Strict Hand Anatomy, 2-Hand Ceiling & Off-Frame Fetch Lock for Veo 3.1 / Grok.
+ * Prevents 3-hand glitches, deformed fingers/wrists, inverted thumbs, and magic in-frame stem spawning.
+ */
+export const DECOR_HAND_ANATOMY_LOCK =
+  "STRICT HAND ANATOMY & PHYSICS LOCK: Maximum TWO hands total in frame at any moment (strictly 1 left hand + 1 right hand of one single person — NEVER 3 hands, NEVER extra wrists). Anatomically accurate 5 fingers per hand, natural thumb-inward grip orientation, natural wrist angles entering cleanly from lower-side edges (NEVER fused/extra fingers, NEVER backward thumbs, NEVER twisted wrists). STRICT OFF-FRAME FETCH: An empty visible hand NEVER magically spawns or materializes a stem/object in mid-air; it must fully exit the frame edge first before re-entering carrying the next single item.";
+
+/**
  * Cleanly splits a combined Vietnamese voiceover script into Scene 1 (first half) and Scene 2 (second half)
  * at a natural sentence/punctuation boundary so SC-01 and SC-02 never repeat the same lines.
  */
@@ -266,6 +273,8 @@ You are given TWO exact reference photos:
 STRICT RULES:
 1. 100% LOCK PRODUCT & TRIPOD CAMERA: Static locked tripod during arrangement (0–13s), 9:16 vertical, 4K photorealistic daylight, zero accidental zoom/pan/shake. Preserve 100% exact real-world size, scale, colorway, glaze/texture, rim/neck shape, and surface markings of (${params.englishProductLock || params.productName}) — NEVER shrink, enlarge, stretch, or alter the vase.
 2. FACELESS ACTOR LOCK: ${actorMeta.englishActorLock}
+   - ${DECOR_HAND_ANATOMY_LOCK}
+   - Keep hand choreography clean and non-overlapping (one hand carries & inserts the stem while the other either lightly steadies or stays off-frame so hands never collide or duplicate).
 3. SEQUENTIAL PLACEMENT & OBJECT PERMANENCE (CRITICAL):
    - Analyze Image 2 in reverse to determine exact item-by-item placement order.
    - ${
@@ -330,6 +339,8 @@ ${sceneRoleNote}
 STRICT RULES:
 1. 100% LOCK PRODUCT SCALE, COLOR & FEATURES: Preserve 100% exact real-world size, proportions, colorway, glaze/material finish, rim/neck silhouette, and every surface marking of (${params.englishProductLock || params.productName}) throughout all 8 seconds — NEVER resize, warp, recolor, or alter the product. Vertical 9:16, 4K photorealistic daylight. Keep camera strictly static locked tripod during all hand placement${params.sceneNumber === 2 ? " (0.0–6.5s), then perform the subtle silky editorial reveal (6.5–8.0s)" : ""}.
 2. FACELESS ACTOR LOCK: ${actorMeta.englishActorLock}
+   - ${DECOR_HAND_ANATOMY_LOCK}
+   - Keep hand choreography clean and non-overlapping (one hand carries & inserts the stem while the other either lightly steadies or stays off-frame so hands never collide or duplicate).
 3. PHYSICS & OBJECT PERMANENCE: Continuous Sequential Placement, Realistic Natural Physics, Smooth Speed Ramping. Every placed item remains stationary in its exact spot. ZERO morphing, ZERO teleporting, ZERO self-growing objects, ZERO hallucinated text.
 ${timelineRule}
 5. AUDIO & OFF-SCREEN VIETNAMESE VOICEOVER (CONSISTENT WARM SWEET FEMALE VOICE ACROSS BOTH SCENES):
