@@ -523,12 +523,12 @@ STRICT RULES:
 1. 100% LOCK PRODUCT & TRIPOD CAMERA: Static locked 9:16 4K tripod, photorealistic daylight, zero zoom/pan/shake. Preserve exact reference proportions, colorway, glaze/texture, and rim of (${params.englishProductLock || params.productName}).
 2. FACELESS ACTOR LOCK: ${actorMeta.englishActorLock}. ${DECOR_HAND_ANATOMY_LOCK}
 3. VISIBLE HAND PLACEMENT & OBJECT PERMANENCE: NEVER use the word "time-lapse" or passive voice. Every single stem/item MUST be visibly carried in from the right and placed by her hand (no self-appearing, no morphing, no duplication).
-4. EXACT 10-SECOND TIMELINE (REAL FLORIST ORDER):
-   - 0–2s: Starting from Image 1, hands immediately carry in and insert the first framing ${isFlower ? "green leaf (if present) or tallest main stem" : "anchor piece"}.
-   - 2–5.5s: Hands briskly insert the primary focal ${isFlower ? "stems/blossoms" : "decor elements"} one by one matching Image 2.
-   - 5.5–8s: Hands add any remaining ${isFlower ? "filler stems and accent leaves" : "accent details"} visible in Image 2 (never invent extra materials).
-   - 8–9s: Brief touch on 1–2 stems, then hands withdraw completely off-frame to the right.
-   - 9–10s: Clean static beauty hold matching Image 2 with zero hands in frame.
+4. EXACT 10-SECOND TIMELINE (REAL FLORIST ORDER — 9.4s active hand placement):
+   - 0.0–2.8s: Starting immediately at 0.0s from Image 1, hands carry in and insert the outer framing ${isFlower ? "green leaves (if present) and 1–3 tallest/widest framing stems" : "anchor pieces"} to establish the silhouette.
+   - 2.8–6.6s: Hands briskly insert the primary focal ${isFlower ? "flower stems into the center and front" : "decor elements"} one by one matching Image 2.
+   - 6.6–9.4s: Hands add any remaining ${isFlower ? "filler blooms and surrounding accent leaves" : "accent details"} visible in Image 2 (never invent extra materials).
+   - 9.4–9.7s: Immediately after placing the final ${isFlower ? "stem" : "piece"}, hands withdraw briskly and completely off-frame (zero extra touching or micro-adjustments).
+   - 9.7–10.0s: Crisp static beauty hold matching Image 2 cleanly with zero hands in frame.
 5. VIETNAMESE VOICEOVER (EMBEDDED):
    - Include a natural, friendly Northern Vietnamese female step-by-step tutorial voiceover (~26–32 words, everyday conversational tone — NOT salesy or poetic clichés, proper diacritics, finishes cleanly before 9.2s)${params.voiceoverLine ? `. Use/refine: "${params.voiceoverLine}"` : ""}.
 6. HARD LENGTH CAP: Keep the ENTIRE output prompt crisp and strictly under 1,850 characters total. Write technical/motion instructions in English and ONLY the voiceover in Vietnamese. Return ONE ready-to-paste prompt with NO markdown fences.`;
@@ -556,19 +556,23 @@ STRICT RULES:
 - ${topEnd}–${withdrawEnd}s: Immediately after placing the final top accent, both hands withdraw cleanly and completely off-frame (zero extra touching or micro-adjustments).
 - ${withdrawEnd}–${dur}.0s: Crisp static beauty hold matching Image 2 cleanly with zero hands in frame.`;
     } else {
-      const baseEnd = fmt(Math.max(1.2, dur * 0.2));
-      const coreEnd = fmt(Math.max(baseEnd + 1.5, dur * 0.56));
-      const topEnd = fmt(Math.max(coreEnd + 1.0, dur - 1.8));
-      const withdrawEnd = fmt(Math.max(topEnd + 0.5, dur - 1.2));
+      const staticHold = 0.3;
+      const withdrawDur = 0.3;
+      const workTotal = Math.max(1.8, dur - staticHold - withdrawDur);
+      const frameEnd = fmt(workTotal * (2.4 / 7.4));
+      const focalEnd = fmt(workTotal * (5.4 / 7.4));
+      const fillerEnd = fmt(workTotal);
+      const withdrawEnd = fmt(dur - staticHold);
       if (isFlower) {
-        timelineRule = `- 0.0–${coreEnd}s: Starting immediately at 0.0s from Image 1 (empty vase), the woman's hands briskly carry in and insert the outer framing leaves (if present) and primary focal stems one by one.
-- ${coreEnd}–${topEnd}s: Hands add any remaining filler blooms and accent leaves visible in Image 2.
-- ${topEnd}–${withdrawEnd}s: Briefly adjust 1–2 stems then withdraw hands completely off-frame.
-- ${withdrawEnd}–${dur}.0s: Crisp static beauty hold matching Image 2 with no visible hands.`;
+        timelineRule = `- 0.0–${frameEnd}s: Starting immediately at 0.0s from Image 1 (empty vase), the woman's hands briskly carry in and insert the outer framing green leaves (if present) and 1–3 tallest/widest framing stems to establish the silhouette in Image 2.
+- ${frameEnd}–${focalEnd}s: Hands briskly insert the primary focal flower stems evenly into the center and front matching Image 2.
+- ${focalEnd}–${fillerEnd}s: Hands add any remaining secondary filler blooms and surrounding accent leaves visible in Image 2 (never invent extra materials).
+- ${fillerEnd}–${withdrawEnd}s: Immediately after placing the final stem, both hands withdraw briskly and completely off-frame (zero extra touching or micro-adjustments).
+- ${withdrawEnd}–${dur}.0s: Crisp static beauty hold matching Image 2 cleanly with zero visible hands.`;
       } else {
-        timelineRule = `- 0.0–${topEnd}s: Starting from Image 1, hands briskly place the main anchor product first, then add surrounding reference decor pieces sequentially to match Image 2.
-- ${topEnd}–${withdrawEnd}s: Hands withdraw completely off-frame.
-- ${withdrawEnd}–${dur}.0s: Crisp static beauty hold matching Image 2 with no visible hands.`;
+        timelineRule = `- 0.0–${fillerEnd}s: Starting immediately at 0.0s from Image 1, hands briskly place the main anchor product first, then add surrounding reference decor pieces sequentially to match Image 2.
+- ${fillerEnd}–${withdrawEnd}s: Immediately after placing the final piece, both hands withdraw briskly and completely off-frame (zero extra touching).
+- ${withdrawEnd}–${dur}.0s: Crisp static beauty hold matching Image 2 cleanly with zero visible hands.`;
       }
     }
   } else if (engine === "veo_4_storyboard") {
