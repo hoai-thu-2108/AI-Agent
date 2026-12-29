@@ -20,7 +20,7 @@ export const GROK_MAX_PROMPT_CHARS = 2100;
  * Guarantees the exact same warm, sweet Vietnamese female narrator voice across Scene 1 and Scene 2 on Veo 3.1.
  */
 export const DECOR_VOICE_DNA_LOCK =
-  "Same warm Northern Vietnamese female voice (22–25), natural decor-review tone, consistent timbre and cadence.";
+  "Same warm, friendly Northern Vietnamese female voice (22–25), natural everyday step-by-step home-tutorial tone (unhurried, conversational, not salesy), consistent timbre and cadence.";
 
 /**
  * Concise, non-redundant Hand Grip & Off-Frame Fetch Lock for Veo 3.1 / Grok.
@@ -497,7 +497,7 @@ STRICT RULES:
    - 8–9s: Brief touch on 1–2 stems, then hands withdraw completely off-frame to the right.
    - 9–10s: Clean static beauty hold matching Image 2 with zero hands in frame.
 5. VIETNAMESE VOICEOVER (EMBEDDED):
-   - Include a natural, warm Northern Vietnamese female voiceover (~30–36 words, proper diacritics, finishes cleanly before 9.2s)${params.voiceoverLine ? `. Use/refine: "${params.voiceoverLine}"` : ""}.
+   - Include a natural, friendly Northern Vietnamese female step-by-step tutorial voiceover (~26–32 words, everyday conversational tone — NOT salesy or poetic clichés, proper diacritics, finishes cleanly before 9.2s)${params.voiceoverLine ? `. Use/refine: "${params.voiceoverLine}"` : ""}.
 6. HARD LENGTH CAP: Keep the ENTIRE output prompt crisp and strictly under 1,850 characters total. Write technical/motion instructions in English and ONLY the voiceover in Vietnamese. Return ONE ready-to-paste prompt with NO markdown fences.`;
   }
 

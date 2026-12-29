@@ -129,8 +129,10 @@ function buildDecorScenesFromSlots(params: {
           params.sceneVoiceovers?.[0] ||
           params.fallbackVoiceover ||
           (isTray
-            ? `Bày gọn từng tầng lên chiếc ${shortNoun} này là có ngay mâm Tết cực sang, link ${shortNoun} mình để dưới bình luận nhé!`
-            : `Chỉ cần chiếc ${shortNoun} này là góc nhà sáng bừng ngay, link ${shortNoun} mình để dưới bình luận nhé!`),
+            ? `Đầu tiên xếp lớp nền, tiếp theo đặt quả lên theo tầng, điểm thêm hoa lá cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+            : isFlower
+              ? `Đầu tiên cắm khung ngoài trước, tiếp theo xếp đều hoa xung quanh, điểm thêm lá cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+              : `Đầu tiên đặt ${shortNoun} ở giữa, rồi xếp thêm phụ kiện xung quanh cho gọn đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`),
         speakingMode: "silent_broll",
         imagePrompt: slot2?.promptEn || slot1?.promptEn || "Photorealistic 9:16 decor setup",
         veoVideoPrompt: "",
@@ -159,7 +161,9 @@ function buildDecorScenesFromSlots(params: {
         voice:
           params.sceneVoiceovers?.[0] ||
           params.fallbackVoiceover ||
-          `Chỉ cần chiếc ${shortNoun} này cắm vài cành đơn giản là góc phòng sáng bừng ngay. Link ${shortNoun} mình để dưới bình luận nhé!`,
+          (isFlower
+            ? `Đầu tiên cắm khung ngoài trước, tiếp theo xếp đều hoa xung quanh, điểm thêm lá xanh cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+            : `Đầu tiên xếp lớp nền lên ${shortNoun}, tiếp theo bày từng món từ dưới lên trên cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`),
         speakingMode: "silent_broll",
         imagePrompt: slot2?.promptEn || slot1?.promptEn || "Photorealistic 9:16 decor setup",
         veoVideoPrompt: "",
@@ -187,7 +191,7 @@ function buildDecorScenesFromSlots(params: {
           : "Đặt món decor chính cố định ở trung tâm (3s), rút sạch tay khớp Ảnh 2.",
         voice:
           params.sceneVoiceovers?.[0] ||
-          `Đầu tiên đặt gọn xốp vào miệng ${shortNoun} nhé.`,
+          `Đầu tiên mình đặt gọn xốp vào miệng ${shortNoun} nhé.`,
         speakingMode: "silent_broll",
         imagePrompt: getSlotPrompt(2),
         veoVideoPrompt: "",
@@ -208,7 +212,7 @@ function buildDecorScenesFromSlots(params: {
           : "Thêm các phụ kiện khung lớn 50% (5s), rút sạch tay khớp Ảnh 3.",
         voice:
           params.sceneVoiceovers?.[1] ||
-          "Cắm khung lá xanh ngoài cùng trước để chốt dáng bình thật cân đối.",
+          "Tiếp theo cắm khung lá xanh ngoài cùng để chốt dáng nhé.",
         speakingMode: "silent_broll",
         imagePrompt: getSlotPrompt(3),
         veoVideoPrompt: "",
@@ -229,7 +233,7 @@ function buildDecorScenesFromSlots(params: {
           : "Thêm các món phụ kiện chính còn lại (6s), rút sạch tay khớp Ảnh 4.",
         voice:
           params.sceneVoiceovers?.[2] ||
-          "Tiếp theo cắm đều các cành hoa chính theo tầng từ trên xuống cho nổi bật.",
+          "Rồi cắm đều các cành hoa chính theo tầng từ trên xuống.",
         speakingMode: "silent_broll",
         imagePrompt: getSlotPrompt(4),
         veoVideoPrompt: "",
@@ -250,7 +254,7 @@ function buildDecorScenesFromSlots(params: {
           : "Thêm chi tiết điểm nhấn cuối cùng, rút sạch tay khớp Ảnh 5 (4s).",
         voice:
           params.sceneVoiceovers?.[3] ||
-          `Điểm thêm lá chân là xong, link ${shortNoun} ở dưới bình luận nhé!`,
+          `Điểm thêm lá chân là xong, mẫu ${shortNoun} em để dưới bình luận nhé!`,
         speakingMode: "silent_broll",
         imagePrompt: getSlotPrompt(5),
         veoVideoPrompt: "",
@@ -279,7 +283,9 @@ function buildDecorScenesFromSlots(params: {
         : "0–2.2s: Đặt sản phẩm chính cố định. 2.2–7.4s: Thêm phụ kiện khớp Ảnh 2. 7.4–8.0s: Rút sạch tay.",
       voice:
         params.sceneVoiceovers?.[0] ||
-        `Góc bàn đang trống mà đặt ${shortNoun} này lên cắm vài cành là sáng bừng ngay.`,
+        (isFlower
+          ? `Đầu tiên đặt ${shortNoun} lên bàn, cắm khung lá ngoài cùng trước rồi thêm vài cành chính lấy dáng nhé.`
+          : `Đầu tiên đặt ${shortNoun} ở giữa, rồi xếp lớp nền xung quanh trước cho gọn nhé.`),
       speakingMode: "silent_broll",
       imagePrompt: slot2?.promptEn || slot1?.promptEn || "Photorealistic 9:16 mid-frame decor",
       veoVideoPrompt: "",
@@ -300,7 +306,9 @@ function buildDecorScenesFromSlots(params: {
         : "0–6.8s: Thêm các phụ kiện còn thiếu khớp Ảnh 3. 6.8–8.0s: Chỉnh nhẹ 1–2 chi tiết (~0.5s) rồi rút sạch tay khớp Ảnh 3.",
       voice:
         params.sceneVoiceovers?.[1] ||
-        `Thêm vài cành là hoàn thiện rồi, link ${shortNoun} mình để dưới bình luận nhé!`,
+        (isFlower
+          ? `Tiếp theo cắm đều hoa xung quanh, điểm thêm lá chân là xong. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+          : `Tiếp theo xếp nốt phần trên, điểm thêm vài chi tiết là xong. Mẫu ${shortNoun} em để dưới bình luận nhé!`),
       speakingMode: "silent_broll",
       imagePrompt: slot3?.promptEn || slot2?.promptEn || "Photorealistic 9:16 finished decor",
       veoVideoPrompt: "",
@@ -330,7 +338,7 @@ async function analyzeDecorProductAndStoryboard(params: {
 
   const shortNoun = inferShortProductNounVi(params.productName, params.subNiche);
 
-  const promptText = `Bạn là Chuyên gia Nội thất, Cắm hoa & Sáng tạo nội dung Facebook Reels Faceless tại Việt Nam (tuyệt đối KHÔNG nhắc tên KOC thời trang hay Xu).
+  const promptText = `Bạn là người thật làm kênh Facebook Reels chia sẻ mẹo cắm hoa, bày mâm ngũ quả và trang trí nhà cửa tại Việt Nam (tuyệt đối KHÔNG nhắc tên KOC thời trang hay Xu).
 
 Phân tích sản phẩm decor:
 - Tên: ${params.productName}
@@ -341,37 +349,44 @@ Phân tích sản phẩm decor:
 - Chủ đề hoa / đồ phối: ${params.decorThemeNote || nicheMeta.defaultThemePlaceholderVi}
 - Định dạng video: ${
     isVeo1x8
-      ? "Veo 3.1 1 cảnh × 8 giây (1 câu thoại ngắn gọn 18-22 từ tiếng Việt để đọc ấm áp, không bị vội hay cắt ngang)"
+      ? "Veo 3.1 1 cảnh × 8 giây (1 đoạn thoại ngắn 18–22 từ tiếng Việt để đọc chậm rãi, tự nhiên, không bị vội hay cắt ngang)"
       : isGemini10
-        ? "Gemini 1 clip 10 giây (lời thoại gọn 30-36 từ tiếng Việt)"
+        ? "Gemini 1 clip 10 giây (1 đoạn thoại 26–32 từ tiếng Việt)"
         : isStoryboard4
-          ? "Veo 3.1 Storyboard 4 cảnh (3s · 5s · 6s · 4s = 18s, 4 câu thoại siêu gọn theo từng bước: 8-10 từ · 12-15 từ · 14-18 từ · 11-14 từ)"
-          : "Veo 3.1 2 cảnh × 8 giây (2 câu thoại ngắn gọn, MỖI CÂU 16-20 từ tiếng Việt, tối đa 22 từ để đọc ấm áp không bị vội hay cắt ngang)"
+          ? "Veo 3.1 Storyboard 4 cảnh (3s · 5s · 6s · 4s = 18s, 4 câu thoại ngắn theo từng bước: 7–10 từ · 10–14 từ · 12–16 từ · 11–14 từ)"
+          : "Veo 3.1 2 cảnh × 8 giây (2 câu thoại ngắn gọn, MỖI CÂU 16–20 từ tiếng Việt, tối đa 22 từ)"
   }
 
-QUY TẮC BẮT BUỘC CHO LỜI THOẠI & CTA:
-- Lời thoại ngắn gọn, tự nhiên nhẹ nhàng kiểu review decor, kết thúc trọn câu trước khi hết clip.
-- Câu kết thúc lời thoại & CTA BẮT BUỘC gọi đúng tên sản phẩm cụ thể ("link ${shortNoun} mình để dưới bình luận nhé!"), TUYỆT ĐỐI KHÔNG dùng chữ chung chung "link đồ" và KHÔNG nói "giỏ hàng góc trái" (vì đăng Facebook Reels gắn link ở bình luận đầu tiên).
+PHONG CÁCH HOOK & VOICE BẮT BUỘC (THEO CLIP TRIỆU VIEW FB REELS THỰC TẾ):
+1. **Giọng hướng dẫn từng bước mộc mạc, đời thường (xưng "em" / gọi "các chị" hoặc "cả nhà"):**
+   - Voiceover PHẢI tường thuật trực tiếp thao tác tay đang làm theo trình tự ("Đầu tiên...", "Tiếp theo...", "Điểm thêm... cho đẹp"), y như các clip triệu view thật:
+     - Mẫu bày mâm ngũ quả (3,2M view): "Đầu tiên xếp chuối làm nền, tiếp theo đặt bưởi, thanh long, táo cam, điểm thêm hoa lan với lá xanh cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!"
+     - Mẫu cắm hoa: "Đầu tiên đặt bình rồi cắm khung lá xanh ngoài cùng lấy dáng nhé. Tiếp theo cắm đều hoa xung quanh, điểm thêm lá chân là xong. Mẫu ${shortNoun} em để dưới bình luận nhé!"
+2. **CẤM TUYỆT ĐỐI VĂN QUẢNG CÁO SƯỢNG TRÂN / VĂN AI:**
+   - Cấm các cụm sến/quảng cáo: "Biến góc phòng trống", "điểm nhấn cực sang", "sáng bừng ngay", "chuẩn phong cách", "nâng tầm không gian", "không gian tinh tế", "siêu đỉnh", "link đồ", "giỏ hàng góc trái".
+3. **Hook 3s & CTA thật giản dị:**
+   - Hook 3s (6–12 chữ): đi thẳng vào mẫu cho người xem tham khảo, VD: "Em lên thêm 1 mẫu bày trên ${shortNoun} cho các chị tham khảo", "Cách cắm ${shortNoun} đơn giản dễ làm tại nhà".
+   - Câu kết thúc lời thoại: nhắc nhẹ nhàng tự nhiên ("Mẫu ${shortNoun} em để dưới bình luận nhé!" hoặc "Follow em xem thêm mẫu đẹp, mẫu ${shortNoun} ở dưới bình luận nhé!").
 
 Trả về JSON hợp lệ theo schema:
 {
-  "summary": "Tóm tắt ngắn 1-2 câu về sản phẩm và sức hút khi bày trí",
-  "materialEstimate": "Chất liệu & bề mặt ước lượng từ ảnh/tên (VD: gốm men nâu mộc, thủy tinh gân, gỗ óc chó...)",
+  "summary": "Tóm tắt ngắn 1-2 câu về sản phẩm và cách bày trí gọn đẹp",
+  "materialEstimate": "Chất liệu & bề mặt ước lượng từ ảnh/tên (VD: gốm men nâu mộc, thủy tinh gân, đĩa hoa sen vàng...)",
   "colorPalette": ["màu 1", "màu 2"],
   "patternAndDesignLock": ["chi tiết hình dáng/miệng/cổ/họa tiết cần khóa 100%"],
   "englishProductLockPrompt": "Concise 25-45 word English visual lock describing exact silhouette, rim, neck, material finish, colorway, and proportions of the product.",
   "hasSmallVietnameseTextRisk": false,
-  "hook3s": "Câu hook ngắn 8-14 chữ đánh vào thẩm mỹ hoặc chi phí để giữ người xem FB Reels",
-  "cta": "Câu kêu gọi Lưu (Save) & xem link ${shortNoun} ở bình luận đầu tiên",
-  "voiceoverScript": "Toàn bộ lời thoại tiếng Việt tự nhiên, ấm áp (${isVeo1x8 ? "18-22 từ vừa khít 1 clip 8 giây" : isGemini10 ? "30-36 từ vừa khít 10 giây" : isStoryboard4 ? "45-55 từ chia 4 bước gọn" : "34-40 từ chia đều 2 cảnh"})",
+  "hook3s": "Câu hook đời thường 6-12 chữ kiểu chia sẻ mẫu tham khảo (KHÔNG giật tít sến/quảng cáo)",
+  "cta": "Câu nhắc nhẹ nhàng kiểu FB Reels thật (VD: Cả nhà nhớ lưu lại để có thêm ý tưởng nhé! Mẫu ${shortNoun} em để dưới bình luận.)",
+  "voiceoverScript": "Toàn bộ lời thoại tường thuật từng bước đời thường, ấm áp (${isVeo1x8 ? "18-22 từ vừa khít 1 clip 8 giây" : isGemini10 ? "26-32 từ vừa khít 10 giây" : isStoryboard4 ? "42-52 từ chia 4 bước gọn" : "34-40 từ chia đều 2 cảnh"})",
   "sceneVoiceovers": ${
     isVeo1x8
-      ? `["1 câu thoại 18-22 từ vừa khít clip 8s, kết bằng link ${shortNoun} mình để dưới bình luận nhé!"]`
+      ? `["1 đoạn thoại tường thuật 18-22 từ (Đầu tiên... tiếp theo... điểm thêm... Mẫu ${shortNoun} em để dưới bình luận nhé!)"]`
       : isGemini10
-        ? `["Toàn bộ lời thoại 30-36 từ cho clip 10s, kết bằng link ${shortNoun} mình để dưới bình luận nhé!"]`
+        ? `["1 đoạn thoại tường thuật 26-32 từ (Đầu tiên... tiếp theo... điểm thêm... Mẫu ${shortNoun} em để dưới bình luận nhé!)"]`
         : isStoryboard4
-          ? `["Cảnh 1 (8-10 từ: đặt xốp)", "Cảnh 2 (12-15 từ: cắm khung lá xanh)", "Cảnh 3 (14-18 từ: cắm hoa chính theo tầng)", "Cảnh 4 (11-14 từ, kết bằng link ${shortNoun} ở dưới bình luận nhé!)"]`
-          : `["Lời thoại cảnh 1 (16-20 từ, tối đa 22 từ)", "Lời thoại cảnh 2 (16-20 từ, tối đa 22 từ, kết bằng link ${shortNoun} mình để dưới bình luận nhé!)"]`
+          ? `["Cảnh 1 (7-10 từ: Đầu tiên đặt gọn xốp...)", "Cảnh 2 (10-14 từ: Tiếp theo cắm khung lá xanh...)", "Cảnh 3 (12-16 từ: Rồi cắm đều hoa chính theo tầng...)", "Cảnh 4 (11-14 từ: Điểm thêm lá chân là xong, mẫu ${shortNoun} em để dưới bình luận nhé!)"]`
+          : `["Lời thoại cảnh 1 (16-20 từ: Đầu tiên đặt bình / dựng khung trước...)", "Lời thoại cảnh 2 (16-20 từ: Tiếp theo cắm đều phần còn lại là xong, mẫu ${shortNoun} em để dưới bình luận nhé!)"]`
   }
 }`;
 
@@ -437,37 +452,44 @@ Trả về JSON hợp lệ theo schema:
       patternAndDesignLock: [`Giữ nguyên 100% dáng và màu sắc của ${params.productName}`],
       englishProductLockPrompt: `Exact ${params.productName} from reference photo preserving true silhouette, material texture, finish, and natural proportions`,
       hasSmallVietnameseTextRisk: false,
-      hook3s: `Biến góc phòng trống thành điểm nhấn cực sang chỉ với ${params.productName}`,
-      cta: `Lưu lại để áp dụng dịp Tết này, link ${shortNoun} mình để ở bình luận đầu tiên nhé!`,
+      hook3s:
+        params.subNiche === "tet_table_tray"
+          ? `Em lên thêm 1 mẫu bày trên ${shortNoun} cho các chị tham khảo`
+          : `Cách cắm ${shortNoun} đơn giản dễ làm tại nhà cho các chị`,
+      cta: `Cả nhà nhớ lưu lại để có thêm ý tưởng nhé! Mẫu ${shortNoun} em để dưới bình luận.`,
       voiceoverScript: isVeo1x8
         ? params.subNiche === "tet_table_tray"
-          ? `Bày gọn từng tầng lên chiếc ${shortNoun} này là có ngay mâm Tết cực sang, link ${shortNoun} mình để dưới bình luận nhé!`
-          : `Chỉ cần chiếc ${shortNoun} này là góc nhà sáng bừng ngay, link ${shortNoun} mình để dưới bình luận nhé!`
+          ? `Đầu tiên xếp lớp nền, tiếp theo đặt quả lên theo tầng, điểm thêm hoa lá cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+          : `Đầu tiên cắm khung ngoài trước, tiếp theo xếp đều hoa xung quanh, điểm thêm lá cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
         : isGemini10
-          ? `Chỉ cần chiếc ${shortNoun} này cắm vài cành hoa đơn giản là góc phòng sáng bừng ngay. Lưu lại thử nhé, link ${shortNoun} mình để dưới bình luận nha!`
+          ? params.subNiche === "tet_table_tray"
+            ? `Đầu tiên xếp lớp nền lên ${shortNoun}, tiếp theo đặt quả theo tầng, điểm thêm hoa lá cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+            : `Đầu tiên cắm khung ngoài trước, tiếp theo xếp đều hoa xung quanh, điểm thêm lá xanh cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
           : isStoryboard4
-            ? `Đầu tiên đặt gọn xốp vào miệng ${shortNoun}. Cắm khung lá xanh ngoài cùng trước để chốt dáng. Tiếp theo cắm đều hoa chính theo tầng từ trên xuống. Điểm thêm lá chân là xong, link ${shortNoun} ở dưới bình luận nhé!`
-            : `Góc bàn đang trống mà đặt ${shortNoun} này lên cắm vài cành là sáng bừng ngay. Thêm vài cành là hoàn thiện rồi, link ${shortNoun} mình để dưới bình luận nhé!`,
+            ? `Đầu tiên mình đặt gọn xốp vào miệng ${shortNoun} nhé. Tiếp theo cắm khung lá xanh ngoài cùng để chốt dáng. Rồi cắm đều các cành hoa chính theo tầng từ trên xuống. Điểm thêm lá chân là xong, mẫu ${shortNoun} em để dưới bình luận nhé!`
+            : `Đầu tiên đặt ${shortNoun} lên bàn, cắm khung lá ngoài cùng trước rồi thêm vài cành chính lấy dáng nhé. Tiếp theo cắm đều hoa xung quanh, điểm thêm lá chân là xong. Mẫu ${shortNoun} em để dưới bình luận nhé!`,
       sceneVoiceovers: isVeo1x8
         ? [
             params.subNiche === "tet_table_tray"
-              ? `Bày gọn từng tầng lên chiếc ${shortNoun} này là có ngay mâm Tết cực sang, link ${shortNoun} mình để dưới bình luận nhé!`
-              : `Chỉ cần chiếc ${shortNoun} này là góc nhà sáng bừng ngay, link ${shortNoun} mình để dưới bình luận nhé!`,
+              ? `Đầu tiên xếp lớp nền, tiếp theo đặt quả lên theo tầng, điểm thêm hoa lá cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+              : `Đầu tiên cắm khung ngoài trước, tiếp theo xếp đều hoa xung quanh, điểm thêm lá cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`,
           ]
         : isGemini10
           ? [
-              `Chỉ cần chiếc ${shortNoun} này cắm vài cành hoa đơn giản là góc phòng sáng bừng ngay. Lưu lại thử nhé, link ${shortNoun} mình để dưới bình luận nha!`,
+              params.subNiche === "tet_table_tray"
+                ? `Đầu tiên xếp lớp nền lên ${shortNoun}, tiếp theo đặt quả theo tầng, điểm thêm hoa lá cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+                : `Đầu tiên cắm khung ngoài trước, tiếp theo xếp đều hoa xung quanh, điểm thêm lá xanh cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`,
             ]
           : isStoryboard4
             ? [
-                `Đầu tiên đặt gọn xốp vào miệng ${shortNoun} nhé.`,
-                "Cắm khung lá xanh ngoài cùng trước để chốt dáng thật cân đối.",
-                "Tiếp theo cắm đều các cành hoa chính theo tầng từ trên xuống cho nổi bật.",
-                `Điểm thêm lá chân là xong, link ${shortNoun} ở dưới bình luận nhé!`,
+                `Đầu tiên mình đặt gọn xốp vào miệng ${shortNoun} nhé.`,
+                "Tiếp theo cắm khung lá xanh ngoài cùng để chốt dáng nhé.",
+                "Rồi cắm đều các cành hoa chính theo tầng từ trên xuống.",
+                `Điểm thêm lá chân là xong, mẫu ${shortNoun} em để dưới bình luận nhé!`,
               ]
             : [
-                `Góc bàn đang trống mà đặt ${shortNoun} này lên cắm vài cành là sáng bừng ngay.`,
-                `Thêm vài cành là hoàn thiện rồi, link ${shortNoun} mình để dưới bình luận nhé!`,
+                `Đầu tiên đặt ${shortNoun} lên bàn, cắm khung lá ngoài cùng trước rồi thêm vài cành chính lấy dáng nhé.`,
+                `Tiếp theo cắm đều hoa xung quanh, điểm thêm lá chân là xong. Mẫu ${shortNoun} em để dưới bình luận nhé!`,
               ],
     };
   }
