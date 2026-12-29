@@ -42,6 +42,7 @@ import {
 import { PHOTO_LOOKBOOK_VIBES } from "@/lib/ai/skills/lookbook-photo-poses.skill";
 import {
   DEFAULT_MAKEUP_PRESETS,
+  DEFAULT_MAKEUP_PRESET_ID,
   KOC_HAIR_PRESETS,
   KOC_NAIL_DEFAULT_MARKER_ID,
   KOC_NAIL_PRESETS,
@@ -1069,6 +1070,7 @@ export function LookbookStep3ImagesPanel({
     : [DEFAULT_MAKEUP_PRESETS[0], ...rawMakeups];
   const activeCampaignMakeup =
     availableMakeups.find((m) => m.id === makeupPresetId) ??
+    availableMakeups.find((m) => m.id === DEFAULT_MAKEUP_PRESET_ID) ??
     availableMakeups.find((m) => m.id === "korean_cafe") ??
     availableMakeups[0] ??
     null;
@@ -1643,7 +1645,7 @@ export function LookbookStep3ImagesPanel({
           const sceneEffMakeupId =
             scene.makeupPresetId ||
             (isIntro ? "bare_face" : makeupPresetId) ||
-            "korean_cafe";
+            DEFAULT_MAKEUP_PRESET_ID;
           const sceneMakeupObj =
             availableMakeups.find((m) => m.id === sceneEffMakeupId) ??
             activeCampaignMakeup;
@@ -1753,7 +1755,7 @@ export function LookbookStep3ImagesPanel({
                   <option value="">
                     {isIntro
                       ? "Make: Mặt mộc (mặc định)"
-                      : `Make: Theo 2.1 (${(availableMakeups.find((m) => m.id === makeupPresetId) ?? availableMakeups.find((m) => m.id === "korean_cafe") ?? availableMakeups[0])?.name || "Mặc định"})`}
+                      : `Make: Theo 2.1 (${(availableMakeups.find((m) => m.id === makeupPresetId) ?? availableMakeups.find((m) => m.id === DEFAULT_MAKEUP_PRESET_ID) ?? availableMakeups.find((m) => m.id === "korean_cafe") ?? availableMakeups[0])?.name || "Mặc định"})`}
                   </option>
                   {availableMakeups.map((m) => (
                     <option key={m.id} value={m.id}>

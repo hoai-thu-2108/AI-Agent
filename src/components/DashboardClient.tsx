@@ -80,8 +80,12 @@ interface DashboardProduct extends Product {
 
 export function DashboardClient() {
   const router = useRouter();
+  const DASHBOARD_INITIAL_LIMIT = 9;
   const [loading, setLoading] = useState(true);
   const [products, setProducts] = useState<DashboardProduct[]>([]);
+  const [totalProductsCount, setTotalProductsCount] = useState<number>(0);
+  const [showingAllProducts, setShowingAllProducts] = useState(false);
+  const [loadingAllProducts, setLoadingAllProducts] = useState(false);
   const [koc, setKoc] = useState<KocProfile | null>(null);
   const [storageUsage, setStorageUsage] = useState<StorageUsageReport | null>(
     null
@@ -198,17 +202,23 @@ export function DashboardClient() {
   const [importMessage, setImportMessage] = useState("");
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
-  async function loadDashboard() {
+  async function loadDashboard(options?: { loadAll?: boolean }) {
     setLoading(true);
     setError(null);
+    const shouldLoadAll = options?.loadAll ?? showingAllProducts;
     try {
       const [pRes, kRes, uRes] = await Promise.all([
-        fetch("/api/products"),
+        fetch(
+          shouldLoadAll
+            ? "/api/products"
+            : `/api/products?limit=${DASHBOARD_INITIAL_LIMIT}`
+        ),
         fetch("/api/koc"),
         fetch("/api/storage/usage"),
       ]);
       const pData = (await pRes.json()) as {
         products?: DashboardProduct[];
+        totalCount?: number;
         error?: string;
       };
       const kData = (await kRes.json()) as {
@@ -219,7 +229,11 @@ export function DashboardClient() {
         usage?: StorageUsageReport | null;
       };
       if (pData.error) throw new Error(pData.error);
-      setProducts(pData.products ?? []);
+      const list = pData.products ?? [];
+      setProducts(list);
+      setTotalProductsCount(
+        typeof pData.totalCount === "number" ? pData.totalCount : list.length
+      );
       setKoc(kData.koc ?? null);
       setStorageUsage(uData.usage ?? null);
     } catch (e) {
@@ -230,6 +244,39 @@ export function DashboardClient() {
       );
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleToggleShowAllProducts() {
+    if (showingAllProducts) {
+      setProducts((prev) => prev.slice(0, DASHBOARD_INITIAL_LIMIT));
+      setShowingAllProducts(false);
+      return;
+    }
+    setLoadingAllProducts(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/products");
+      const data = (await res.json()) as {
+        products?: DashboardProduct[];
+        totalCount?: number;
+        error?: string;
+      };
+      if (!res.ok || data.error) {
+        throw new Error(data.error || "Không thể tải toàn bộ chiến dịch.");
+      }
+      const list = data.products ?? [];
+      setProducts(list);
+      setTotalProductsCount(
+        typeof data.totalCount === "number" ? data.totalCount : list.length
+      );
+      setShowingAllProducts(true);
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Không thể tải toàn bộ chiến dịch."
+      );
+    } finally {
+      setLoadingAllProducts(false);
     }
   }
 
@@ -933,6 +980,7 @@ export function DashboardClient() {
       const res = await fetch(`/api/products/${id}`, { method: "DELETE" });
       if (!res.ok) throw new Error("Xóa sản phẩm thất bại.");
       setProducts((prev) => prev.filter((p) => p.id !== id));
+      setTotalProductsCount((prev) => Math.max(0, prev - 1));
       fetch("/api/storage/usage")
         .then((r) => r.json())
         .then((u: { usage?: StorageUsageReport | null }) =>
@@ -2461,107 +2509,153 @@ export function DashboardClient() {
           </p>
         </div>
       ) : (
-        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {products.map((p) => (
-            <div
-              key={p.id}
-              className="group flex flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xs transition-shadow hover:shadow-md"
-            >
-              <div className="relative aspect-[4/3] overflow-hidden bg-zinc-100">
-                {(p.imageUrls[0] || p.analysis?.decorConfig?.flowerRefImageUrl) && (
-                  <img
-                    src={
-                      p.imageUrls[0] ||
-                      p.analysis?.decorConfig?.flowerRefImageUrl ||
-                      ""
-                    }
-                    alt={p.name}
-                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                  />
-                )}
-                <span
-                  className={`absolute top-2.5 left-2.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium text-white ${
-                    p.category === "home_decor" && !p.specApproved
-                      ? "bg-amber-600/90"
-                      : "bg-zinc-900/80"
-                  }`}
-                >
-                  {p.category === "home_decor"
-                    ? !p.specApproved
-                      ? "Nháp · Decor / Cắm hoa"
-                      : "Decor / Cắm hoa"
-                    : p.category === "dress"
-                      ? "Váy / Đầm"
-                      : p.category === "footwear"
-                        ? "Giày dép"
-                        : "Quần áo"}
-                </span>
-                {p.price && (
-                  <span className="absolute right-2.5 bottom-2.5 rounded-lg bg-white/95 px-2.5 py-1 text-xs font-bold text-zinc-900 shadow-xs">
-                    {p.price}
+        <div className="space-y-5">
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {products.map((p) => (
+              <div
+                key={p.id}
+                className="group flex flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xs transition-shadow hover:shadow-md"
+              >
+                <div className="relative aspect-[4/3] overflow-hidden bg-zinc-100">
+                  {(p.imageUrls[0] || p.analysis?.decorConfig?.flowerRefImageUrl) && (
+                    <img
+                      src={
+                        p.imageUrls[0] ||
+                        p.analysis?.decorConfig?.flowerRefImageUrl ||
+                        ""
+                      }
+                      alt={p.name}
+                      loading="lazy"
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    />
+                  )}
+                  <span
+                    className={`absolute top-2.5 left-2.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium text-white ${
+                      p.category === "home_decor" && !p.specApproved
+                        ? "bg-amber-600/90"
+                        : "bg-zinc-900/80"
+                    }`}
+                  >
+                    {p.category === "home_decor"
+                      ? !p.specApproved
+                        ? "Nháp · Decor / Cắm hoa"
+                        : "Decor / Cắm hoa"
+                      : p.category === "dress"
+                        ? "Váy / Đầm"
+                        : p.category === "footwear"
+                          ? "Giày dép"
+                          : "Quần áo"}
                   </span>
-                )}
-              </div>
-
-              <div className="flex flex-1 flex-col p-4">
-                <h3 className="line-clamp-2 text-sm font-semibold text-zinc-900">
-                  {p.name}
-                </h3>
-
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {p.analysis && (
-                    <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                  {p.campaignCompleted && (
+                    <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-emerald-600/95 px-2 py-0.5 text-[10px] font-semibold text-white shadow-xs">
                       <CheckCircle2 className="h-3 w-3" />
-                      Agent 02
+                      Hoàn thành
                     </span>
                   )}
-                  {p.briefCount > 0 && (
-                    <span className="rounded-md bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-700">
-                      {p.briefCount} Brief
-                    </span>
-                  )}
-                  {p.hasMasterTryOn && (
-                    <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">
-                      Try-on
-                    </span>
-                  )}
-                  {p.doneSceneVideos > 0 && (
-                    <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
-                      {p.doneSceneVideos} clip
-                    </span>
-                  )}
-                  {p.hasFinalMp4 && (
-                    <span className="rounded-md bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-white">
-                      MP4 9:16
+                  {p.price && (
+                    <span className="absolute right-2.5 bottom-2.5 rounded-lg bg-white/95 px-2.5 py-1 text-xs font-bold text-zinc-900 shadow-xs">
+                      {p.price}
                     </span>
                   )}
                 </div>
 
-                <div className="mt-4 flex items-center justify-between gap-2 border-t border-zinc-100 pt-3">
-                  <Link
-                    href={`/studio/${p.id}`}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3 py-2 text-xs font-semibold text-white shadow-xs hover:bg-violet-700"
-                  >
-                    <span>Mở Studio</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </Link>
-                  <button
-                    type="button"
-                    disabled={deletingId === p.id}
-                    onClick={() => handleDeleteProduct(p.id)}
-                    title="Xóa sản phẩm & giải phóng dung lượng Blob"
-                    className="rounded-lg border border-zinc-200 p-2 text-zinc-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-                  >
-                    {deletingId === p.id ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Trash2 className="h-4 w-4" />
+                <div className="flex flex-1 flex-col p-4">
+                  <h3 className="line-clamp-2 text-sm font-semibold text-zinc-900">
+                    {p.name}
+                  </h3>
+
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {p.analysis && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                        <CheckCircle2 className="h-3 w-3" />
+                        Agent 02
+                      </span>
                     )}
-                  </button>
+                    {p.briefCount > 0 && (
+                      <span className="rounded-md bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-700">
+                        {p.briefCount} Brief
+                      </span>
+                    )}
+                    {p.hasMasterTryOn && (
+                      <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">
+                        Try-on
+                      </span>
+                    )}
+                    {p.doneSceneVideos > 0 && (
+                      <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                        {p.doneSceneVideos} clip
+                      </span>
+                    )}
+                    {p.hasFinalMp4 && (
+                      <span className="rounded-md bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-white">
+                        MP4 9:16
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="mt-4 flex items-center justify-between gap-2 border-t border-zinc-100 pt-3">
+                    <Link
+                      href={`/studio/${p.id}`}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3 py-2 text-xs font-semibold text-white shadow-xs hover:bg-violet-700"
+                    >
+                      <span>Mở Studio</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                    <button
+                      type="button"
+                      disabled={deletingId === p.id}
+                      onClick={() => handleDeleteProduct(p.id)}
+                      title="Xóa sản phẩm & giải phóng dung lượng Blob"
+                      className="rounded-lg border border-zinc-200 p-2 text-zinc-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                    >
+                      {deletingId === p.id ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
+
+          {totalProductsCount > DASHBOARD_INITIAL_LIMIT && (
+            <button
+              type="button"
+              disabled={loadingAllProducts}
+              onClick={() => void handleToggleShowAllProducts()}
+              className="flex w-full items-center justify-between rounded-2xl border border-dashed border-violet-300 bg-violet-50/60 px-5 py-4 text-left transition hover:border-violet-400 hover:bg-violet-100/70 disabled:opacity-60"
+            >
+              <div>
+                <p className="text-sm font-semibold text-violet-950">
+                  {showingAllProducts
+                    ? `Đang hiển thị tất cả ${products.length} chiến dịch`
+                    : `Xem tất cả (${totalProductsCount} chiến dịch)`}
+                </p>
+                <p className="mt-0.5 text-xs text-violet-700/90">
+                  {showingAllProducts
+                    ? `Bấm để thu gọn lại ${DASHBOARD_INITIAL_LIMIT} chiến dịch mới nhất cho nhẹ trang`
+                    : `Đang tải nhanh ${products.length} chiến dịch mới nhất · Còn ${Math.max(0, totalProductsCount - products.length)} chiến dịch đang ẩn`}
+                </p>
+              </div>
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-semibold text-violet-700 shadow-xs ring-1 ring-violet-200">
+                {loadingAllProducts ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Đang tải...</span>
+                  </>
+                ) : showingAllProducts ? (
+                  <span>Thu gọn ({DASHBOARD_INITIAL_LIMIT})</span>
+                ) : (
+                  <>
+                    <span>Xem tất cả</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </>
+                )}
+              </span>
+            </button>
+          )}
         </div>
       )}
 

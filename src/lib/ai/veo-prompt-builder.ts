@@ -20,6 +20,7 @@ import {
 import { buildKocBodyProportionLockDirective } from "@/lib/ai/body-proportion-lock";
 import {
   DEFAULT_MAKEUP_PRESETS,
+  DEFAULT_MAKEUP_PRESET_ID,
   KOC_HAIR_PRESETS,
   KOC_NAIL_DEFAULT_MARKER_ID,
   resolveNailPresetDirective,
@@ -486,6 +487,7 @@ export function buildFullVeoScenePrompt(params: BuildVeoScenePromptParams): stri
     "natural_clean";
   const activeMakeup =
     availableMakeups.find((m) => m.id === resolvedMakeupId) ??
+    availableMakeups.find((m) => m.id === DEFAULT_MAKEUP_PRESET_ID) ??
     availableMakeups.find((m) => m.id === "korean_cafe") ??
     availableMakeups[0];
   const activeHair =

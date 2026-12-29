@@ -55,6 +55,7 @@ import {
 } from "@/lib/ai/skills/lookbook-photo-poses.skill";
 import {
   DEFAULT_MAKEUP_PRESETS,
+  DEFAULT_MAKEUP_PRESET_ID,
   KOC_HAIR_PRESETS,
   filterCleanMakeupPresets,
   getKocDefaultNailPresetId,
@@ -804,6 +805,7 @@ export async function POST(request: Request) {
       ? postRawMakeups
       : [DEFAULT_MAKEUP_PRESETS[0], ...postRawMakeups];
     const activeMakeupMeta =
+      postAvailableMakeups.find((m) => m.id === DEFAULT_MAKEUP_PRESET_ID) ??
       postAvailableMakeups.find((m) => m.id === "korean_cafe") ??
       postAvailableMakeups.find((m) => m.id === "daily_clean") ??
       postAvailableMakeups[0];
@@ -1110,7 +1112,7 @@ ${LOOKBOOK_SUBAGENT_3A_JSON_CONTRACT}`;
         asmrPreset: "none",
         backgroundImageUrl: resolvedBgUrl,
         backgroundLabel: resolvedBgLabel,
-        makeupPresetId: "korean_cafe",
+        makeupPresetId: DEFAULT_MAKEUP_PRESET_ID,
         bgmTrackUrl: body.bgmTrackUrl || null,
         audioBeatMap: body.audioBeatMap || null,
         aestheticStyle: object.aestheticStyle,
@@ -1275,7 +1277,7 @@ export async function PATCH(request: Request) {
     const resolvedMakeupPresetId =
       body.makeupPresetId !== undefined
         ? body.makeupPresetId
-        : brief.makeupPresetId || "korean_cafe";
+        : brief.makeupPresetId || DEFAULT_MAKEUP_PRESET_ID;
     const resolvedHairPresetId =
       body.hairPresetId !== undefined
         ? body.hairPresetId
@@ -1286,6 +1288,7 @@ export async function PATCH(request: Request) {
       : [DEFAULT_MAKEUP_PRESETS[0], ...rawMakeups];
     const activeMakeupMeta =
       availableMakeups.find((m) => m.id === resolvedMakeupPresetId) ??
+      availableMakeups.find((m) => m.id === DEFAULT_MAKEUP_PRESET_ID) ??
       availableMakeups.find((m) => m.id === "korean_cafe") ??
       availableMakeups[0];
     const activeHairMeta =

@@ -87,6 +87,7 @@ export const products = pgTable("products", {
   imageUrls: jsonb("image_urls").$type<string[]>().notNull().default([]),
   analysis: jsonb("analysis").$type<ProductAnalysis | null>(),
   specApproved: boolean("spec_approved").notNull().default(false),
+  campaignCompleted: boolean("campaign_completed").notNull().default(false),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

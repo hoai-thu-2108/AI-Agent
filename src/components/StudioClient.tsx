@@ -89,6 +89,7 @@ import {
 import {
   ASMR_PRESETS,
   DEFAULT_MAKEUP_PRESETS,
+  DEFAULT_MAKEUP_PRESET_ID,
   DELIVERY_MODES,
   KOC_HAIR_PRESETS,
   KOC_NAIL_DEFAULT_MARKER_ID,
@@ -325,7 +326,7 @@ export function StudioClient({ productId }: { productId: number }) {
     enableDynamicDucking: false,
     trimLeadingSilence: true,
   });
-  const [makeupPresetId, setMakeupPresetId] = useState<string>("korean_cafe");
+  const [makeupPresetId, setMakeupPresetId] = useState<string>(DEFAULT_MAKEUP_PRESET_ID);
   const [hairPresetId, setHairPresetId] = useState<string>("straight_wispy");
   const [nailPresetId, setNailPresetId] = useState<string>("natural_clean");
   const [motionMode, setMotionMode] = useState<MotionMode>("pose_default");
@@ -429,6 +430,7 @@ export function StudioClient({ productId }: { productId: number }) {
 
   // Stage 05: Social Content
   const [generatingSocial, setGeneratingSocial] = useState(false);
+  const [togglingCompleted, setTogglingCompleted] = useState(false);
 
   function showToast(msg: string) {
     setToast(msg);
@@ -543,7 +545,7 @@ export function StudioClient({ productId }: { productId: number }) {
           activeBrief.sceneCount ?? (activeBrief.scenes?.length || null)
         );
         setCustomNotes(activeBrief.customNotes || "");
-        setMakeupPresetId(activeBrief.makeupPresetId || "korean_cafe");
+        setMakeupPresetId(activeBrief.makeupPresetId || DEFAULT_MAKEUP_PRESET_ID);
         setHairPresetId(activeBrief.hairPresetId || "straight_wispy");
         setDeliveryMode(activeBrief.deliveryMode || "voiceover_broll");
         setAsmrPreset(activeBrief.asmrPreset || "none");
@@ -824,10 +826,10 @@ export function StudioClient({ productId }: { productId: number }) {
 
   // --- Stage 02: Creative Studio ---
   function pickSuggestedMakeupForScenario(sc: VideoScenario): string {
-    if (sc === "cafe") return "korean_cafe";
+    if (sc === "cafe") return DEFAULT_MAKEUP_PRESET_ID;
     if (sc === "date_night") return "soft_glam";
     if (sc === "street" || sc === "travel") return "chic_street";
-    return "korean_cafe";
+    return DEFAULT_MAKEUP_PRESET_ID;
   }
 
   function pickMatchingPlaybook(rec: RecommendedConcept): ViralPlaybookMeta {
@@ -2590,9 +2592,10 @@ export function StudioClient({ productId }: { productId: number }) {
       ? rawExtMakeups
       : [DEFAULT_MAKEUP_PRESETS[0], ...rawExtMakeups];
     const campaignMakeupIdForExt =
-      makeupPresetId || activeBrief.makeupPresetId || "korean_cafe";
+      makeupPresetId || activeBrief.makeupPresetId || DEFAULT_MAKEUP_PRESET_ID;
     const campaignMakeupObjForExt =
       availableExtMakeups.find((m) => m.id === campaignMakeupIdForExt) ??
+      availableExtMakeups.find((m) => m.id === DEFAULT_MAKEUP_PRESET_ID) ??
       availableExtMakeups.find((m) => m.id === "korean_cafe") ??
       availableExtMakeups[0] ??
       null;
@@ -2656,7 +2659,7 @@ export function StudioClient({ productId }: { productId: number }) {
                   characterDna: data.koc?.characterDna,
                   makeupPresets: data.koc?.makeupPresets,
                   campaignMakeupPresetId:
-                    makeupPresetId || activeBrief.makeupPresetId || "korean_cafe",
+                    makeupPresetId || activeBrief.makeupPresetId || DEFAULT_MAKEUP_PRESET_ID,
                   campaignHairPresetId:
                     hairPresetId || activeBrief.hairPresetId || "straight_wispy",
                   campaignNailPresetId:
@@ -3009,6 +3012,43 @@ export function StudioClient({ productId }: { productId: number }) {
       showToast(`Đã xóa video Cảnh ${sceneNumber} khỏi lưu trữ.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi xóa video.");
+    }
+  }
+
+  async function handleToggleCampaignCompleted() {
+    if (!data?.product) return;
+    const nextCompleted = !Boolean(data.product.campaignCompleted);
+    setError(null);
+    setTogglingCompleted(true);
+    try {
+      const res = await fetch(`/api/products/${productId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ campaignCompleted: nextCompleted }),
+      });
+      const json = (await res.json()) as {
+        product?: Product;
+        error?: string;
+      };
+      if (!res.ok || !json.product) {
+        throw new Error(json.error || "Không thể cập nhật trạng thái hoàn thành.");
+      }
+      setData((prev) =>
+        prev ? { ...prev, product: json.product! } : prev
+      );
+      showToast(
+        nextCompleted
+          ? "Đã đánh dấu hoàn thành chiến dịch!"
+          : "Đã bỏ đánh dấu hoàn thành chiến dịch."
+      );
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? e.message
+          : "Lỗi cập nhật trạng thái hoàn thành."
+      );
+    } finally {
+      setTogglingCompleted(false);
     }
   }
 
@@ -4269,7 +4309,7 @@ export function StudioClient({ productId }: { productId: number }) {
               hasUnsavedHairMakeup={Boolean(
                 activeBrief &&
                   (hairPresetId !== (activeBrief.hairPresetId || "straight_wispy") ||
-                    makeupPresetId !== (activeBrief.makeupPresetId || "korean_cafe"))
+                    makeupPresetId !== (activeBrief.makeupPresetId || DEFAULT_MAKEUP_PRESET_ID))
               )}
               savingHairMakeup={savingBrief}
               onSaveHairMakeup={async () => {
@@ -4983,7 +5023,7 @@ export function StudioClient({ productId }: { productId: number }) {
             <div className="space-y-3 rounded-xl border border-stone-200 bg-stone-50/60 p-4">
               {activeBrief &&
                 (hairPresetId !== (activeBrief.hairPresetId || "straight_wispy") ||
-                  makeupPresetId !== (activeBrief.makeupPresetId || "korean_cafe")) && (
+                  makeupPresetId !== (activeBrief.makeupPresetId || DEFAULT_MAKEUP_PRESET_ID)) && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900">
                     <span>
                       <strong>Chưa lưu Tóc/Makeup mới vào Brief #{activeBrief.id}:</strong> bấm <strong>Lưu Tóc &amp; Makeup</strong> hoặc bấm <strong>Lưu Brief</strong> ở Tab 2.2 trước khi F5.
@@ -6321,7 +6361,7 @@ export function StudioClient({ productId }: { productId: number }) {
               activeAsset={activeAsset}
               lookbookConfig={resolveLookbookConfig(product)!}
               stylingItems={product.stylingItems ?? []}
-              makeupPresetId={makeupPresetId || activeBrief.makeupPresetId || "korean_cafe"}
+              makeupPresetId={makeupPresetId || activeBrief.makeupPresetId || DEFAULT_MAKEUP_PRESET_ID}
               hairPresetId={hairPresetId || activeBrief.hairPresetId || "straight_wispy"}
               nailPresetId={
                 resolveLookbookConfig(product)?.nailPresetId ||
@@ -7902,7 +7942,7 @@ export function StudioClient({ productId }: { productId: number }) {
                                 m.id ===
                                 (makeupPresetId ||
                                   activeBrief.makeupPresetId ||
-                                  "korean_cafe")
+                                  DEFAULT_MAKEUP_PRESET_ID)
                             ) ?? null;
                           const faceRef = resolveKocFaceRef({
                             kocFaceUrl: koc?.faceImageUrl,
@@ -8556,23 +8596,47 @@ export function StudioClient({ productId }: { productId: number }) {
                 Tự động lấy Product Spec &amp; Video Brief để viết caption tự nhiên, hashtag ngách và mẫu comment gắn link affiliate.
               </p>
             </div>
-            <button
-              type="button"
-              disabled={generatingSocial}
-              onClick={handleGenerateSocial}
-              className="btn-ai-magic inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold disabled:opacity-50"
-            >
-              {generatingSocial ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Sparkles className="h-4 w-4" />
-              )}
-              <span>
-                {socialPosts.length > 0
-                  ? "Tạo thêm phương án mới"
-                  : "Tạo Content MXH"}
-              </span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                disabled={togglingCompleted}
+                onClick={handleToggleCampaignCompleted}
+                className={cn(
+                  "inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition disabled:opacity-50",
+                  product.campaignCompleted
+                    ? "border-emerald-600 bg-emerald-600 text-white shadow-xs hover:bg-emerald-700"
+                    : "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                )}
+              >
+                {togglingCompleted ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-4 w-4" />
+                )}
+                <span>
+                  {product.campaignCompleted
+                    ? "Đã hoàn thành"
+                    : "Đánh dấu hoàn thành"}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={generatingSocial}
+                onClick={handleGenerateSocial}
+                className="btn-ai-magic inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold disabled:opacity-50"
+              >
+                {generatingSocial ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Sparkles className="h-4 w-4" />
+                )}
+                <span>
+                  {socialPosts.length > 0
+                    ? "Tạo thêm phương án mới"
+                    : "Tạo Content MXH"}
+                </span>
+              </button>
+            </div>
           </div>
 
           {socialPosts.length === 0 ? (

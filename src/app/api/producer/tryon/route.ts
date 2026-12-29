@@ -22,6 +22,7 @@ import { isDecorCampaign } from "@/lib/decor-blueprints";
 import { deleteMediaUrl } from "@/lib/storage";
 import {
   DEFAULT_MAKEUP_PRESETS,
+  DEFAULT_MAKEUP_PRESET_ID,
   KOC_HAIR_PRESETS,
   filterCleanMakeupPresets,
   resolveKocFaceRef,
@@ -182,7 +183,8 @@ export async function POST(request: Request) {
         ? rawMakeups
         : [DEFAULT_MAKEUP_PRESETS[0], ...rawMakeups];
       const resolvedMakeup =
-        availableMakeups.find((m) => m.id === (brief.makeupPresetId || "korean_cafe")) ??
+        availableMakeups.find((m) => m.id === (brief.makeupPresetId || DEFAULT_MAKEUP_PRESET_ID)) ??
+        availableMakeups.find((m) => m.id === DEFAULT_MAKEUP_PRESET_ID) ??
         availableMakeups.find((m) => m.id === "korean_cafe") ??
         availableMakeups[0] ??
         null;
@@ -272,7 +274,8 @@ export async function POST(request: Request) {
         ? rawMakeups
         : [DEFAULT_MAKEUP_PRESETS[0], ...rawMakeups];
       const resolvedMakeup =
-        availableMakeups.find((m) => m.id === (brief.makeupPresetId || "korean_cafe")) ??
+        availableMakeups.find((m) => m.id === (brief.makeupPresetId || DEFAULT_MAKEUP_PRESET_ID)) ??
+        availableMakeups.find((m) => m.id === DEFAULT_MAKEUP_PRESET_ID) ??
         availableMakeups.find((m) => m.id === "korean_cafe") ??
         availableMakeups[0] ??
         null;

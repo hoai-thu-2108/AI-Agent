@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { desc } from "drizzle-orm";
+import { count, desc, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import { kocWardrobe, products, videoBriefs, videoAssets } from "@/db/schema";
 import { analyzeProductWithVision } from "@/lib/ai/product-analyst";
@@ -12,25 +12,73 @@ import {
 
 export const maxDuration = 60;
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const db = getDb();
-    const allProducts = await db
+    const { searchParams } = new URL(request.url);
+    const rawLimit = searchParams.get("limit");
+    const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : NaN;
+    const limitNum =
+      Number.isFinite(parsedLimit) && parsedLimit > 0
+        ? Math.min(parsedLimit, 200)
+        : null;
+
+    const baseProductsQuery = db
       .select()
       .from(products)
       .orderBy(desc(products.createdAt));
 
-    const allBriefs = await db
-      .select()
-      .from(videoBriefs)
-      .orderBy(desc(videoBriefs.createdAt));
+    const [countRows, selectedProducts] = await Promise.all([
+      db.select({ total: count() }).from(products),
+      limitNum ? baseProductsQuery.limit(limitNum) : baseProductsQuery,
+    ]);
 
-    const allAssets = await db.select().from(videoAssets);
+    const totalCount = Number(countRows[0]?.total ?? selectedProducts.length);
+    const productIds = selectedProducts.map((p) => p.id);
 
-    const assetsByBriefId = new Map(allAssets.map((a) => [a.briefId, a]));
+    const briefsForProducts =
+      productIds.length > 0
+        ? await db
+            .select({
+              id: videoBriefs.id,
+              productId: videoBriefs.productId,
+              status: videoBriefs.status,
+              createdAt: videoBriefs.createdAt,
+            })
+            .from(videoBriefs)
+            .where(inArray(videoBriefs.productId, productIds))
+            .orderBy(desc(videoBriefs.createdAt))
+        : [];
 
-    const items = allProducts.map((p) => {
-      const productBriefs = allBriefs.filter((b) => b.productId === p.id);
+    const briefsByProductId = new Map<number, typeof briefsForProducts>();
+    for (const b of briefsForProducts) {
+      const list = briefsByProductId.get(b.productId);
+      if (list) list.push(b);
+      else briefsByProductId.set(b.productId, [b]);
+    }
+
+    const latestBriefIds = Array.from(briefsByProductId.values())
+      .map((list) => list[0]?.id)
+      .filter((id): id is number => typeof id === "number");
+
+    const assetsForBriefs =
+      latestBriefIds.length > 0
+        ? await db
+            .select({
+              briefId: videoAssets.briefId,
+              masterTryOnImageUrl: videoAssets.masterTryOnImageUrl,
+              imagesApproved: videoAssets.imagesApproved,
+              sceneAssets: videoAssets.sceneAssets,
+              finalMp4Url: videoAssets.finalMp4Url,
+            })
+            .from(videoAssets)
+            .where(inArray(videoAssets.briefId, latestBriefIds))
+        : [];
+
+    const assetsByBriefId = new Map(assetsForBriefs.map((a) => [a.briefId, a]));
+
+    const items = selectedProducts.map((p) => {
+      const productBriefs = briefsByProductId.get(p.id) ?? [];
       const latestBrief = productBriefs[0] ?? null;
       const latestAsset = latestBrief
         ? assetsByBriefId.get(latestBrief.id) ?? null
@@ -64,7 +112,11 @@ export async function GET() {
       };
     });
 
-    return NextResponse.json({ products: items });
+    return NextResponse.json({
+      products: items,
+      totalCount,
+      hasMore: items.length < totalCount,
+    });
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Không thể tải danh sách sản phẩm.";

@@ -80,6 +80,49 @@ export async function GET(
   }
 }
 
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await context.params;
+    const productId = Number(id);
+    if (!Number.isInteger(productId)) {
+      return NextResponse.json({ error: "ID sản phẩm không hợp lệ." }, { status: 400 });
+    }
+
+    const body = (await request.json()) as {
+      campaignCompleted?: boolean;
+    };
+
+    if (typeof body.campaignCompleted !== "boolean") {
+      return NextResponse.json(
+        { error: "Thiếu trạng thái campaignCompleted hợp lệ." },
+        { status: 400 }
+      );
+    }
+
+    const db = getDb();
+    const [updated] = await db
+      .update(products)
+      .set({ campaignCompleted: body.campaignCompleted })
+      .where(eq(products.id, productId))
+      .returning();
+
+    if (!updated) {
+      return NextResponse.json({ error: "Không tìm thấy sản phẩm." }, { status: 404 });
+    }
+
+    return NextResponse.json({ product: updated });
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : "Không thể cập nhật trạng thái hoàn thành chiến dịch.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
 export async function DELETE(
   _request: Request,
   context: { params: Promise<{ id: string }> }

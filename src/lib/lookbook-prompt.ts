@@ -21,6 +21,7 @@ import { assignPhotoDirectionForLook } from "@/lib/ai/skills/lookbook-photo-pose
 import { applyPoseAndAngleToPrompt } from "@/lib/pose-controls";
 import {
   DEFAULT_MAKEUP_PRESETS,
+  DEFAULT_MAKEUP_PRESET_ID,
   KOC_HAIR_PRESETS,
   filterCleanMakeupPresets,
   resolveKocFaceRef,
@@ -509,7 +510,7 @@ export function buildLookbookFlowImagePrompt(
   const effHairId = scene.hairPresetId || campaignHairPresetId || "straight_wispy";
   const effMakeupId =
     scene.makeupPresetId ||
-    (isIntro ? "bare_face" : campaignMakeupPresetId || "korean_cafe");
+    (isIntro ? "bare_face" : campaignMakeupPresetId || DEFAULT_MAKEUP_PRESET_ID);
   const effNailId =
     scene.nailPresetId ||
     campaignNailPresetId ||
@@ -520,6 +521,7 @@ export function buildLookbookFlowImagePrompt(
     KOC_HAIR_PRESETS.find((h) => h.id === effHairId) ?? KOC_HAIR_PRESETS[0];
   const makeupMeta =
     availableMakeups.find((m) => m.id === effMakeupId) ??
+    availableMakeups.find((m) => m.id === DEFAULT_MAKEUP_PRESET_ID) ??
     availableMakeups.find((m) => m.id === "korean_cafe") ??
     availableMakeups[0];
   const nailDirective = resolveNailPresetDirective(effNailId);
@@ -677,12 +679,12 @@ export function buildLookbookFlowImagePrompt(
 
   const bodyOnlyCharacterDna = extractBodyOnlyFromCharacterDna(characterDna);
   const makeupLine = faceRef.isMakeupRef
-    ? `- Makeup (${makeupMeta?.name}, matching image 1): Keep the exact light, subtle "${makeupMeta?.name}" makeup already seen in image 1. Do not intensify, redraw, or add extra makeup.`
+    ? `- Makeup (${makeupMeta?.name}, matching image 1): Keep the exact "${makeupMeta?.name}" makeup already seen in image 1 (preserving its eye definition, blush, and lip color clearly at full-body distance without washing it out or adding artificial beauty filters).`
     : `- Makeup (${makeupMeta?.name}): ${softenGlassSkinDirective(makeupMeta?.englishDirective)}`;
 
   const identityAndPresetsBlock = [
     `IDENTITY, SKIN, MAKEUP, HAIR & NAILS:`,
-    `- Face & Skin: Keep ${resolvedName}'s exact face and natural Vietnamese skin tone from image 1 without beautifying, smoothing, or altering her facial features. Her face must share the exact same soft ${isOutdoorCustom ? "outdoor" : "indoor room"} lighting, exposure, color temperature, and natural ${isNonFullBodyFraming ? "camera" : "full-body distance"} softness as her neck, arms, and the ${isOutdoorCustom ? "scene" : "room"} in image 3 — never brighter, smoother, or sharper than the rest of the photo.`,
+    `- Face & Skin: Keep ${resolvedName}'s exact facial bone structure, natural almond eyes, eyelid fold, nose bridge, lip fullness, and soft natural oval jawline from image 1 (STRICTLY NO doll/Douyin eyes, NO artificial V-line jaw, NO generic AI face drift). Preserve authentic fair-rosy Vietnamese skin tone with unretouched candid iPhone photo texture, subtle natural sensor grain, and fine realistic skin micro-texture matching the exact ${isOutdoorCustom ? "outdoor" : "indoor room"} lighting, exposure, and color temperature of her neck, arms, and image 3 — ZERO beauty-app airbrushing, plastic smoothing, or porcelain whitewash. Never copy any face or skin smoothing from image 3.`,
     bodyOnlyCharacterDna
       ? `- Character Body DNA (build & proportions only; facial identity comes strictly from image 1): ${bodyOnlyCharacterDna}`
       : null,

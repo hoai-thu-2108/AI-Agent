@@ -195,6 +195,8 @@ export const KOC_HAIR_PRESETS: KocHairPreset[] = [
   },
 ];
 
+export const DEFAULT_MAKEUP_PRESET_ID = "korean_bold";
+
 export const DEFAULT_MAKEUP_PRESETS: KocMakeupPreset[] = [
   {
     id: "bare_face",
@@ -208,6 +210,13 @@ export const DEFAULT_MAKEUP_PRESETS: KocMakeupPreset[] = [
     name: "Tự nhiên hằng ngày",
     englishDirective:
       "Minimal fresh no-makeup makeup look, natural luminous fair-rosy skin with real micro-texture, softly groomed brows, sheer rosy MLBB lip balm",
+    imageUrl: null,
+  },
+  {
+    id: "korean_bold",
+    name: "Tone Hàn đậm",
+    englishDirective:
+      "Defined Korean editorial makeup with authentic natural fair-rosy skin texture (visible fine pores, never bleached or porcelain-plastic). Softly filled straight dark-brown brows, muted peach-brown eyeshadow with crisp thin dark-brown eyeliner flick, well-defined curled wispy lashes, and subtle aegyo-sal definition. Richer peach-rose blush draped cleanly across upper cheeks, finishing with a vivid rosy-berry red gradient lip tint in a soft velvet-satin finish.",
     imageUrl: null,
   },
   {

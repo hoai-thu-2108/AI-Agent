@@ -25,6 +25,7 @@ import {
 import { deleteMediaUrl } from "@/lib/storage";
 import {
   DEFAULT_MAKEUP_PRESETS,
+  DEFAULT_MAKEUP_PRESET_ID,
   KOC_HAIR_PRESETS,
   filterCleanMakeupPresets,
   resolveKocFaceRef,
@@ -176,11 +177,12 @@ export async function POST(request: Request) {
       const effMakeupId =
         scene.makeupPresetId ||
         (isIntro ? "bare_face" : brief.makeupPresetId) ||
-        "korean_cafe";
+        DEFAULT_MAKEUP_PRESET_ID;
       const effHairId =
         scene.hairPresetId || brief.hairPresetId || "straight_wispy";
       const resolvedMakeup =
         availableMakeups.find((m) => m.id === effMakeupId) ??
+        availableMakeups.find((m) => m.id === DEFAULT_MAKEUP_PRESET_ID) ??
         availableMakeups.find((m) => m.id === "korean_cafe") ??
         availableMakeups[0] ??
         null;
@@ -403,11 +405,12 @@ export async function POST(request: Request) {
       const effMakeupId =
         scene.makeupPresetId ||
         (isIntro ? "bare_face" : brief.makeupPresetId) ||
-        "korean_cafe";
+        DEFAULT_MAKEUP_PRESET_ID;
       const effHairId =
         scene.hairPresetId || brief.hairPresetId || "straight_wispy";
       const resolvedMakeup =
         availableMakeups.find((m) => m.id === effMakeupId) ??
+        availableMakeups.find((m) => m.id === DEFAULT_MAKEUP_PRESET_ID) ??
         availableMakeups.find((m) => m.id === "korean_cafe") ??
         availableMakeups[0] ??
         null;
