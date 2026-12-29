@@ -442,7 +442,46 @@ export function DecorStep2ConfigPanel(props: {
     props.brief.voiceoverScript || ""
   );
   const [saving, setSaving] = useState(false);
+  const [regeneratingCopy, setRegeneratingCopy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+
+  const handleRegenerateCopy = async () => {
+    setRegeneratingCopy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/products/decor", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          productId: props.product.id,
+          briefId: props.brief.id,
+          decorConfig: {
+            subNiche,
+            flowerStyleMode,
+            roomStyleId,
+            actorMode,
+            videoEngine,
+            decorThemeNote: decorThemeNote.trim() || null,
+          },
+          regenerateCopy: true,
+          rebuildSlotPrompts: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Viết lại Hook & Lời thoại thất bại.");
+      if (data.brief) {
+        setHook3s(data.brief.hook3s || "");
+        setCta(data.brief.cta || "");
+        setVoiceoverScript(data.brief.voiceoverScript || "");
+      }
+      props.onUpdated(data);
+      setMsg("Đã viết lại Hook, Lời thoại & CTA theo văn phong hướng dẫn tự nhiên!");
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "Lỗi viết lại lời thoại.");
+    } finally {
+      setRegeneratingCopy(false);
+    }
+  };
 
   const handleSaveConfig = async () => {
     setSaving(true);
@@ -494,7 +533,20 @@ export function DecorStep2ConfigPanel(props: {
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            disabled={saving}
+            disabled={regeneratingCopy || saving}
+            onClick={() => void handleRegenerateCopy()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600/80 px-3.5 py-2 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-50"
+          >
+            {regeneratingCopy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+            Viết lại Hook &amp; Lời thoại
+          </button>
+          <button
+            type="button"
+            disabled={saving || regeneratingCopy}
             onClick={() => void handleSaveConfig()}
             className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20"
           >

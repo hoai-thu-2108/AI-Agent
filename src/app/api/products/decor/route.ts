@@ -705,6 +705,8 @@ export async function PATCH(request: Request) {
       sceneDurationUpdate?: { sceneNumber: number; durationSec: number };
       /** When true, regenerates keyframe slot prompts from latest config (keeping uploaded images) */
       rebuildSlotPrompts?: boolean;
+      /** When true, re-runs AI to rewrite hook3s, CTA, and voiceoverScript with the latest natural tutorial style */
+      regenerateCopy?: boolean;
       /** Optional updates to brief text fields */
       hook3s?: string;
       cta?: string;
@@ -840,8 +842,31 @@ export async function PATCH(request: Request) {
         currentCfg.subNiche !== nextCfg.subNiche ||
         (updatedBrief.scenes?.length ?? 0) !== targetSceneCount;
 
-      const effectiveScript =
-        body.voiceoverScript !== undefined
+      const regenerated = body.regenerateCopy
+        ? await analyzeDecorProductAndStoryboard({
+            productName: nextName,
+            price: updatedProduct.price,
+            imageUrl: updatedProduct.imageUrls?.[0] || null,
+            subNiche: nextCfg.subNiche,
+            roomStyleId: nextCfg.roomStyleId,
+            videoEngine: normalizedNextEngine,
+            decorThemeNote: nextCfg.decorThemeNote,
+          })
+        : null;
+
+      const effectiveHook3s = regenerated
+        ? regenerated.hook3s
+        : body.hook3s !== undefined
+          ? body.hook3s
+          : updatedBrief.hook3s;
+      const effectiveCta = regenerated
+        ? regenerated.cta
+        : body.cta !== undefined
+          ? body.cta
+          : updatedBrief.cta;
+      const effectiveScript = regenerated
+        ? regenerated.voiceoverScript
+        : body.voiceoverScript !== undefined
           ? body.voiceoverScript
           : updatedBrief.voiceoverScript ?? "";
 
@@ -852,15 +877,17 @@ export async function PATCH(request: Request) {
             productName: nextName,
             slots: nextSlots,
             sceneVoiceovers:
-              targetSceneCount > 1 && effectiveScript.trim()
-                ? Array.from({ length: targetSceneCount }, (_, i) =>
-                    splitDecorVoiceoverForScenes(
-                      effectiveScript,
-                      i + 1,
-                      targetSceneCount
+              regenerated?.sceneVoiceovers && regenerated.sceneVoiceovers.length > 0
+                ? regenerated.sceneVoiceovers
+                : targetSceneCount > 1 && effectiveScript.trim()
+                  ? Array.from({ length: targetSceneCount }, (_, i) =>
+                      splitDecorVoiceoverForScenes(
+                        effectiveScript,
+                        i + 1,
+                        targetSceneCount
+                      )
                     )
-                  )
-                : undefined,
+                  : undefined,
             fallbackVoiceover: effectiveScript || undefined,
           })
         : (updatedBrief.scenes ?? []).map((sc, idx) => {
@@ -869,8 +896,16 @@ export async function PATCH(request: Request) {
               normalizedNextEngine === "veo_1x8s"
                 ? nextSlots.find((s) => s.slotNumber === 2)
                 : nextSlots.find((s) => s.slotNumber === idx + 2);
-            const nextVoice =
-              body.voiceoverScript !== undefined
+            const nextVoice = regenerated
+              ? regenerated.sceneVoiceovers?.[idx] ||
+                (targetSceneCount > 1
+                  ? splitDecorVoiceoverForScenes(
+                      effectiveScript,
+                      sc.sceneNumber,
+                      targetSceneCount
+                    )
+                  : effectiveScript.trim())
+              : body.voiceoverScript !== undefined
                 ? targetSceneCount > 1
                   ? splitDecorVoiceoverForScenes(
                       effectiveScript,
@@ -914,12 +949,9 @@ export async function PATCH(request: Request) {
           backgroundImageUrl: nextCfg.customRoomImageUrl || null,
           aestheticStyle: roomMeta.labelVi,
           conceptSummary: `${DECOR_SUB_NICHES[nextCfg.subNiche].titleVi} · ${DECOR_VIDEO_ENGINES[normalizedNextEngine].shortLabelVi}`,
-          hook3s: body.hook3s !== undefined ? body.hook3s : updatedBrief.hook3s,
-          cta: body.cta !== undefined ? body.cta : updatedBrief.cta,
-          voiceoverScript:
-            body.voiceoverScript !== undefined
-              ? body.voiceoverScript
-              : updatedBrief.voiceoverScript,
+          hook3s: effectiveHook3s,
+          cta: effectiveCta,
+          voiceoverScript: effectiveScript,
           scenes: nextScenes,
         })
         .where(eq(videoBriefs.id, updatedBrief.id))
