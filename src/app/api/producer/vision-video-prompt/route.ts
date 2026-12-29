@@ -237,11 +237,15 @@ export async function POST(request: Request) {
 
       const userInstruction = `Analyze BOTH attached photos carefully:
 - IMAGE 1 (Start Frame): Exact opening state.
-- IMAGE 2 (End Frame): Exact final state.
+- IMAGE 2 (End Frame): Exact final state.${
+        decorCfg.subNiche === "tet_table_tray"
+          ? "\n- INVENTORY REQUIREMENT: Carefully count EVERY visible fruit, treat, cluster, flower arch, fan, or ribbon in IMAGE 2 (exact quantities, aesthetic shape, symmetry, facing direction, and layer position) so the timeline places them in true physical bottom-up order at exact Image 2 scale."
+          : ""
+      }
 
 Return ONLY valid JSON:
 {
-  "observedStartFrameVi": "Tóm tắt ngắn 1 câu tiếng Việt về sự khác biệt chính từ Ảnh 1 sang Ảnh 2 (số cành/món đồ cần đặt).",
+  "observedStartFrameVi": "Tóm tắt ngắn 1 câu tiếng Việt về sự khác biệt chính từ Ảnh 1 sang Ảnh 2 (số lượng từng loại quả/cành/món đồ cần đặt).",
   "veoVideoPrompt": "The complete ready-to-paste ${engine === "gemini_10s" ? "Gemini 10s (STRICTLY <= 1,850 characters total!)" : `Veo 3.1 ${sceneDurationSec}s`} video prompt."
 }`;
 
@@ -298,6 +302,7 @@ Return ONLY valid JSON:
         const lowerInit = finalPrompt.toLowerCase();
         if (
           decorCfg.actorMode === "faceless_hands" &&
+          decorCfg.subNiche !== "tet_table_tray" &&
           !lowerInit.includes("enter/exit") &&
           !lowerInit.includes("one full main stem")
         ) {

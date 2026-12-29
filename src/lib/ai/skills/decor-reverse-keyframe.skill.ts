@@ -45,6 +45,7 @@ export function buildDecorSharedLockBlock(params: {
     DECOR_ACTOR_MODES.find((a) => a.id === params.actorMode) ??
     DECOR_ACTOR_MODES[0];
   const isFlower = params.subNiche === "flower_vase";
+  const isTray = params.subNiche === "tet_table_tray";
 
   const productLine = isFlower
     ? `Product: Preserve exact reference vase proportions, color, glaze, texture and rim; stationary after placement.`
@@ -52,15 +53,21 @@ export function buildDecorSharedLockBlock(params: {
 
   const identityLine = isFlower
     ? `Floral: Reference flowers, foliage and branch structure only. No invented materials.`
-    : `Decor: Reference items, colors and materials only. No invented props.`;
+    : isTray
+      ? `Items: Preserve exact reference item species, count, aesthetic shape, true scale, colors, and orientation from Image 2 immediately upon entry — zero invented props, resizing, morphing, or self-rotation.`
+      : `Decor: Reference items, colors and materials only. No invented props.`;
 
   const permanenceLine = isFlower
     ? `Permanence: Every new stem must be visibly carried in and placed by her hand; preserve existing and inserted stems with no self-appearing, duplication, disappearance, teleportation or movement without hand contact.`
-    : `Permanence: Every new item must be visibly carried in and placed by hand; preserve existing and placed items with no self-appearing, duplication, disappearance, teleportation or movement without hand contact.`;
+    : isTray
+      ? `Permanence: Every bunch, centerpiece, symmetrical pair, or floral spray is visibly carried and placed by hand at its exact final Image 2 scale and position; once placed, items stay firmly anchored with zero shifting, duplication, disappearance, or morphing.`
+      : `Permanence: Every new item must be visibly carried in and placed by hand; preserve existing and placed items with no self-appearing, duplication, disappearance, teleportation or movement without hand contact.`;
 
   const handsLine =
     params.actorMode === "faceless_hands"
-      ? `Hands: ${actorMeta.englishActorLock}. ${isFlower ? DECOR_HAND_ANATOMY_LOCK : "Enter/exit from right. One item per reach, firm physical grip, full empty-hand withdrawal between placements."}`
+      ? isTray
+        ? `Hands: ${actorMeta.englishActorLock} Strictly maximum TWO hands of one woman (one left, one right — NEVER a third hand). Brisk, smoothly accelerated real-time hand assembly placing one whole bunch, centerpiece, symmetrical pair, or floral spray at a time; withdraw both hands cleanly off-frame only at the end.`
+        : `Hands: ${actorMeta.englishActorLock}. ${isFlower ? DECOR_HAND_ANATOMY_LOCK : "Enter/exit from right. One item per reach, firm physical grip, full empty-hand withdrawal between placements."}`
       : `Actor: ${actorMeta.englishActorLock}.`;
 
   const voiceLine = (params.voiceoverLine || "").trim();
@@ -477,9 +484,35 @@ export function buildDecorVideoDirectorSystemPrompt(params: {
     DECOR_ACTOR_MODES.find((a) => a.id === params.actorMode) ??
     DECOR_ACTOR_MODES[0];
   const isFlower = params.subNiche === "flower_vase";
+  const isTray = params.subNiche === "tet_table_tray";
   const engine = normalizeDecorVideoEngine(params.videoEngine);
 
   if (engine === "gemini_10s") {
+    if (isTray) {
+      return `You are an elite TikTok/Facebook Reels Vietnamese Tet Platter / Tray Assembly Director specializing in **Gemini 10-second Image-to-Video** prompts.
+
+You are given TWO exact reference photos:
+- IMAGE 1 (First Frame): Empty tray/base centered on table — absolute lock for tray proportions, room, lighting, and static tripod camera.
+- IMAGE 2 (Final Frame): Completed platter/tray arrangement — absolute lock for exact item species, counts, aesthetic shapes, positions, and orientations.
+
+MANDATORY PRE-WRITING INVENTORY (inspect Image 2 carefully before writing):
+Count and specify the EXACT quantity, aesthetic quality (neat, symmetrical, upright/fan-shaped, labels facing camera), and exact position of EVERY visible item in Image 2 (never invent items not in Image 2).
+
+STRICT RULES:
+1. 100% LOCK TRAY & TRIPOD CAMERA: Static locked 9:16 4K tripod, photorealistic daylight, zero zoom/pan/shake. Preserve exact proportions, color, and finish of (${params.englishProductLock || params.productName}).
+2. STRICT TWO-HAND LIMIT: ${actorMeta.englishActorLock} Strictly maximum TWO hands of one woman (one left, one right — NEVER a third hand). Brisk, smoothly accelerated real-time hand assembly placing one whole bunch, centerpiece, symmetrical pair, or floral spray at a time.
+3. TRUE-SCALE ENTRY & PERMANENCE: NEVER use the word "time-lapse" or passive voice. Every item MUST be visibly carried and placed by hand at its exact final Image 2 scale, shape, count, and orientation upon entry (zero morphing, resizing, or shifting after placement).
+4. EXACT 10-SECOND PHYSICAL 4-LAYER TIMELINE:
+   - 0.0–1.3s: Starting at 0.0s from Image 1 (empty tray), both hands place the bottom foundation layer neatly into the tray (exact shape, symmetry, curving upward/hugging rim, leaving center ready).
+   - 1.3–3.6s: Hands seat the large central anchor item (centered, best face/label facing camera) and place symmetrical flanking large items on left and right.
+   - 3.6–6.8s: Hands briskly arrange the exact counted front-layer and middle-layer fruits/treats/clusters matching Image 2 positions and drape.
+   - 6.8–9.2s: Hands insert/place the top floral arch, decorative fan, ribbons, and greenery accents matching Image 2.
+   - 9.2–9.6s: Both hands withdraw cleanly off-frame (zero final micro-adjustments).
+   - 9.6–10.0s: Crisp static hold matching Image 2 cleanly with zero hands in frame.
+5. VIETNAMESE VOICEOVER (EMBEDDED):
+   - Include a natural, friendly Northern Vietnamese female step-by-step tutorial voiceover (~26–32 words, everyday conversational tone — NOT salesy or poetic clichés, proper diacritics, finishes cleanly before 9.2s)${params.voiceoverLine ? `. Use/refine: "${params.voiceoverLine}"` : ""}.
+6. HARD LENGTH CAP: Keep the ENTIRE output prompt crisp and strictly under 1,850 characters total. Write technical/motion instructions in English and ONLY the voiceover in Vietnamese. Return ONE ready-to-paste prompt with NO markdown fences.`;
+    }
     return `You are an elite TikTok/Facebook Reels DIY ${isFlower ? "Floral Arrangement" : "Home Decor"} Director specializing in **Gemini 10-second Image-to-Video** prompts for simple, clean arrangements.
 
 You are given TWO exact reference photos:
@@ -507,25 +540,36 @@ STRICT RULES:
 
   let timelineRule = "";
   if (engine === "veo_1x8s") {
-    const baseEnd = fmt(Math.max(1.2, dur * 0.2));
-    const coreEnd = fmt(Math.max(baseEnd + 1.5, dur * 0.56));
-    const topEnd = fmt(Math.max(coreEnd + 1.0, dur - 1.8));
-    const withdrawEnd = fmt(Math.max(topEnd + 0.5, dur - 1.2));
-    if (params.subNiche === "tet_table_tray") {
-      timelineRule = `- 0.0–${baseEnd}s: Starting strictly from Image 1 (empty tray/base), hands briskly place the bottom foundation layer (green banana base / foam / lower tier) neatly into the tray.
-- ${baseEnd}–${coreEnd}s: Hands sequentially stack the core centerpiece and flanking fruits/items (bottom-to-top layering) matching exact Image 2 positions.
-- ${coreEnd}–${topEnd}s: Hands place the front-layer fruits/treats and insert top floral/fan accents visible in Image 2 one by one.
-- ${topEnd}–${withdrawEnd}s: Briefly adjust 1 detail (~0.4s), then hands withdraw completely off-frame.
-- ${withdrawEnd}–${dur}.0s: Crisp static beauty hold matching Image 2 cleanly with no visible hands.`;
-    } else if (isFlower) {
-      timelineRule = `- 0.0–${coreEnd}s: Starting immediately at 0.0s from Image 1 (empty vase), the woman's hands briskly carry in and insert the outer framing leaves (if present) and primary focal stems one by one.
+    if (isTray) {
+      const staticHold = 0.3;
+      const withdrawDur = 0.4;
+      const workTotal = Math.max(2.0, dur - staticHold - withdrawDur);
+      const baseEnd = fmt(workTotal * (1.0 / 7.3));
+      const coreEnd = fmt(workTotal * (2.8 / 7.3));
+      const frontEnd = fmt(workTotal * (5.3 / 7.3));
+      const topEnd = fmt(workTotal);
+      const withdrawEnd = fmt(dur - staticHold);
+      timelineRule = `- 0.0–${baseEnd}s (Foundation Layer): Starting immediately at 0.0s from Image 1 (empty tray/base), both hands briskly place the exact bottom foundation item(s) seen in Image 2 — describe exact count, neat symmetrical aesthetic shape, orientation hugging the inner rim, resting stably with the center open.
+- ${baseEnd}–${coreEnd}s (Central Anchor + Flanking Pair): Hands seat the main central anchor item firmly at center (exact species/shape, best face/label facing camera) and place any large symmetrical flanking items on left and right matching Image 2.
+- ${coreEnd}–${frontEnd}s (Front & Mid Layers): Hands briskly place each counted front-layer and middle-layer fruit/treat/cluster (specify exact counts, positions, and drape/stacking as seen in Image 2) at true final scale.
+- ${frontEnd}–${topEnd}s (Top Accents & Arch): Hands insert/place the top floral stems/arch, decorative fan, ribbons, or greenery accents seen in Image 2 to complete the exact silhouette.
+- ${topEnd}–${withdrawEnd}s: Immediately after placing the final top accent, both hands withdraw cleanly and completely off-frame (zero extra touching or micro-adjustments).
+- ${withdrawEnd}–${dur}.0s: Crisp static beauty hold matching Image 2 cleanly with zero hands in frame.`;
+    } else {
+      const baseEnd = fmt(Math.max(1.2, dur * 0.2));
+      const coreEnd = fmt(Math.max(baseEnd + 1.5, dur * 0.56));
+      const topEnd = fmt(Math.max(coreEnd + 1.0, dur - 1.8));
+      const withdrawEnd = fmt(Math.max(topEnd + 0.5, dur - 1.2));
+      if (isFlower) {
+        timelineRule = `- 0.0–${coreEnd}s: Starting immediately at 0.0s from Image 1 (empty vase), the woman's hands briskly carry in and insert the outer framing leaves (if present) and primary focal stems one by one.
 - ${coreEnd}–${topEnd}s: Hands add any remaining filler blooms and accent leaves visible in Image 2.
 - ${topEnd}–${withdrawEnd}s: Briefly adjust 1–2 stems then withdraw hands completely off-frame.
 - ${withdrawEnd}–${dur}.0s: Crisp static beauty hold matching Image 2 with no visible hands.`;
-    } else {
-      timelineRule = `- 0.0–${topEnd}s: Starting from Image 1, hands briskly place the main anchor product first, then add surrounding reference decor pieces sequentially to match Image 2.
+      } else {
+        timelineRule = `- 0.0–${topEnd}s: Starting from Image 1, hands briskly place the main anchor product first, then add surrounding reference decor pieces sequentially to match Image 2.
 - ${topEnd}–${withdrawEnd}s: Hands withdraw completely off-frame.
 - ${withdrawEnd}–${dur}.0s: Crisp static beauty hold matching Image 2 with no visible hands.`;
+      }
     }
   } else if (engine === "veo_4_storyboard") {
     const withdrawStart = fmt(Math.max(dur - 0.6, dur * 0.78));
@@ -569,6 +613,21 @@ STRICT RULES:
           : `- 0.0–2.2s: Hands place the main anchor item firmly in position matching Image 2.
 - 2.2–7.4s: Hands briskly carry in and place each remaining reference item one by one to match Image 2.
 - 7.4–8.0s: Hands withdraw completely off-frame. The final frame must match Image 2 with no visible hands.`;
+  }
+
+  if (isTray) {
+    return `Write ONLY the structured **${dur}-second Scene Action Timeline** transitioning from IMAGE 1 (0.0s, empty tray/base) to IMAGE 2 (${dur}.0s, finished arrangement).
+
+MANDATORY 6-PART ACTION FORMULA (inspect IMAGE 2 thoroughly first — NEVER hardcode or invent items not visible in IMAGE 2):
+For EVERY step below, explicitly specify: (1) active hand verb, (2) exact object & exact count visible in IMAGE 2, (3) aesthetic standard (full, even, symmetrical, neat fan/arch, crisp upright orientation), (4) exact position & facing direction (e.g., center, flanking left/right, front tier, draping center, label facing camera), (5) stable resting state after placement, and (6) true final IMAGE 2 scale from the moment it enters frame.
+
+CRITICAL RULES FOR THIS TIMELINE:
+- STRICTLY NEVER use the word "time-lapse" or passive voice — use brisk, smoothly accelerated active hand verbs ("her two hands place...", "her hands seat...") so every bunch, centerpiece, symmetrical pair, and floral spray is visibly carried and placed by her two hands with ZERO pop-in or morphing.
+- Respect true physical bottom-up order: Foundation layer FIRST → Central anchor + flanking large items SECOND → Front & middle counted items THIRD → Top floral/fan/ribbon accents FOURTH.
+- STRICTLY DO NOT repeat Camera Lock, Product Lock, Hand Anatomy, True-Scale Permanence, Voiceover, or Audio — our system appends [SHARED CONTINUITY LOCK] automatically right below your timeline.
+
+Target **480–680 characters (~80–115 words)** strictly following these timestamps:
+${timelineRule}`;
   }
 
   return `Write ONLY the concise **${dur}-second Scene Action Timeline** transitioning from IMAGE 1 (0.0s) to IMAGE 2 (${dur}.0s).
