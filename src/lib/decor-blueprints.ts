@@ -215,14 +215,25 @@ export const DECOR_VIDEO_ENGINES: Record<
 > = {
   gemini_10s: {
     id: "gemini_10s",
-    labelVi: "Gemini · 1 clip 10s (2 ảnh · Hoa đơn giản)",
+    labelVi: "Gemini · 1 clip 10s (2 ảnh · 0 credit Flow)",
     shortLabelVi: "Gemini 1×10s",
     slotCount: 2,
     sceneCount: 1,
     clipDurationSec: 10,
     defaultSceneDurations: [10],
     descriptionVi:
-      "Hợp bình hoa đơn giản ít cành (5–8 cành, 0 credit Flow): chỉ cần 2 ảnh (Bình trống → Thành phẩm), 1 prompt 10s kèm lời thoại ~30–36 từ.",
+      "Hợp mâm ngũ quả / bình hoa đơn giản (0 credit Flow): chỉ cần 2 ảnh (Trống → Thành phẩm), 1 prompt 10s kèm lời thoại ~30–36 từ.",
+  },
+  veo_1x8s: {
+    id: "veo_1x8s",
+    labelVi: "Veo 3.1 · 1 cảnh × 8s (2 ảnh · Mâm quả / Khay mứt gọn)",
+    shortLabelVi: "Veo 1×8s",
+    slotCount: 2,
+    sceneCount: 1,
+    clipDurationSec: 8,
+    defaultSceneDurations: [8],
+    descriptionVi:
+      "Chỉ cần 2 ảnh (Khay/Đĩa trống → Thành phẩm) và đúng 1 lượt Veo 3 (8s, chỉnh được 4–12s) — chuẩn style Page Phụ Kiện Tết 3,2M view.",
   },
   veo_2x8s: {
     id: "veo_2x8s",
@@ -249,6 +260,7 @@ export const DECOR_VIDEO_ENGINES: Record<
 };
 
 export const DECOR_VIDEO_ENGINE_LIST: DecorVideoEngineMeta[] = [
+  DECOR_VIDEO_ENGINES.veo_1x8s,
   DECOR_VIDEO_ENGINES.gemini_10s,
   DECOR_VIDEO_ENGINES.veo_2x8s,
   DECOR_VIDEO_ENGINES.veo_4_storyboard,
@@ -257,6 +269,7 @@ export const DECOR_VIDEO_ENGINE_LIST: DecorVideoEngineMeta[] = [
 export function normalizeDecorVideoEngine(
   engine?: DecorVideoEngine | null
 ): ActiveDecorVideoEngine {
+  if (engine === "veo_1x8s") return "veo_1x8s";
   if (engine === "veo_2x8s") return "veo_2x8s";
   if (engine === "veo_4_storyboard") return "veo_4_storyboard";
   return "gemini_10s";

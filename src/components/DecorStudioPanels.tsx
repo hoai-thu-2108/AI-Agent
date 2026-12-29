@@ -269,42 +269,57 @@ export function DecorStep1ProductPanel(props: {
             </div>
           </div>
 
-          {cfg.subNiche === "flower_vase" && (
+          {(cfg.subNiche === "flower_vase" || cfg.subNiche === "tet_table_tray") && (
             <div className="rounded-xl border border-amber-400/25 bg-amber-500/10 p-3">
-              <div className="mb-1.5 flex items-center justify-between">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-amber-200">
-                  Ảnh dáng hoa mẫu (tùy chọn cho chế độ Ghép 2 ảnh)
+                  {cfg.subNiche === "tet_table_tray"
+                    ? "Ảnh dáng mâm ngũ quả / khay mứt mẫu (Ảnh phải · tùy chọn)"
+                    : "Ảnh dáng hoa mẫu (tùy chọn cho chế độ Ghép 2 ảnh)"}
                 </span>
-                <label className="cursor-pointer rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-black">
-                  {flowerRefImageUrl ? "Đổi ảnh mẫu" : "Tải ảnh mẫu"}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0];
-                      if (!f) return;
-                      setUploading(true);
-                      try {
-                        const u = await uploadFileToServer(f, "products");
-                        setFlowerRefImageUrl(u);
-                      } finally {
-                        setUploading(false);
-                        e.currentTarget.value = "";
-                      }
-                    }}
-                  />
-                </label>
+                <div className="flex items-center gap-1.5">
+                  {flowerRefImageUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setFlowerRefImageUrl(null)}
+                      className="rounded-lg bg-rose-500/25 px-2 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/35"
+                    >
+                      Xóa
+                    </button>
+                  )}
+                  <label className="cursor-pointer rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-black">
+                    {flowerRefImageUrl ? "Đổi ảnh mẫu" : "Tải ảnh mẫu"}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        setUploading(true);
+                        try {
+                          const u = await uploadFileToServer(f, "products");
+                          setFlowerRefImageUrl(u);
+                        } finally {
+                          setUploading(false);
+                          e.currentTarget.value = "";
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
               </div>
               {flowerRefImageUrl ? (
                 <img
                   src={flowerRefImageUrl}
-                  alt="Flower Ref"
+                  alt="Style Ref"
                   className="h-24 w-24 rounded-lg border border-white/20 object-cover"
                 />
               ) : (
                 <p className="text-[11px] text-amber-100/75">
-                  Nếu muốn ghép dáng cắm từ 1 ảnh bình hoa đẹp khác vào bình của bạn, tải ảnh mẫu tại đây.
+                  {cfg.subNiche === "tet_table_tray"
+                    ? "Tải ảnh mâm ngũ quả / khay mứt mẫu bạn thích để AI ghép đúng dáng bày trí đó lên chiếc khay/đĩa của bạn (nhớ bấm Lưu thay đổi)."
+                    : "Nếu muốn ghép dáng cắm từ 1 ảnh bình hoa đẹp khác vào bình của bạn, tải ảnh mẫu tại đây."}
                 </p>
               )}
             </div>
@@ -636,11 +651,13 @@ export function DecorStep2ConfigPanel(props: {
         <div className="mb-1 flex items-center justify-between">
           <label className="text-xs font-semibold text-slate-300">
             Lời thoại Voiceover tiếng Việt (
-            {normalizeDecorVideoEngine(videoEngine) === "gemini_10s"
-              ? "Khuyên dùng 30–36 từ · Nhúng thẳng vào prompt Gemini 10s"
-              : normalizeDecorVideoEngine(videoEngine) === "veo_4_storyboard"
-                ? "45–55 từ · Tự chia đều vào 4 cảnh Storyboard (3s · 5s · 6s · 4s)"
-                : "34–40 từ · Tự chia đều & nhúng trực tiếp vào prompt Veo 3.1 (giọng nữ ấm áp đồng nhất 2 cảnh)"}
+            {normalizeDecorVideoEngine(videoEngine) === "veo_1x8s"
+              ? "18–22 từ · Nhúng trực tiếp vào 1 clip Veo 3.1 (8s)"
+              : normalizeDecorVideoEngine(videoEngine) === "gemini_10s"
+                ? "Khuyên dùng 30–36 từ · Nhúng thẳng vào prompt Gemini 10s"
+                : normalizeDecorVideoEngine(videoEngine) === "veo_4_storyboard"
+                  ? "45–55 từ · Tự chia đều vào 4 cảnh Storyboard (3s · 5s · 6s · 4s)"
+                  : "34–40 từ · Tự chia đều & nhúng trực tiếp vào prompt Veo 3.1 (giọng nữ ấm áp đồng nhất 2 cảnh)"}
             )
           </label>
           <span className="text-[11px] text-emerald-300">
@@ -769,7 +786,7 @@ export function DecorStep3KeyframesPanel(props: {
         <div>
           <h3 className="text-base font-bold">
             Bước 3 · Bộ ảnh Keyframe ({slots.length} ảnh ·{" "}
-            {engine === "gemini_10s"
+            {engine === "gemini_10s" || engine === "veo_1x8s"
               ? "Tự map SC-01: Ảnh 1 → Ảnh 2"
               : engine === "veo_4_storyboard"
                 ? "Tự map 4 cảnh: 1→2 · 2→3 · 3→4 · 4→5"
@@ -777,13 +794,17 @@ export function DecorStep3KeyframesPanel(props: {
             )
           </h3>
           <p className="text-xs text-slate-300">
-            {engine === "gemini_10s" && cfg.subNiche === "flower_vase"
-              ? "Chuẩn Gemini 10s (hoa đơn giản): Chỉ cần đúng 2 ảnh — Ảnh 1 (Bình trống) và Ảnh 2 (Thành phẩm)."
-              : engine === "veo_4_storyboard"
-                ? "Storyboard 4 bước (Reverse 5→4→3→2→1): Tạo Ảnh 5 (Thành phẩm) trước → xóa ngược từng lớp (Hoa chính → Khung lá → Xốp → Bình trống) để giữ góc máy tripod 100%."
-                : cfg.subNiche === "flower_vase"
-                  ? "Reverse 3→2→1: Tạo Ảnh 3 (Thành phẩm 100%) trước → xóa bớt ra Ảnh 2 (Khung lá & 1–3 cành chủ đạo) → xóa sạch ra Ảnh 1 (Bàn trống)."
-                  : "Chiến lược Reverse 3→2→1: Tạo Ảnh Thành phẩm trước → dùng prompt xóa ngược để giữ góc máy tripod 100%."}
+            {engine === "veo_1x8s"
+              ? "Reverse 2→1 (Veo 1×8s): Tạo Ảnh 2 (Thành phẩm 100%) trước → dùng prompt xóa ngược giữ nguyên khay/bình trống ra Ảnh 1, rồi render 1 clip 8s."
+              : engine === "gemini_10s" && cfg.subNiche === "flower_vase"
+                ? "Chuẩn Gemini 10s (hoa đơn giản): Chỉ cần đúng 2 ảnh — Ảnh 1 (Bình trống) và Ảnh 2 (Thành phẩm)."
+                : engine === "gemini_10s"
+                  ? "Reverse 2→1 (Gemini 10s): Tạo Ảnh 2 (Thành phẩm) trước → xóa ngược giữ nguyên khay/nền trống ra Ảnh 1."
+                  : engine === "veo_4_storyboard"
+                    ? "Storyboard 4 bước (Reverse 5→4→3→2→1): Tạo Ảnh 5 (Thành phẩm) trước → xóa ngược từng lớp (Hoa chính → Khung lá → Xốp → Bình trống) để giữ góc máy tripod 100%."
+                    : cfg.subNiche === "flower_vase"
+                      ? "Reverse 3→2→1: Tạo Ảnh 3 (Thành phẩm 100%) trước → xóa bớt ra Ảnh 2 (Khung lá & 1–3 cành chủ đạo) → xóa sạch ra Ảnh 1 (Bàn trống)."
+                      : "Chiến lược Reverse 3→2→1: Tạo Ảnh Thành phẩm trước → dùng prompt xóa ngược để giữ góc máy tripod 100%."}
           </p>
         </div>
 

@@ -2557,7 +2557,7 @@ export function StudioClient({ productId }: { productId: number }) {
           showToast(
             mode === "images"
               ? `Đã gửi ${slots.length} Prompt Ảnh Decor sang Extension Side Panel!`
-              : `Đã gửi cặp ảnh Start+End & Prompt Video (${decorCfg.videoEngine === "gemini_10s" || decorCfg.videoEngine === "grok_15s" ? "Gemini 10s" : decorCfg.videoEngine === "veo_4_storyboard" ? "Veo 4 cảnh Storyboard" : "Veo 2×8s"}) sang Extension!`
+              : `Đã gửi cặp ảnh Start+End & Prompt Video (${decorCfg.videoEngine === "gemini_10s" || decorCfg.videoEngine === "grok_15s" ? "Gemini 10s" : decorCfg.videoEngine === "veo_1x8s" ? "Veo 1×8s" : decorCfg.videoEngine === "veo_4_storyboard" ? "Veo 4 cảnh Storyboard" : "Veo 2×8s"}) sang Extension!`
           );
         }
       } catch {

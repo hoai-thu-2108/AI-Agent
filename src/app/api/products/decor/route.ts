@@ -71,7 +71,12 @@ function inferShortProductNounVi(
   if (lower.includes("lọ hoa")) return "lọ hoa";
   if (lower.includes("bình gốm")) return "bình hoa gốm";
   if (lower.includes("bình hoa") || lower.includes("bình ")) return "bình hoa";
+  if (lower.includes("đĩa sen") || lower.includes("đĩa hoa sen")) return "đĩa hoa sen";
+  if (lower.includes("đế nhung")) return "đế nhung";
+  if (lower.includes("đế mâm")) return "đế mâm";
+  if (lower.includes("mâm ngũ quả")) return "mâm ngũ quả";
   if (lower.includes("khay mứt")) return "khay mứt";
+  if (lower.includes("khay")) return "khay";
   if (lower.includes("ấm trà") || lower.includes("ấm chén")) return "bộ ấm trà";
   if (lower.includes("tháp")) return "set tháp Tết";
   if (lower.includes("đèn")) return "đèn decor";
@@ -80,7 +85,7 @@ function inferShortProductNounVi(
   if (lower.includes("kệ")) return "kệ gỗ";
   if (lower.includes("ly") || lower.includes("tách")) return "bộ ly tách";
   if (subNiche === "flower_vase") return "bình hoa";
-  if (subNiche === "tet_table_tray") return "khay mứt";
+  if (subNiche === "tet_table_tray") return "khay mâm Tết";
   if (subNiche === "wall_room_makeover") return "set decor";
   return "món decor này";
 }
@@ -99,6 +104,42 @@ function buildDecorScenesFromSlots(params: {
     params.subNiche
   );
   const engine = normalizeDecorVideoEngine(params.videoEngine);
+  if (engine === "veo_1x8s") {
+    const slot1 = params.slots.find((s) => s.slotNumber === 1);
+    const slot2 = params.slots.find((s) => s.slotNumber === 2);
+    const isTray = params.subNiche === "tet_table_tray";
+    return [
+      {
+        sceneNumber: 1,
+        title: isTray
+          ? "Cảnh 1 · Bày mâm / Khay Tết hoàn thiện 8s (Ảnh 1 → Ảnh 2)"
+          : isFlower
+            ? "Cảnh 1 · Cắm hoa gọn đẹp 8s (Ảnh 1 → Ảnh 2)"
+            : "Cảnh 1 · Decor hoàn thiện 8s (Ảnh 1 → Ảnh 2)",
+        durationSec: 8,
+        shotType: "Static Tripod 9:16 Straight-On",
+        cameraMovement: "Static locked tripod (no camera movement)",
+        onScreenText: "",
+        actionDescription: isTray
+          ? "Từ khay/đĩa trống (Ảnh 1), đôi tay lần lượt xếp từng tầng quả/mứt & điểm hoa từ dưới lên trên khớp Ảnh 2 trong 8 giây, rồi rút sạch tay."
+          : isFlower
+            ? "Từ bình trống (Ảnh 1), đôi tay cắm lần lượt từng cành hoa khớp Ảnh 2 trong 8 giây, rồi rút sạch tay."
+            : "Từ không gian trống (Ảnh 1), sắp đặt hoàn thiện khớp Ảnh 2 trong 8 giây.",
+        voice:
+          params.sceneVoiceovers?.[0] ||
+          params.fallbackVoiceover ||
+          (isTray
+            ? `Bày gọn từng tầng lên chiếc ${shortNoun} này là có ngay mâm Tết cực sang, link ${shortNoun} mình để dưới bình luận nhé!`
+            : `Chỉ cần chiếc ${shortNoun} này là góc nhà sáng bừng ngay, link ${shortNoun} mình để dưới bình luận nhé!`),
+        speakingMode: "silent_broll",
+        imagePrompt: slot2?.promptEn || slot1?.promptEn || "Photorealistic 9:16 decor setup",
+        veoVideoPrompt: "",
+        veoPromptSource: "draft",
+        transitionHint: "one_take",
+      },
+    ];
+  }
+
   if (engine === "gemini_10s") {
     const slot1 = params.slots.find((s) => s.slotNumber === 1);
     const slot2 = params.slots.find((s) => s.slotNumber === 2);
@@ -284,6 +325,7 @@ async function analyzeDecorProductAndStoryboard(params: {
     DECOR_ROOM_STYLES[0];
   const engine = normalizeDecorVideoEngine(params.videoEngine);
   const isGemini10 = engine === "gemini_10s";
+  const isVeo1x8 = engine === "veo_1x8s";
   const isStoryboard4 = engine === "veo_4_storyboard";
 
   const shortNoun = inferShortProductNounVi(params.productName, params.subNiche);
@@ -298,11 +340,13 @@ Phân tích sản phẩm decor:
 - Bối cảnh: ${roomMeta.labelVi}
 - Chủ đề hoa / đồ phối: ${params.decorThemeNote || nicheMeta.defaultThemePlaceholderVi}
 - Định dạng video: ${
-    isGemini10
-      ? "Gemini 1 clip 10 giây (lời thoại gọn 30-36 từ tiếng Việt)"
-      : isStoryboard4
-        ? "Veo 3.1 Storyboard 4 cảnh (3s · 5s · 6s · 4s = 18s, 4 câu thoại siêu gọn theo từng bước: 8-10 từ · 12-15 từ · 14-18 từ · 11-14 từ)"
-        : "Veo 3.1 2 cảnh × 8 giây (2 câu thoại ngắn gọn, MỖI CÂU 16-20 từ tiếng Việt, tối đa 22 từ để đọc ấm áp không bị vội hay cắt ngang)"
+    isVeo1x8
+      ? "Veo 3.1 1 cảnh × 8 giây (1 câu thoại ngắn gọn 18-22 từ tiếng Việt để đọc ấm áp, không bị vội hay cắt ngang)"
+      : isGemini10
+        ? "Gemini 1 clip 10 giây (lời thoại gọn 30-36 từ tiếng Việt)"
+        : isStoryboard4
+          ? "Veo 3.1 Storyboard 4 cảnh (3s · 5s · 6s · 4s = 18s, 4 câu thoại siêu gọn theo từng bước: 8-10 từ · 12-15 từ · 14-18 từ · 11-14 từ)"
+          : "Veo 3.1 2 cảnh × 8 giây (2 câu thoại ngắn gọn, MỖI CÂU 16-20 từ tiếng Việt, tối đa 22 từ để đọc ấm áp không bị vội hay cắt ngang)"
   }
 
 QUY TẮC BẮT BUỘC CHO LỜI THOẠI & CTA:
@@ -319,13 +363,15 @@ Trả về JSON hợp lệ theo schema:
   "hasSmallVietnameseTextRisk": false,
   "hook3s": "Câu hook ngắn 8-14 chữ đánh vào thẩm mỹ hoặc chi phí để giữ người xem FB Reels",
   "cta": "Câu kêu gọi Lưu (Save) & xem link ${shortNoun} ở bình luận đầu tiên",
-  "voiceoverScript": "Toàn bộ lời thoại tiếng Việt tự nhiên, ấm áp (${isGemini10 ? "30-36 từ vừa khít 10 giây" : isStoryboard4 ? "45-55 từ chia 4 bước gọn" : "34-40 từ chia đều 2 cảnh"})",
+  "voiceoverScript": "Toàn bộ lời thoại tiếng Việt tự nhiên, ấm áp (${isVeo1x8 ? "18-22 từ vừa khít 1 clip 8 giây" : isGemini10 ? "30-36 từ vừa khít 10 giây" : isStoryboard4 ? "45-55 từ chia 4 bước gọn" : "34-40 từ chia đều 2 cảnh"})",
   "sceneVoiceovers": ${
-    isGemini10
-      ? `["Toàn bộ lời thoại 30-36 từ cho clip 10s, kết bằng link ${shortNoun} mình để dưới bình luận nhé!"]`
-      : isStoryboard4
-        ? `["Cảnh 1 (8-10 từ: đặt xốp)", "Cảnh 2 (12-15 từ: cắm khung lá xanh)", "Cảnh 3 (14-18 từ: cắm hoa chính theo tầng)", "Cảnh 4 (11-14 từ, kết bằng link ${shortNoun} ở dưới bình luận nhé!)"]`
-        : `["Lời thoại cảnh 1 (16-20 từ, tối đa 22 từ)", "Lời thoại cảnh 2 (16-20 từ, tối đa 22 từ, kết bằng link ${shortNoun} mình để dưới bình luận nhé!)"]`
+    isVeo1x8
+      ? `["1 câu thoại 18-22 từ vừa khít clip 8s, kết bằng link ${shortNoun} mình để dưới bình luận nhé!"]`
+      : isGemini10
+        ? `["Toàn bộ lời thoại 30-36 từ cho clip 10s, kết bằng link ${shortNoun} mình để dưới bình luận nhé!"]`
+        : isStoryboard4
+          ? `["Cảnh 1 (8-10 từ: đặt xốp)", "Cảnh 2 (12-15 từ: cắm khung lá xanh)", "Cảnh 3 (14-18 từ: cắm hoa chính theo tầng)", "Cảnh 4 (11-14 từ, kết bằng link ${shortNoun} ở dưới bình luận nhé!)"]`
+          : `["Lời thoại cảnh 1 (16-20 từ, tối đa 22 từ)", "Lời thoại cảnh 2 (16-20 từ, tối đa 22 từ, kết bằng link ${shortNoun} mình để dưới bình luận nhé!)"]`
   }
 }`;
 
@@ -393,26 +439,36 @@ Trả về JSON hợp lệ theo schema:
       hasSmallVietnameseTextRisk: false,
       hook3s: `Biến góc phòng trống thành điểm nhấn cực sang chỉ với ${params.productName}`,
       cta: `Lưu lại để áp dụng dịp Tết này, link ${shortNoun} mình để ở bình luận đầu tiên nhé!`,
-      voiceoverScript: isGemini10
-        ? `Chỉ cần chiếc ${shortNoun} này cắm vài cành hoa đơn giản là góc phòng sáng bừng ngay. Lưu lại thử nhé, link ${shortNoun} mình để dưới bình luận nha!`
-        : isStoryboard4
-          ? `Đầu tiên đặt gọn xốp vào miệng ${shortNoun}. Cắm khung lá xanh ngoài cùng trước để chốt dáng. Tiếp theo cắm đều hoa chính theo tầng từ trên xuống. Điểm thêm lá chân là xong, link ${shortNoun} ở dưới bình luận nhé!`
-          : `Góc bàn đang trống mà đặt ${shortNoun} này lên cắm vài cành là sáng bừng ngay. Thêm vài cành là hoàn thiện rồi, link ${shortNoun} mình để dưới bình luận nhé!`,
-      sceneVoiceovers: isGemini10
+      voiceoverScript: isVeo1x8
+        ? params.subNiche === "tet_table_tray"
+          ? `Bày gọn từng tầng lên chiếc ${shortNoun} này là có ngay mâm Tết cực sang, link ${shortNoun} mình để dưới bình luận nhé!`
+          : `Chỉ cần chiếc ${shortNoun} này là góc nhà sáng bừng ngay, link ${shortNoun} mình để dưới bình luận nhé!`
+        : isGemini10
+          ? `Chỉ cần chiếc ${shortNoun} này cắm vài cành hoa đơn giản là góc phòng sáng bừng ngay. Lưu lại thử nhé, link ${shortNoun} mình để dưới bình luận nha!`
+          : isStoryboard4
+            ? `Đầu tiên đặt gọn xốp vào miệng ${shortNoun}. Cắm khung lá xanh ngoài cùng trước để chốt dáng. Tiếp theo cắm đều hoa chính theo tầng từ trên xuống. Điểm thêm lá chân là xong, link ${shortNoun} ở dưới bình luận nhé!`
+            : `Góc bàn đang trống mà đặt ${shortNoun} này lên cắm vài cành là sáng bừng ngay. Thêm vài cành là hoàn thiện rồi, link ${shortNoun} mình để dưới bình luận nhé!`,
+      sceneVoiceovers: isVeo1x8
         ? [
-            `Chỉ cần chiếc ${shortNoun} này cắm vài cành hoa đơn giản là góc phòng sáng bừng ngay. Lưu lại thử nhé, link ${shortNoun} mình để dưới bình luận nha!`,
+            params.subNiche === "tet_table_tray"
+              ? `Bày gọn từng tầng lên chiếc ${shortNoun} này là có ngay mâm Tết cực sang, link ${shortNoun} mình để dưới bình luận nhé!`
+              : `Chỉ cần chiếc ${shortNoun} này là góc nhà sáng bừng ngay, link ${shortNoun} mình để dưới bình luận nhé!`,
           ]
-        : isStoryboard4
+        : isGemini10
           ? [
-              `Đầu tiên đặt gọn xốp vào miệng ${shortNoun} nhé.`,
-              "Cắm khung lá xanh ngoài cùng trước để chốt dáng thật cân đối.",
-              "Tiếp theo cắm đều các cành hoa chính theo tầng từ trên xuống cho nổi bật.",
-              `Điểm thêm lá chân là xong, link ${shortNoun} ở dưới bình luận nhé!`,
+              `Chỉ cần chiếc ${shortNoun} này cắm vài cành hoa đơn giản là góc phòng sáng bừng ngay. Lưu lại thử nhé, link ${shortNoun} mình để dưới bình luận nha!`,
             ]
-          : [
-              `Góc bàn đang trống mà đặt ${shortNoun} này lên cắm vài cành là sáng bừng ngay.`,
-              `Thêm vài cành là hoàn thiện rồi, link ${shortNoun} mình để dưới bình luận nhé!`,
-            ],
+          : isStoryboard4
+            ? [
+                `Đầu tiên đặt gọn xốp vào miệng ${shortNoun} nhé.`,
+                "Cắm khung lá xanh ngoài cùng trước để chốt dáng thật cân đối.",
+                "Tiếp theo cắm đều các cành hoa chính theo tầng từ trên xuống cho nổi bật.",
+                `Điểm thêm lá chân là xong, link ${shortNoun} ở dưới bình luận nhé!`,
+              ]
+            : [
+                `Góc bàn đang trống mà đặt ${shortNoun} này lên cắm vài cành là sáng bừng ngay.`,
+                `Thêm vài cành là hoàn thiện rồi, link ${shortNoun} mình để dưới bình luận nhé!`,
+              ],
     };
   }
 }
@@ -482,6 +538,7 @@ export async function POST(request: Request) {
       productName: name,
       englishProductLock: aiInit.englishProductLockPrompt,
       decorThemeNote: body.decorThemeNote,
+      hasRefPhoto: Boolean(body.flowerRefImageUrl?.trim()),
     });
 
     const decorConfig: DecorCampaignConfig = {
@@ -695,6 +752,7 @@ export async function PATCH(request: Request) {
       engineChanged ||
       currentCfg.subNiche !== nextCfg.subNiche ||
       currentCfg.flowerStyleMode !== nextCfg.flowerStyleMode ||
+      currentCfg.flowerRefImageUrl !== nextCfg.flowerRefImageUrl ||
       currentCfg.roomStyleId !== nextCfg.roomStyleId ||
       currentCfg.decorThemeNote !== nextCfg.decorThemeNote ||
       body.rebuildSlotPrompts === true ||
@@ -709,6 +767,7 @@ export async function PATCH(request: Request) {
         productName: nextName,
         englishProductLock: nextEnglishLock,
         decorThemeNote: nextCfg.decorThemeNote,
+        hasRefPhoto: Boolean(nextCfg.flowerRefImageUrl),
         existingSlots: nextSlots,
       });
     }
@@ -784,7 +843,8 @@ export async function PATCH(request: Request) {
           })
         : (updatedBrief.scenes ?? []).map((sc, idx) => {
             const refSlot =
-              normalizedNextEngine === "gemini_10s"
+              normalizedNextEngine === "gemini_10s" ||
+              normalizedNextEngine === "veo_1x8s"
                 ? nextSlots.find((s) => s.slotNumber === 2)
                 : nextSlots.find((s) => s.slotNumber === idx + 2);
             const nextVoice =

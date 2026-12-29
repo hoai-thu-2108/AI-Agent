@@ -135,6 +135,7 @@ export function splitDecorVoiceoverForTwoScenes(
 export function buildDecorKeyframeSlots(params: {
   subNiche: DecorSubNiche;
   flowerStyleMode?: DecorFlowerStyleMode;
+  hasRefPhoto?: boolean;
   roomStyleId: DecorRoomStyleId;
   videoEngine: DecorVideoEngine;
   productName: string;
@@ -197,7 +198,27 @@ export function buildDecorKeyframeSlots(params: {
       };
     }
 
-    // Other 3 decor niches (tet_table_tray, wall_room_makeover, kitchen_desk_cafe)
+    // Tet Table / Fruit Tray / Sweet Box with optional 2-image style transfer
+    if (params.subNiche === "tet_table_tray") {
+      const decorNoteVi = userThemeNote ? ` (${userThemeNote})` : "";
+      const decorNoteEn = userThemeNote ? ` (${userThemeNote})` : "";
+      if (params.hasRefPhoto) {
+        return {
+          vi: `Tạo 1 ảnh 9:16 thành phẩm mâm ngũ quả / khay mứt Tết từ 2 ảnh tham chiếu: giữ nguyên 100% chiếc khay/đĩa/đế "${params.productName}" ở ảnh bên trái và tái hiện CHÍNH XÁC 100% dáng bày mâm, loại hoa quả/bánh mứt, màu sắc và phụ kiện trang trí ở ảnh bên phải${decorNoteVi}.
+• KHÓA KHAY/ĐẾ GỐC 100%: giữ đúng kích thước, tỷ lệ, chất liệu, màu sắc và hoa văn của chiếc khay/đĩa gốc — tuyệt đối không thay đổi hay biến dạng khay.
+• BỐI CẢNH & KHOẢNG CÁCH MÁY: ${room.labelVi} (nền Tết ấm áp xóa phông nhẹ với cành đào/mai mờ). Máy tripod đặt chính diện ngang tầm khay ở khoảng cách trung-rộng (~1.2–1.5m), lấy trọn toàn bộ khay và đỉnh mâm có khoảng thoáng xung quanh. 4K chân thực, không người, không chữ quảng cáo, không watermark.`,
+          en: `Create a photorealistic 9:16 4K finished Vietnamese Tet fruit platter / sweet tray photograph combining two reference images: preserve 100% of the exact tray/bowl/base from Reference Image 1 (${productLock}) and faithfully recreate ONLY the exact arrangement silhouette, fruits/treats, floral accents, and layering shown in Reference Image 2${decorNoteEn}. LOCK TRAY 100%: keep identical proportions, colorway, glaze/material, and rim details. ENVIRONMENT: ${room.englishEnvPrompt} Softly blurred bright festive Tet backdrop (subtle pink peach / yellow apricot blossoms). Straight-on eye-level medium-wide tripod shot (~1.2–1.5m distance) with comfortable breathing room around the tray and top accents. Zero people, zero UI overlays, zero watermark.`,
+        };
+      }
+      return {
+        vi: `Tạo ảnh 9:16 thành phẩm bày mâm ngũ quả / khay mứt Tết hoàn chỉnh trên đúng chiếc "${params.productName}" từ ảnh tham chiếu${decorNoteVi}.
+• KHÓA KHAY/ĐẾ 100%: giữ nguyên kích thước, hình dáng, chất liệu, màu sắc và họa tiết chiếc khay/đĩa gốc.
+• BỐI CẢNH: ${room.labelVi} (phông nền Tết sáng đẹp xóa phông nhẹ). Góc máy tripod chính diện trung-rộng (~1.2–1.5m) lấy trọn khay & toàn bộ mâm bày trí. 4K chân thực như chụp thật, không người, không chữ quảng cáo, không watermark.`,
+        en: `Create a photorealistic 9:16 4K finished Vietnamese Tet fruit platter / sweet tray photograph styled on the exact uploaded tray/base (${productLock})${decorNoteEn}. LOCK TRAY 100%: preserve exact proportions, material finish, colorway, and rim silhouette. ENVIRONMENT: ${room.englishEnvPrompt} Softly blurred festive Tet backdrop. Straight-on locked medium-wide tripod shot (~1.2–1.5m) with comfortable margin around edges. Zero people, zero logos, zero watermark.`,
+      };
+    }
+
+    // Other 2 decor niches (wall_room_makeover, kitchen_desk_cafe)
     const decorNoteVi = userThemeNote ? ` kết hợp ${userThemeNote}` : "";
     const decorNoteEn = userThemeNote ? ` styled harmoniously with ${userThemeNote}` : "";
     return {
@@ -211,23 +232,45 @@ export function buildDecorKeyframeSlots(params: {
   const finalPrompt = buildFinalPrompts();
   const engine = normalizeDecorVideoEngine(params.videoEngine);
 
-  // Gemini 10s uses exactly 2 slots: [1: Empty Vase / Empty Space] -> [2: Final Finished]
-  if (engine === "gemini_10s") {
+  // 2-slot engines: Gemini 10s OR Veo 1x8s ([1: Empty Vase/Tray] -> [2: Final Finished])
+  if (engine === "gemini_10s" || engine === "veo_1x8s") {
     if (params.subNiche === "flower_vase") {
       return [
         {
           slotNumber: 1,
           role: "before",
           labelVi: "Ảnh 1 · Bình trống (First Frame)",
-          promptVi: `Đính kèm ảnh bình "${params.productName}" (hoặc dùng Ảnh 2 đã cắm hoa và yêu cầu xóa hoa):
-Giữ nguyên 100% góc máy tripod chính diện, ánh sáng, mặt bàn, hậu cảnh và chiếc bình gốc (${params.productName}). Đặt chiếc bình hoàn toàn trống (chưa cắm hoa, chưa có lá/xốp) ngay chính giữa bàn trong bối cảnh ${room.labelVi}. Ảnh dọc 9:16, 4K siêu thật, không người, không chữ.`,
-          promptEn: `Place the exact empty vase (${productLock}) centered on the table with ZERO flowers, ZERO stems, and ZERO foliage inside. ${room.englishEnvPrompt} Straight-on locked tripod camera at eye level with the vase rim, matching exact framing, daylight, and shadows for a 9:16 4K photograph. Zero people, zero text, zero watermark.`,
+          promptVi: `Đính kèm Ảnh 2 (Thành phẩm) hoặc ảnh bình "${params.productName}" gốc:
+Giữ nguyên 100% góc máy tripod chính diện, ánh sáng, mặt bàn, hậu cảnh và chiếc bình gốc (${params.productName}). Xóa sạch toàn bộ hoa lá để chiếc bình hoàn toàn trống sạch đứng giữa bàn trong bối cảnh ${room.labelVi}. Ảnh dọc 9:16, 4K siêu thật, không người, không chữ.`,
+          promptEn: `Using Slot 2 (or exact uploaded vase ${productLock}), keep 100% of the exact tripod angle, lighting, tabletop, and background. Place the completely EMPTY vase centered on the table with ZERO flowers, stems, or foliage inside. Vertical 9:16 4K photorealistic daylight, zero people, zero text.`,
           imageUrl: existingImageBySlot.get(1) ?? null,
         },
         {
           slotNumber: 2,
           role: "after",
           labelVi: "Ảnh 2 · Thành phẩm cắm xong (Final Frame)",
+          promptVi: finalPrompt.vi,
+          promptEn: finalPrompt.en,
+          imageUrl: existingImageBySlot.get(2) ?? null,
+        },
+      ];
+    }
+
+    if (params.subNiche === "tet_table_tray") {
+      return [
+        {
+          slotNumber: 1,
+          role: "before",
+          labelVi: "Ảnh 1 · Khay / Đĩa trống (Xóa ngược từ Ảnh 2)",
+          promptVi: `Đính kèm Ảnh 2 (Thành phẩm) vào Gemini/Whisk và gõ lệnh xóa ngược:
+"Giữ nguyên 100% góc máy tripod, ánh sáng, mặt bàn, hậu cảnh và chiếc khay/đĩa/đế gốc (${params.productName}) ở giữa bàn. Chỉ xóa sạch toàn bộ hoa quả, bánh mứt, hoa trang trí và xốp phía trên để chiếc khay/đĩa hoàn toàn trống sạch tự nhiên. Không thay đổi phối cảnh."`,
+          promptEn: `Using the attached Finished Photo (Slot 2), preserve 100% of the exact tripod camera angle, lighting, tabletop, background, and the exact tray/bowl/base (${productLock}) centered on the table. Cleanly remove all fruits, sweets, flowers, and foam on top so the tray/base sits completely empty and clean. Zero camera shift.`,
+          imageUrl: existingImageBySlot.get(1) ?? null,
+        },
+        {
+          slotNumber: 2,
+          role: "after",
+          labelVi: "Ảnh 2 · Mâm / Khay thành phẩm 100% (Tạo trước)",
           promptVi: finalPrompt.vi,
           promptEn: finalPrompt.en,
           imageUrl: existingImageBySlot.get(2) ?? null,
@@ -463,7 +506,28 @@ STRICT RULES:
   const fmt = (n: number) => Number(n.toFixed(1));
 
   let timelineRule = "";
-  if (engine === "veo_4_storyboard") {
+  if (engine === "veo_1x8s") {
+    const baseEnd = fmt(Math.max(1.2, dur * 0.2));
+    const coreEnd = fmt(Math.max(baseEnd + 1.5, dur * 0.56));
+    const topEnd = fmt(Math.max(coreEnd + 1.0, dur - 1.8));
+    const withdrawEnd = fmt(Math.max(topEnd + 0.5, dur - 1.2));
+    if (params.subNiche === "tet_table_tray") {
+      timelineRule = `- 0.0–${baseEnd}s: Starting strictly from Image 1 (empty tray/base), hands briskly place the bottom foundation layer (green banana base / foam / lower tier) neatly into the tray.
+- ${baseEnd}–${coreEnd}s: Hands sequentially stack the core centerpiece and flanking fruits/items (bottom-to-top layering) matching exact Image 2 positions.
+- ${coreEnd}–${topEnd}s: Hands place the front-layer fruits/treats and insert top floral/fan accents visible in Image 2 one by one.
+- ${topEnd}–${withdrawEnd}s: Briefly adjust 1 detail (~0.4s), then hands withdraw completely off-frame.
+- ${withdrawEnd}–${dur}.0s: Crisp static beauty hold matching Image 2 cleanly with no visible hands.`;
+    } else if (isFlower) {
+      timelineRule = `- 0.0–${coreEnd}s: Starting immediately at 0.0s from Image 1 (empty vase), the woman's hands briskly carry in and insert the outer framing leaves (if present) and primary focal stems one by one.
+- ${coreEnd}–${topEnd}s: Hands add any remaining filler blooms and accent leaves visible in Image 2.
+- ${topEnd}–${withdrawEnd}s: Briefly adjust 1–2 stems then withdraw hands completely off-frame.
+- ${withdrawEnd}–${dur}.0s: Crisp static beauty hold matching Image 2 with no visible hands.`;
+    } else {
+      timelineRule = `- 0.0–${topEnd}s: Starting from Image 1, hands briskly place the main anchor product first, then add surrounding reference decor pieces sequentially to match Image 2.
+- ${topEnd}–${withdrawEnd}s: Hands withdraw completely off-frame.
+- ${withdrawEnd}–${dur}.0s: Crisp static beauty hold matching Image 2 with no visible hands.`;
+    }
+  } else if (engine === "veo_4_storyboard") {
     const withdrawStart = fmt(Math.max(dur - 0.6, dur * 0.78));
     if (params.sceneNumber === 1) {
       timelineRule = isFlower

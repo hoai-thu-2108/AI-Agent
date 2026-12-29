@@ -246,9 +246,11 @@ async function render(allowAutoPull = true) {
       ? "🌸 DECOR · TẠO ẢNH KEYFRAME"
       : campaign.decorVideoEngine === "gemini_10s" || campaign.decorVideoEngine === "grok_15s"
         ? "🎬 DECOR · GEMINI 10S (START + END)"
-        : campaign.decorVideoEngine === "veo_4_storyboard"
-          ? "🎬 DECOR · VEO 4 CẢNH STORYBOARD"
-          : "🎬 DECOR · VEO 3.1 (START + END)"
+        : campaign.decorVideoEngine === "veo_1x8s"
+          ? "🎬 DECOR · VEO 1×8S (START + END)"
+          : campaign.decorVideoEngine === "veo_4_storyboard"
+            ? "🎬 DECOR · VEO 4 CẢNH STORYBOARD"
+            : "🎬 DECOR · VEO 3.1 (START + END)"
     : isImageMode
       ? "📸 BƯỚC 3 · CHẾ ĐỘ TẠO ẢNH 4-REF"
       : "🎬 BƯỚC 4 · CHẾ ĐỘ TẠO VIDEO VEO 3";
@@ -282,9 +284,12 @@ async function render(allowAutoPull = true) {
     if (campaign.flowerRefImageUrl) {
       const btn = document.createElement("button");
       btn.className = "amber";
-      btn.textContent = "2. Tải ảnh Dáng hoa mẫu";
+      btn.textContent =
+        campaign.decorSubNiche === "tet_table_tray"
+          ? "2. Tải ảnh Dáng mâm mẫu"
+          : "2. Tải ảnh Dáng hoa mẫu";
       btn.addEventListener("click", () =>
-        downloadImage(campaign.flowerRefImageUrl, "02-flower-style-ref.jpg")
+        downloadImage(campaign.flowerRefImageUrl, "02-decor-style-ref.jpg")
       );
       globalAssetsRow.appendChild(btn);
     }

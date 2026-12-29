@@ -559,6 +559,7 @@ export type DecorActorMode =
 
 export type DecorVideoEngine =
   | "gemini_10s"
+  | "veo_1x8s"
   | "veo_2x8s"
   | "veo_4_storyboard"
   | "grok_15s";

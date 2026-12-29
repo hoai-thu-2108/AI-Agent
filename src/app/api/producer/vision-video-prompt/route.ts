@@ -165,14 +165,13 @@ export async function POST(request: Request) {
         (x) => x.sceneNumber === sceneNumber
       );
       const slots = decorCfg.keyframeSlots ?? [];
-      const fallbackStart =
-        engine === "gemini_10s"
-          ? slots.find((s) => s.slotNumber === 1)?.imageUrl
-          : slots.find((s) => s.slotNumber === sceneNumber)?.imageUrl;
-      const fallbackEnd =
-        engine === "gemini_10s"
-          ? slots.find((s) => s.slotNumber === 2)?.imageUrl
-          : slots.find((s) => s.slotNumber === sceneNumber + 1)?.imageUrl;
+      const isSingleClip = engine === "gemini_10s" || engine === "veo_1x8s";
+      const fallbackStart = isSingleClip
+        ? slots.find((s) => s.slotNumber === 1)?.imageUrl
+        : slots.find((s) => s.slotNumber === sceneNumber)?.imageUrl;
+      const fallbackEnd = isSingleClip
+        ? slots.find((s) => s.slotNumber === 2)?.imageUrl
+        : slots.find((s) => s.slotNumber === sceneNumber + 1)?.imageUrl;
 
       const startImageUrl = decorSa?.angleImageUrl || fallbackStart || null;
       const endImageUrl = decorSa?.endImageUrl || fallbackEnd || null;

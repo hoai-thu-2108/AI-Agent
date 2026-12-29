@@ -70,6 +70,11 @@ export function DecorBuilderModal({ open, onClose }: DecorBuilderModalProps) {
     setSubNiche(next);
     setRoomStyleId(DECOR_SUB_NICHES[next].defaultRoomStyleId);
     setActorMode(DECOR_SUB_NICHES[next].defaultActorMode);
+    if (next === "tet_table_tray") {
+      setVideoEngine("veo_1x8s");
+    } else if (videoEngine === "veo_1x8s") {
+      setVideoEngine("veo_2x8s");
+    }
   };
 
   const handleIngestUrl = async () => {
@@ -222,7 +227,7 @@ export function DecorBuilderModal({ open, onClose }: DecorBuilderModalProps) {
               </h2>
             </div>
             <p className="mt-1 text-xs text-slate-300">
-              Kênh độc lập 100% không dính Xu · Hỗ trợ Gemini 1×10s (2 ảnh), Veo 2×8s (3 ảnh) &amp; Veo 4 cảnh Storyboard (5 ảnh · 3s–5s–6s–4s).
+              Kênh độc lập 100% không dính Xu · Hỗ trợ Veo 1×8s / Gemini 1×10s (2 ảnh), Veo 2×8s (3 ảnh) &amp; Veo 4 cảnh Storyboard (5 ảnh).
             </p>
           </div>
           <button
@@ -416,6 +421,54 @@ export function DecorBuilderModal({ open, onClose }: DecorBuilderModalProps) {
                   </label>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* 3b. Ảnh dáng mâm ngũ quả / khay mứt mong muốn (riêng tet_table_tray) */}
+          {subNiche === "tet_table_tray" && (
+            <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 space-y-2">
+              <label className="block text-xs font-semibold uppercase tracking-wide text-amber-200">
+                3. Ảnh dáng mâm ngũ quả / khay mứt / tháp Tết mong muốn (tùy chọn)
+              </label>
+              <div className="flex items-center gap-3">
+                {flowerRefImageUrl ? (
+                  <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-white/20">
+                    <img
+                      src={flowerRefImageUrl}
+                      alt="Dáng mâm mẫu"
+                      className="h-full w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setFlowerRefImageUrl(null)}
+                      className="absolute right-0.5 top-0.5 rounded bg-black/70 p-0.5 text-rose-300 hover:bg-black"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ) : null}
+                <div className="flex-1 text-xs text-amber-100">
+                  <div className="font-semibold">
+                    Ảnh mẫu dáng bày trí (Ảnh phải)
+                  </div>
+                  <div className="text-[11px] text-amber-200/80">
+                    Tải ảnh mâm ngũ quả / khay mứt bạn thích để AI ghép đúng bố cục đó lên chiếc khay/đĩa sản phẩm chính của bạn, rồi tạo bộ 2 ảnh (Khay trống → Thành phẩm) cho clip 8s.
+                  </div>
+                </div>
+                <label className="shrink-0 cursor-pointer rounded-lg bg-amber-500 px-3 py-1.5 text-[11px] font-bold text-black hover:bg-amber-400">
+                  {flowerRefImageUrl ? "Đổi ảnh mẫu" : "Tải ảnh mẫu"}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleUploadFlowerRef(f);
+                      e.currentTarget.value = "";
+                    }}
+                  />
+                </label>
+              </div>
             </div>
           )}
 
