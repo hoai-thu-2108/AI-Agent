@@ -272,15 +272,15 @@ function buildDecorScenesFromSlots(params: {
     {
       sceneNumber: 1,
       title: isFlower
-        ? "Cảnh 1 · Đặt bình (1.3s) + Cắm 50% khung hoa (Ảnh 1 → Ảnh 2)"
+        ? "Cảnh 1 · Đặt bình (1.0s) + Cắm khung hoa (Ảnh 1 → Ảnh 2)"
         : "Cảnh 1 · Bắt đầu bày/treo món chính (Ảnh 1 → Ảnh 2)",
       durationSec: 8,
       shotType: "Static Tripod 9:16 Straight-On",
       cameraMovement: "Static locked tripod (no camera movement)",
       onScreenText: "",
       actionDescription: isFlower
-        ? "0–1.3s: 2 tay đặt bình trống đứng vững giữa bàn. 1.3–1.9s: Rút tay rỗng. 1.9–7.4s: Cắm 50% cành chính. 7.4–8.0s: Rút sạch tay khớp Ảnh 2."
-        : "0–2.2s: Đặt sản phẩm chính cố định. 2.2–7.4s: Thêm phụ kiện khớp Ảnh 2. 7.4–8.0s: Rút sạch tay.",
+        ? "0–1.0s: 2 tay đặt bình trống đứng vững giữa bàn. 1.0–1.3s: Rút nhanh tay rỗng. 1.3–8.0s: Cắm bộ khung lá & 1–3 cành chủ đạo (~6.4s) rồi rút nhanh tay (~0.3s cuối) khớp Ảnh 2."
+        : "0–2.0s: Đặt sản phẩm chính cố định. 2.0–7.7s: Thêm phụ kiện khớp Ảnh 2 rồi rút nhanh tay. 7.7–8.0s: Giữ tĩnh sạch tay.",
       voice:
         params.sceneVoiceovers?.[0] ||
         (isFlower
@@ -302,8 +302,8 @@ function buildDecorScenesFromSlots(params: {
       cameraMovement: "Static locked tripod (no camera movement)",
       onScreenText: "",
       actionDescription: isFlower
-        ? "0–6.8s: Tay trực tiếp cắm nốt các cành lớn còn thiếu cho đầy trọn bình khớp Ảnh 3. 6.8–8.0s: Chỉnh nhẹ 1–2 cành (~0.5s) rồi rút sạch tay khớp Ảnh 3."
-        : "0–6.8s: Thêm các phụ kiện còn thiếu khớp Ảnh 3. 6.8–8.0s: Chỉnh nhẹ 1–2 chi tiết (~0.5s) rồi rút sạch tay khớp Ảnh 3.",
+        ? "0–7.4s: Tiếp nối đều tay cắm nốt hoa chính + hoa phụ/lá đệm khớp Ảnh 3. 7.4–7.7s: Rút nhanh sạch tay (0.3s). 7.7–8.0s: Giữ tĩnh sạch tay khớp Ảnh 3."
+        : "0–7.4s: Thêm các phụ kiện còn thiếu khớp Ảnh 3. 7.4–7.7s: Rút nhanh sạch tay. 7.7–8.0s: Giữ tĩnh sạch tay khớp Ảnh 3.",
       voice:
         params.sceneVoiceovers?.[1] ||
         (isFlower

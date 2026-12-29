@@ -600,19 +600,24 @@ STRICT RULES:
 - ${workEnd}–${dur}.0s: Briefly align 1–2 details then withdraw hands completely off-frame matching Image 2 cleanly with no visible hands.`;
     }
   } else {
-    // Existing Veo 2x8s (untouched behavior)
+    // Veo 2x8s (scales cleanly if user customizes scene duration 3s-12s; exact 1.0s/0.3s/6.7s & 7.4s/0.3s/0.3s at 8s)
+    const placeEnd = fmt(Math.min(1.2, Math.max(0.8, dur * 0.125))); // 1.0s at 8s
+    const clearEnd = fmt(placeEnd + 0.3); // 1.3s at 8s
+    const sc2WorkEnd = fmt(Math.max(1.5, dur - 0.6)); // 7.4s at 8s
+    const sc2WithdrawEnd = fmt(Math.max(sc2WorkEnd + 0.2, dur - 0.3)); // 7.7s at 8s
+
     timelineRule =
       params.sceneNumber === 1 && isFlower
-        ? `- 0.0–1.3s: Two hands support both sides of the empty reference vase with real weight, lower it firmly upright at center, release once stable.
-- 1.3–1.9s: Empty hands withdraw fully off-frame, leaving the empty vase alone.
-- 1.9–7.4s (REAL FLORIST FRAMING ORDER — adapt strictly to what is visible in Image 2): If Image 2 includes green framing leaves, the woman's hands FIRST insert those tall/outer green framing leaves one by one to build the height and left-right silhouette, THEN insert the 1–3 tall/main focal flower stems shown in Image 2 (if Image 2 has pure blossom branches with no separate leaves, insert the tallest/widest outer framing branches first) until matching the mid-stage framing skeleton in Image 2 — NEVER describe it as "full" or "finished".
-- 7.4–8.0s: Her hands withdraw completely off-frame. The final frame must match Image 2 with no visible hands.`
+        ? `- 0.0–${placeEnd}s: Two hands support both sides of the empty reference vase with real weight, lower it firmly upright at center, release once stable.
+- ${placeEnd}–${clearEnd}s: Empty hands withdraw briskly and completely off-frame, leaving the empty vase alone.
+- ${clearEnd}–${dur}.0s (REAL FLORIST FRAMING ORDER — steady brisk pace matching Scene 2, adapting strictly to Image 2): If Image 2 includes green framing leaves, the woman's hands FIRST insert those tall/outer green framing leaves one by one to build the height and left-right silhouette, THEN insert the 1–3 tall/main focal flower stems shown in Image 2 (if Image 2 has pure blossom branches with no separate leaves, insert the tallest/widest outer framing branches first) until matching the mid-stage framing skeleton in Image 2 — NEVER describe it as "full" or "finished". In the final ~0.3s before ${dur}.0s, her hands withdraw briskly and completely off-frame so the final frame matches Image 2 with zero visible hands.`
         : params.sceneNumber === 2
-          ? `- 0.0–6.8s (REAL FLORIST COMPLETION ORDER): Starting immediately at 0.0s from Image 1 (keeping the existing framing foliage and main stems untouched), the woman's hands briskly bring in and insert FIRST the remaining ${isFlower ? "primary focal flower stems into the center/front, THEN any secondary filler blooms and surrounding accent leaves visible in Image 2" : "missing reference decor pieces"} one main stem/piece at a time until the full arrangement matches Image 2 (every new stem is visibly carried in and placed by hand).
-- 6.8–8.0s: Briefly adjust at most 1–2 ${isFlower ? "stems" : "items"} with direct hand contact (~0.5s), then smoothly withdraw hands completely off-frame so the final frame matches Image 2 cleanly with no visible hands.`
-          : `- 0.0–2.2s: Hands place the main anchor item firmly in position matching Image 2.
-- 2.2–7.4s: Hands briskly carry in and place each remaining reference item one by one to match Image 2.
-- 7.4–8.0s: Hands withdraw completely off-frame. The final frame must match Image 2 with no visible hands.`;
+          ? `- 0.0–${sc2WorkEnd}s (REAL FLORIST COMPLETION ORDER — matching Scene 1's steady brisk hand pace): Starting immediately at 0.0s from Image 1 (keeping the existing framing foliage and main stems untouched), the woman's hands briskly bring in and insert FIRST the remaining ${isFlower ? "primary focal flower stems into the center/front, THEN any secondary filler blooms and surrounding accent leaves visible in Image 2" : "missing reference decor pieces"} one main stem/piece at a time until the full arrangement matches Image 2 (every new stem is visibly carried in and placed by hand).
+- ${sc2WorkEnd}–${sc2WithdrawEnd}s: Immediately after placing the final ${isFlower ? "stem" : "piece"}, both hands withdraw briskly and completely off-frame (zero extra touching or micro-adjustments).
+- ${sc2WithdrawEnd}–${dur}.0s: Crisp static beauty hold matching Image 2 cleanly with zero visible hands.`
+          : `- 0.0–2.0s: Hands place the main anchor item firmly in position matching Image 2.
+- 2.0–${sc2WithdrawEnd}s: Hands briskly carry in and place each remaining reference item one by one to match Image 2, then withdraw briskly off-frame in the final ~0.3s.
+- ${sc2WithdrawEnd}–${dur}.0s: Crisp static hold matching Image 2 with zero visible hands.`;
   }
 
   if (isTray) {
