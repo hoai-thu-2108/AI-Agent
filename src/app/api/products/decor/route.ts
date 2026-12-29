@@ -512,21 +512,51 @@ export async function POST(request: Request) {
       actorMode?: DecorActorMode;
       videoEngine?: DecorVideoEngine;
       decorThemeNote?: string | null;
+      isDraft?: boolean;
     };
 
-    const name = (body.name || "").trim();
-    if (!name) {
-      return NextResponse.json(
-        { error: "Vui lòng nhập tên sản phẩm chính (VD: Bình gốm nâu mộc)." },
-        { status: 400 }
-      );
-    }
-
+    const isDraft = body.isDraft === true;
     const subNiche: DecorSubNiche =
       body.subNiche && body.subNiche in DECOR_SUB_NICHES
         ? body.subNiche
         : "flower_vase";
     const nicheMeta = DECOR_SUB_NICHES[subNiche];
+    const imageUrls = Array.isArray(body.imageUrls)
+      ? body.imageUrls.filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+      : [];
+    const hasAnyDraftContent = Boolean(
+      (body.name || "").trim() ||
+        (body.sourceUrl || "").trim() ||
+        imageUrls.length > 0 ||
+        (body.flowerRefImageUrl || "").trim() ||
+        (body.decorThemeNote || "").trim()
+    );
+
+    let name = (body.name || "").trim();
+    if (!name) {
+      if (isDraft && hasAnyDraftContent) {
+        const now = new Date();
+        const pad = (n: number) => String(n).padStart(2, "0");
+        const stamp = `${pad(now.getDate())}/${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+        const shortLabel =
+          subNiche === "tet_table_tray"
+            ? "Mâm Tết / Khay"
+            : subNiche === "flower_vase"
+              ? "Cắm hoa"
+              : "Decor";
+        name = `Nháp ${shortLabel} (${stamp})`;
+      } else {
+        return NextResponse.json(
+          {
+            error: isDraft
+              ? "Vui lòng nhập ít nhất tên, link FB/Shopee, ghi chú hoặc tải 1 ảnh trước khi lưu nháp."
+              : "Vui lòng nhập tên sản phẩm chính (VD: Bình gốm nâu mộc).",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     const flowerStyleMode: DecorFlowerStyleMode =
       body.flowerStyleMode || "auto_from_vase";
     const roomStyleId: DecorRoomStyleId =
@@ -536,21 +566,44 @@ export async function POST(request: Request) {
         : nicheMeta.defaultRoomStyleId);
     const actorMode: DecorActorMode =
       body.actorMode || nicheMeta.defaultActorMode;
-    const videoEngine = normalizeDecorVideoEngine(body.videoEngine || "veo_2x8s");
-    const imageUrls = Array.isArray(body.imageUrls)
-      ? body.imageUrls.filter((u): u is string => typeof u === "string" && u.trim().length > 0)
-      : [];
+    const videoEngine = normalizeDecorVideoEngine(
+      body.videoEngine || (subNiche === "tet_table_tray" ? "veo_1x8s" : "veo_2x8s")
+    );
     const stylingItems = Array.isArray(body.stylingItems) ? body.stylingItems : [];
 
-    const aiInit = await analyzeDecorProductAndStoryboard({
-      productName: name,
-      price: body.price,
-      imageUrl: imageUrls[0] || null,
-      subNiche,
-      roomStyleId,
-      videoEngine,
-      decorThemeNote: body.decorThemeNote,
-    });
+    const shortNoun = inferShortProductNounVi(name, subNiche);
+    const roomMetaForInit =
+      DECOR_ROOM_STYLES.find((r) => r.id === roomStyleId) ?? DECOR_ROOM_STYLES[0];
+
+    const aiInit = isDraft
+      ? {
+          summary: `Bản nháp ${nicheMeta.titleVi} — lưu nhanh (0 token AI), bổ sung ảnh & tên sản phẩm sau tại Bước 1.`,
+          materialEstimate: "Chưa phân tích (bản nháp)",
+          colorPalette: ["Tự nhiên"],
+          patternAndDesignLock: [`Giữ nguyên 100% dáng & màu sắc của ${name}`],
+          englishProductLockPrompt: `Exact ${name} from reference photo preserving true silhouette, material texture, finish, and natural proportions`,
+          hasSmallVietnameseTextRisk: false,
+          hook3s:
+            subNiche === "tet_table_tray"
+              ? `Em lên thêm 1 mẫu bày trên ${shortNoun} cho các chị tham khảo`
+              : `Cách cắm ${shortNoun} đơn giản dễ làm tại nhà cho các chị`,
+          cta: `Cả nhà nhớ lưu lại để có thêm ý tưởng nhé! Mẫu ${shortNoun} em để dưới bình luận.`,
+          voiceoverScript:
+            subNiche === "tet_table_tray"
+              ? `Đầu tiên xếp lớp nền, tiếp theo đặt quả lên theo tầng, điểm thêm hoa lá cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+              : `Đầu tiên đặt ${shortNoun} lên bàn, cắm khung lá ngoài cùng trước rồi thêm vài cành chính lấy dáng nhé. Tiếp theo cắm đều hoa xung quanh, điểm thêm lá chân là xong. Mẫu ${shortNoun} em để dưới bình luận nhé!`,
+          sceneVoiceovers: [],
+        }
+      : await analyzeDecorProductAndStoryboard({
+          productName: name,
+          price: body.price,
+          imageUrl: imageUrls[0] || null,
+          subNiche,
+          roomStyleId,
+          videoEngine,
+          decorThemeNote: body.decorThemeNote,
+        });
+    void roomMetaForInit;
 
     const keyframeSlots = buildDecorKeyframeSlots({
       subNiche,
@@ -613,7 +666,7 @@ export async function POST(request: Request) {
         imageUrls,
         stylingItems,
         analysis,
-        specApproved: true,
+        specApproved: !isDraft,
       })
       .returning();
 
@@ -814,6 +867,8 @@ export async function PATCH(request: Request) {
         stylingItems:
           body.stylingItems !== undefined ? body.stylingItems : product.stylingItems,
         analysis: nextAnalysis,
+        specApproved:
+          product.specApproved || !nextName.startsWith("Nháp "),
       })
       .where(eq(products.id, productId))
       .returning();

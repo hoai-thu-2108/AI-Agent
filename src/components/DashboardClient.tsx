@@ -2468,16 +2468,28 @@ export function DashboardClient() {
               className="group flex flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xs transition-shadow hover:shadow-md"
             >
               <div className="relative aspect-[4/3] overflow-hidden bg-zinc-100">
-                {p.imageUrls[0] && (
+                {(p.imageUrls[0] || p.analysis?.decorConfig?.flowerRefImageUrl) && (
                   <img
-                    src={p.imageUrls[0]}
+                    src={
+                      p.imageUrls[0] ||
+                      p.analysis?.decorConfig?.flowerRefImageUrl ||
+                      ""
+                    }
                     alt={p.name}
                     className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                   />
                 )}
-                <span className="absolute top-2.5 left-2.5 rounded-full bg-zinc-900/80 px-2.5 py-0.5 text-[11px] font-medium text-white">
+                <span
+                  className={`absolute top-2.5 left-2.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium text-white ${
+                    p.category === "home_decor" && !p.specApproved
+                      ? "bg-amber-600/90"
+                      : "bg-zinc-900/80"
+                  }`}
+                >
                   {p.category === "home_decor"
-                    ? "Decor / Cắm hoa"
+                    ? !p.specApproved
+                      ? "Nháp · Decor / Cắm hoa"
+                      : "Decor / Cắm hoa"
                     : p.category === "dress"
                       ? "Váy / Đầm"
                       : p.category === "footwear"
@@ -2556,6 +2568,7 @@ export function DashboardClient() {
       <DecorBuilderModal
         open={showDecorModal}
         onClose={() => setShowDecorModal(false)}
+        onDraftSaved={() => void loadDashboard()}
       />
     </div>
   );

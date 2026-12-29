@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  BookmarkPlus,
   Flower2,
   Link2,
   Loader2,
@@ -35,9 +36,14 @@ import {
 interface DecorBuilderModalProps {
   open: boolean;
   onClose: () => void;
+  onDraftSaved?: () => void;
 }
 
-export function DecorBuilderModal({ open, onClose }: DecorBuilderModalProps) {
+export function DecorBuilderModal({
+  open,
+  onClose,
+  onDraftSaved,
+}: DecorBuilderModalProps) {
   const router = useRouter();
   const [subNiche, setSubNiche] = useState<DecorSubNiche>("flower_vase");
   const [flowerStyleMode, setFlowerStyleMode] =
@@ -60,6 +66,7 @@ export function DecorBuilderModal({ open, onClose }: DecorBuilderModalProps) {
   const [ingesting, setIngesting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   if (!open) return null;
@@ -145,12 +152,30 @@ export function DecorBuilderModal({ open, onClose }: DecorBuilderModalProps) {
     }
   };
 
-  const handleSubmit = async () => {
-    if (!name.trim()) {
+  const canSaveDraft = Boolean(
+    name.trim() ||
+      sourceUrl.trim() ||
+      imageUrls.length > 0 ||
+      flowerRefImageUrl ||
+      decorThemeNote.trim()
+  );
+
+  const handleSubmit = async (isDraft = false) => {
+    if (!isDraft && !name.trim()) {
       setError("Vui lòng nhập tên sản phẩm chính (VD: Bình gốm nâu mộc).");
       return;
     }
-    setSubmitting(true);
+    if (isDraft && !canSaveDraft) {
+      setError(
+        "Hãy dán link FB/Shopee, tải 1 ảnh tạm thời, ghi chú hoặc nhập tên trước khi lưu nháp."
+      );
+      return;
+    }
+    if (isDraft) {
+      setSavingDraft(true);
+    } else {
+      setSubmitting(true);
+    }
     setError(null);
     try {
       const stylingItems: StylingAccessoryItem[] = accessories
@@ -182,18 +207,36 @@ export function DecorBuilderModal({ open, onClose }: DecorBuilderModalProps) {
           actorMode,
           videoEngine,
           decorThemeNote: decorThemeNote.trim() || null,
+          isDraft,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || "Tạo chiến dịch Decor thất bại.");
+        throw new Error(
+          data.error ||
+            (isDraft ? "Lưu nháp Decor thất bại." : "Tạo chiến dịch Decor thất bại.")
+        );
       }
-      onClose();
-      router.push(`/studio/${data.product.id}`);
+      if (isDraft) {
+        setSourceUrl("");
+        setName("");
+        setPrice("");
+        setDecorThemeNote("");
+        setImageUrls([]);
+        setFlowerRefImageUrl(null);
+        setAccessories([]);
+        onClose();
+        onDraftSaved?.();
+        router.refresh();
+      } else {
+        onClose();
+        router.push(`/studio/${data.product.id}`);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Có lỗi xảy ra.");
     } finally {
       setSubmitting(false);
+      setSavingDraft(false);
     }
   };
 
@@ -289,7 +332,7 @@ export function DecorBuilderModal({ open, onClose }: DecorBuilderModalProps) {
                 <input
                   value={sourceUrl}
                   onChange={(e) => setSourceUrl(e.target.value)}
-                  placeholder="Dán link Shopee / TikTok sản phẩm chính (tùy chọn)..."
+                  placeholder="Dán link Shopee / TikTok / Facebook mẫu tham khảo (tùy chọn)..."
                   className="w-full rounded-xl border border-white/15 bg-black/30 py-2 pl-8 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
                 />
               </div>
@@ -615,7 +658,7 @@ export function DecorBuilderModal({ open, onClose }: DecorBuilderModalProps) {
           </div>
         </div>
 
-        <div className="mt-5 flex items-center justify-end gap-2 border-t border-white/10 pt-3">
+        <div className="mt-5 flex flex-wrap items-center justify-end gap-2 border-t border-white/10 pt-3">
           <button
             type="button"
             onClick={onClose}
@@ -625,8 +668,22 @@ export function DecorBuilderModal({ open, onClose }: DecorBuilderModalProps) {
           </button>
           <button
             type="button"
-            disabled={submitting || !name.trim()}
-            onClick={() => void handleSubmit()}
+            disabled={savingDraft || submitting || !canSaveDraft}
+            onClick={() => void handleSubmit(true)}
+            title="Lưu nhanh link FB / ảnh tạm thời về Dashboard (0 token AI), vào chỉnh thêm sau"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-4 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+          >
+            {savingDraft ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <BookmarkPlus className="h-4 w-4" />
+            )}
+            Lưu nháp (0 token)
+          </button>
+          <button
+            type="button"
+            disabled={submitting || savingDraft || !name.trim()}
+            onClick={() => void handleSubmit(false)}
             className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
           >
             {submitting ? (
