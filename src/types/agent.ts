@@ -548,6 +548,9 @@ export type DecorRoomStyleId =
   | "modern_cream_marble"
   | "indochine_walnut"
   | "sunlit_sheer_curtain"
+  | "tet_truong_ky_kham_trai"
+  | "tet_living_warm"
+  | "tet_indochine_sunlit"
   | "tet_altar_vn"
   | "home_cafe_wood"
   | "custom_room";

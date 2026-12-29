@@ -143,6 +143,24 @@ export const DECOR_ROOM_STYLES: DecorRoomStyleMeta[] = [
       "Placed near a sunlit window with flowing translucent white sheer curtains, light oak table surface, soft golden-hour morning sunbeams casting gentle natural shadows, clean Korean-Vietnamese minimalist aesthetic.",
   },
   {
+    id: "tet_truong_ky_kham_trai",
+    labelVi: "Phòng khách Tết gỗ Trường Kỷ khảm trai (Hợp Tuyết Mai · Gốm mộc)",
+    englishEnvPrompt:
+      "Placed on a low-sheen dark rosewood/mahogany tea table in a heritage Vietnamese Tet living room; softly blurred background features a traditional hand-carved Vietnamese Truong Ky wooden sofa settee intricately inlaid with iridescent mother-of-pearl (kham oc/vo trai) panels, warm cream plaster wall with subtle classic Tet wall accent, and soft spring morning sunlight streaming diagonally through wooden louvers—rich dark wood tones beautifully contrast delicate white snow-willow (tuyet mai) blossoms and rustic ceramics, uncluttered foreground.",
+  },
+  {
+    id: "tet_living_warm",
+    labelVi: "Phòng khách Tết hiện đại ấm cúng (Đèn lồng đỏ · Cành đào mờ nền)",
+    englishEnvPrompt:
+      "Centered on a clean warm travertine or walnut coffee table in a sunlit modern Vietnamese apartment living room decorated for Lunar New Year (Tet); softly blurred background (natural shallow depth of field) shows warm cream wainscoting walls, a cozy cream sofa, subtle hanging red silk lanterns, a festive red paper fan accent, and soft out-of-focus pink peach blossoms in the distance, bright airy spring daylight keeping the foreground arrangement crisp and dominant.",
+  },
+  {
+    id: "tet_indochine_sunlit",
+    labelVi: "Phòng khách Tết Indochine nắng xuân (Gỗ trầm · Quạt đỏ · Cửa chớp)",
+    englishEnvPrompt:
+      "Styled on a rich dark walnut console/tea table in an upscale Vietnamese Indochine living room celebrating Tet; softly blurred background displays warm cream wall moldings, classic dark-wood slatted shutters filtering golden spring sunlight, woven rattan accents, and tasteful distant red silk lanterns and crimson decorative fan, warm nostalgic luxury atmosphere with a clean, uncluttered table surface.",
+  },
+  {
     id: "tet_altar_vn",
     labelVi: "Bàn thờ gia tiên ngày Tết Việt Nam",
     englishEnvPrompt:
