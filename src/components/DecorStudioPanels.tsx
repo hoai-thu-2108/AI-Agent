@@ -1268,10 +1268,10 @@ export function DecorStep4VideoPanel(props: {
                             Number(e.target.value)
                           )
                         }
-                        title="Chọn thời lượng cảnh trên Veo 3 (3s–12s)"
+                        title="Chọn thời lượng cảnh trên Veo 3 (3s–15s)"
                         className="rounded-lg border border-white/15 bg-[#1d1836] px-2 py-0.5 text-[11px] font-semibold text-emerald-200 focus:border-emerald-400 focus:outline-none"
                       >
-                        {[3, 4, 5, 6, 7, 8, 10, 12].map((sec) => (
+                        {[3, 4, 5, 6, 7, 8, 10, 12, 15].map((sec) => (
                           <option key={sec} value={sec}>
                             {sec} giây
                           </option>
