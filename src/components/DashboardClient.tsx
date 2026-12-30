@@ -17,6 +17,7 @@ import {
   Flower2,
   CheckCircle2,
   X,
+  ZoomIn,
   HardDrive,
   ShieldAlert,
 } from "lucide-react";
@@ -109,6 +110,10 @@ export function DashboardClient() {
   const [showForm, setShowForm] = useState(false);
   const [showLookbookForm, setShowLookbookForm] = useState(false);
   const [showDecorModal, setShowDecorModal] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<{
+    url: string;
+    title: string;
+  } | null>(null);
   const [wardrobeItems, setWardrobeItems] = useState<
     Array<
       KocWardrobeItem & {
@@ -330,6 +335,15 @@ export function DashboardClient() {
   useEffect(() => {
     loadDashboard();
   }, []);
+
+  useEffect(() => {
+    if (!lightboxImage) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLightboxImage(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightboxImage]);
 
   async function handleProductImages(files: FileList) {
     setError(null);
@@ -2561,16 +2575,35 @@ export function DashboardClient() {
               >
                 <div className="relative aspect-[4/3] overflow-hidden bg-zinc-100">
                   {(p.imageUrls[0] || p.analysis?.decorConfig?.flowerRefImageUrl) && (
-                    <img
-                      src={
-                        p.imageUrls[0] ||
-                        p.analysis?.decorConfig?.flowerRefImageUrl ||
-                        ""
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLightboxImage({
+                          url:
+                            p.imageUrls[0] ||
+                            p.analysis?.decorConfig?.flowerRefImageUrl ||
+                            "",
+                          title: p.name,
+                        })
                       }
-                      alt={p.name}
-                      loading="lazy"
-                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                    />
+                      title="Bấm để phóng to ảnh"
+                      className="block h-full w-full cursor-zoom-in text-left"
+                    >
+                      <img
+                        src={
+                          p.imageUrls[0] ||
+                          p.analysis?.decorConfig?.flowerRefImageUrl ||
+                          ""
+                        }
+                        alt={p.name}
+                        loading="lazy"
+                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      />
+                      <span className="pointer-events-none absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-medium text-white opacity-0 transition-opacity group-hover:opacity-100">
+                        <ZoomIn className="h-3 w-3" />
+                        Phóng to
+                      </span>
+                    </button>
                   )}
                   <span
                     className={`absolute top-2.5 left-2.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium text-white ${
@@ -2707,6 +2740,31 @@ export function DashboardClient() {
         onClose={() => setShowDecorModal(false)}
         onDraftSaved={() => void loadDashboard()}
       />
+
+      {lightboxImage && (
+        <div
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/80 p-4 backdrop-blur-xs"
+          onClick={() => setLightboxImage(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxImage(null)}
+            aria-label="Đóng ảnh phóng to"
+            className="absolute top-4 right-4 rounded-full bg-white/15 p-2 text-white transition hover:bg-white/25"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <img
+            src={lightboxImage.url}
+            alt={lightboxImage.title}
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[85vh] max-w-[92vw] rounded-2xl object-contain shadow-2xl"
+          />
+          <p className="mt-3 max-w-xl truncate rounded-full bg-black/60 px-4 py-1.5 text-xs font-medium text-white">
+            {lightboxImage.title}
+          </p>
+        </div>
+      )}
     </div>
   );
 }
