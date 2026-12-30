@@ -91,11 +91,13 @@ export async function GET(request: Request) {
       const failedCount = sceneAssets.filter(
         (s) => s.status === "failed"
       ).length;
-      const needsApproval =
-        !p.specApproved ||
-        (latestBrief !== null && latestBrief.status !== "approved") ||
-        (latestAsset?.masterTryOnImageUrl ? !latestAsset.imagesApproved : false);
       const hasFinalMp4 = Boolean(latestAsset?.finalMp4Url);
+      const isCompleted = Boolean(p.campaignCompleted) || hasFinalMp4;
+      const needsApproval =
+        !isCompleted &&
+        (!p.specApproved ||
+          (latestBrief !== null && latestBrief.status !== "approved") ||
+          (latestAsset?.masterTryOnImageUrl ? !latestAsset.imagesApproved : false));
 
       return {
         ...p,
@@ -119,12 +121,16 @@ export async function GET(request: Request) {
         (acc, item) => acc + item.renderingCount + item.failedCount,
         0
       ),
-      completedMp4Count: allItems.filter((item) => item.hasFinalMp4).length,
-      incompleteCount: allItems.filter((item) => !item.hasFinalMp4).length,
+      completedMp4Count: allItems.filter(
+        (item) => Boolean(item.campaignCompleted) || item.hasFinalMp4
+      ).length,
+      incompleteCount: allItems.filter(
+        (item) => !item.campaignCompleted && !item.hasFinalMp4
+      ).length,
     };
 
     const filteredItems = incompleteOnly
-      ? allItems.filter((item) => !item.hasFinalMp4)
+      ? allItems.filter((item) => !item.campaignCompleted && !item.hasFinalMp4)
       : allItems;
     const slicedItems = limitNum
       ? filteredItems.slice(0, limitNum)
