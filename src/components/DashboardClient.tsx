@@ -84,6 +84,19 @@ export function DashboardClient() {
   const [loading, setLoading] = useState(true);
   const [products, setProducts] = useState<DashboardProduct[]>([]);
   const [totalProductsCount, setTotalProductsCount] = useState<number>(0);
+  const [dashboardStats, setDashboardStats] = useState<{
+    totalCampaigns: number;
+    needsApprovalCount: number;
+    renderingOrFailedCount: number;
+    completedMp4Count: number;
+    incompleteCount: number;
+  }>({
+    totalCampaigns: 0,
+    needsApprovalCount: 0,
+    renderingOrFailedCount: 0,
+    completedMp4Count: 0,
+    incompleteCount: 0,
+  });
   const [showingAllProducts, setShowingAllProducts] = useState(false);
   const [loadingAllProducts, setLoadingAllProducts] = useState(false);
   const [koc, setKoc] = useState<KocProfile | null>(null);
@@ -210,8 +223,8 @@ export function DashboardClient() {
       const [pRes, kRes, uRes] = await Promise.all([
         fetch(
           shouldLoadAll
-            ? "/api/products"
-            : `/api/products?limit=${DASHBOARD_INITIAL_LIMIT}`
+            ? "/api/products?incompleteOnly=true"
+            : `/api/products?limit=${DASHBOARD_INITIAL_LIMIT}&incompleteOnly=true`
         ),
         fetch("/api/koc"),
         fetch("/api/storage/usage"),
@@ -219,6 +232,14 @@ export function DashboardClient() {
       const pData = (await pRes.json()) as {
         products?: DashboardProduct[];
         totalCount?: number;
+        filteredCount?: number;
+        stats?: {
+          totalCampaigns: number;
+          needsApprovalCount: number;
+          renderingOrFailedCount: number;
+          completedMp4Count: number;
+          incompleteCount: number;
+        };
         error?: string;
       };
       const kData = (await kRes.json()) as {
@@ -231,9 +252,27 @@ export function DashboardClient() {
       if (pData.error) throw new Error(pData.error);
       const list = pData.products ?? [];
       setProducts(list);
-      setTotalProductsCount(
-        typeof pData.totalCount === "number" ? pData.totalCount : list.length
-      );
+      const nextFilteredCount =
+        typeof pData.filteredCount === "number"
+          ? pData.filteredCount
+          : typeof pData.stats?.incompleteCount === "number"
+            ? pData.stats.incompleteCount
+            : list.length;
+      setTotalProductsCount(nextFilteredCount);
+      if (pData.stats) {
+        setDashboardStats(pData.stats);
+      } else {
+        setDashboardStats({
+          totalCampaigns: pData.totalCount ?? list.length,
+          needsApprovalCount: list.filter((p) => p.needsApproval).length,
+          renderingOrFailedCount: list.reduce(
+            (acc, p) => acc + (p.renderingCount ?? 0) + (p.failedCount ?? 0),
+            0
+          ),
+          completedMp4Count: list.filter((p) => p.hasFinalMp4).length,
+          incompleteCount: nextFilteredCount,
+        });
+      }
       setKoc(kData.koc ?? null);
       setStorageUsage(uData.usage ?? null);
     } catch (e) {
@@ -256,10 +295,17 @@ export function DashboardClient() {
     setLoadingAllProducts(true);
     setError(null);
     try {
-      const res = await fetch("/api/products");
+      const res = await fetch("/api/products?incompleteOnly=true");
       const data = (await res.json()) as {
         products?: DashboardProduct[];
-        totalCount?: number;
+        filteredCount?: number;
+        stats?: {
+          totalCampaigns: number;
+          needsApprovalCount: number;
+          renderingOrFailedCount: number;
+          completedMp4Count: number;
+          incompleteCount: number;
+        };
         error?: string;
       };
       if (!res.ok || data.error) {
@@ -268,8 +314,9 @@ export function DashboardClient() {
       const list = data.products ?? [];
       setProducts(list);
       setTotalProductsCount(
-        typeof data.totalCount === "number" ? data.totalCount : list.length
+        typeof data.filteredCount === "number" ? data.filteredCount : list.length
       );
+      if (data.stats) setDashboardStats(data.stats);
       setShowingAllProducts(true);
     } catch (e) {
       setError(
@@ -1180,7 +1227,7 @@ export function DashboardClient() {
                 Tổng chiến dịch
               </div>
               <div className="mt-1 text-2xl font-bold tabular-nums text-[#18142b]">
-                {products.length}
+                {dashboardStats.totalCampaigns}
               </div>
             </div>
             <div className="rounded-2xl border border-amber-100 bg-amber-50/50 p-3.5">
@@ -1188,7 +1235,7 @@ export function DashboardClient() {
                 Chờ phê duyệt
               </div>
               <div className="mt-1 text-2xl font-bold tabular-nums text-amber-600">
-                {products.filter((p) => p.needsApproval).length}
+                {dashboardStats.needsApprovalCount}
               </div>
             </div>
             <div className="rounded-2xl border border-rose-100 bg-rose-50/50 p-3.5">
@@ -1196,11 +1243,7 @@ export function DashboardClient() {
                 Đang render / Lỗi
               </div>
               <div className="mt-1 text-2xl font-bold tabular-nums text-rose-600">
-                {products.reduce(
-                  (acc, p) =>
-                    acc + (p.renderingCount ?? 0) + (p.failedCount ?? 0),
-                  0
-                )}
+                {dashboardStats.renderingOrFailedCount}
               </div>
             </div>
             <div className="rounded-2xl border border-emerald-100 bg-emerald-50/60 p-3.5">
@@ -1208,7 +1251,7 @@ export function DashboardClient() {
                 MP4 9:16 hoàn tất
               </div>
               <div className="mt-1 text-2xl font-bold tabular-nums text-emerald-600">
-                {products.filter((p) => p.hasFinalMp4).length}
+                {dashboardStats.completedMp4Count}
               </div>
             </div>
           </div>
@@ -2630,13 +2673,13 @@ export function DashboardClient() {
               <div>
                 <p className="text-sm font-semibold text-violet-950">
                   {showingAllProducts
-                    ? `Đang hiển thị tất cả ${products.length} chiến dịch`
-                    : `Xem tất cả (${totalProductsCount} chiến dịch)`}
+                    ? `Đang hiển thị tất cả ${products.length} chiến dịch chưa hoàn thành`
+                    : `Xem tất cả chiến dịch chưa hoàn thành (${totalProductsCount})`}
                 </p>
                 <p className="mt-0.5 text-xs text-violet-700/90">
                   {showingAllProducts
-                    ? `Bấm để thu gọn lại ${DASHBOARD_INITIAL_LIMIT} chiến dịch mới nhất cho nhẹ trang`
-                    : `Đang tải nhanh ${products.length} chiến dịch mới nhất · Còn ${Math.max(0, totalProductsCount - products.length)} chiến dịch đang ẩn`}
+                    ? `Bấm để thu gọn lại ${DASHBOARD_INITIAL_LIMIT} chiến dịch chưa hoàn thành gần nhất`
+                    : `Đang hiển thị ${products.length} chiến dịch chưa hoàn thành · Còn ${Math.max(0, totalProductsCount - products.length)} chiến dịch đang ẩn (xem chiến dịch đã hoàn tất tại Thư viện nội dung)`}
                 </p>
               </div>
               <span className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-semibold text-violet-700 shadow-xs ring-1 ring-violet-200">

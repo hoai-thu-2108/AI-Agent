@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { count, desc, inArray } from "drizzle-orm";
+import { desc, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import { kocWardrobe, products, videoBriefs, videoAssets } from "@/db/schema";
 import { analyzeProductWithVision } from "@/lib/ai/product-analyst";
@@ -22,22 +22,20 @@ export async function GET(request: Request) {
       Number.isFinite(parsedLimit) && parsedLimit > 0
         ? Math.min(parsedLimit, 200)
         : null;
+    const incompleteOnly =
+      searchParams.get("incompleteOnly") === "1" ||
+      searchParams.get("incompleteOnly") === "true";
 
-    const baseProductsQuery = db
+    const allProducts = await db
       .select()
       .from(products)
       .orderBy(desc(products.createdAt));
 
-    const [countRows, selectedProducts] = await Promise.all([
-      db.select({ total: count() }).from(products),
-      limitNum ? baseProductsQuery.limit(limitNum) : baseProductsQuery,
-    ]);
-
-    const totalCount = Number(countRows[0]?.total ?? selectedProducts.length);
-    const productIds = selectedProducts.map((p) => p.id);
+    const totalCount = allProducts.length;
+    const allProductIds = allProducts.map((p) => p.id);
 
     const briefsForProducts =
-      productIds.length > 0
+      allProductIds.length > 0
         ? await db
             .select({
               id: videoBriefs.id,
@@ -46,7 +44,7 @@ export async function GET(request: Request) {
               createdAt: videoBriefs.createdAt,
             })
             .from(videoBriefs)
-            .where(inArray(videoBriefs.productId, productIds))
+            .where(inArray(videoBriefs.productId, allProductIds))
             .orderBy(desc(videoBriefs.createdAt))
         : [];
 
@@ -77,7 +75,7 @@ export async function GET(request: Request) {
 
     const assetsByBriefId = new Map(assetsForBriefs.map((a) => [a.briefId, a]));
 
-    const items = selectedProducts.map((p) => {
+    const allItems = allProducts.map((p) => {
       const productBriefs = briefsByProductId.get(p.id) ?? [];
       const latestBrief = productBriefs[0] ?? null;
       const latestAsset = latestBrief
@@ -97,6 +95,7 @@ export async function GET(request: Request) {
         !p.specApproved ||
         (latestBrief !== null && latestBrief.status !== "approved") ||
         (latestAsset?.masterTryOnImageUrl ? !latestAsset.imagesApproved : false);
+      const hasFinalMp4 = Boolean(latestAsset?.finalMp4Url);
 
       return {
         ...p,
@@ -108,14 +107,35 @@ export async function GET(request: Request) {
         renderingCount,
         failedCount,
         needsApproval,
-        hasFinalMp4: Boolean(latestAsset?.finalMp4Url),
+        hasFinalMp4,
       };
     });
 
+    // Global production stats across ALL campaigns in DB (never affected by limit or incompleteOnly)
+    const stats = {
+      totalCampaigns: totalCount,
+      needsApprovalCount: allItems.filter((item) => item.needsApproval).length,
+      renderingOrFailedCount: allItems.reduce(
+        (acc, item) => acc + item.renderingCount + item.failedCount,
+        0
+      ),
+      completedMp4Count: allItems.filter((item) => item.hasFinalMp4).length,
+      incompleteCount: allItems.filter((item) => !item.hasFinalMp4).length,
+    };
+
+    const filteredItems = incompleteOnly
+      ? allItems.filter((item) => !item.hasFinalMp4)
+      : allItems;
+    const slicedItems = limitNum
+      ? filteredItems.slice(0, limitNum)
+      : filteredItems;
+
     return NextResponse.json({
-      products: items,
+      products: slicedItems,
       totalCount,
-      hasMore: items.length < totalCount,
+      filteredCount: filteredItems.length,
+      stats,
+      hasMore: slicedItems.length < filteredItems.length,
     });
   } catch (error) {
     const message =
