@@ -352,7 +352,7 @@ export function LibraryClient() {
                       </span>
                     </div>
                     <Link
-                      href={`/studio/${item.productId}`}
+                      href={`/studio/${item.productId}?from=library`}
                       className="inline-flex items-center gap-1 text-xs font-semibold text-violet-700 hover:underline"
                     >
                       <span>Mở Studio</span>

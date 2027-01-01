@@ -12,7 +12,7 @@ import {
 import { deleteMediaUrl } from "@/lib/storage";
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
@@ -21,6 +21,10 @@ export async function GET(
     if (!Number.isInteger(productId)) {
       return NextResponse.json({ error: "ID sản phẩm không hợp lệ." }, { status: 400 });
     }
+
+    const { searchParams } = new URL(request.url);
+    const navSource: "dashboard" | "library" =
+      searchParams.get("nav") === "library" ? "library" : "dashboard";
 
     const db = getDb();
     const [product] = await db
@@ -65,6 +69,88 @@ export async function GET(
       .where(eq(socialPosts.productId, productId))
       .orderBy(desc(socialPosts.createdAt));
 
+    // Compute prev/next campaign navigation matching Dashboard (incomplete only) or Library (all)
+    const orderedProducts = await db
+      .select({
+        id: products.id,
+        name: products.name,
+        campaignCompleted: products.campaignCompleted,
+      })
+      .from(products)
+      .orderBy(desc(products.createdAt), desc(products.id));
+
+    let completedByMp4Ids = new Set<number>();
+    if (navSource === "dashboard" && orderedProducts.length > 0) {
+      const allProductIds = orderedProducts.map((p) => p.id);
+      const allLatestBriefs = await db
+        .select({
+          id: videoBriefs.id,
+          productId: videoBriefs.productId,
+        })
+        .from(videoBriefs)
+        .where(inArray(videoBriefs.productId, allProductIds))
+        .orderBy(desc(videoBriefs.createdAt));
+
+      const latestBriefIdByProduct = new Map<number, number>();
+      for (const b of allLatestBriefs) {
+        if (!latestBriefIdByProduct.has(b.productId)) {
+          latestBriefIdByProduct.set(b.productId, b.id);
+        }
+      }
+
+      const latestBriefIds = Array.from(latestBriefIdByProduct.values());
+      if (latestBriefIds.length > 0) {
+        const finalAssets = await db
+          .select({
+            briefId: videoAssets.briefId,
+            finalMp4Url: videoAssets.finalMp4Url,
+          })
+          .from(videoAssets)
+          .where(inArray(videoAssets.briefId, latestBriefIds));
+
+        const briefHasFinalMp4 = new Set(
+          finalAssets
+            .filter((a) => Boolean(a.finalMp4Url))
+            .map((a) => a.briefId)
+        );
+        completedByMp4Ids = new Set(
+          orderedProducts
+            .filter((p) => {
+              const latestBid = latestBriefIdByProduct.get(p.id);
+              return latestBid !== undefined && briefHasFinalMp4.has(latestBid);
+            })
+            .map((p) => p.id)
+        );
+      }
+    }
+
+    const isEligible = (p: (typeof orderedProducts)[number]) =>
+      navSource === "library"
+        ? true
+        : !p.campaignCompleted && !completedByMp4Ids.has(p.id);
+
+    const currentIdx = orderedProducts.findIndex((p) => p.id === productId);
+    let prev: { id: number; name: string } | null = null;
+    let next: { id: number; name: string } | null = null;
+
+    if (currentIdx !== -1) {
+      for (let i = currentIdx - 1; i >= 0; i--) {
+        if (isEligible(orderedProducts[i])) {
+          prev = { id: orderedProducts[i].id, name: orderedProducts[i].name };
+          break;
+        }
+      }
+      for (let i = currentIdx + 1; i < orderedProducts.length; i++) {
+        if (isEligible(orderedProducts[i])) {
+          next = { id: orderedProducts[i].id, name: orderedProducts[i].name };
+          break;
+        }
+      }
+    }
+
+    const eligibleProducts = orderedProducts.filter(isEligible);
+    const eligibleIdx = eligibleProducts.findIndex((p) => p.id === productId);
+
     return NextResponse.json({
       product,
       koc: koc ?? null,
@@ -72,6 +158,13 @@ export async function GET(
       briefs,
       videoAssets: assets,
       socialPosts: posts,
+      navigation: {
+        source: navSource,
+        prev,
+        next,
+        position: eligibleIdx >= 0 ? eligibleIdx + 1 : null,
+        total: eligibleProducts.length,
+      },
     });
   } catch (error) {
     const message =

@@ -2671,7 +2671,7 @@ export function DashboardClient() {
 
                   <div className="mt-4 flex items-center justify-between gap-2 border-t border-zinc-100 pt-3">
                     <Link
-                      href={`/studio/${p.id}`}
+                      href={`/studio/${p.id}?from=dashboard`}
                       className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3 py-2 text-xs font-semibold text-white shadow-xs hover:bg-violet-700"
                     >
                       <span>Mở Studio</span>

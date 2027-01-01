@@ -6,6 +6,8 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCopy,
   Download,
   Film,
@@ -145,6 +147,14 @@ import { AudioDirectorStudio } from "./AudioDirectorStudio";
 import { VideoStitcher } from "./VideoStitcher";
 import { PreEditedTextStudio } from "./PreEditedTextStudio";
 
+interface StudioNavigation {
+  source: "dashboard" | "library";
+  prev: { id: number; name: string } | null;
+  next: { id: number; name: string } | null;
+  position: number | null;
+  total: number;
+}
+
 interface StudioPayload {
   product: Product;
   koc: KocProfile | null;
@@ -152,6 +162,7 @@ interface StudioPayload {
   briefs: VideoBrief[];
   videoAssets: VideoAsset[];
   socialPosts: SocialPost[];
+  navigation?: StudioNavigation;
 }
 
 type StudioTab = "analyst" | "director" | "images" | "video" | "social";
@@ -233,7 +244,13 @@ function ScoreRing({
   );
 }
 
-export function StudioClient({ productId }: { productId: number }) {
+export function StudioClient({
+  productId,
+  navSource = "dashboard",
+}: {
+  productId: number;
+  navSource?: "dashboard" | "library";
+}) {
   const [data, setData] = useState<StudioPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<StudioTab>("analyst");
@@ -439,7 +456,7 @@ export function StudioClient({ productId }: { productId: number }) {
 
   const fetchWorkspace = useCallback(async () => {
     try {
-      const res = await fetch(`/api/products/${productId}`);
+      const res = await fetch(`/api/products/${productId}?nav=${navSource}`);
       const payload = (await res.json()) as StudioPayload & { error?: string };
       if (!res.ok || payload.error) {
         throw new Error(payload.error || "Không tải được Studio.");
@@ -458,7 +475,7 @@ export function StudioClient({ productId }: { productId: number }) {
     } finally {
       setLoading(false);
     }
-  }, [productId]);
+  }, [productId, navSource]);
 
   useEffect(() => {
     fetchWorkspace();
@@ -3161,7 +3178,12 @@ export function StudioClient({ productId }: { productId: number }) {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <Link
-            href="/"
+            href={navSource === "library" ? "/library" : "/"}
+            title={
+              navSource === "library"
+                ? "Quay lại Thư viện nội dung"
+                : "Quay lại Dashboard"
+            }
             className="rounded-xl border border-stone-200 bg-white p-2 text-zinc-600 hover:bg-stone-100"
           >
             <ArrowLeft className="h-4 w-4" />
@@ -3204,6 +3226,59 @@ export function StudioClient({ productId }: { productId: number }) {
             </div>
           </div>
         </div>
+
+        {/* Campaign Prev / Next Navigation */}
+        {data.navigation && (
+          <div className="flex items-center gap-2">
+            <span className="hidden text-[11px] font-medium text-stone-500 sm:inline">
+              {navSource === "library" ? "Thư viện" : "Chưa hoàn thành"}
+              {data.navigation.total > 0 && (
+                <>
+                  {" · "}
+                  <span className="tabular-nums font-semibold text-zinc-700">
+                    {data.navigation.position ?? "—"} / {data.navigation.total}
+                  </span>
+                </>
+              )}
+            </span>
+            {data.navigation.prev ? (
+              <Link
+                href={`/studio/${data.navigation.prev.id}?from=${navSource}`}
+                title={`Trước: #${data.navigation.prev.id} · ${data.navigation.prev.name}`}
+                className="inline-flex items-center gap-1 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-700 shadow-2xs transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700"
+              >
+                <ChevronLeft className="h-4 w-4" />
+                <span>Trước</span>
+              </Link>
+            ) : (
+              <span
+                aria-disabled="true"
+                className="inline-flex cursor-not-allowed items-center gap-1 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs font-semibold text-stone-300"
+              >
+                <ChevronLeft className="h-4 w-4" />
+                <span>Trước</span>
+              </span>
+            )}
+            {data.navigation.next ? (
+              <Link
+                href={`/studio/${data.navigation.next.id}?from=${navSource}`}
+                title={`Sau: #${data.navigation.next.id} · ${data.navigation.next.name}`}
+                className="inline-flex items-center gap-1 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-700 shadow-2xs transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700"
+              >
+                <span>Sau</span>
+                <ChevronRight className="h-4 w-4" />
+              </Link>
+            ) : (
+              <span
+                aria-disabled="true"
+                className="inline-flex cursor-not-allowed items-center gap-1 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs font-semibold text-stone-300"
+              >
+                <span>Sau</span>
+                <ChevronRight className="h-4 w-4" />
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {error && (
