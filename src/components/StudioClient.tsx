@@ -6572,7 +6572,14 @@ export function StudioClient({
                 await copyToClipboard(text);
                 showToast(msg);
               }}
-              onDownloadUrl={(url, filename) => triggerDownload(url, filename)}
+              onDownloadUrl={(url, filename) =>
+                triggerDownload(
+                  url,
+                  filename.startsWith(`${product.id}_`)
+                    ? filename
+                    : `${product.id}_${filename}`
+                )
+              }
               onSendToExtensionImages={() => handleSendToExtensionSidePanel("images")}
               onShowToast={showToast}
             />
@@ -7084,7 +7091,7 @@ export function StudioClient({
                           onClick={() =>
                             triggerDownload(
                               activeAsset.masterTryOnImageUrl!,
-                              `master-tryon-${product.id}.png`
+                              `${product.id}_master-tryon.png`
                             )
                           }
                           className="absolute right-2.5 bottom-2.5 rounded-lg bg-black/75 px-2.5 py-1.5 text-[11px] font-medium text-white backdrop-blur-xs hover:bg-black"
@@ -7623,7 +7630,7 @@ export function StudioClient({
                                 onClick={() =>
                                   triggerDownload(
                                     previewImg,
-                                    `scene-${scene.sceneNumber}-frame.png`
+                                    `${product.id}_scene-${scene.sceneNumber}-frame.png`
                                   )
                                 }
                                 title="Tải ảnh góc quay này"
@@ -8031,8 +8038,8 @@ export function StudioClient({
                                 triggerDownload(
                                   faceRef.url,
                                   faceRef.isMakeupRef
-                                    ? `02-koc-face-${activeMakeupObj?.id || "makeup"}.jpg`
-                                    : "02-koc-face-lock.jpg"
+                                    ? `${product.id}_02-koc-face-${activeMakeupObj?.id || "makeup"}.jpg`
+                                    : `${product.id}_02-koc-face-lock.jpg`
                                 )
                               }
                               className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-400 bg-white px-3 py-1.5 text-[11px] font-bold text-fuchsia-900 hover:bg-fuchsia-100"
@@ -8056,8 +8063,8 @@ export function StudioClient({
                                 triggerDownload(
                                   activeBrief.backgroundImageUrl!,
                                   isOutdoorBg
-                                    ? "03-outdoor-background.jpg"
-                                    : "03-empty-room-doorway-left.jpg"
+                                    ? `${product.id}_03-outdoor-background.jpg`
+                                    : `${product.id}_03-empty-room-doorway-left.jpg`
                                 )
                               }
                               className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-zinc-800 hover:bg-stone-50"
@@ -8487,7 +8494,7 @@ export function StudioClient({
                                   onClick={() =>
                                     triggerDownload(
                                       effectiveImage,
-                                      `01-look-SC0${scene.sceneNumber}-front.jpg`
+                                      `${product.id}_01-look-SC0${scene.sceneNumber}-front.jpg`
                                     )
                                   }
                                   className="inline-flex items-center gap-1 rounded-md border border-fuchsia-300 bg-white px-2 py-1 text-[10px] font-bold text-fuchsia-900 hover:bg-fuchsia-100"

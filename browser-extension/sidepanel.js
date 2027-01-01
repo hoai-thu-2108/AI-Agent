@@ -10,7 +10,15 @@ const STUDIO_TAB_PATTERNS = [
 const root = document.getElementById("root");
 const toastEl = document.getElementById("toast");
 let toastTimer = null;
+let currentCampaignId = null;
 const croppedThumbCache = new Map();
+
+function withCampaignPrefix(filename) {
+  if (!filename) return filename;
+  if (currentCampaignId == null || currentCampaignId === "") return filename;
+  const prefix = `${currentCampaignId}_`;
+  return filename.startsWith(prefix) ? filename : `${prefix}${filename}`;
+}
 
 function escapeHtml(str) {
   return String(str ?? "")
@@ -108,12 +116,13 @@ async function copyText(text, label) {
 
 function downloadImage(url, filename) {
   if (!url) return;
-  chrome.downloads.download({ url, filename }, () => {
+  const finalName = withCampaignPrefix(filename);
+  chrome.downloads.download({ url, filename: finalName }, () => {
     if (chrome.runtime.lastError) {
-      showToast(`Lỗi tải ${filename}: ${chrome.runtime.lastError.message}`);
+      showToast(`Lỗi tải ${finalName}: ${chrome.runtime.lastError.message}`);
       return;
     }
-    showToast(`Đang tải ${filename}...`);
+    showToast(`Đang tải ${finalName}...`);
   });
 }
 
@@ -176,19 +185,20 @@ function isValidCropBoxClient(cropBox) {
  */
 async function downloadCroppedOutfit(url, cropBox, filename) {
   if (!url) return;
+  const finalName = withCampaignPrefix(filename);
   if (!isValidCropBoxClient(cropBox)) {
     showToast("Thiếu tọa độ crop hợp lệ — hãy duyệt vùng cắt trên tab Studio.");
     return;
   }
   try {
-    showToast(`Đang cắt & tải ${filename}...`);
+    showToast(`Đang cắt & tải ${finalName}...`);
     const dataUrl = await cropImageToDataUrl(url, cropBox, 0);
-    chrome.downloads.download({ url: dataUrl, filename }, () => {
+    chrome.downloads.download({ url: dataUrl, filename: finalName }, () => {
       if (chrome.runtime.lastError) {
         showToast(`Lỗi tải ảnh crop: ${chrome.runtime.lastError.message}`);
         return;
       }
-      showToast(`Đã tải ảnh crop ${filename}!`);
+      showToast(`Đã tải ảnh crop ${finalName}!`);
     });
   } catch (err) {
     console.error("Crop download error:", err);
@@ -234,6 +244,7 @@ async function render(allowAutoPull = true) {
   const doneStore = await chrome.storage.local.get(doneKey);
   const doneMap = doneStore[doneKey] || {};
 
+  currentCampaignId = campaign.productId ?? null;
   const doneCount = campaign.scenes.filter((s) => doneMap[s.sceneNumber]).length;
 
   root.innerHTML = "";
@@ -537,7 +548,12 @@ async function render(allowAutoPull = true) {
         btnStart.className = "emerald";
         btnStart.textContent = "1. Tải Start Frame";
         btnStart.addEventListener("click", () =>
-          downloadImage(sc.angleImageUrl, `SC-0${sc.sceneNumber}-start.jpg`)
+          downloadImage(
+            sc.angleImageUrl,
+            campaign.scenes.length <= 1
+              ? "start_frame.jpg"
+              : `start_frame_SC0${sc.sceneNumber}.jpg`
+          )
         );
         actions.appendChild(btnStart);
       }
@@ -546,7 +562,12 @@ async function render(allowAutoPull = true) {
         btnEnd.className = "amber";
         btnEnd.textContent = "2. Tải End Frame";
         btnEnd.addEventListener("click", () =>
-          downloadImage(sc.endImageUrl, `SC-0${sc.sceneNumber}-end.jpg`)
+          downloadImage(
+            sc.endImageUrl,
+            campaign.scenes.length <= 1
+              ? "end_frame.jpg"
+              : `end_frame_SC0${sc.sceneNumber}.jpg`
+          )
         );
         actions.appendChild(btnEnd);
       }

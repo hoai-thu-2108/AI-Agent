@@ -1202,7 +1202,7 @@ export function LookbookStep3ImagesPanel({
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = blobUrl;
-      a.download = `look-SC0${sceneNumber}-cropped-outfit.jpg`;
+      a.download = `${activeBrief.productId}_look-SC0${sceneNumber}-cropped-outfit.jpg`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
       onShowToast(`Đã tải ảnh crop riêng cho SC-0${sceneNumber}!`);

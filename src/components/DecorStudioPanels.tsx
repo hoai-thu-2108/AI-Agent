@@ -1342,7 +1342,9 @@ export function DecorStep4VideoPanel(props: {
                         onClick={() =>
                           triggerDownload(
                             sa.angleImageUrl!,
-                            `SC0${sc.sceneNumber}-start.jpg`
+                            isGemini10 || props.brief.scenes.length <= 1
+                              ? `${props.product.id}_start_frame.jpg`
+                              : `${props.product.id}_start_frame_SC0${sc.sceneNumber}.jpg`
                           )
                         }
                         className="mt-1 inline-flex items-center gap-1 text-slate-200 underline hover:text-white"
@@ -1375,7 +1377,9 @@ export function DecorStep4VideoPanel(props: {
                         onClick={() =>
                           triggerDownload(
                             sa.endImageUrl!,
-                            `SC0${sc.sceneNumber}-end.jpg`
+                            isGemini10 || props.brief.scenes.length <= 1
+                              ? `${props.product.id}_end_frame.jpg`
+                              : `${props.product.id}_end_frame_SC0${sc.sceneNumber}.jpg`
                           )
                         }
                         className="mt-1 inline-flex items-center gap-1 text-slate-200 underline hover:text-white"
