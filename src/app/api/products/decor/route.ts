@@ -86,6 +86,7 @@ function inferShortProductNounVi(
   if (lower.includes("ly") || lower.includes("tách")) return "bộ ly tách";
   if (subNiche === "flower_vase") return "bình hoa";
   if (subNiche === "tet_table_tray") return "khay mâm Tết";
+  if (subNiche === "tet_tower_diy") return "set phụ kiện tháp Tết";
   if (subNiche === "wall_room_makeover") return "set decor";
   return "món decor này";
 }
@@ -108,31 +109,38 @@ function buildDecorScenesFromSlots(params: {
     const slot1 = params.slots.find((s) => s.slotNumber === 1);
     const slot2 = params.slots.find((s) => s.slotNumber === 2);
     const isTray = params.subNiche === "tet_table_tray";
+    const isTower = params.subNiche === "tet_tower_diy";
     return [
       {
         sceneNumber: 1,
-        title: isTray
-          ? "Cảnh 1 · Bày mâm / Khay Tết hoàn thiện 8s (Ảnh 1 → Ảnh 2)"
-          : isFlower
-            ? "Cảnh 1 · Cắm hoa gọn đẹp 8s (Ảnh 1 → Ảnh 2)"
-            : "Cảnh 1 · Decor hoàn thiện 8s (Ảnh 1 → Ảnh 2)",
+        title: isTower
+          ? "Cảnh 1 · Lắp set phụ kiện tháp bánh kẹo Tết 8s (Ảnh 1 → Ảnh 2)"
+          : isTray
+            ? "Cảnh 1 · Bày mâm / Khay Tết hoàn thiện 8s (Ảnh 1 → Ảnh 2)"
+            : isFlower
+              ? "Cảnh 1 · Cắm hoa gọn đẹp 8s (Ảnh 1 → Ảnh 2)"
+              : "Cảnh 1 · Decor hoàn thiện 8s (Ảnh 1 → Ảnh 2)",
         durationSec: 8,
         shotType: "Static Tripod 9:16 Straight-On",
         cameraMovement: "Static locked tripod (no camera movement)",
         onScreenText: "",
-        actionDescription: isTray
-          ? "Từ khay/đĩa trống (Ảnh 1), đôi tay lần lượt xếp từng tầng quả/mứt & điểm hoa từ dưới lên trên khớp Ảnh 2 trong 8 giây, rồi rút sạch tay."
-          : isFlower
-            ? "Từ bình trống (Ảnh 1), đôi tay cắm lần lượt từng cành hoa khớp Ảnh 2 trong 8 giây, rồi rút sạch tay."
-            : "Từ không gian trống (Ảnh 1), sắp đặt hoàn thiện khớp Ảnh 2 trong 8 giây.",
+        actionDescription: isTower
+          ? "Từ cụm bánh/nước trần trên đế (Ảnh 1), đôi tay lần lượt bọc lưới tuyết, gắn quạt, hoa nhung và phụ kiện khớp Ảnh 2 trong 8 giây, rồi rút sạch tay."
+          : isTray
+            ? "Từ khay/đĩa trống (Ảnh 1), đôi tay lần lượt xếp từng tầng quả/mứt & điểm hoa từ dưới lên trên khớp Ảnh 2 trong 8 giây, rồi rút sạch tay."
+            : isFlower
+              ? "Từ bình trống (Ảnh 1), đôi tay cắm lần lượt từng cành hoa khớp Ảnh 2 trong 8 giây, rồi rút sạch tay."
+              : "Từ không gian trống (Ảnh 1), sắp đặt hoàn thiện khớp Ảnh 2 trong 8 giây.",
         voice:
           params.sceneVoiceovers?.[0] ||
           params.fallbackVoiceover ||
-          (isTray
-            ? `Đầu tiên xếp lớp nền, tiếp theo đặt quả lên theo tầng, điểm thêm hoa lá cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
-            : isFlower
-              ? `Đầu tiên cắm khung ngoài trước, tiếp theo xếp đều hoa xung quanh, điểm thêm lá cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
-              : `Đầu tiên đặt ${shortNoun} ở giữa, rồi xếp thêm phụ kiện xung quanh cho gọn đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`),
+          (isTower
+            ? `Đầu tiên bọc lưới tuyết quanh chân tháp, tiếp theo gắn quạt và hoa nhung lên cho nổi bật, điểm thêm phụ kiện là xong. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+            : isTray
+              ? `Đầu tiên xếp lớp nền, tiếp theo đặt quả lên theo tầng, điểm thêm hoa lá cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+              : isFlower
+                ? `Đầu tiên cắm khung ngoài trước, tiếp theo xếp đều hoa xung quanh, điểm thêm lá cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+                : `Đầu tiên đặt ${shortNoun} ở giữa, rồi xếp thêm phụ kiện xung quanh cho gọn đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`),
         speakingMode: "silent_broll",
         imagePrompt: slot2?.promptEn || slot1?.promptEn || "Photorealistic 9:16 decor setup",
         veoVideoPrompt: "",
@@ -145,25 +153,32 @@ function buildDecorScenesFromSlots(params: {
   if (engine === "gemini_10s") {
     const slot1 = params.slots.find((s) => s.slotNumber === 1);
     const slot2 = params.slots.find((s) => s.slotNumber === 2);
+    const isTower = params.subNiche === "tet_tower_diy";
     return [
       {
         sceneNumber: 1,
-        title: isFlower
-          ? "Cắm hoa đơn giản 10s (Bình trống → Thành phẩm)"
-          : "Biến hóa không gian Before → After (10s)",
+        title: isTower
+          ? "Lắp set phụ kiện tháp bánh kẹo Tết 10s (Tháp trần → Thành phẩm)"
+          : isFlower
+            ? "Cắm hoa đơn giản 10s (Bình trống → Thành phẩm)"
+            : "Biến hóa không gian Before → After (10s)",
         durationSec: 10,
         shotType: "Static Tripod 9:16 Straight-On",
         cameraMovement: "Static locked tripod (no camera movement)",
         onScreenText: "",
-        actionDescription: isFlower
-          ? "Đôi tay cắm lần lượt từng cành hoa từ bình trống (Ảnh 1) thành thành phẩm (Ảnh 2) trong 10 giây."
-          : "Sắp đặt từng món decor từ không gian trống (Ảnh 1) đến thành phẩm (Ảnh 2) trong 10 giây.",
+        actionDescription: isTower
+          ? "Đôi tay lần lượt bọc lưới tuyết, gắn quạt, hoa nhung và phụ kiện trang trí lên cụm bánh/lon nước trần (Ảnh 1) thành tháp Tết hoàn chỉnh (Ảnh 2) trong 10 giây."
+          : isFlower
+            ? "Đôi tay cắm lần lượt từng cành hoa từ bình trống (Ảnh 1) thành thành phẩm (Ảnh 2) trong 10 giây."
+            : "Sắp đặt từng món decor từ không gian trống (Ảnh 1) đến thành phẩm (Ảnh 2) trong 10 giây.",
         voice:
           params.sceneVoiceovers?.[0] ||
           params.fallbackVoiceover ||
-          (isFlower
-            ? `Đầu tiên cắm khung ngoài trước, tiếp theo xếp đều hoa xung quanh, điểm thêm lá xanh cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
-            : `Đầu tiên xếp lớp nền lên ${shortNoun}, tiếp theo bày từng món từ dưới lên trên cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`),
+          (isTower
+            ? `Đầu tiên bọc lưới tuyết quanh chân tháp, tiếp theo gắn quạt và hoa nhung lên cho nổi bật, điểm thêm phụ kiện là xong. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+            : isFlower
+              ? `Đầu tiên cắm khung ngoài trước, tiếp theo xếp đều hoa xung quanh, điểm thêm lá xanh cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+              : `Đầu tiên xếp lớp nền lên ${shortNoun}, tiếp theo bày từng món từ dưới lên trên cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`),
         speakingMode: "silent_broll",
         imagePrompt: slot2?.promptEn || slot1?.promptEn || "Photorealistic 9:16 decor setup",
         veoVideoPrompt: "",
@@ -453,18 +468,24 @@ Trả về JSON hợp lệ theo schema:
       englishProductLockPrompt: `Exact ${params.productName} from reference photo preserving true silhouette, material texture, finish, and natural proportions`,
       hasSmallVietnameseTextRisk: false,
       hook3s:
-        params.subNiche === "tet_table_tray"
-          ? `Em lên thêm 1 mẫu bày trên ${shortNoun} cho các chị tham khảo`
-          : `Cách cắm ${shortNoun} đơn giản dễ làm tại nhà cho các chị`,
+        params.subNiche === "tet_tower_diy"
+          ? `Em lên thêm 1 mẫu tháp bánh kẹo Tết dễ làm tại nhà cho các chị tham khảo`
+          : params.subNiche === "tet_table_tray"
+            ? `Em lên thêm 1 mẫu bày trên ${shortNoun} cho các chị tham khảo`
+            : `Cách cắm ${shortNoun} đơn giản dễ làm tại nhà cho các chị`,
       cta: `Cả nhà nhớ lưu lại để có thêm ý tưởng nhé! Mẫu ${shortNoun} em để dưới bình luận.`,
       voiceoverScript: isVeo1x8
-        ? params.subNiche === "tet_table_tray"
-          ? `Đầu tiên xếp lớp nền, tiếp theo đặt quả lên theo tầng, điểm thêm hoa lá cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
-          : `Đầu tiên cắm khung ngoài trước, tiếp theo xếp đều hoa xung quanh, điểm thêm lá cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+        ? params.subNiche === "tet_tower_diy"
+          ? `Đầu tiên bọc lưới tuyết quanh chân tháp, tiếp theo gắn quạt và hoa nhung lên cho nổi bật, điểm thêm phụ kiện là xong. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+          : params.subNiche === "tet_table_tray"
+            ? `Đầu tiên xếp lớp nền, tiếp theo đặt quả lên theo tầng, điểm thêm hoa lá cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+            : `Đầu tiên cắm khung ngoài trước, tiếp theo xếp đều hoa xung quanh, điểm thêm lá cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
         : isGemini10
-          ? params.subNiche === "tet_table_tray"
-            ? `Đầu tiên xếp lớp nền lên ${shortNoun}, tiếp theo đặt quả theo tầng, điểm thêm hoa lá cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
-            : `Đầu tiên cắm khung ngoài trước, tiếp theo xếp đều hoa xung quanh, điểm thêm lá xanh cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+          ? params.subNiche === "tet_tower_diy"
+            ? `Đầu tiên bọc lưới tuyết quanh chân tháp, tiếp theo gắn quạt và hoa nhung lên cho nổi bật, điểm thêm phụ kiện là xong. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+            : params.subNiche === "tet_table_tray"
+              ? `Đầu tiên xếp lớp nền lên ${shortNoun}, tiếp theo đặt quả theo tầng, điểm thêm hoa lá cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+              : `Đầu tiên cắm khung ngoài trước, tiếp theo xếp đều hoa xung quanh, điểm thêm lá xanh cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
           : isStoryboard4
             ? `Đầu tiên mình đặt gọn xốp vào miệng ${shortNoun} nhé. Tiếp theo cắm khung lá xanh ngoài cùng để chốt dáng. Rồi cắm đều các cành hoa chính theo tầng từ trên xuống. Điểm thêm lá chân là xong, mẫu ${shortNoun} em để dưới bình luận nhé!`
             : `Đầu tiên đặt ${shortNoun} lên bàn, cắm khung lá ngoài cùng trước rồi thêm vài cành chính lấy dáng nhé. Tiếp theo cắm đều hoa xung quanh, điểm thêm lá chân là xong. Mẫu ${shortNoun} em để dưới bình luận nhé!`,
@@ -539,11 +560,13 @@ export async function POST(request: Request) {
         const pad = (n: number) => String(n).padStart(2, "0");
         const stamp = `${pad(now.getDate())}/${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
         const shortLabel =
-          subNiche === "tet_table_tray"
-            ? "Mâm Tết / Khay"
-            : subNiche === "flower_vase"
-              ? "Cắm hoa"
-              : "Decor";
+          subNiche === "tet_tower_diy"
+            ? "Tháp Bánh Kẹo Tết"
+            : subNiche === "tet_table_tray"
+              ? "Mâm Tết / Khay"
+              : subNiche === "flower_vase"
+                ? "Cắm hoa"
+                : "Decor";
         name = `Nháp ${shortLabel} (${stamp})`;
       } else {
         return NextResponse.json(
@@ -567,7 +590,12 @@ export async function POST(request: Request) {
     const actorMode: DecorActorMode =
       body.actorMode || nicheMeta.defaultActorMode;
     const videoEngine = normalizeDecorVideoEngine(
-      body.videoEngine || (subNiche === "tet_table_tray" ? "veo_1x8s" : "veo_2x8s")
+      body.videoEngine ||
+        (subNiche === "tet_tower_diy"
+          ? "gemini_10s"
+          : subNiche === "tet_table_tray"
+            ? "veo_1x8s"
+            : "veo_2x8s")
     );
     const stylingItems = Array.isArray(body.stylingItems) ? body.stylingItems : [];
 
@@ -584,14 +612,18 @@ export async function POST(request: Request) {
           englishProductLockPrompt: `Exact ${name} from reference photo preserving true silhouette, material texture, finish, and natural proportions`,
           hasSmallVietnameseTextRisk: false,
           hook3s:
-            subNiche === "tet_table_tray"
-              ? `Em lên thêm 1 mẫu bày trên ${shortNoun} cho các chị tham khảo`
-              : `Cách cắm ${shortNoun} đơn giản dễ làm tại nhà cho các chị`,
+            subNiche === "tet_tower_diy"
+              ? `Em lên thêm 1 mẫu tháp bánh kẹo Tết dễ làm tại nhà cho các chị tham khảo`
+              : subNiche === "tet_table_tray"
+                ? `Em lên thêm 1 mẫu bày trên ${shortNoun} cho các chị tham khảo`
+                : `Cách cắm ${shortNoun} đơn giản dễ làm tại nhà cho các chị`,
           cta: `Cả nhà nhớ lưu lại để có thêm ý tưởng nhé! Mẫu ${shortNoun} em để dưới bình luận.`,
           voiceoverScript:
-            subNiche === "tet_table_tray"
-              ? `Đầu tiên xếp lớp nền, tiếp theo đặt quả lên theo tầng, điểm thêm hoa lá cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
-              : `Đầu tiên đặt ${shortNoun} lên bàn, cắm khung lá ngoài cùng trước rồi thêm vài cành chính lấy dáng nhé. Tiếp theo cắm đều hoa xung quanh, điểm thêm lá chân là xong. Mẫu ${shortNoun} em để dưới bình luận nhé!`,
+            subNiche === "tet_tower_diy"
+              ? `Đầu tiên bọc lưới tuyết quanh chân tháp, tiếp theo gắn quạt và hoa nhung lên cho nổi bật, điểm thêm phụ kiện là xong. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+              : subNiche === "tet_table_tray"
+                ? `Đầu tiên xếp lớp nền, tiếp theo đặt quả lên theo tầng, điểm thêm hoa lá cho đẹp. Mẫu ${shortNoun} em để dưới bình luận nhé!`
+                : `Đầu tiên đặt ${shortNoun} lên bàn, cắm khung lá ngoài cùng trước rồi thêm vài cành chính lấy dáng nhé. Tiếp theo cắm đều hoa xung quanh, điểm thêm lá chân là xong. Mẫu ${shortNoun} em để dưới bình luận nhé!`,
           sceneVoiceovers: [],
         }
       : await analyzeDecorProductAndStoryboard({

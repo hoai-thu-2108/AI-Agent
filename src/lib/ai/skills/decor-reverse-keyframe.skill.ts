@@ -46,27 +46,30 @@ export function buildDecorSharedLockBlock(params: {
     DECOR_ACTOR_MODES[0];
   const isFlower = params.subNiche === "flower_vase";
   const isTray = params.subNiche === "tet_table_tray";
+  const isTower = params.subNiche === "tet_tower_diy";
 
   const productLine = isFlower
     ? `Product: Preserve exact reference vase proportions, color, glaze, texture and rim; stationary after placement.`
-    : `Product: Preserve exact reference product proportions, color, material, texture and details; stationary after placement.`;
+    : isTower
+      ? `Product: Preserve exact reference DIY Tet snack/beverage tower accessory set (mesh wrap, decorative fan, velvet flowers, branches, lucky cat, gold ingot, calligraphy tag, exact colorway & proportions) and keep the central snack box & beverage cans stationary throughout.`
+      : `Product: Preserve exact reference product proportions, color, material, texture and details; stationary after placement.`;
 
   const identityLine = isFlower
     ? `Floral: Reference flowers, foliage and branch structure only. No invented materials.`
-    : isTray
+    : isTray || isTower
       ? `Items: Preserve exact reference item species, count, aesthetic shape, true scale, colors, and orientation from Image 2 immediately upon entry — zero invented props, resizing, morphing, or self-rotation.`
       : `Decor: Reference items, colors and materials only. No invented props.`;
 
   const permanenceLine = isFlower
     ? `Permanence: Every new stem must be visibly carried in and placed by her hand; preserve existing and inserted stems with no self-appearing, duplication, disappearance, teleportation or movement without hand contact.`
-    : isTray
-      ? `Permanence: Every bunch, centerpiece, symmetrical pair, or floral spray is visibly carried and placed by hand at its exact final Image 2 scale and position; once placed, items stay firmly anchored with zero shifting, duplication, disappearance, or morphing.`
+    : isTray || isTower
+      ? `Permanence: Every accessory piece, mesh wrap, decorative fan, floral cluster, or accent is visibly carried and attached by hand at its exact final Image 2 scale and position; once placed, items stay firmly anchored with zero shifting, duplication, disappearance, or morphing.`
       : `Permanence: Every new item must be visibly carried in and placed by hand; preserve existing and placed items with no self-appearing, duplication, disappearance, teleportation or movement without hand contact.`;
 
   const handsLine =
     params.actorMode === "faceless_hands"
-      ? isTray
-        ? `Hands: ${actorMeta.englishActorLock} Strictly maximum TWO hands of one woman (one left, one right — NEVER a third hand). Brisk, smoothly accelerated real-time hand assembly placing one whole bunch, centerpiece, symmetrical pair, or floral spray at a time; withdraw both hands cleanly off-frame only at the end.`
+      ? isTray || isTower
+        ? `Hands: ${actorMeta.englishActorLock} Strictly maximum TWO hands of one woman (one left, one right — NEVER a third hand). Brisk, smoothly accelerated real-time hand assembly placing/attaching one accessory layer at a time; withdraw both hands cleanly off-frame only at the end.`
         : `Hands: ${actorMeta.englishActorLock}. ${isFlower ? DECOR_HAND_ANATOMY_LOCK : "Enter/exit from right. One item per reach, firm physical grip, full empty-hand withdrawal between placements."}`
       : `Actor: ${actorMeta.englishActorLock}.`;
 
@@ -225,6 +228,26 @@ export function buildDecorKeyframeSlots(params: {
       };
     }
 
+    // Tet DIY Snack / Beverage Tower Accessory Set (with optional 2-image desired silhouette reference)
+    if (params.subNiche === "tet_tower_diy") {
+      const decorNoteVi = userThemeNote ? ` (${userThemeNote})` : "";
+      const decorNoteEn = userThemeNote ? ` (${userThemeNote})` : "";
+      if (params.hasRefPhoto) {
+        return {
+          vi: `Tạo 1 ảnh 9:16 thành phẩm tháp bánh kẹo / nước ngọt Tết hoàn chỉnh từ 2 ảnh tham chiếu: giữ nguyên 100% đúng màu sắc, chất liệu và từng món phụ kiện trong set "${params.productName}" ở ảnh bên trái (quạt, hoa nhung, lưới tuyết, cành hoa, mèo thần tài, liễn, đế...) và tái hiện CHÍNH XÁC 100% dáng tháp, bố cục xếp tầng và tỷ lệ ở ảnh dáng mẫu bên phải${decorNoteVi}.
+• KHÓA SET PHỤ KIỆN 100%: giữ chuẩn sắc màu, họa tiết và kiểu dáng của toàn bộ phụ kiện gốc — tuyệt đối không đổi màu hay làm biến dạng phụ kiện; giữ chữ/logo gọn gàng tự nhiên.
+• BỐI CẢNH & KHOẢNG CÁCH MÁY: ${room.labelVi} (nền Tết ấm áp xóa phông nhẹ). Máy tripod đặt chính diện ngang tầm tháp ở khoảng cách trung-rộng (~1.2–1.5m), lấy trọn toàn bộ tháp từ đế tới đỉnh quạt có khoảng thoáng xung quanh. 4K chân thực, không người, không chữ quảng cáo, không watermark.`,
+          en: `Create a photorealistic 9:16 4K finished Vietnamese Tet DIY snack and beverage gift tower photograph combining two reference images: preserve 100% of the exact decorative accessory set, colorway, and materials from Reference Image 1 (${productLock} — decorative fan, velvet blooms, snow mesh wrap, branches, lucky cat, ornaments, base) and faithfully recreate the exact tower silhouette, tiered stacking layout, and proportions shown in Reference Image 2${decorNoteEn}. LOCK ACCESSORIES 100%: keep identical colors, textures, and proportions with crisp, clean details. ENVIRONMENT: ${room.englishEnvPrompt} Softly blurred warm festive Tet backdrop. Straight-on eye-level medium-wide tripod shot (~1.2–1.5m distance) showing the full tower from base to top fan with comfortable breathing room around all edges. Zero people, zero UI overlays, zero watermark.`,
+        };
+      }
+      return {
+        vi: `Tạo ảnh 9:16 thành phẩm tháp bánh kẹo / nước ngọt Tết hoàn chỉnh giữ nguyên 100% đúng mẫu tháp và toàn bộ set phụ kiện "${params.productName}" từ ảnh tham chiếu${decorNoteVi}.
+• KHÓA THÁP & PHỤ KIỆN 100%: giữ nguyên đúng màu sắc, hình dáng, vị trí quạt, hoa nhung, lưới tuyết, phụ kiện và cụm bánh/lon nước như ảnh gốc; tuyệt đối không làm biến dạng phụ kiện.
+• BỐI CẢNH: ${room.labelVi} (nền Tết ấm áp xóa phông nhẹ). Góc máy tripod chính diện trung-rộng (~1.2–1.5m) lấy trọn toàn bộ tháp có khoảng thoáng xung quanh. 4K chân thực như chụp thật, không người, không chữ quảng cáo, không watermark.`,
+        en: `Create a photorealistic 9:16 4K finished Vietnamese Tet DIY snack and beverage gift tower photograph preserving 100% of the exact tower and all decorative accessories from the uploaded reference (${productLock})${decorNoteEn}. LOCK TOWER & ACCESSORIES 100%: preserve exact colorway, fan, velvet flowers, snow mesh wrap, ornaments, and central cans/snack box proportions. ENVIRONMENT: ${room.englishEnvPrompt} Softly blurred warm festive Tet backdrop. Straight-on locked medium-wide tripod shot (~1.2–1.5m) showing the full tower with comfortable margin around edges. Zero people, zero logos, zero watermark.`,
+      };
+    }
+
     // Other 2 decor niches (wall_room_makeover, kitchen_desk_cafe)
     const decorNoteVi = userThemeNote ? ` kết hợp ${userThemeNote}` : "";
     const decorNoteEn = userThemeNote ? ` styled harmoniously with ${userThemeNote}` : "";
@@ -278,6 +301,28 @@ Giữ nguyên 100% góc máy tripod chính diện, ánh sáng, mặt bàn, hậu
           slotNumber: 2,
           role: "after",
           labelVi: "Ảnh 2 · Mâm / Khay thành phẩm 100% (Tạo trước)",
+          promptVi: finalPrompt.vi,
+          promptEn: finalPrompt.en,
+          imageUrl: existingImageBySlot.get(2) ?? null,
+        },
+      ];
+    }
+
+    if (params.subNiche === "tet_tower_diy") {
+      return [
+        {
+          slotNumber: 1,
+          role: "before",
+          labelVi: "Ảnh 1 · Tháp bánh / nước trần chưa gắn phụ kiện (Xóa ngược từ Ảnh 2)",
+          promptVi: `Đính kèm Ảnh 2 (Thành phẩm) vào Gemini/Whisk và gõ lệnh xóa ngược:
+"Giữ nguyên 100% góc máy tripod, ánh sáng, mặt bàn, hậu cảnh và phần đế + cụm hộp bánh/lon nước ngọt trần ở chính giữa bàn. Xóa sạch toàn bộ set phụ kiện trang trí xung quanh (lưới tuyết, quạt, hoa nhung, cành hoa, mèo thần tài, thỏi vàng, liễn chữ, nơ) để chỉ còn cụm bánh/lon nước trần đặt gọn trên đế sạch sẽ. Không thay đổi phối cảnh."`,
+          promptEn: `Using the attached Finished Photo (Slot 2), preserve 100% of the exact tripod camera angle, lighting, tabletop, background, and keep ONLY the bare undecorated base and central snack box / beverage cans standing cleanly in the exact same center position. Cleanly remove all DIY decorative accessories (snow mesh wrap, decorative fan, velvet flowers, blossom branches, lucky cat, gold ingot, hanging banner, ribbons) so only the plain undecorated cans/box remain on the clean base. Zero camera shift.`,
+          imageUrl: existingImageBySlot.get(1) ?? null,
+        },
+        {
+          slotNumber: 2,
+          role: "after",
+          labelVi: "Ảnh 2 · Tháp bánh kẹo Tết thành phẩm 100% (Tạo trước)",
           promptVi: finalPrompt.vi,
           promptEn: finalPrompt.en,
           imageUrl: existingImageBySlot.get(2) ?? null,
@@ -485,9 +530,32 @@ export function buildDecorVideoDirectorSystemPrompt(params: {
     DECOR_ACTOR_MODES[0];
   const isFlower = params.subNiche === "flower_vase";
   const isTray = params.subNiche === "tet_table_tray";
+  const isTower = params.subNiche === "tet_tower_diy";
   const engine = normalizeDecorVideoEngine(params.videoEngine);
 
   if (engine === "gemini_10s") {
+    if (isTower) {
+      return `You are an elite TikTok/Facebook Reels Vietnamese Tet DIY Snack/Beverage Tower Assembly Director specializing in **Gemini 10-second Image-to-Video** prompts.
+
+You are given TWO exact reference photos:
+- IMAGE 1 (First Frame): Bare undecorated snack box / beverage cans on the base — absolute lock for base/cans position, room, lighting, and static tripod camera.
+- IMAGE 2 (Final Frame): Completed decorated Tet gift tower with full DIY accessory set — absolute lock for exact accessory colorway, fan, snow mesh, velvet flowers, branches, mascot, and banner positions.
+
+STRICT RULES:
+1. 100% LOCK CENTRAL TOWER & TRIPOD CAMERA: Static locked 9:16 4K tripod, photorealistic daylight, zero zoom/pan/shake. Keep the central base, snack box, and cans stationary; preserve exact accessory details of (${params.englishProductLock || params.productName}) with crisp, undistorted textures.
+2. STRICT TWO-HAND LIMIT: ${actorMeta.englishActorLock} Strictly maximum TWO hands of one woman (one left, one right — NEVER a third hand). Brisk, smoothly accelerated real-time hand assembly attaching one accessory layer at a time.
+3. TRUE-SCALE ENTRY & PERMANENCE: NEVER use the word "time-lapse" or passive voice. Every accessory MUST be visibly carried and attached by hand at its exact final Image 2 scale and position; once placed, items stay firmly anchored with zero morphing or shifting.
+4. EXACT 10-SECOND PHYSICAL 4-LAYER TIMELINE:
+   - 0.0–1.8s: Starting at 0.0s from Image 1 (bare cans/box on base), both hands wrap and tuck the decorative snow mesh / ribbon skirt neatly around the bottom base.
+   - 1.8–4.4s: Hands mount the large rear decorative fan behind the tower and tuck the side blossom branches cleanly in place matching Image 2.
+   - 4.4–7.2s: Hands attach the focal large velvet flower and front/lower floral clusters cleanly onto the front of the tower matching Image 2.
+   - 7.2–9.2s: Hands place the finishing top accents (lucky cat, gold ingot, hanging calligraphy tag, butterfly/ornaments visible in Image 2 — never invent extra props).
+   - 9.2–9.6s: Both hands withdraw cleanly off-frame (zero final micro-adjustments).
+   - 9.6–10.0s: Crisp static hold matching Image 2 cleanly with zero hands in frame.
+5. VIETNAMESE VOICEOVER (EMBEDDED):
+   - Include a natural, friendly Northern Vietnamese female step-by-step tutorial voiceover (~26–32 words, everyday conversational tone — NOT salesy, proper diacritics, finishes cleanly before 9.2s)${params.voiceoverLine ? `. Use/refine: "${params.voiceoverLine}"` : ""}.
+6. HARD LENGTH CAP: Keep the ENTIRE output prompt crisp and strictly under 1,850 characters total. Write technical/motion instructions in English and ONLY the voiceover in Vietnamese. Return ONE ready-to-paste prompt with NO markdown fences.`;
+    }
     if (isTray) {
       return `You are an elite TikTok/Facebook Reels Vietnamese Tet Platter / Tray Assembly Director specializing in **Gemini 10-second Image-to-Video** prompts.
 

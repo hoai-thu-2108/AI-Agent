@@ -77,7 +77,9 @@ export function DecorBuilderModal({
     setSubNiche(next);
     setRoomStyleId(DECOR_SUB_NICHES[next].defaultRoomStyleId);
     setActorMode(DECOR_SUB_NICHES[next].defaultActorMode);
-    if (next === "tet_table_tray") {
+    if (next === "tet_tower_diy") {
+      setVideoEngine("gemini_10s");
+    } else if (next === "tet_table_tray") {
       setVideoEngine("veo_1x8s");
     } else if (videoEngine === "veo_1x8s") {
       setVideoEngine("veo_2x8s");
@@ -467,18 +469,20 @@ export function DecorBuilderModal({
             </div>
           )}
 
-          {/* 3b. Ảnh dáng mâm ngũ quả / khay mứt mong muốn (riêng tet_table_tray) */}
-          {subNiche === "tet_table_tray" && (
+          {/* 3b. Ảnh dáng mâm ngũ quả / khay mứt / tháp bánh kẹo mong muốn */}
+          {(subNiche === "tet_table_tray" || subNiche === "tet_tower_diy") && (
             <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 space-y-2">
               <label className="block text-xs font-semibold uppercase tracking-wide text-amber-200">
-                3. Ảnh dáng mâm ngũ quả / khay mứt / tháp Tết mong muốn (tùy chọn)
+                {subNiche === "tet_tower_diy"
+                  ? "3. Ảnh dáng tháp bánh kẹo / nước ngọt Tết mong muốn (tùy chọn)"
+                  : "3. Ảnh dáng mâm ngũ quả / khay mứt / tháp Tết mong muốn (tùy chọn)"}
               </label>
               <div className="flex items-center gap-3">
                 {flowerRefImageUrl ? (
                   <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-white/20">
                     <img
                       src={flowerRefImageUrl}
-                      alt="Dáng mâm mẫu"
+                      alt={subNiche === "tet_tower_diy" ? "Dáng tháp mẫu" : "Dáng mâm mẫu"}
                       className="h-full w-full object-cover"
                     />
                     <button
@@ -492,10 +496,14 @@ export function DecorBuilderModal({
                 ) : null}
                 <div className="flex-1 text-xs text-amber-100">
                   <div className="font-semibold">
-                    Ảnh mẫu dáng bày trí (Ảnh phải)
+                    {subNiche === "tet_tower_diy"
+                      ? "Ảnh dáng tháp mong muốn (Ảnh phải)"
+                      : "Ảnh mẫu dáng bày trí (Ảnh phải)"}
                   </div>
                   <div className="text-[11px] text-amber-200/80">
-                    Tải ảnh mâm ngũ quả / khay mứt bạn thích để AI ghép đúng bố cục đó lên chiếc khay/đĩa sản phẩm chính của bạn, rồi tạo bộ 2 ảnh (Khay trống → Thành phẩm) cho clip 8s.
+                    {subNiche === "tet_tower_diy"
+                      ? "Tải ảnh dáng tháp bánh kẹo / nước ngọt bạn thích để AI ghép đúng set phụ kiện (quạt, hoa nhung, lưới tuyết, liễn...) theo bố cục đó, rồi tạo bộ 2 ảnh (Tháp trần → Thành phẩm) cho clip 8s–10s."
+                      : "Tải ảnh mâm ngũ quả / khay mứt bạn thích để AI ghép đúng bố cục đó lên chiếc khay/đĩa sản phẩm chính của bạn, rồi tạo bộ 2 ảnh (Khay trống → Thành phẩm) cho clip 8s."}
                   </div>
                 </div>
                 <label className="shrink-0 cursor-pointer rounded-lg bg-amber-500 px-3 py-1.5 text-[11px] font-bold text-black hover:bg-amber-400">

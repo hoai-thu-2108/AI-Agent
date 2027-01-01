@@ -49,6 +49,19 @@ export const DECOR_SUB_NICHES: Record<DecorSubNiche, DecorSubNicheMeta> = {
       "VD: Khay mứt gốm nắp gỗ + bộ ấm trà sứ trắng + cành đào nhỏ...",
     exampleAffiliateItemsVi: "Khay mứt / Khung tháp (chính) + đế xoay, đèn led",
   },
+  tet_tower_diy: {
+    id: "tet_tower_diy",
+    titleVi: "Set phụ kiện Tháp bánh kẹo Tết",
+    shortLabelVi: "Tháp bánh kẹo Tết",
+    subtitleVi:
+      "Set phụ kiện DIY (quạt, hoa nhung, lưới tuyết, mèo thần tài, liễn...) gắn lên tháp nước ngọt / bánh kẹo Tết — hỗ trợ ảnh dáng tháp mẫu.",
+    keyframeStrategy: "reverse_3_2_1",
+    defaultActorMode: "faceless_hands",
+    defaultRoomStyleId: "tet_living_warm",
+    defaultThemePlaceholderVi:
+      "VD: Set phụ kiện tone xanh dương/đỏ (quạt đính đá, hoa nhung, lưới tuyết, mèo thần tài) gắn lên tháp Pepsi & hộp bánh...",
+    exampleAffiliateItemsVi: "Set phụ kiện tháp Tết (chính) + đế, keo nến, đèn led",
+  },
   wall_room_makeover: {
     id: "wall_room_makeover",
     titleVi: "Decor Tường & Góc Phòng",
@@ -80,6 +93,7 @@ export const DECOR_SUB_NICHES: Record<DecorSubNiche, DecorSubNicheMeta> = {
 export const DECOR_SUB_NICHE_LIST: DecorSubNicheMeta[] = [
   DECOR_SUB_NICHES.flower_vase,
   DECOR_SUB_NICHES.tet_table_tray,
+  DECOR_SUB_NICHES.tet_tower_diy,
   DECOR_SUB_NICHES.wall_room_makeover,
   DECOR_SUB_NICHES.kitchen_desk_cafe,
 ];

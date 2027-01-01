@@ -269,13 +269,17 @@ export function DecorStep1ProductPanel(props: {
             </div>
           </div>
 
-          {(cfg.subNiche === "flower_vase" || cfg.subNiche === "tet_table_tray") && (
+          {(cfg.subNiche === "flower_vase" ||
+            cfg.subNiche === "tet_table_tray" ||
+            cfg.subNiche === "tet_tower_diy") && (
             <div className="rounded-xl border border-amber-400/25 bg-amber-500/10 p-3">
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-amber-200">
-                  {cfg.subNiche === "tet_table_tray"
-                    ? "Ảnh dáng mâm ngũ quả / khay mứt mẫu (Ảnh phải · tùy chọn)"
-                    : "Ảnh dáng hoa mẫu (tùy chọn cho chế độ Ghép 2 ảnh)"}
+                  {cfg.subNiche === "tet_tower_diy"
+                    ? "Ảnh dáng tháp bánh kẹo / nước ngọt mong muốn (Ảnh phải · tùy chọn)"
+                    : cfg.subNiche === "tet_table_tray"
+                      ? "Ảnh dáng mâm ngũ quả / khay mứt mẫu (Ảnh phải · tùy chọn)"
+                      : "Ảnh dáng hoa mẫu (tùy chọn cho chế độ Ghép 2 ảnh)"}
                 </span>
                 <div className="flex items-center gap-1.5">
                   {flowerRefImageUrl && (
@@ -317,9 +321,11 @@ export function DecorStep1ProductPanel(props: {
                 />
               ) : (
                 <p className="text-[11px] text-amber-100/75">
-                  {cfg.subNiche === "tet_table_tray"
-                    ? "Tải ảnh mâm ngũ quả / khay mứt mẫu bạn thích để AI ghép đúng dáng bày trí đó lên chiếc khay/đĩa của bạn (nhớ bấm Lưu thay đổi)."
-                    : "Nếu muốn ghép dáng cắm từ 1 ảnh bình hoa đẹp khác vào bình của bạn, tải ảnh mẫu tại đây."}
+                  {cfg.subNiche === "tet_tower_diy"
+                    ? "Tải ảnh dáng tháp bánh kẹo / nước ngọt mẫu bạn thích để AI ghép đúng set phụ kiện của bạn theo bố cục tháp đó (nhớ bấm Lưu thay đổi)."
+                    : cfg.subNiche === "tet_table_tray"
+                      ? "Tải ảnh mâm ngũ quả / khay mứt mẫu bạn thích để AI ghép đúng dáng bày trí đó lên chiếc khay/đĩa của bạn (nhớ bấm Lưu thay đổi)."
+                      : "Nếu muốn ghép dáng cắm từ 1 ảnh bình hoa đẹp khác vào bình của bạn, tải ảnh mẫu tại đây."}
                 </p>
               )}
             </div>

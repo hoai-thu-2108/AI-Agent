@@ -544,6 +544,7 @@ export interface LookbookCampaignConfig {
 export type DecorSubNiche =
   | "flower_vase"
   | "tet_table_tray"
+  | "tet_tower_diy"
   | "wall_room_makeover"
   | "kitchen_desk_cafe";
 
