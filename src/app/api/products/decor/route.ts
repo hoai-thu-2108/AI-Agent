@@ -796,6 +796,8 @@ export async function PATCH(request: Request) {
       hook3s?: string;
       cta?: string;
       voiceoverScript?: string;
+      /** Explicitly approve Step 1 Spec (e.g. clicking "Lưu & Sang Bước 2") */
+      approveSpec?: boolean;
     };
 
     const productId = Number(body.productId);
@@ -900,7 +902,10 @@ export async function PATCH(request: Request) {
           body.stylingItems !== undefined ? body.stylingItems : product.stylingItems,
         analysis: nextAnalysis,
         specApproved:
-          product.specApproved || !nextName.startsWith("Nháp "),
+          product.specApproved ||
+          body.approveSpec === true ||
+          Boolean(body.briefId) ||
+          !nextName.startsWith("Nháp "),
       })
       .where(eq(products.id, productId))
       .returning();

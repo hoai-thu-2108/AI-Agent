@@ -119,6 +119,7 @@ export function DecorStep1ProductPanel(props: {
           englishProductLockPrompt: englishLock,
           decorConfig: { flowerRefImageUrl },
           rebuildSlotPrompts: true,
+          approveSpec: goNext,
         }),
       });
       const data = await res.json();
